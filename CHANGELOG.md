@@ -450,6 +450,8 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
 
 ### Fixed
 
+- `sudo k3sm start` on a running server that is holding off its next control-plane start after slow
+  ones now says so after "already running": which attempt is next, of how many, and when it starts.
 - An image or artifact pull reserves its declared layer bytes before it fetches anything. A claim above
   the volume's capacity, or above free space plus what one prune pass could free (planned as a dry run),
   is refused with nothing evicted, as `FailedPrecondition` or `ResourceExhausted`. Before this, a manifest
