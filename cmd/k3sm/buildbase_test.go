@@ -1,0 +1,307 @@
+/*
+Copyright The k3sm Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
+	ggcrv1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/random"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+
+	"k3sm.io/k3sm/pkg/oci"
+)
+
+var testBasePlatform = ggcrv1.Platform{OS: oci.PlatformOS, Architecture: oci.PlatformArch}
+
+// forgedManifest is one canned manifest response.
+type forgedManifest struct {
+	contentType string
+	body        []byte
+	header      map[string]string
+}
+
+// forgedRegistry answers /v2/ and a fixed set of manifest paths, and records every
+// Accept header a manifest request carried. It is the forger the ticket names: a
+// plain-HTTP listener on the registry's address that writes whatever it likes.
+type forgedRegistry struct {
+	manifests map[string]forgedManifest // keyed by URL path
+
+	mu      sync.Mutex
+	accepts []string
+}
+
+func (f *forgedRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v2/" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	m, ok := f.manifests[r.URL.Path]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	f.mu.Lock()
+	f.accepts = append(f.accepts, r.Header.Get("Accept"))
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", m.contentType)
+	for k, v := range m.header {
+		w.Header().Set(k, v)
+	}
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(m.body)
+}
+
+func sha256Digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func startForged(t *testing.T, f *forgedRegistry) string {
+	t.Helper()
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	return strings.TrimPrefix(srv.URL, "http://")
+}
+
+func mustRef(t *testing.T, s string) name.Reference {
+	t.Helper()
+	r, err := name.ParseReference(s, name.Insecure)
+	if err != nil {
+		t.Fatalf("parse %s: %v", s, err)
+	}
+	return r
+}
+
+// TestFetchBaseRefusesForgedManifests is the gate for B1923: a FROM base fetch
+// asks only for OCI and Docker v2 manifest and index types, refuses every
+// schema-1 manifest even when its Docker-Content-Digest header claims the pin,
+// and hashes a digest-pinned body (the top manifest and an index's child)
+// against the digest before it builds an image from it.
+func TestFetchBaseRefusesForgedManifests(t *testing.T) {
+	forged := []byte(`{"schemaVersion":1,"name":"team/base","tag":"v1","fsLayers":[],"history":[]}`)
+	pin := sha256Digest([]byte("the manifest the operator pinned"))
+
+	t.Run("schema-1-signed-claiming-the-pin", func(t *testing.T) {
+		f := &forgedRegistry{manifests: map[string]forgedManifest{
+			"/v2/team/base/manifests/" + pin: {
+				contentType: string(types.DockerManifestSchema1Signed),
+				body:        forged,
+				header:      map[string]string{"Docker-Content-Digest": pin},
+			},
+		}}
+		host := startForged(t, f)
+		_, err := fetchBase(mustRef(t, host+"/team/base@"+pin), testBasePlatform)
+		if !errors.Is(err, errBaseManifest) {
+			t.Fatalf("got %v, want errBaseManifest", err)
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.accepts) == 0 {
+			t.Fatal("no manifest request reached the registry")
+		}
+		for _, a := range f.accepts {
+			if strings.Contains(a, "distribution.manifest.v1") {
+				t.Errorf("Accept %q asks for a schema-1 manifest", a)
+			}
+			for _, mt := range baseManifestTypes {
+				if !strings.Contains(a, string(mt)) {
+					t.Errorf("Accept %q lacks %s", a, mt)
+				}
+			}
+		}
+	})
+
+	t.Run("schema-1-unsigned-by-tag", func(t *testing.T) {
+		f := &forgedRegistry{manifests: map[string]forgedManifest{
+			"/v2/team/base/manifests/v1": {contentType: string(types.DockerManifestSchema1), body: forged},
+		}}
+		host := startForged(t, f)
+		_, err := fetchBase(mustRef(t, host+"/team/base:v1"), testBasePlatform)
+		if !errors.Is(err, errBaseManifest) {
+			t.Fatalf("got %v, want errBaseManifest", err)
+		}
+	})
+
+	t.Run("oci-body-that-does-not-hash-to-the-pin", func(t *testing.T) {
+		img, err := random.Image(64, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := img.RawManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &forgedRegistry{manifests: map[string]forgedManifest{
+			"/v2/team/base/manifests/" + pin: {
+				contentType: string(types.DockerManifestSchema2),
+				body:        raw,
+				header:      map[string]string{"Docker-Content-Digest": pin},
+			},
+		}}
+		host := startForged(t, f)
+		_, err = fetchBase(mustRef(t, host+"/team/base@"+pin), testBasePlatform)
+		if !errors.Is(err, errBaseManifest) {
+			t.Fatalf("got %v, want errBaseManifest", err)
+		}
+	})
+
+	t.Run("index-child-that-does-not-hash-to-its-digest", func(t *testing.T) {
+		img, err := random.Image(64, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx := mutate.AppendManifests(empty.Index, mutate.IndexAddendum{
+			Add:        img,
+			Descriptor: ggcrv1.Descriptor{Platform: &testBasePlatform},
+		})
+		idxRaw, err := idx.RawManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		idxMT, err := idx.MediaType()
+		if err != nil {
+			t.Fatal(err)
+		}
+		childDigest, err := img.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, err := random.Image(64, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherRaw, err := other.RawManifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		idxDigest := sha256Digest(idxRaw)
+		f := &forgedRegistry{manifests: map[string]forgedManifest{
+			"/v2/team/base/manifests/" + idxDigest: {contentType: string(idxMT), body: idxRaw},
+			"/v2/team/base/manifests/" + childDigest.String(): {
+				contentType: string(types.DockerManifestSchema2),
+				body:        otherRaw,
+				header:      map[string]string{"Docker-Content-Digest": childDigest.String()},
+			},
+		}}
+		host := startForged(t, f)
+		_, err = fetchBase(mustRef(t, host+"/team/base@"+idxDigest), testBasePlatform)
+		if !errors.Is(err, errBaseManifest) {
+			t.Fatalf("got %v, want errBaseManifest", err)
+		}
+	})
+
+	t.Run("a-real-image-by-digest-still-resolves", func(t *testing.T) {
+		srv := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+		t.Cleanup(srv.Close)
+		host := strings.TrimPrefix(srv.URL, "http://")
+		img, err := random.Image(64, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tag := mustRef(t, host+"/team/base:v1")
+		if err := remote.Write(tag, img); err != nil {
+			t.Fatalf("seed registry: %v", err)
+		}
+		want, err := img.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ref := range []string{host + "/team/base@" + want.String(), host + "/team/base:v1"} {
+			got, err := fetchBase(mustRef(t, ref), testBasePlatform)
+			if err != nil {
+				t.Fatalf("fetch %s: %v", ref, err)
+			}
+			d, err := got.Digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d != want {
+				t.Errorf("fetch %s: digest %s, want %s", ref, d, want)
+			}
+			if _, err := got.Layers(); err != nil {
+				t.Errorf("fetch %s: layers: %v", ref, err)
+			}
+		}
+	})
+}
+
+func TestVerifyBaseManifest(t *testing.T) {
+	body := []byte(`{"schemaVersion":2}`)
+	good := sha256Digest(body)
+	cases := []struct {
+		name string
+		ref  string
+		mt   types.MediaType
+		ok   bool
+	}{
+		{"oci-manifest-by-digest", "r.example/team/base@" + good, types.OCIManifestSchema1, true},
+		{"docker-list-by-tag", "r.example/team/base:v1", types.DockerManifestList, true},
+		{"schema-1-by-tag", "r.example/team/base:v1", types.DockerManifestSchema1, false},
+		{"schema-1-signed-by-digest", "r.example/team/base@" + good, types.DockerManifestSchema1Signed, false},
+		{"empty-media-type", "r.example/team/base:v1", "", false},
+		{"digest-mismatch", "r.example/team/base@" + sha256Digest([]byte("x")), types.OCIImageIndex, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := verifyBaseManifest(mustRef(t, c.ref), c.mt, body)
+			if c.ok && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !c.ok && !errors.Is(err, errBaseManifest) {
+				t.Fatalf("got %v, want errBaseManifest", err)
+			}
+		})
+	}
+}
+
+func TestManifestReference(t *testing.T) {
+	cases := []struct {
+		path, ref string
+		ok        bool
+	}{
+		{"/v2/team/base/manifests/v1", "v1", true},
+		{"/v2/team/base/manifests/sha256:abc", "sha256:abc", true},
+		{"/v2/manifests/x/manifests/v1", "v1", true},
+		{"/v2/team/manifests/blobs/sha256:abc", "", false},
+		{"/v2/team/base/blobs/sha256:abc", "", false},
+		{"/v2/", "", false},
+		{"/token/manifests/v1", "", false},
+	}
+	for _, c := range cases {
+		ref, ok := manifestReference(c.path)
+		if ref != c.ref || ok != c.ok {
+			t.Errorf("manifestReference(%q) = %q, %v; want %q, %v", c.path, ref, ok, c.ref, c.ok)
+		}
+	}
+}

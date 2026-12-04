@@ -384,13 +384,14 @@ func remoteBase(ctx context.Context, workDir string) oci.BaseResolver {
 		if err != nil {
 			return nil, err
 		}
-		return remote.Image(r,
+		// Ask for this builder's platform. A single-manifest image ignores the
+		// hint, which is why oci.Build re-checks the resolved config rather than
+		// trusting the request. fetchBase refuses schema-1 manifests and hashes a
+		// digest-pinned manifest body against the pin (buildbase.go).
+		return fetchBase(r,
+			ggcrv1.Platform{OS: oci.PlatformOS, Architecture: oci.PlatformArch},
 			remote.WithContext(ctx),
 			remote.WithAuth(auth),
-			// Ask for this builder's platform. A single-manifest image ignores the
-			// hint, which is why oci.Build re-checks the resolved config rather
-			// than trusting the request.
-			remote.WithPlatform(ggcrv1.Platform{OS: oci.PlatformOS, Architecture: oci.PlatformArch}),
 		)
 	}
 }
