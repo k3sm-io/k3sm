@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="238" viewBox="0 0 860 238" fill="none">
+  <defs>
+    <linearGradient id="spec" x1="0" y1="0" x2="860" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7d97ff"/>
+      <stop offset="50%" stop-color="#6f88fe"/>
+      <stop offset="100%" stop-color="#b9c5ff"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="82%" cy="35%" r="50%">
+      <stop offset="0%" stop-color="#6f88fe" stop-opacity="0.20"/>
+      <stop offset="55%" stop-color="#b9c5ff" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#0a0b0d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="markTile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070d3d"/>
+      <stop offset="100%" stop-color="#05092b"/>
+    </linearGradient>
+    <clipPath id="markTileClip">
+      <rect x="36" y="22" width="40" height="42" rx="10"/>
+    </clipPath>
+    <style>
+      @keyframes mfStatusRing { 0%, 100% { transform: scale(1); opacity: 0.55; } 50% { transform: scale(2.0); opacity: 0; } }
+      .mf-status-ring { transform-box: fill-box; transform-origin: center; animation: mfStatusRing 3.8s ease-out infinite; }
+      @media (prefers-reduced-motion: reduce) { .mf-status-ring { animation: none !important; opacity: 0 !important; } }
+    </style>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#23262c" fill-opacity="0.45"/>
+    </pattern>
+    <clipPath id="heroClip">
+      <rect width="860" height="238" rx="14"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#heroClip)">
+    <rect width="860" height="238" fill="#0a0b0d"/>
+    <rect width="860" height="238" fill="url(#glow)"/>
+    <rect x="490" y="0" width="370" height="238" fill="url(#dots)"/>
+    <rect x="0" y="0" width="860" height="3" fill="url(#spec)"/>
+
+    <g clip-path="url(#markTileClip)">
+      <rect x="36" y="22" width="40" height="42" rx="10" fill="url(#markTile)"/>
+      <svg x="39" y="25" width="34" height="36" viewBox="9.5 -3.1 328.7 328.7" preserveAspectRatio="xMidYMid meet">
+        <defs>
+          <style>.k3-wing { transform-origin: 173.5px 175px; animation: k3Flutter 8.0s ease-in-out infinite; }
+      @keyframes k3Flutter {
+        0%, 44%, 49%, 54%, 100% { transform: scaleX(1); }
+        46.5% { transform: scaleX(0.36); }
+        51.5% { transform: scaleX(0.44); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .k3-wing { animation: none !important; }
+      }</style>
+          <clipPath id="mfm-k3-left">
+            <rect x="0" y="-10" width="173.5" height="350"/>
+          </clipPath>
+          <clipPath id="mfm-k3-right">
+            <rect x="173.5" y="-10" width="180" height="350"/>
+          </clipPath>
+        </defs>
+        <g class="k3-wing">
+          <g clip-path="url(#mfm-k3-left)">
+            <path fill="#6f88fe" d="M 24.7 21.5V112.5A82 82 0 0 0 102.5 186.4L164.2 187.5C146.7 189.6 129.9 191.8 113.5 198.2C105.6 201.4 98 206.3 91.5 211.7C83.6 218.3 75.6 226.6 72.1 236.5C57.7 276.6 92.7 317.4 133.5 295.3C162.6 279.5 171.1 230.7 173.5 201C173.7 201.7 174.4 201.6 174.5 202.5C175.6 210.8 175.6 219.3 177.3 227.5C183.2 256.3 195.9 283.5 220.5 301L295.6 301.5A119.6 119.6 0 0 0 182.1 187.5L235.7 186.5A94.5 94.5 0 0 0 322.2 103.5V21.5C322.6 21.5 322.1 20.9 321.5 21C310.9 21.6 300.6 23.8 290.5 26.7C244.9 40 204.3 77 187.2 121.5C182.3 134.4 178.4 147.8 176.2 161.5C175.7 164.2 175.3 175.2 174.5 176.6C174.2 177.2 173.7 177.8 173.5 178.4C171.8 160.6 167.9 143.3 161.8 126.5C158.3 116.9 152.8 108.5 148.3 99.5C144.5 91.9 138.7 85.2 133.5 78.4C107.8 45.4 66.9 24.3 25.5 21Z"/>
+            <path fill="#2d48fe" d="M 25.1 114.5A82 82 0 0 0 102.5 186.4L164.2 187.5C153.6 188.8 143 189.9 132.5 192.1C103.2 198.2 72.8 218.9 68.9 250.5C88.5 259.6 117.3 270 129.9 288.5C131.5 290.7 130.4 294 131.5 296.5C163.4 277.1 170.7 235.3 173.5 201C173.8 196 175 192.6 172.8 187.8C169.6 181.2 161.7 175.2 156.5 170C131.6 144.8 105.8 122.6 70.4 114.1C54.6 110.3 40.8 112.9 25.1 114.5ZM 319.2 118.5A94.5 94.5 0 0 0 322.2 103.5V21.5C322.6 21.5 322.1 20.9 321.5 21C310.9 21.6 300.6 23.8 290.5 26.7C244.9 40 204.3 77 187.2 121.5C182.3 134.4 178.4 147.8 176.2 161.5C175.7 164.2 175.3 175.2 174.5 176.6C174.2 177.2 173.7 177.8 173.5 178.4C174.9 180.7 174.3 185.6 176.9 181.4C178.2 179.3 179.1 176.9 180.2 174.7C206.1 124.5 265.1 93.1 319.2 118.5Z"/>
+          </g>
+        </g>
+        <g class="k3-wing">
+          <g clip-path="url(#mfm-k3-right)">
+            <path fill="#6f88fe" d="M 24.7 21.5V112.5A82 82 0 0 0 102.5 186.4L164.2 187.5C146.7 189.6 129.9 191.8 113.5 198.2C105.6 201.4 98 206.3 91.5 211.7C83.6 218.3 75.6 226.6 72.1 236.5C57.7 276.6 92.7 317.4 133.5 295.3C162.6 279.5 171.1 230.7 173.5 201C173.7 201.7 174.4 201.6 174.5 202.5C175.6 210.8 175.6 219.3 177.3 227.5C183.2 256.3 195.9 283.5 220.5 301L295.6 301.5A119.6 119.6 0 0 0 182.1 187.5L235.7 186.5A94.5 94.5 0 0 0 322.2 103.5V21.5C322.6 21.5 322.1 20.9 321.5 21C310.9 21.6 300.6 23.8 290.5 26.7C244.9 40 204.3 77 187.2 121.5C182.3 134.4 178.4 147.8 176.2 161.5C175.7 164.2 175.3 175.2 174.5 176.6C174.2 177.2 173.7 177.8 173.5 178.4C171.8 160.6 167.9 143.3 161.8 126.5C158.3 116.9 152.8 108.5 148.3 99.5C144.5 91.9 138.7 85.2 133.5 78.4C107.8 45.4 66.9 24.3 25.5 21Z"/>
+            <path fill="#2d48fe" d="M 25.1 114.5A82 82 0 0 0 102.5 186.4L164.2 187.5C153.6 188.8 143 189.9 132.5 192.1C103.2 198.2 72.8 218.9 68.9 250.5C88.5 259.6 117.3 270 129.9 288.5C131.5 290.7 130.4 294 131.5 296.5C163.4 277.1 170.7 235.3 173.5 201C173.8 196 175 192.6 172.8 187.8C169.6 181.2 161.7 175.2 156.5 170C131.6 144.8 105.8 122.6 70.4 114.1C54.6 110.3 40.8 112.9 25.1 114.5ZM 319.2 118.5A94.5 94.5 0 0 0 322.2 103.5V21.5C322.6 21.5 322.1 20.9 321.5 21C310.9 21.6 300.6 23.8 290.5 26.7C244.9 40 204.3 77 187.2 121.5C182.3 134.4 178.4 147.8 176.2 161.5C175.7 164.2 175.3 175.2 174.5 176.6C174.2 177.2 173.7 177.8 173.5 178.4C174.9 180.7 174.3 185.6 176.9 181.4C178.2 179.3 179.1 176.9 180.2 174.7C206.1 124.5 265.1 93.1 319.2 118.5Z"/>
+          </g>
+        </g>
+      </svg>
+    </g>
+    <rect x="36.5" y="22.5" width="39" height="41" rx="9.5" stroke="#3a4380" stroke-opacity="0.85" stroke-width="1"/>
+    <text x="86" y="40" fill="#f3f4f6" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="16" font-weight="700" letter-spacing="0.4">k3sm</text>
+    <text x="86" y="57" fill="#7d97ff" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.4">SINGLE-BINARY DISTRIBUTION  ·  GO</text>
+    <text x="36" y="98" fill="#f3f4f6" font-family="Georgia, 'Times New Roman', serif" font-size="29" font-weight="700">k3sm distribution.</text>
+    <text x="36" y="131" fill="#7d97ff" font-family="Georgia, 'Times New Roman', serif" font-size="29" font-weight="700">Control plane on Mac.</text>
+    <text x="36" y="159" fill="#9aa1a9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5">Embeds Kubernetes v1.37.1, Virtual Kubelet, MLX GPU, and kine.</text>
+    <text x="36" y="178" fill="#9aa1a9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5">Native arm64 Mach-O pods with opt-in linux/arm64 micro-VMs.</text>
+
+    <g transform="translate(36, 196)">
+      <rect x="0" y="0" width="160" height="24" rx="12" fill="#1a1d24" stroke="#23262c"/>
+      <circle cx="14" cy="12" r="3.5" fill="#7d97ff"/>
+      <text x="25" y="16" fill="#f3f4f6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">Kubernetes v1.37.1</text>
+      <rect x="170" y="0" width="112" height="24" rx="12" fill="#1a1d24" stroke="#23262c"/>
+      <circle cx="184" cy="12" r="3.5" fill="#6f88fe"/>
+      <text x="195" y="16" fill="#f3f4f6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">MLX GPU CRD</text>
+      <rect x="292" y="0" width="126" height="24" rx="12" fill="#1a1d24" stroke="#23262c"/>
+      <circle cx="306" cy="12" r="3.5" fill="#4cc287"/>
+      <text x="317" y="16" fill="#f3f4f6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">Single Binary</text>
+    </g>
+    <g transform="translate(528, 38)">
+      <rect x="0" y="0" width="296" height="162" rx="12" fill="#101216" fill-opacity="0.92" stroke="#23262c"/>
+      <text x="16" y="24" fill="#6b7177" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.2">CONTROL PLANE + NODE</text>
+      <line x1="16" y1="34" x2="280" y2="34" stroke="#23262c" stroke-width="1"/>
+
+      <rect x="16" y="54" width="76" height="44" rx="8" fill="#161920" stroke="#454a53"/>
+      <text x="54" y="73" text-anchor="middle" fill="#7d97ff" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">k3sm CLI</text>
+      <text x="54" y="88" text-anchor="middle" fill="#9aa1a9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">server/agent</text>
+
+      <line x1="92" y1="76" x2="112" y2="76" stroke="#7d97ff" stroke-width="1.5"/>
+      <polygon points="112,72 119,76 112,80" fill="#7d97ff"/>
+
+      <rect x="120" y="46" width="80" height="60" rx="8" fill="#161920" stroke="url(#spec)" stroke-width="1.5"/>
+      <text x="160" y="70" text-anchor="middle" fill="#f3f4f6" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">VK NODE</text>
+      <text x="160" y="85" text-anchor="middle" fill="#6f88fe" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">runtimed</text>
+      <text x="160" y="97" text-anchor="middle" fill="#b9c5ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">darwin-net</text>
+
+      <line x1="200" y1="76" x2="218" y2="76" stroke="#b9c5ff" stroke-width="1.5"/>
+      <polygon points="218,72 225,76 218,80" fill="#b9c5ff"/>
+
+      <rect x="226" y="54" width="54" height="44" rx="8" fill="#161920" stroke="#454a53"/>
+      <text x="253" y="73" text-anchor="middle" fill="#4cc287" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600">PODS</text>
+      <text x="253" y="88" text-anchor="middle" fill="#9aa1a9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">mach-o</text>
+
+      <rect x="16" y="120" width="264" height="26" rx="6" fill="#0a0b0d" stroke="#23262c"/>
+      <circle class="mf-status-ring" cx="30" cy="133" r="3.2" fill="none" stroke="#4cc287" stroke-width="1.2"/>
+      <circle cx="30" cy="133" r="3" fill="#4cc287"/>
+      <text x="41" y="137" fill="#9aa1a9" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10">latest v0.2.3 · hack/ci.sh</text>
+    </g>
+  </g>
+  <rect x="0.5" y="0.5" width="859" height="237" rx="14" stroke="#23262c"/>
+</svg>
