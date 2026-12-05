@@ -1,0 +1,144 @@
+{
+  "palette": "github-slate",
+  "palette_overrides": {
+    "bg": "#0a0b0d",
+    "card": "#101216",
+    "subcard": "#161920",
+    "chip": "#1a1d24",
+    "border": "#23262c",
+    "border_light": "#454a53",
+    "fg": "#f3f4f6",
+    "muted": "#9aa1a9",
+    "dim": "#6b7177",
+    "cyan": "#7d97ff",
+    "blue": "#6f88fe",
+    "violet": "#b9c5ff",
+    "teal": "#4cc287",
+    "amber": "#e0a33e",
+    "coral": "#c9302c"
+  },
+  "attribution": false,
+  "divider": true,
+  "hero": {
+    "wordmark": "k3sm",
+    "eyebrow": "SINGLE-BINARY DISTRIBUTION  \u00b7  GO",
+    "mark": {
+      "svg_file": "../k3sm-mark-flutter.svg",
+      "preserve_colors": true,
+      "tile_from": "#070d3d",
+      "tile_to": "#05092b",
+      "tile_border": "#3a4380"
+    },
+    "headline": [
+      "k3sm distribution.",
+      "Control plane on Mac."
+    ],
+    "headline_second_accent": "cyan",
+    "subtitle": [
+      "Embeds Kubernetes v1.37.1, Virtual Kubelet, MLX GPU, and kine.",
+      "Native arm64 Mach-O pods with opt-in linux/arm64 micro-VMs."
+    ],
+    "chips": [
+      {
+        "label": "Kubernetes v1.37.1",
+        "accent": "cyan"
+      },
+      {
+        "label": "MLX GPU CRD",
+        "accent": "blue"
+      },
+      {
+        "label": "Single Binary",
+        "accent": "teal"
+      }
+    ],
+    "schematic": {
+      "title": "CONTROL PLANE + NODE",
+      "left": {
+        "title": "k3sm CLI",
+        "sub": "server/agent"
+      },
+      "center": {
+        "title": "VK NODE",
+        "sub1": "runtimed",
+        "sub2": "darwin-net"
+      },
+      "right": {
+        "title": "PODS",
+        "sub": "mach-o"
+      },
+      "status": "latest v0.2.3 \u00b7 hack/ci.sh",
+      "status_accent": "teal",
+      "status_pulse": true
+    },
+    "alt": "k3sm -- k3sm distribution. Control plane on Mac."
+  },
+  "nav": [
+    {
+      "label": "Quickstart",
+      "url": "docs/user/quickstart.md",
+      "accent": "cyan"
+    },
+    {
+      "label": "Roadmap",
+      "url": "ROADMAP.md",
+      "accent": "blue"
+    },
+    {
+      "label": "Limitations",
+      "url": "docs/user/limitations.md",
+      "accent": "amber"
+    },
+    {
+      "label": "Subcommands",
+      "url": "#whats-in-the-binary",
+      "accent": "teal"
+    }
+  ],
+  "cards": [
+    {
+      "eyebrow": "BINARY  \u00b7  LAUNCHD DAEMONS",
+      "title": "Server, Agent & Lifecycle CLI",
+      "accent": "cyan",
+      "url": "#whats-in-the-binary",
+      "lines": [
+        "Install, start, stop, snapshot, rotate certs, and",
+        "manage APFS data volumes from one signed binary."
+      ],
+      "footer": "SERVER \u00b7 AGENT \u00b7 NODE \u00b7 DATAVOL"
+    },
+    {
+      "eyebrow": "GPU & BUILD  \u00b7  APPLE SILICON",
+      "title": "MLX Models & In-Cluster Build",
+      "accent": "blue",
+      "url": "ROADMAP.md",
+      "lines": [
+        "First-class mlx.k3sm.io/gpu + MLXModel CRDs and",
+        "native Dockerfile / buildkitd image workflows."
+      ],
+      "footer": "MLXModel  \u00b7  k3sm build"
+    },
+    {
+      "eyebrow": "MULTI-NODE  \u00b7  EXPERIMENTAL",
+      "title": "WireGuard Mesh & Interconnect",
+      "accent": "teal",
+      "url": "docs/user/limitations.md",
+      "lines": [
+        "Join Macs over WireGuard mesh or arm a Thunderbolt",
+        "interconnect cable between Apple Silicon hosts."
+      ],
+      "footer": "EXPERIMENTAL  \u00b7  GRADUATING"
+    },
+    {
+      "eyebrow": "DOCS  \u00b7  GET STARTED",
+      "title": "Quickstart & Contributing",
+      "accent": "amber",
+      "url": "docs/user/quickstart.md",
+      "lines": [
+        "Install via curl or k3sm.app, run your first Pod,",
+        "and review local hack/ci.sh verification rules."
+      ],
+      "footer": "APACHE-2.0  \u00b7  PRE-1.0"
+    }
+  ]
+}

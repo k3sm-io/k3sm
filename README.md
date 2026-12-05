@@ -1,3 +1,26 @@
+<!-- markframe:start -->
+<p align="center">
+  <img src="./brand/readme/hero.svg" width="100%" alt="k3sm -- k3sm distribution. Control plane on Mac."/>
+</p>
+
+<p align="center">
+  <a href="docs/user/quickstart.md"><img src="./brand/readme/nav-quickstart.svg" alt="Quickstart"/></a>&nbsp;
+  <a href="ROADMAP.md"><img src="./brand/readme/nav-roadmap.svg" alt="Roadmap"/></a>&nbsp;
+  <a href="docs/user/limitations.md"><img src="./brand/readme/nav-limitations.svg" alt="Limitations"/></a>&nbsp;
+  <a href="#whats-in-the-binary"><img src="./brand/readme/nav-subcommands.svg" alt="Subcommands"/></a>
+</p>
+
+<p align="center">
+  <a href="#whats-in-the-binary"><img src="./brand/readme/card-server-agent-lifecycle-cli.svg" width="48.8%" alt="Server, Agent &amp; Lifecycle CLI"/></a>&nbsp;
+  <a href="ROADMAP.md"><img src="./brand/readme/card-mlx-models-in-cluster-build.svg" width="48.8%" alt="MLX Models &amp; In-Cluster Build"/></a>
+  <br/>
+  <a href="docs/user/limitations.md"><img src="./brand/readme/card-wireguard-mesh-interconnect.svg" width="48.8%" alt="WireGuard Mesh &amp; Interconnect"/></a>&nbsp;
+  <a href="docs/user/quickstart.md"><img src="./brand/readme/card-quickstart-contributing.svg" width="48.8%" alt="Quickstart &amp; Contributing"/></a>
+</p>
+
+---
+<!-- markframe:end -->
+
 # k3sm
 
 k3sm is a macOS-native Kubernetes distribution for Apple Silicon, the macOS/arm64 analog of
