@@ -70,7 +70,7 @@ spec:
       # Docker Hub's official Temporal CLI image, published as a multi-arch index
       # with a linux/arm64 manifest. The `vm` path runs linux/arm64 only: an
       # amd64-only image is refused at admission, naming the missing capability.
-      image: docker.io/temporalio/temporal:1.9.1@sha256:ad4c82c97bd12b417d1ea942610dbcd511afb250c4d5ed26c694009533df447e
+      image: docker.io/temporalio/temporal:1.10.0@sha256:003508da05989e7cf0d583cfce521c4bb2732e733574e3040db8f1284783baa2
       # No `command`, so the image's own entrypoint (`temporal`) is kept and these
       # become its arguments — the same entrypoint/args merge kubelet performs.
       args:
