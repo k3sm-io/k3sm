@@ -2575,8 +2575,8 @@ if [ "$MODE" = upload ]; then
 	require_index_for_final "$VERSION" "$RELEASE_INDEX"
 	run_upload "$REPO_ROOT" "refs/tags/$VERSION" "$VERSION" "$TEAM_ID" "$STAGE" "$REPO" "$NOTES" "$DISK_IMAGE" "$RELEASE_INDEX"
 	echo "==> released $VERSION on $REPO"
-	echo "==> next: update the org profile banner. In k3sm-io/.github run"
-	echo "    profile/brand/readme/set-version.sh ${VERSION%%-*} <YYYY-MM-DD>, then open and merge the PR."
+	echo "==> the org profile banner is updated by the site release: the workspace's hack/site.sh publish"
+	echo "    opens and merges its PR (by hand: hack/site.sh org-banner ${VERSION%%-*} <YYYY-MM-DD> there)."
 	exit 0
 fi
 
@@ -2629,5 +2629,5 @@ fi
 echo "==> 6/6 upload: draft, verify, promote"
 upload "$VERSION" "$REPO" "$NOTES" "$ASSETS" "$STAGE" "$TARBALL_SHA256"
 echo "==> released $VERSION on $REPO"
-echo "==> next: update the org profile banner. In k3sm-io/.github run"
-echo "    profile/brand/readme/set-version.sh ${VERSION%%-*} <YYYY-MM-DD>, then open and merge the PR."
+echo "==> the org profile banner is updated by the site release: the workspace's hack/site.sh publish"
+echo "    opens and merges its PR (by hand: hack/site.sh org-banner ${VERSION%%-*} <YYYY-MM-DD> there)."
