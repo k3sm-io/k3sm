@@ -26,7 +26,8 @@
 #                    which goreleaser empties with --clean)
 #   --verify-only    build and sign NOTHING; run only the verification block
 #                    (completeness against the install contract, codesign --verify
-#                    on every Mach-O, the arm64 arch assert, the build-info check
+#                    on every Mach-O, the arm64 arch assert, the macOS 26
+#                    minimum-OS ceiling, the build-info check
 #                    (no staged file names a hack package of any k3sm module
 #                    or is an archive, every Go Mach-O a shipped main:
 #                    buildinfo_set_problems), and the k3sm-vmhost
@@ -171,6 +172,9 @@ UPSTREAM_NAME="UPSTREAM-DIGESTS"
 # install contract names (k3sm, the exec shim, two DYLD shims, k3sm-vmhost) so a
 # stub-payload tree, whose control-plane files are not Mach-Os, still passes.
 MACHO_FLOOR=4
+# Shipped Darwin Mach-Os must run on macOS 26 (matching runtimed's
+# wasmcanary.MaxMinOSMajor), even when staged on a macOS 27+ host.
+MAX_MINOS_MAJOR=26
 # The hardened-runtime bit of the CodeDirectory flags (CS_RUNTIME) and the
 # ad-hoc bit (CS_ADHOC), tested numerically, never by the parenthesised names.
 CS_RUNTIME=$((0x10000))
@@ -211,6 +215,85 @@ file_desc() {
 	"" | "cannot open"* | "ERROR:"* | *"no read permission"*) printf '%s\n' "$d"; return 1 ;;
 	esac
 	printf '%s\n' "$d"
+}
+
+# slice_minos_problems <max-major>  (stdin: `otool -arch <arch> -l <path>` text)
+# Checks every macOS minimum-OS load command of one Mach-O slice:
+#   LC_BUILD_VERSION      platform 1 (or macos): minos major <= <max-major>
+#   LC_VERSION_MIN_MACOSX version major <= <max-major>
+# Fails closed when no macOS minimum-OS load command is present or a version
+# field is missing or malformed. Prints one line per problem; returns 0 only
+# when there are none.
+slice_minos_problems() {
+	awk -v max_major="$1" '
+	function flush() {
+		if (cmd == "LC_BUILD_VERSION") {
+			if (plat == "1" || plat == "macos") {
+				saw = 1
+				if (minos !~ /^[0-9]+(\.[0-9]+)*$/) {
+					printf "LC_BUILD_VERSION missing or malformed minos (%s)\n", minos
+					bad = 1
+				} else {
+					split(minos, v, ".")
+					if (v[1] + 0 > max_major + 0) {
+						printf "LC_BUILD_VERSION minos %s > %d\n", minos, max_major
+						bad = 1
+					}
+				}
+			}
+		} else if (cmd == "LC_VERSION_MIN_MACOSX") {
+			saw = 1
+			if (ver !~ /^[0-9]+(\.[0-9]+)*$/) {
+				printf "LC_VERSION_MIN_MACOSX missing or malformed version (%s)\n", ver
+				bad = 1
+			} else {
+				split(ver, v, ".")
+				if (v[1] + 0 > max_major + 0) {
+					printf "LC_VERSION_MIN_MACOSX version %s > %d\n", ver, max_major
+					bad = 1
+				}
+			}
+		}
+		cmd = ""; plat = ""; minos = ""; ver = ""
+	}
+	/^Load command [0-9]+/ { flush(); next }
+	$1 == "cmd" { cmd = $2; next }
+	cmd == "LC_BUILD_VERSION" && $1 == "platform" { plat = $2; next }
+	cmd == "LC_BUILD_VERSION" && $1 == "minos" { minos = $2; next }
+	cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version" { ver = $2; next }
+	END {
+		flush()
+		if (!saw) {
+			print "no macOS LC_BUILD_VERSION or LC_VERSION_MIN_MACOSX load command"
+			bad = 1
+		}
+		exit bad
+	}'
+}
+
+# macho_minos_problems <path> <max-major>: checks slice_minos_problems across
+# every Mach-O slice of <path> (lipo -archs + otool -arch <a> -l).
+macho_minos_problems() {
+	local f="$1" max_major="$2" archs a out probs line bad=0
+	archs="$(lipo -archs "$f" 2>/dev/null || true)"
+	if [ -z "$archs" ]; then
+		echo "    MINOS: $f: lipo cannot read its architectures"
+		return 1
+	fi
+	for a in $archs; do
+		if ! out="$(otool -arch "$a" -l "$f" 2>&1)"; then
+			echo "    MINOS: $f [$a]: otool -l failed: $out"
+			bad=1
+			continue
+		fi
+		if ! probs="$(slice_minos_problems "$max_major" <<<"$out")"; then
+			while IFS= read -r line; do
+				[ -n "$line" ] && echo "    MINOS: $f [$a]: $line"
+			done <<<"$probs"
+			bad=1
+		fi
+	done
+	return "$bad"
 }
 
 # ---- the codesign -dvvv parser -------------------------------------------------
@@ -1379,10 +1462,10 @@ self_test() {
 	local tree="$tmp/adhoc"
 	mkdir -p "$tree/cp-payload"
 	printf 'int main(void){return 0;}\n' >"$tmp/m.c"
-	clang -arch arm64 -o "$tree/k3sm" "$tmp/m.c"
+	clang -mmacosx-version-min=26.0 -arch arm64 -o "$tree/k3sm" "$tmp/m.c"
 	cp "$tree/k3sm" "$tree/k3sm-execshim"
 	cp "$tree/k3sm" "$tree/cp-payload/kube-apiserver"
-	clang -arch arm64 -arch x86_64 -o "$tree/universal" "$tmp/m.c"
+	clang -mmacosx-version-min=26.0 -arch arm64 -arch x86_64 -o "$tree/universal" "$tmp/m.c"
 	printf 'not a Mach-O\n' >"$tree/README"
 	local f n
 	for f in "$tree/k3sm" "$tree/cp-payload/kube-apiserver" "$tree/universal"; do
@@ -1572,6 +1655,83 @@ cat "%s" >&2
 			ok "--verify-only refuses the planted hack binary at the build-info step"
 		else
 			bad "--verify-only failed without naming the planted hack binary: $out"
+		fi
+
+		echo "==> minos <= $MAX_MINOS_MAJOR: parser and verify_tree accept 26.0 and refuse 27.0 across slices"
+		if out="$(printf 'Load command 0\n      cmd LC_BUILD_VERSION\n platform 1\n    minos 26.0\n      sdk 27.2\n     tool 3\n  version 27106.1\nLoad command 1\n      cmd LC_SOURCE_VERSION\n  version 0.0\n' | slice_minos_problems "$MAX_MINOS_MAJOR")"; then
+			ok "slice_minos_problems accepts LC_BUILD_VERSION minos 26.0 (ignoring tool and LC_SOURCE_VERSION versions)"
+		else
+			bad "slice_minos_problems rejected minos 26.0: $out"
+		fi
+		if out="$(printf 'Load command 0\n      cmd LC_VERSION_MIN_MACOSX\n  version 10.15\n      sdk 27.2\n' | slice_minos_problems "$MAX_MINOS_MAJOR")"; then
+			ok "slice_minos_problems accepts LC_VERSION_MIN_MACOSX version 10.15"
+		else
+			bad "slice_minos_problems rejected LC_VERSION_MIN_MACOSX 10.15: $out"
+		fi
+		if out="$(printf 'Load command 0\n      cmd LC_BUILD_VERSION\n platform 1\n    minos 27.0\n' | slice_minos_problems "$MAX_MINOS_MAJOR")"; then
+			bad "slice_minos_problems accepted LC_BUILD_VERSION minos 27.0"
+		elif grep_text "$out" -qF "LC_BUILD_VERSION minos 27.0 > $MAX_MINOS_MAJOR"; then
+			ok "slice_minos_problems refuses LC_BUILD_VERSION minos 27.0"
+		else
+			bad "slice_minos_problems did not name minos 27.0: $out"
+		fi
+		if out="$(printf 'Load command 0\n      cmd LC_VERSION_MIN_MACOSX\n  version 27.0\n' | slice_minos_problems "$MAX_MINOS_MAJOR")"; then
+			bad "slice_minos_problems accepted LC_VERSION_MIN_MACOSX version 27.0"
+		elif grep_text "$out" -qF "LC_VERSION_MIN_MACOSX version 27.0 > $MAX_MINOS_MAJOR"; then
+			ok "slice_minos_problems refuses LC_VERSION_MIN_MACOSX version 27.0"
+		else
+			bad "slice_minos_problems did not name LC_VERSION_MIN_MACOSX 27.0: $out"
+		fi
+		if out="$(printf 'Load command 0\n      cmd LC_BUILD_VERSION\n platform 2\n    minos 26.0\n' | slice_minos_problems "$MAX_MINOS_MAJOR")"; then
+			bad "slice_minos_problems accepted a non-macOS-only LC_BUILD_VERSION"
+		elif grep_text "$out" -qF "no macOS LC_BUILD_VERSION or LC_VERSION_MIN_MACOSX"; then
+			ok "slice_minos_problems refuses a slice with no macOS build-version load command"
+		else
+			bad "slice_minos_problems did not name the missing macOS load command: $out"
+		fi
+		local rtc="$tmp/bi-rtclean" mvt="$tmp/minos-verify"
+		mkdir -p "$rtc/cmd/k3sm-vmhost" "$mvt/cp-payload"
+		printf 'module k3sm.io/runtimed\n\ngo 1.26\n' >"$rtc/go.mod"
+		printf 'package main\n\nfunc main() {}\n' >"$rtc/cmd/k3sm-vmhost/main.go"
+		if bgo "$rtc" -o "$mvt/k3sm-vmhost" ./cmd/k3sm-vmhost; then
+			cp "$tmp/bi-ok/k3sm" "$mvt/k3sm"
+			cp "$tmp/bi-ok/k3sm" "$mvt/cp-payload/kube-apiserver"
+			clang -mmacosx-version-min=26.0 -arch arm64 -dynamiclib -o "$mvt/libk3sm_pathrebase_shim.dylib" "$tmp/m.c"
+			clang -mmacosx-version-min=26.0 -arch arm64 -dynamiclib -o "$mvt/libk3sm_getaddrinfo_shim.dylib" "$tmp/m.c"
+			for f in "$mvt/k3sm" "$mvt/cp-payload/kube-apiserver" "$mvt/libk3sm_pathrebase_shim.dylib" "$mvt/libk3sm_getaddrinfo_shim.dylib"; do
+				codesign -s - -f "$f" >/dev/null 2>&1 || die "self-test: ad-hoc codesign failed for $f"
+			done
+			codesign -s - -f --entitlements "$WS_ROOT/runtimed/cmd/k3sm-vmhost/vmhost.entitlements" "$mvt/k3sm-vmhost" >/dev/null 2>&1 ||
+				die "self-test: codesign with vmhost entitlements failed"
+			if out="$("$me" "$mvt" --verify-only 2>&1)"; then
+				ok "--verify-only accepts a complete tree whose Mach-Os carry minos <= $MAX_MINOS_MAJOR (26.0)"
+			else
+				bad "--verify-only rejected a clean minos 26.0 tree: $out"
+			fi
+			clang -mmacosx-version-min=27.0 -arch arm64 -dynamiclib -o "$mvt/libk3sm_pathrebase_shim.dylib" "$tmp/m.c"
+			codesign -s - -f "$mvt/libk3sm_pathrebase_shim.dylib" >/dev/null 2>&1 || die "self-test: ad-hoc codesign failed"
+			if out="$("$me" "$mvt" --verify-only 2>&1)"; then
+				bad "--verify-only accepted a minos 27.0 Mach-O"
+			elif grep_text "$out" -qF "libk3sm_pathrebase_shim.dylib [arm64]: LC_BUILD_VERSION minos 27.0 > $MAX_MINOS_MAJOR" &&
+				grep_text "$out" -qF "a staged Mach-O requires macOS newer than $MAX_MINOS_MAJOR"; then
+				ok "--verify-only refuses a minos 27.0 Mach-O"
+			else
+				bad "--verify-only failed without naming the minos 27.0 Mach-O: $out"
+			fi
+			if clang -mmacosx-version-min=26.0 -arch arm64 -dynamiclib -o "$tmp/s-arm64.dylib" "$tmp/m.c" 2>/dev/null &&
+				clang -mmacosx-version-min=27.0 -arch x86_64 -dynamiclib -o "$tmp/s-x86.dylib" "$tmp/m.c" 2>/dev/null &&
+				lipo -create -output "$mvt/libk3sm_pathrebase_shim.dylib" "$tmp/s-arm64.dylib" "$tmp/s-x86.dylib"; then
+				codesign -s - -f "$mvt/libk3sm_pathrebase_shim.dylib" >/dev/null 2>&1 || die "self-test: ad-hoc codesign failed"
+				if out="$("$me" "$mvt" --verify-only 2>&1)"; then
+					bad "--verify-only accepted a universal Mach-O whose x86_64 slice has minos 27.0"
+				elif grep_text "$out" -qF "libk3sm_pathrebase_shim.dylib [x86_64]: LC_BUILD_VERSION minos 27.0 > $MAX_MINOS_MAJOR"; then
+					ok "--verify-only refuses a universal Mach-O when any slice has minos 27.0"
+				else
+					bad "--verify-only did not name the x86_64 minos 27.0 slice: $out"
+				fi
+			fi
+		else
+			bad "clean k3sm-vmhost fixture did not build"
 		fi
 	else
 		bad "the throwaway build-info fixtures did not build"
@@ -2243,8 +2403,11 @@ OUT="$(cd "$OUT" && pwd)"
 BIN="$OUT/$BINARY_NAME"
 PAYLOAD_DIR="$OUT/cp-payload"
 
-# Every Go build in this script targets the shipped platform, never the host's.
-export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1
+# Every Go build in this script targets the shipped platform, never the host's,
+# and pins minimum macOS to 26.0 so building on macOS 27+ never stamps minos 27.0.
+export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=26.0
+export CGO_CFLAGS="${CGO_CFLAGS:+$CGO_CFLAGS }-mmacosx-version-min=26.0"
+export CGO_LDFLAGS="${CGO_LDFLAGS:+$CGO_LDFLAGS }-mmacosx-version-min=26.0"
 read_pins
 
 # The per-pod VM host helper is the ONLY k3sm binary that carries
@@ -2267,7 +2430,7 @@ VMHOST_ENTITLEMENTS="$WS_ROOT/runtimed/cmd/k3sm-vmhost/vmhost.entitlements"
 # binary's own `install --print-required-artifacts` contract, and the Mach-O set
 # comes from file(1) (macho_files) rather than a name list.
 verify_tree() {
-	local rel missing=0 f desc bad_sign=0 bad_arch=0 n_macho=0
+	local rel missing=0 f desc bad_sign=0 bad_arch=0 bad_minos=0 n_macho=0 minos_out
 
 	# First on every path (staging, --verify-only, --verify-release): the walks
 	# below use `find -type f`, which would pass over a symlink, fifo, socket or
@@ -2281,12 +2444,13 @@ verify_tree() {
 	done
 	[ "$missing" = 0 ] || die "tree is incomplete — 'k3sm install' would fail-fast on the above"
 
-	# codesign + architecture, per Mach-O. The signature is load-bearing even
+	# codesign + architecture + minos, per Mach-O. The signature is load-bearing even
 	# without a Developer ID: AMFI requires *some* signature on darwin/arm64. The
 	# arch assert is the ARCHITECTURE PIN check — a Mac whose Go toolchain runs
 	# under Rosetta defaults to GOARCH=amd64, and dyld HARD-TERMINATES a process
-	# whose inserted library is the wrong architecture.
-	echo "==> verify codesign + arm64 over every Mach-O"
+	# whose inserted library is the wrong architecture. The minos assert catches any
+	# cgo or clang build on a macOS 27+ host that forgot -mmacosx-version-min=26.0.
+	echo "==> verify codesign + arm64 + minos <= $MAX_MINOS_MAJOR over every Mach-O"
 	local mlist
 	mlist="$(macho_files "$OUT")" || die "file(1) cannot classify every file under $OUT (above)"
 	while IFS= read -r f; do
@@ -2298,9 +2462,14 @@ verify_tree() {
 		*arm64*) ;;
 		*) echo "    WRONG ARCH: $f -> $desc"; bad_arch=1 ;;
 		esac
+		if ! minos_out="$(macho_minos_problems "$f" "$MAX_MINOS_MAJOR")"; then
+			printf '%s\n' "$minos_out"
+			bad_minos=1
+		fi
 	done <<<"$mlist"
 	[ "$bad_sign" = 0 ] || die "a staged Mach-O fails codesign --verify — launchd refuses it with OS_REASON_CODESIGNING"
 	[ "$bad_arch" = 0 ] || die "non-arm64 artifact staged (a Rosetta-defaulted toolchain? every build here pins GOARCH=arm64)"
+	[ "$bad_minos" = 0 ] || die "a staged Mach-O requires macOS newer than $MAX_MINOS_MAJOR (every cgo and clang build here pins -mmacosx-version-min=26.0)"
 	[ "$n_macho" -ge "$MACHO_FLOOR" ] || die "only $n_macho Mach-O(s) found under $OUT — the set cannot be complete"
 
 	echo "==> verify every file: no k3sm hack package, no archive; every Go Mach-O a shipped main"
