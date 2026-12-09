@@ -15,7 +15,8 @@
 #
 # k3sm gen-1 installer:   curl -fsSL https://k3sm.io/install.sh | sh
 #
-# Canonical copy: github.com/k3sm-io/k3sm/install.sh. The served copy at
+# Canonical copy: https://raw.githubusercontent.com/k3sm-io/k3sm/main/install.sh
+# (repo k3sm-io/k3sm, path install.sh). The served copy at
 # https://k3sm.io/install.sh MUST stay byte-identical to this file; the two are
 # compared before every site publish, so read either and get the same script.
 #
@@ -38,7 +39,7 @@
 #   K3SM_INSTALL_BASE_URL       default https://github.com/k3sm-io/k3sm/releases (https-only)
 #   K3SM_INSTALL_DOWNLOAD_ONLY  =1: download + verify into the current dir; never runs sudo
 #
-# NOTE: external commands (sudo curl sysctl sw_vers uname shasum tar) are
+# NOTE: external commands (sudo id curl sysctl sw_vers uname shasum tar) are
 # invoked by BARE NAME deliberately — the installer acceptance gate substitutes
 # them via PATH. Do not absolutize them "for hardening"; it breaks the gate.
 #
@@ -81,6 +82,15 @@ check_base_url() {
 	esac
 }
 
+# Pin HTTPS fetches (and any redirects curl follows) to https:// only, while
+# keeping the loopback HTTP seam working unpinned for hack/acceptance/B137.sh.
+curl_fetch() {
+	case "$BASE_URL" in
+	https://*) curl --proto '=https' --proto-redir '=https' "$@" ;;
+	*) curl "$@" ;;
+	esac
+}
+
 # The releases API for $BASE_URL. The canonical github.com/<owner>/<repo>/releases
 # maps to its api.github.com form; anything else (the loopback test mock, a
 # mirror) is queried at BASE_URL itself, so one code path serves both.
@@ -117,7 +127,7 @@ valid_tag() {
 # are invisible to an unauthenticated caller anyway. Bounded to one page: a
 # pre-stable repo does not have a hundred releases.
 latest_any_tag() {
-	curl -fsSL "$(api_base)?per_page=100" 2>/dev/null | tr ',' '\n' | awk -F'"' '
+	curl_fetch -fsSL "$(api_base)?per_page=100" 2>/dev/null | tr ',' '\n' | awk -F'"' '
 		$2 == "tag_name"     { tag = $4; skip = 0; next }
 		$2 == "draft"        { if ($0 ~ /true/) skip = 1; next }
 		$2 == "published_at" { if (!skip && $4 > best) { best = $4; want = tag } }
@@ -131,7 +141,7 @@ resolve_version() {
 	else
 		TAG=""
 		# The stable channel: releases/latest 302s to /tag/<tag>.
-		eff="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$BASE_URL/latest" 2>/dev/null || true)"
+		eff="$(curl_fetch -fsSLI -o /dev/null -w '%{url_effective}' "$BASE_URL/latest" 2>/dev/null || true)"
 		case "$eff" in
 		*/tag/*) TAG="${eff##*/}" ;;
 		esac
@@ -156,9 +166,9 @@ resolve_version() {
 
 download_and_verify() {
 	info "downloading $ARCHIVE ($TAG) from $BASE_URL"
-	curl -fsSL -o "$STAGE/$ARCHIVE" "$BASE_URL/download/$TAG/$ARCHIVE" ||
+	curl_fetch -fsSL -o "$STAGE/$ARCHIVE" "$BASE_URL/download/$TAG/$ARCHIVE" ||
 		fatal "download failed: $BASE_URL/download/$TAG/$ARCHIVE: has that release been published yet?"
-	curl -fsSL -o "$STAGE/$CHECKSUMS" "$BASE_URL/download/$TAG/$CHECKSUMS" ||
+	curl_fetch -fsSL -o "$STAGE/$CHECKSUMS" "$BASE_URL/download/$TAG/$CHECKSUMS" ||
 		fatal "checksums download failed: $BASE_URL/download/$TAG/$CHECKSUMS: has that release been published yet?"
 	# Exact-field match (no regex, no substrings): the shasum -c line whose
 	# second field IS the archive name. Hard-fail on a missing entry BEFORE
@@ -171,33 +181,61 @@ download_and_verify() {
 	info "sha256 verified: $ARCHIVE_SHA256"
 }
 
-run_install() {
-	tar -xzf "$STAGE/$ARCHIVE" -C "$STAGE" || fatal "cannot extract $ARCHIVE"
-	[ -x "$STAGE/k3sm" ] || fatal "archive did not contain an executable k3sm binary"
-	# The pre-escalation banner prints BEFORE any sudo invocation, so consent
-	# never depends on the password prompt firing (a cached sudo timestamp
-	# skips the prompt entirely).
-	info "about to run: sudo $STAGE/k3sm install"
+print_install_banner() {
+	info "about to run: $1"
 	info "  version:  $TAG"
 	info "  sha256:   $ARCHIVE_SHA256"
 	info "  installs: /Library/k3sm (root-owned), the _k3sm service user,"
 	info "            LaunchDaemons io.k3sm.netd (root) + io.k3sm.server (_k3sm),"
 	info "            a k3sm symlink in /usr/local/bin (an existing non-symlink there is never replaced),"
 	info "            and an admin kubeconfig in your home directory"
-	# Under `curl … | sh` stdin is the script stream — never read from it.
-	# sudo prompts on /dev/tty; require one unless credentials are cached.
-	if ! sudo -n true 2>/dev/null; then
-		(exec </dev/tty) 2>/dev/null || fatal "no terminal available for the sudo password prompt.
+}
+
+fail_install() {
+	printf '[k3sm-install] ERROR: k3sm install failed.\n' >&2
+	if [ -x /Library/k3sm/k3sm ]; then
+		printf '[k3sm-install]   A partial install is safe to retire: sudo /Library/k3sm/k3sm uninstall (idempotent).\n' >&2
+		printf '[k3sm-install]   Diagnostics: /Library/k3sm/k3sm status, then /Library/k3sm/k3sm doctor; logs: /var/log/k3sm/\n' >&2
+	else
+		printf '[k3sm-install]   A partial install is safe to retire by downloading k3sm and running uninstall:\n' >&2
+		printf '[k3sm-install]     curl -fsSL https://k3sm.io/install.sh | K3SM_INSTALL_DOWNLOAD_ONLY=1 sh && tar -xzf "%s" k3sm && sudo ./k3sm uninstall\n' "$ARCHIVE" >&2
+		printf '[k3sm-install]   Logs (if any): /var/log/k3sm/\n' >&2
+	fi
+	exit 1
+}
+
+run_install() {
+	if [ "$(id -u)" = "0" ]; then
+		if [ -z "${SUDO_USER:-}" ] || [ "${SUDO_USER:-}" = "root" ]; then
+			fatal "do not run this installer from a root shell (SUDO_USER is unset or root); run as your macOS login user: curl -fsSL https://k3sm.io/install.sh | sh"
+		fi
+		tar -xzf "$STAGE/$ARCHIVE" -C "$STAGE" || fatal "cannot extract $ARCHIVE"
+		[ -x "$STAGE/k3sm" ] || fatal "archive did not contain an executable k3sm binary"
+		# Already uid 0 under `curl ... | sudo sh`: SUDO_USER holds the login user
+		# and invoking inner sudo would overwrite SUDO_USER=root.
+		print_install_banner "$STAGE/k3sm install (SUDO_USER=$SUDO_USER)"
+		if ! "$STAGE/k3sm" install; then
+			fail_install
+		fi
+	else
+		tar -xzf "$STAGE/$ARCHIVE" -C "$STAGE" || fatal "cannot extract $ARCHIVE"
+		[ -x "$STAGE/k3sm" ] || fatal "archive did not contain an executable k3sm binary"
+		# The pre-escalation banner prints BEFORE any sudo invocation, so consent
+		# never depends on the password prompt firing (a cached sudo timestamp
+		# skips the prompt entirely).
+		print_install_banner "sudo $STAGE/k3sm install"
+		# Under `curl … | sh` stdin is the script stream — never read from it.
+		# sudo prompts on /dev/tty; require one unless credentials are cached.
+		if ! sudo -n true 2>/dev/null; then
+			(exec </dev/tty) 2>/dev/null || fatal "no terminal available for the sudo password prompt.
   Re-run in an interactive terminal, or download-and-verify only:
     curl -fsSL https://k3sm.io/install.sh | K3SM_INSTALL_DOWNLOAD_ONLY=1 sh"
-	fi
-	# install.go copies os.Executable() into /Library/k3sm, so deleting the
-	# staging dir afterwards (the EXIT trap) is safe.
-	if ! sudo "$STAGE/k3sm" install; then
-		printf '[k3sm-install] ERROR: sudo k3sm install failed.\n' >&2
-		printf '[k3sm-install]   A partial install is safe to retire: sudo %s/k3sm uninstall (idempotent).\n' "$STAGE" >&2
-		printf '[k3sm-install]   Diagnostics: k3sm status, then k3sm doctor; logs: /var/log/k3sm/\n' >&2
-		exit 1
+		fi
+		# install.go copies os.Executable() into /Library/k3sm, so deleting the
+		# staging dir afterwards (the EXIT trap) is safe.
+		if ! sudo "$STAGE/k3sm" install; then
+			fail_install
+		fi
 	fi
 	if command -v k3sm >/dev/null 2>&1; then
 		info "installed. Try: k3sm status, then k3sm kubectl get nodes"

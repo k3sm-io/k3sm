@@ -195,7 +195,7 @@ func TestEnsureSymlink(t *testing.T) {
 				t.Errorf("link dir mode = %04o, want no group/other write", perm)
 			}
 			if os.Geteuid() == 0 {
-				if err := checkLinkDirTrust(parent, parent); err != nil {
+				if err := checkLinkDirTrustVia(defaultLinkDirEnv(), parent, parent); err != nil {
 					t.Errorf("link dir must satisfy the trust check after creation: %v", err)
 				}
 			}

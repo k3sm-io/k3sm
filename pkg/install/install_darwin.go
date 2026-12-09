@@ -882,9 +882,31 @@ func copyToRootOwned(src, dst string, uid, gid int) error {
 	return nil
 }
 
-// checkLinkDirTrust reads dir off the disk and hands the facts that decide its
+// linkDirEnv is the identity and root boundary checkLinkDirTrustVia,
+// linkDirTrustForVia and ensureSymlinkVia consult. Production uses
+// defaultLinkDirEnv(); unprivileged tests substitute euid=0,
+// rootUID/rootGID=os.Getuid()/os.Getgid() and rootDir=tempRoot so the
+// stock-Mac uid-0 ancestor walk and directory creation run against a real temp
+// tree without real privilege.
+type linkDirEnv struct {
+	euid    int
+	rootUID int
+	rootGID int
+	rootDir string
+}
+
+func defaultLinkDirEnv() linkDirEnv {
+	return linkDirEnv{
+		euid:    os.Geteuid(),
+		rootUID: 0,
+		rootGID: 0,
+		rootDir: "/",
+	}
+}
+
+// checkLinkDirTrustVia reads dir off the disk and hands the facts that decide its
 // trust to linkDirVerdict, which owns the judgement and the refusal message
-// (install.go — including the reason the judgement exists at all: the launcher
+// (linkdir.go — including the reason the judgement exists at all: the launcher
 // directory is on root's PATH). launcherDir is the directory the launcher is
 // actually wanted in, which differs from dir only when the judgement has been
 // escalated to an ancestor; the verdict needs it to choose a remedy that does
@@ -895,11 +917,11 @@ func copyToRootOwned(src, dst string, uid, gid int) error {
 // about what k3sm wanted. This wrapper is only the Lstat and the euid read; it
 // creates nothing, which is what lets LinkDirTrust be called in Install's
 // refuse-before-write phase.
-func checkLinkDirTrust(dir, launcherDir string) error {
+func checkLinkDirTrustVia(env linkDirEnv, dir, launcherDir string) error {
 	fi, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return linkDirVerdict(dir, launcherDir, linkDirFacts{Absent: true}, os.Geteuid())
+		return linkDirVerdict(dir, launcherDir, linkDirFacts{Absent: true}, env.euid)
 	case err != nil:
 		return fmt.Errorf("stat link dir %s: %w", dir, err)
 	}
@@ -907,40 +929,67 @@ func checkLinkDirTrust(dir, launcherDir string) error {
 	if !ok {
 		return fmt.Errorf("refusing to link the k3sm launcher into %s: its ownership cannot be read, and an owner that cannot be read cannot be trusted", dir)
 	}
+	uid := st.Uid
+	if int(st.Uid) == env.rootUID {
+		uid = 0
+	}
 	return linkDirVerdict(dir, launcherDir, linkDirFacts{
-		UID:       st.Uid,
+		UID:       uid,
 		Mode:      fi.Mode(),
 		IsDir:     fi.IsDir(),
 		IsSymlink: fi.Mode()&fs.ModeSymlink != 0,
-	}, os.Geteuid())
+	}, env.euid)
 }
 
 // linkDirTrustFor applies that check for a launcher path, resolving which
-// directory is actually judged (linkDirTrustTarget's parent-absent → grandparent
-// rule) and reporting whether link's parent has still to be created.
+// directory is actually judged (walking up to the nearest existing ancestor
+// before "/" under uid 0 when both /usr/local/bin and /usr/local are absent on
+// a stock Apple Silicon Mac), checking that link itself is not a pre-existing
+// non-symlink, and returning the missing directory segments in top-down order.
 //
-// READ-ONLY, by contract: two Lstats and nothing else. Both callers depend on
+// READ-ONLY, by contract: Lstats and nothing else. Both callers depend on
 // that — LinkDirTrust because it runs before install has written a single byte,
-// EnsureSymlink because it must not create the parent before the directory that
-// would hold it has been trusted.
-func linkDirTrustFor(link string) (parentAbsent bool, err error) {
+// EnsureSymlink because it must not create any directory before the ancestor
+// that would hold it has been trusted.
+func linkDirTrustFor(link string) (missing []string, err error) {
+	return linkDirTrustForVia(defaultLinkDirEnv(), link)
+}
+
+func linkDirTrustForVia(env linkDirEnv, link string) (missing []string, err error) {
 	parent := filepath.Dir(link)
-	parentExists := true
-	if _, err := os.Lstat(parent); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			return false, fmt.Errorf("stat link dir %s: %w", parent, err)
+	trustDir, missing, err := linkDirTrustPlan(link, env.rootDir, env.euid, func(p string) (bool, error) {
+		_, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
 		}
-		parentExists = false
+		if err != nil {
+			return false, err
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	trustDir, parentAbsent := linkDirTrustTarget(link, parentExists)
-	// parent is passed as the launcher directory in BOTH cases: when the
+	// parent is passed as the launcher directory in every case: when the
 	// judgement escalates, the verdict has to name the directory k3sm actually
 	// wants (and would create) rather than the ancestor it is judging, or its
-	// remedy reads as "delete /usr/local".
-	if err := checkLinkDirTrust(trustDir, parent); err != nil {
-		return parentAbsent, err
+	// remedy reads as "delete /usr/local" (or "/usr").
+	if err := checkLinkDirTrustVia(env, trustDir, parent); err != nil {
+		return missing, err
 	}
-	return parentAbsent, nil
+	// Refuse a non-symlink already standing at link during preflight, before
+	// /Library/k3sm is staged, rather than discovering it at EnsureSymlink time.
+	if len(missing) == 0 {
+		fi, err := os.Lstat(link)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return nil, fmt.Errorf("stat %s: %w", link, err)
+		case fi.Mode()&fs.ModeSymlink == 0:
+			return nil, fmt.Errorf("refusing to replace non-symlink %s; move it aside and re-run", link)
+		}
+	}
+	return missing, nil
 }
 
 // LinkDirTrust reports whether the launcher directory for link is trusted. See
@@ -1043,28 +1092,33 @@ func (darwinSystem) FetchJoinCA(addr string, timeout time.Duration) ([]byte, err
 // root-owned, non-group/other-writable parent — which the trust check has just
 // asserted — only root can be that writer, and root is who we already are.
 func (darwinSystem) EnsureSymlink(target, link string) error {
-	parent := filepath.Dir(link)
+	return ensureSymlinkVia(defaultLinkDirEnv(), target, link)
+}
+
+func ensureSymlinkVia(env linkDirEnv, target, link string) error {
 	// Trust the directory that will hold the link, BEFORE any write. Install has
 	// already asked the same question through System.LinkDirTrust, in its
 	// refuse-before-write phase; asking it again here is defense in depth over
 	// one function rather than a second rule, and it is this call — not the
 	// preflight — that guards the write.
-	parentAbsent, err := linkDirTrustFor(link)
+	missing, err := linkDirTrustForVia(env, link)
 	if err != nil {
 		return err
 	}
-	if parentAbsent {
-		if err := os.Mkdir(parent, 0o755); err != nil {
-			return fmt.Errorf("create link dir %s: %w", parent, err)
-		}
-		// A by-path chown, unreachable by a lower-privileged writer: parent was
-		// just created by this process under an ancestor linkDirVerdict has
-		// judged root-owned and not group/other-writable, and LockInstall
-		// serializes concurrent root installs. A non-root write grant on that
-		// ancestor, or a caller bypassing the lock, would reopen the race.
-		if os.Geteuid() == 0 {
-			if err := os.Chown(parent, 0, 0); err != nil {
-				return fmt.Errorf("chown link dir %s root:wheel: %w", parent, err)
+	for _, seg := range missing {
+		if env.euid == 0 {
+			var err error
+			if env.rootUID == 0 && env.rootGID == 0 {
+				err = ensureRootOwnedDir(seg, 0o755)
+			} else {
+				err = ensureDirOwnedBy(seg, env.rootUID, env.rootGID, 0o755)
+			}
+			if err != nil {
+				return fmt.Errorf("create link dir %s: %w", seg, err)
+			}
+		} else {
+			if err := os.MkdirAll(seg, 0o755); err != nil {
+				return fmt.Errorf("create link dir %s: %w", seg, err)
 			}
 		}
 	}

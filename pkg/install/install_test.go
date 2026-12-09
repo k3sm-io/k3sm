@@ -194,6 +194,9 @@ type fakeSystem struct {
 	// pre-existing test keeps describing an ordinary Mac whose /usr/local/bin is
 	// root-owned; a test that wants the refusal states it with putLinkDirTrust.
 	linkDirTrust map[string]error
+	// realLinkDir, when non-nil, routes LinkDirTrust and EnsureSymlink through
+	// the real linkDirTrustForVia and ensureSymlinkVia against a temp tree.
+	realLinkDir *linkDirEnv
 	// joinAddrs is what ResolveJoinHost answers, keyed by the host asked about.
 	// No entry means the host resolves to ITSELF — the ordinary single-address
 	// control plane — so an unconfigured fake describes a reachable cluster and
@@ -1104,11 +1107,22 @@ func (f *fakeSystem) InstallSpace(dir string, sources []string) (uint64, uint64,
 // real darwin implementation's "already correct → no-op nil" arm provides.
 func (f *fakeSystem) EnsureSymlink(target, link string) error {
 	f.calls = append(f.calls, "EnsureSymlink:"+target+"->"+link)
+	if f.realLinkDir != nil {
+		if err := ensureSymlinkVia(*f.realLinkDir, target, link); err != nil {
+			return err
+		}
+	}
 	if f.links == nil {
 		f.links = map[string]string{}
 	}
 	f.links[link] = target
 	return nil
+}
+
+// useRealLinkDir wires LinkDirTrust and EnsureSymlink to the real filesystem
+// trust check and symlink writer under env.
+func (f *fakeSystem) useRealLinkDir(env linkDirEnv) {
+	f.realLinkDir = &env
 }
 
 // putLinkDirTrust makes LinkDirTrust refuse link with err — the Mac whose
@@ -1126,6 +1140,10 @@ func (f *fakeSystem) putLinkDirTrust(link string, err error) {
 // which is the only input the real seam takes.
 func (f *fakeSystem) LinkDirTrust(link string) error {
 	f.calls = append(f.calls, "LinkDirTrust:"+link)
+	if f.realLinkDir != nil {
+		_, err := linkDirTrustForVia(*f.realLinkDir, link)
+		return err
+	}
 	return f.linkDirTrust[link]
 }
 
@@ -3529,6 +3547,234 @@ func TestEnsureSymlinkNamesTheRemedyForAnUntrustedLinkDir(t *testing.T) {
 			if link := idx(calls, "EnsureSymlink:"+cfg.InstallDir+"/k3sm->/usr/local/bin/k3sm"); link < 0 {
 				t.Errorf("%s never laid down the launcher; calls = %v", run, calls)
 			}
+		}
+	})
+}
+
+// TestStockMacLinkDirCreationAndPreflight covers B1967:
+//  1. on a stock Apple Silicon Mac /usr exists (root:wheel 0755) while neither
+//     /usr/local nor /usr/local/bin exists yet; under euid == 0 preflight
+//     trusts /usr without writing, and EnsureSymlink creates both directories
+//     at 0755 before laying down the launcher symlink (while a bogus top-level
+//     /nonexistent/bin under "/" stops before "/" and is still refused);
+//  2. an existing symlink or 0775 /usr/local with absent /usr/local/bin still
+//     stops the install at preflight before any writes;
+//  3. a pre-existing regular file at /usr/local/bin/k3sm fails preflight before
+//     any writes instead of after staging /Library/k3sm.
+func TestStockMacLinkDirCreationAndPreflight(t *testing.T) {
+	assertNoWrites := func(t *testing.T, calls []string) {
+		t.Helper()
+		for _, prefix := range []string{
+			"LockInstall",
+			"EnsureRootDir:",
+			"EnsureServiceUser:",
+			"CopyToRootOwned:",
+			"WriteLaunchDaemon:",
+			"EnsureLogDir:",
+			"EnsureRunDir:",
+			"WriteServiceUserFile:",
+			"EnsureSymlink:",
+		} {
+			for _, c := range calls {
+				if strings.HasPrefix(c, prefix) {
+					t.Errorf("install performed write %q after preflight refusal; calls = %v", c, calls)
+				}
+			}
+		}
+	}
+
+	t.Run("stock Mac /usr with absent /usr/local and /usr/local/bin succeeds under euid 0", func(t *testing.T) {
+		root := testRoot(t)
+		usr := filepath.Join(root, "usr")
+		if err := os.MkdirAll(usr, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(usr, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		usrLocal := filepath.Join(usr, "local")
+		usrLocalBin := filepath.Join(usrLocal, "bin")
+
+		f := newFakeSystem(t)
+		f.useRealLinkDir(linkDirEnv{
+			euid:    0,
+			rootUID: os.Getuid(),
+			rootGID: os.Getgid(),
+			rootDir: root,
+		})
+		cfg := Config{
+			InstallDir:   testInstallDir(t),
+			LinkDir:      usrLocalBin,
+			BinarySource: "/tmp/k3sm",
+			TargetUser:   "alice",
+		}
+		if err := Install(context.Background(), f, cfg); err != nil {
+			t.Fatalf("Install on stock Mac layout: %v", err)
+		}
+		for _, d := range []string{usrLocal, usrLocalBin} {
+			fi, err := os.Lstat(d)
+			if err != nil {
+				t.Fatalf("lstat %s: %v", d, err)
+			}
+			if !fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
+				t.Fatalf("%s mode = %v, want real directory", d, fi.Mode())
+			}
+			if got := fi.Mode().Perm(); got != 0o755 {
+				t.Errorf("%s perm = %04o, want 0755", d, got)
+			}
+		}
+		link := filepath.Join(usrLocalBin, "k3sm")
+		gotTarget, err := os.Readlink(link)
+		if err != nil {
+			t.Fatalf("readlink %s: %v", link, err)
+		}
+		if gotTarget != cfg.InstallDir+"/k3sm" {
+			t.Errorf("launcher link -> %q, want %q", gotTarget, cfg.InstallDir+"/k3sm")
+		}
+	})
+
+	t.Run("bogus top-level directory under / stops before / and refuses before writes", func(t *testing.T) {
+		root := testRoot(t)
+		f := newFakeSystem(t)
+		f.useRealLinkDir(linkDirEnv{
+			euid:    0,
+			rootUID: os.Getuid(),
+			rootGID: os.Getgid(),
+			rootDir: root,
+		})
+		bogusBin := filepath.Join(root, "nonexistent", "bin")
+		err := Install(context.Background(), f, Config{
+			InstallDir:   testInstallDir(t),
+			LinkDir:      bogusBin,
+			BinarySource: "/tmp/k3sm",
+			TargetUser:   "alice",
+		})
+		if err == nil {
+			t.Fatal("Install accepted absent top-level /nonexistent/bin under root")
+		}
+		if !strings.Contains(err.Error(), "does not exist") {
+			t.Errorf("error = %v, want absent-ancestor refusal", err)
+		}
+		assertNoWrites(t, f.calls)
+	})
+
+	t.Run("symlink /usr/local with absent /usr/local/bin refuses before writes", func(t *testing.T) {
+		root := testRoot(t)
+		usr := filepath.Join(root, "usr")
+		elsewhere := filepath.Join(root, "elsewhere")
+		for _, d := range []string{usr, elsewhere} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		usrLocal := filepath.Join(usr, "local")
+		if err := os.Symlink(elsewhere, usrLocal); err != nil {
+			t.Fatal(err)
+		}
+		f := newFakeSystem(t)
+		f.useRealLinkDir(linkDirEnv{
+			euid:    0,
+			rootUID: os.Getuid(),
+			rootGID: os.Getgid(),
+			rootDir: root,
+		})
+		err := Install(context.Background(), f, Config{
+			InstallDir:   testInstallDir(t),
+			LinkDir:      filepath.Join(usrLocal, "bin"),
+			BinarySource: "/tmp/k3sm",
+			TargetUser:   "alice",
+		})
+		if err == nil {
+			t.Fatal("Install accepted symlink /usr/local")
+		}
+		if !strings.Contains(err.Error(), "is a symlink") {
+			t.Errorf("error = %v, want symlink refusal", err)
+		}
+		assertNoWrites(t, f.calls)
+		if _, statErr := os.Lstat(filepath.Join(elsewhere, "bin")); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Errorf("elsewhere/bin was created despite refusal: err = %v", statErr)
+		}
+	})
+
+	t.Run("0775 /usr/local with absent /usr/local/bin refuses before writes", func(t *testing.T) {
+		root := testRoot(t)
+		usrLocal := filepath.Join(root, "usr", "local")
+		if err := os.MkdirAll(usrLocal, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(root, "usr"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(usrLocal, 0o775); err != nil {
+			t.Fatal(err)
+		}
+		f := newFakeSystem(t)
+		f.useRealLinkDir(linkDirEnv{
+			euid:    0,
+			rootUID: os.Getuid(),
+			rootGID: os.Getgid(),
+			rootDir: root,
+		})
+		usrLocalBin := filepath.Join(usrLocal, "bin")
+		err := Install(context.Background(), f, Config{
+			InstallDir:   testInstallDir(t),
+			LinkDir:      usrLocalBin,
+			BinarySource: "/tmp/k3sm",
+			TargetUser:   "alice",
+		})
+		if err == nil {
+			t.Fatal("Install accepted 0775 /usr/local")
+		}
+		if !strings.Contains(err.Error(), "0775") {
+			t.Errorf("error = %v, want 0775 group-writable refusal", err)
+		}
+		assertNoWrites(t, f.calls)
+		if _, statErr := os.Lstat(usrLocalBin); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Errorf("%s was created despite refusal: err = %v", usrLocalBin, statErr)
+		}
+	})
+
+	t.Run("pre-existing regular file at /usr/local/bin/k3sm fails preflight before writes", func(t *testing.T) {
+		root := testRoot(t)
+		usrLocalBin := filepath.Join(root, "usr", "local", "bin")
+		if err := os.MkdirAll(usrLocalBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range []string{filepath.Join(root, "usr"), filepath.Join(root, "usr", "local"), usrLocalBin} {
+			if err := os.Chmod(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		existing := filepath.Join(usrLocalBin, "k3sm")
+		if err := os.WriteFile(existing, []byte("foreign binary\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f := newFakeSystem(t)
+		f.useRealLinkDir(linkDirEnv{
+			euid:    0,
+			rootUID: os.Getuid(),
+			rootGID: os.Getgid(),
+			rootDir: root,
+		})
+		err := Install(context.Background(), f, Config{
+			InstallDir:   testInstallDir(t),
+			LinkDir:      usrLocalBin,
+			BinarySource: "/tmp/k3sm",
+			TargetUser:   "alice",
+		})
+		if err == nil {
+			t.Fatal("Install accepted pre-existing regular file at /usr/local/bin/k3sm")
+		}
+		if !strings.Contains(err.Error(), "refusing to replace non-symlink "+existing) {
+			t.Errorf("error = %v, want non-symlink preflight refusal", err)
+		}
+		assertNoWrites(t, f.calls)
+		got, readErr := os.ReadFile(existing)
+		if readErr != nil || string(got) != "foreign binary\n" {
+			t.Errorf("existing file = %q (%v), want untouched", got, readErr)
 		}
 	})
 }

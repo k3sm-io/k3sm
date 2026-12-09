@@ -135,6 +135,10 @@ mk_release() { # <version-without-v> <checksum-mode: good|corrupt|missing-entry>
 	cat >"$stagedir/k3sm" <<'STUB'
 #!/bin/sh
 printf 'k3sm %s\n' "$*" >>"${K3SM_STUB_LOG:?}"
+if [ -n "${K3SM_STUB_ENV_LOG:-}" ]; then
+	printf 'SUDO_USER=%s\n' "${SUDO_USER:-}" >>"$K3SM_STUB_ENV_LOG"
+fi
+exit "${K3SM_STUB_EXIT:-0}"
 STUB
 	chmod +x "$stagedir/k3sm"
 	cp "$stagedir/k3sm" "$stagedir/k3sm-netd"
@@ -245,14 +249,20 @@ BASE_ZERO="http://127.0.0.1:$PORT_ZERO/releases"
 BASE_PRE="http://127.0.0.1:$PORT_PRE/releases"
 BASE_BADTAG="http://127.0.0.1:$PORT_BADTAG/releases"
 
-# ---- PATH stubs (uniform: sudo, uname, sw_vers, sysctl) ---------------------
+# ---- PATH stubs (uniform: sudo, id, uname, sw_vers, sysctl) -----------------
 STUBS="$WORK/stubs"
 mkdir -p "$STUBS"
 cat >"$STUBS/sudo" <<'STUB'
 #!/bin/bash
 printf 'sudo %s\n' "$*" >>"${SUDO_LOG:?}"
 if [ "${1:-}" = "-n" ]; then exit "${SUDO_N_EXIT:-0}"; fi
+if [ "${STUB_ID_U:-501}" = "0" ]; then export SUDO_USER=root; fi
 exec "$@"
+STUB
+cat >"$STUBS/id" <<'STUB'
+#!/bin/bash
+if [ "${1:-}" = "-u" ]; then echo "${STUB_ID_U:-501}"; exit 0; fi
+exec /usr/bin/id "$@"
 STUB
 cat >"$STUBS/uname" <<'STUB'
 #!/bin/bash
@@ -512,6 +522,89 @@ if [ "$CASE_RC" -eq 0 ] && sudo_ran && k3sm_ran \
 	ladder ok "b137.T18 k3sm ON PATH: closing hint is the runnable one"
 else
 	ladder no "b137.T18 k3sm ON PATH: closing hint is the runnable one (rc=$CASE_RC)"
+fi
+
+# T19 — k3sm install exits non-zero: recovery hint on stderr never names the
+# transient $STAGE directory (which the EXIT trap removes immediately), and
+# $STAGE is still cleaned up.
+t19_dir="$WORK/case-t19"; mkdir -p "$t19_dir/tmp"
+t19_out="$t19_dir/out.log"; t19_err="$t19_dir/err.log"; t19_klog="$t19_dir/k3sm-stub.log"
+: >"$t19_out"; : >"$t19_err"; : >"$t19_klog"
+set +e
+(cd "$t19_dir" && cat "$SCRIPT" | env \
+	PATH="$STUBS:$PATH" TMPDIR="$t19_dir/tmp" \
+	SUDO_LOG="$t19_out" K3SM_STUB_LOG="$t19_klog" K3SM_STUB_EXIT=1 \
+	K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v9.9.9 \
+	sh >"$t19_out" 2>"$t19_err")
+t19_rc=$?
+set -e
+t19_stage_left="$(find "$t19_dir/tmp" -mindepth 1 -maxdepth 1 -name 'k3sm-install.*' 2>/dev/null)"
+if [ "$t19_rc" -ne 0 ] \
+	&& grep -qF 'A partial install is safe to retire' "$t19_err" \
+	&& grep -qF 'uninstall' "$t19_err" \
+	&& ! grep -qF 'k3sm-install.' "$t19_err" \
+	&& [ -z "$t19_stage_left" ]; then
+	ladder ok "b137.T19 failed k3sm install: recovery hint omits \$STAGE and \$STAGE is cleaned"
+else
+	ladder no "b137.T19 failed k3sm install: recovery hint omits \$STAGE and \$STAGE is cleaned (rc=$t19_rc)"
+fi
+
+# T20 — `curl ... | sudo sh` (uid 0 with non-root SUDO_USER=alice): runs
+# k3sm install directly without inner sudo so SUDO_USER=alice is preserved.
+t20_env="$WORK/t20-env.log"; : >"$t20_env"
+run_case t20 STUB_ID_U=0 SUDO_USER=alice K3SM_STUB_ENV_LOG="$t20_env" \
+	K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v9.9.9
+if [ "$CASE_RC" -eq 0 ] && ! grep -qE '^sudo ' "$OUT" && k3sm_ran \
+	&& grep -qxF 'SUDO_USER=alice' "$t20_env" && staging_gone; then
+	ladder ok "b137.T20 uid 0 + SUDO_USER=alice: skips inner sudo and preserves SUDO_USER=alice"
+else
+	ladder no "b137.T20 uid 0 + SUDO_USER=alice: skips inner sudo and preserves SUDO_USER=alice (rc=$CASE_RC)"
+fi
+
+# T21 — uid 0 from a root shell (SUDO_USER=root or empty/unset): fails fast
+# before running k3sm install.
+run_case t21a STUB_ID_U=0 SUDO_USER=root \
+	K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v9.9.9
+rc_21a=$CASE_RC; ok_21a=false
+if [ "$rc_21a" -ne 0 ] && has 'root shell' && no_exec && staging_gone; then ok_21a=true; fi
+run_case t21b STUB_ID_U=0 SUDO_USER="" \
+	K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v9.9.9
+if $ok_21a && [ "$CASE_RC" -ne 0 ] && has 'root shell' && no_exec && staging_gone; then
+	ladder ok "b137.T21 uid 0 + SUDO_USER=root or unset: fails fast before k3sm install"
+else
+	ladder no "b137.T21 uid 0 + SUDO_USER=root or unset: fails fast before k3sm install (rc_root=$rc_21a, rc_unset=$CASE_RC)"
+fi
+
+# T22 — HTTPS BASE_URL pins curl to --proto '=https' --proto-redir '=https'.
+CURL_STUBS="$WORK/stubs-t22"; mkdir -p "$CURL_STUBS"
+CURL_LOG="$WORK/t22-curl.log"; : >"$CURL_LOG"
+cat >"$CURL_STUBS/curl" <<'STUB'
+#!/bin/bash
+printf 'curl %s\n' "$*" >>"${STUB_CURL_LOG:?}"
+o="" u=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-o) o="$2"; shift 2 ;;
+	--proto|--proto-redir) shift 2 ;;
+	-*) shift ;;
+	*) u="$1"; shift ;;
+	esac
+done
+f="${STUB_CURL_DIR:?}/${u##*/}"
+[ -n "$o" ] && [ -f "$f" ] && cp "$f" "$o" && exit 0
+exit 22
+STUB
+chmod +x "$CURL_STUBS/curl"
+run_case t22 PATH="$CURL_STUBS:$STUBS:/usr/bin:/bin" \
+	STUB_CURL_LOG="$CURL_LOG" STUB_CURL_DIR="$FIXROOT/releases/download/v9.9.9" \
+	K3SM_INSTALL_BASE_URL="https://github.com/k3sm-io/k3sm/releases" \
+	K3SM_INSTALL_VERSION=v9.9.9 K3SM_INSTALL_DOWNLOAD_ONLY=1
+if [ "$CASE_RC" -eq 0 ] \
+	&& grep -qF -- '--proto =https --proto-redir =https' "$CURL_LOG" \
+	&& no_exec; then
+	ladder ok "b137.T22 https BASE_URL: curl pinned with --proto '=https' --proto-redir '=https'"
+else
+	ladder no "b137.T22 https BASE_URL: curl pinned with --proto '=https' --proto-redir '=https' (rc=$CASE_RC)"
 fi
 
 echo "----------------------------------------"

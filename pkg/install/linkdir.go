@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 )
 
 // linkDirMaxMode is the permission bits a link directory may NOT carry: group or
@@ -157,4 +158,49 @@ func linkDirTrustTarget(link string, parentExists bool) (dir string, parentAbsen
 		return parent, false
 	}
 	return filepath.Dir(parent), true
+}
+
+// linkDirTrustPlan resolves which directory's trust decides whether the
+// launcher may be linked at link, and returns any missing directory segments
+// (in top-down creation order) that EnsureSymlink must create once that
+// directory has been trusted.
+//
+// When link's parent already exists, trustDir is that parent and missing is
+// empty. When link's parent is absent, trustDir starts at its parent
+// (linkDirTrustTarget's rule). On a stock Apple Silicon Mac neither /usr/local
+// nor /usr/local/bin exists yet while /usr does (root:wheel 0755): when
+// euid == 0 and that parent is also absent, the walk continues up to the
+// nearest existing ancestor, stopping before rootDir ("/" in production) so a
+// bogus top-level path such as /nonexistent/bin/k3sm still lands on its absent
+// top-level directory and is refused rather than judged against "/".
+func linkDirTrustPlan(link, rootDir string, euid int, exists func(string) (bool, error)) (trustDir string, missing []string, err error) {
+	parent := filepath.Dir(link)
+	parentExists, err := exists(parent)
+	if err != nil {
+		return "", nil, fmt.Errorf("stat link dir %s: %w", parent, err)
+	}
+	trustDir, parentAbsent := linkDirTrustTarget(link, parentExists)
+	if !parentAbsent {
+		return trustDir, nil, nil
+	}
+	missing = []string{parent}
+	if euid == 0 && trustDir != rootDir {
+		for {
+			ok, err := exists(trustDir)
+			if err != nil {
+				return "", nil, fmt.Errorf("stat link dir %s: %w", trustDir, err)
+			}
+			if ok {
+				break
+			}
+			next := filepath.Dir(trustDir)
+			if next == rootDir || next == trustDir || next == "." {
+				break
+			}
+			missing = append(missing, trustDir)
+			trustDir = next
+		}
+		slices.Reverse(missing)
+	}
+	return trustDir, missing, nil
 }
