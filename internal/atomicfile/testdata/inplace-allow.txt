@@ -26,3 +26,4 @@ pkg/provider/hostprocess.go HostProcess.startPod truncate  # a container log fil
 # shadow copies it signs are fresh clones nothing has mapped yet.
 pkg/install/shadow.go makeShadowSet adhocsign  # signs a fresh clone inside the staged tree, before the swap
 pkg/install/shadow_darwin.go darwinSystem.AdHocSign adhocsign  # the install System seam over image.AdHocSign; only makeShadowSet calls it
+pkg/install/shadow_darwin.go stageInstallNameTool exec-write  # stages into a fresh MkdirTemp dir via clonefile or O_CREATE|O_EXCL on a new inode, never an existing path

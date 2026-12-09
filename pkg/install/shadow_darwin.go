@@ -18,7 +18,9 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -34,14 +36,68 @@ import (
 // shadowSignTimeout bounds one codesign run.
 const shadowSignTimeout = time.Minute
 
-// CloneToOwned clones src to dst with cp -c (clonefile on the same APFS
-// volume; cp falls back to a byte copy otherwise), then applies owner and mode.
-// The parent is created root:wheel 0755 and refused if it is a symlink, and
-// dst is replaced (an existing file is removed first, so a clone never writes
-// through a planted link).
+// cloneFile is the clonefile(2) seam (golang.org/x/sys/unix.Clonefile, APFS
+// copy-on-write clone; flags=0 follows symlinks or firmlinks on src and fails
+// EEXIST if dst exists) so unit tests can inject EXDEV, ENOTSUP, and EACCES.
+var cloneFile = func(src, dst string) error { return unix.Clonefile(src, dst, 0) }
+
+// cloneOrCopyRegular clones the regular file at src to dst via clonefile(2) on
+// the same APFS volume, falling back to an exclusive (O_CREATE|O_EXCL) byte
+// copy when src and dst span volumes (EXDEV, such as SSV /bin -> Data /Library
+// on macOS 26 Tahoe, where BSD cp -c has no fallback) or the filesystem does
+// not support clonefile (ENOTSUP / errors.ErrUnsupported). Any other clonefile
+// error (EEXIST, EACCES, EIO, ...) fails closed without touching dst.
+func cloneOrCopyRegular(src, dst string, mode fs.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }() // read-only source
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s: %w (mode %s)", src, ErrNotRegularFile, fi.Mode())
+	}
+	err = cloneFile(src, dst)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, unix.EXDEV) && !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, unix.ENOTSUP) {
+		return fmt.Errorf("clonefile %s -> %s: %w", src, dst, err)
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", dst, err)
+	}
+	_, copyErr := io.Copy(out, in)
+	var chmodErr error
+	if copyErr == nil {
+		chmodErr = out.Chmod(mode)
+	}
+	closeErr := out.Close()
+	if err := errors.Join(copyErr, chmodErr, closeErr); err != nil {
+		_ = os.Remove(dst)
+		return fmt.Errorf("copy %s -> %s: %w", src, dst, err)
+	}
+	return nil
+}
+
+// CloneToOwned clones src to dst with unix.Clonefile on the same APFS volume,
+// falling back to an O_EXCL byte copy when src and dst span volumes (EXDEV, as
+// for SSV /bin -> Data /Library on macOS 26 Tahoe where cp -c has no fallback)
+// or when clonefile is unsupported (ENOTSUP), then applies owner and mode. The
+// parent is created root:wheel 0755 and refused if it is a symlink, and dst is
+// replaced (an existing entry is removed first, and both clonefile and O_EXCL
+// refuse an existing path, so the copy never writes through a planted link).
 func (darwinSystem) CloneToOwned(src, dst string, uid, gid int, mode fs.FileMode) error {
-	if _, err := os.Stat(src); err != nil {
+	fi, err := os.Stat(src)
+	if err != nil {
 		return fmt.Errorf("shadow source %s: %w", src, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("shadow source %s: %w (mode %s)", src, ErrNotRegularFile, fi.Mode())
 	}
 	dir := filepath.Dir(dst)
 	if err := ensureRootOwnedDir(dir, 0o755); err != nil {
@@ -50,8 +106,8 @@ func (darwinSystem) CloneToOwned(src, dst string, uid, gid int, mode fs.FileMode
 	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove the previous %s: %w", dst, err)
 	}
-	if out, err := exec.Command("cp", "-c", src, dst).CombinedOutput(); err != nil {
-		return fmt.Errorf("cp -c %s %s: %w: %s", src, dst, err, out)
+	if err := cloneOrCopyRegular(src, dst, mode); err != nil {
+		return fmt.Errorf("shadow clone %s -> %s: %w", src, dst, err)
 	}
 	if err := refuseSymlinkAt(dst); err != nil {
 		return fmt.Errorf("shadow copy %s: %w", dst, err)
@@ -137,11 +193,14 @@ func stageInstallNameTool(parent, dev string) (string, func(), error) {
 		}
 	}
 	stage := func(src, dst string) error {
-		if out, err := exec.Command("cp", "-c", src, dst).CombinedOutput(); err != nil {
-			return fmt.Errorf("cp -c %s %s: %w: %s", src, dst, err, out)
+		if err := cloneOrCopyRegular(src, dst, 0o700); err != nil {
+			return fmt.Errorf("stage %s -> %s: %w", src, dst, err)
 		}
 		if err := refuseSymlinkAt(dst); err != nil {
 			return err
+		}
+		if err := os.Chmod(dst, 0o700); err != nil {
+			return fmt.Errorf("chmod %s 0700: %w", dst, err)
 		}
 		if err := verifyAppleSigned(dst); err != nil {
 			return fmt.Errorf("refusing to run %s as root: %w", src, err)
