@@ -781,6 +781,23 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   held for its volume claims is refused. The new create now waits for the release, then allocates its
   own address. Before, the pod could run with no address reserved for it.
 
+- A native image layer whose symlink points outside the image is now refused at pull. Absolute
+  targets were already refused; a relative target that climbs with `..` after a named component
+  (`a/../../etc`) is now refused too, and a leading run of `..` is checked against the real depth
+  of the link's directory, following the directory links earlier entries made, so a link inside a
+  linked directory cannot climb past the image root. `vm` images keep their absolute links, which
+  resolve inside the guest.
+
+- The `codesign` and `spctl` checks run on a pulled image now have deadlines: about 30 seconds per
+  check and about 120 seconds per signed file. A check that hangs, as it does while the system
+  policy daemon is down, is stopped and fails closed: the pull or the container start fails with a
+  retryable image pull error, never as unsigned, where it used to hang for minutes.
+
+- A native container whose image and Pod spec set no `PATH` now gets the standard default,
+  `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`. It used to start with no `PATH`
+  at all, so a program that ran a tool by name, such as `swift build` running `codesign`, failed. A
+  `PATH` from the image or the spec is kept, and a Pod granted the Xcode toolchain keeps its own.
+
 ## v0.2.3 — 2026-10-29
 
 ### Added
