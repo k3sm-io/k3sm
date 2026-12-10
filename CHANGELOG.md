@@ -10,6 +10,8 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+## v0.3.0 — 2026-12-10
+
 ### Added
 
 - `sudo k3sm keys put|list|show|rotate|rm|rewrap` keeps key material on a server, encrypted at
@@ -27,6 +29,34 @@ pin, its date, and the tarball's sha256.
   an immutable Secret the server created. While secrets encryption is off,
   delivery is refused unless the server is started with `--allow-plaintext-secrets-delivery`. See
   [Keys](docs/user/keys.md#delivering-an-entry-as-a-secret).
+- A server now keeps a keystore scope for each login account, `user/<uid>`, beside `system`, and
+  serves it on a Unix socket, `<data root>/keystore-sock/keys.sock`, that launchd creates and any
+  account can connect to without `sudo`. The socket takes put, rotate, list, rm and read-for-exec
+  for the caller's own uid only, from login uids (501 and up), at rate limits per uid, and
+  refuses every request when its audit log cannot be written. A Pod cannot connect to the socket,
+  and a Pod's `launch_activate_socket` gets nothing. No `k3sm` command speaks to the socket yet.
+  `sudo k3sm install` creates the socket directory and the append-only floor and audit logs under
+  `keystore-logs/`, and `k3sm doctor` has a `keystore user scope` row that says why the scope is off
+  and what clears it. `sudo k3sm keys floor --rebuild`, `keys audit --rotate` and
+  `keys rm-scope user/<uid>` maintain them. See [Keys](docs/user/keys.md).
+- `sudo k3sm keys rm` leaves a deletion record in a root-owned floor, so an old copy of the entry put
+  back in `server/keystore` is refused instead of opening, and it deletes the Secrets the server
+  delivered for the entry on its next sweep. `sudo k3sm keys floor merge` restores an older
+  `keystore/` without bringing deleted entries back, and exits 4 when its report needs reading and 5
+  when it must be run again. Nothing is deleted while a merge is pending, for 10 minutes after the
+  server starts, or when more than a quarter of the delivered entries disappear at once. A server
+  older than this change refuses the delivery state file it leaves, so a rollback needs that file
+  removed. See [Keys](docs/user/keys.md).
+- `k3sm keys adopt system/<name>` finishes a rotation that stopped between writing the new version
+  and making it current: it shows both versions and makes the newer one current after you confirm.
+  `put`, `rotate` and `adopt` exit 4 when the change was made and a later step failed. See
+  [Keys](docs/user/keys.md).
+- `hack/app-bundle.sh push|pull|watch` publishes a signed macOS app to the cluster registry under
+  `apps/<name>:<tag>` as an OCI artifact (`application/vnd.k3sm.app.bundle.v1`), fetches one by tag
+  or digest, and watches a tag for a new build. Push verifies the code signature and keeps executable
+  modes and symlinks; pull hashes the whole layer and replaces its destination atomically, so a
+  failed fetch leaves the previous archive. Installing and launching stay with the consumer. See
+  [macOS app bundles](docs/user/registry.md#macos-app-bundles).
 - New unpinned Pods prefer a node whose Mac is not CPU-busy. Each node reports a `HostCPUBusy`
   condition from the whole Mac's CPU, Pods and every other process, averaged over about two minutes
   (True from 75%, cleared below 50%), and the server puts the
@@ -226,6 +256,16 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   never cut, and nothing is cut while a slot is free. The cut is logged as a warning. The floor
   and its window are fixed values that a later release may change. See
   [Pulling](docs/user/registry.md#pulling).
+- A Pod granted the Xcode toolchain (`k3sm.io/xcode-toolchain`) builds a real app with `xcodebuild`
+  by default, with its SwiftPM packages, macros and asset catalog: `actool` and `ibtool` find their
+  helper, the Pod gets its own `HOME` with a `.gitconfig` that sets `safe.directory=*`, `USER`,
+  `LOGNAME` and a default `PATH` (the Pod spec wins), and the nested Xcode and Swift sandboxes, which a
+  Pod refuses, are turned off. A required Xcode tool the node has no copy of is refused with a
+  message naming `sudo k3sm install`. A Pod with `k3sm.io/xcode-cache: <key>` also starts from a
+  private copy-on-write clone of that key's DerivedData and SwiftPM cache, kept per namespace,
+  and a Pod that exits 0 publishes its trees as the new snapshot at its deletion. A failed, running or unknown
+  Pod publishes nothing. `sudo k3sm install` creates the `xcode-cache` directory. See
+  [Building with Xcode](docs/user/xcode.md).
 
 ### Changed
 
@@ -270,6 +310,10 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   separately, so it can bind more pods than the node has slots. A refused pod reports `ProviderFailed`
   and is retried on a back-off, so it starts once a slot frees; with `restartPolicy: Never` it stays
   `Failed`.
+- A new sharded `MLXModel` is placed only on nodes whose budget report, at most 90 seconds old, says the
+  node admits new work and has enough safe additional bytes for the rank. A node that declines or falls
+  short is skipped. A node with no report, or a stale one, is judged by the GPU, memory and topology
+  checks alone, as before.
 - The ingest registry is served by k3sm itself, as a `k3sm registry serve` child process, in place of
   zot. Images already in the registry stay where they are, and zot's `cache.db` and `meta.db` are left
   untouched, so a rollback finds them. A server running as root, as a hand-run `sudo k3sm server`, has
@@ -314,6 +358,16 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   on available memory on an 8 GiB Mac, where the 1 GiB floor still sets the rung, and a Pod
   annotated `budget.k3sm.io/band: batch` is refused for swap growth only from the higher critical
   rung.
+- A `readOnly` volume mount is enforced by the Pod's sandbox, as the kubelet does. ConfigMap, Secret,
+  downwardAPI and projected volumes are always read-only, and an `emptyDir` is read-only when every
+  container that mounts it says so. A writable mount nested under a read-only one stays writable. An
+  `emptyDir` that an init container fills stays writable unless every container mounts it read-only.
+  Pods with a read-only mount are recreated once when their node upgrades.
+- A native Pod can no longer reach the keystore, and cannot tell whether a keystore file exists: every
+  operation on a keystore path answers `EPERM`, present or not. A Pod's user and group are also
+  checked before it runs: a login uid (501 and up), root, the service user, the keystore owner, a
+  host system group and a privileged group are refused, and a Pod with a user and no group drops to
+  `nobody`.
 
 ### Fixed
 
@@ -780,6 +834,55 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
 - A pod's address is no longer released from under a new create of the pod when the create that was
   held for its volume claims is refused. The new create now waits for the release, then allocates its
   own address. Before, the pod could run with no address reserved for it.
+
+- A native image layer whose symlink points outside the image is now refused at pull. Absolute
+  targets were already refused; a relative target that climbs with `..` after a named component
+  (`a/../../etc`) is now refused too, and a leading run of `..` is checked against the real depth
+  of the link's directory, following the directory links earlier entries made, so a link inside a
+  linked directory cannot climb past the image root. `vm` images keep their absolute links, which
+  resolve inside the guest.
+
+- The `codesign` and `spctl` checks run on a pulled image now have deadlines: about 30 seconds per
+  check and about 120 seconds per signed file. A check that hangs, as it does while the system
+  policy daemon is down, is stopped and fails closed: the pull or the container start fails with a
+  retryable image pull error, never as unsigned, where it used to hang for minutes.
+
+- A native container whose image and Pod spec set no `PATH` now gets the standard default,
+  `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`. It used to start with no `PATH`
+  at all, so a program that ran a tool by name, such as `swift build` running `codesign`, failed. A
+  `PATH` from the image or the spec is kept, and a Pod granted the Xcode toolchain keeps its own.
+- `sudo k3sm install` no longer fails with `EXDEV` on macOS 26 while it clones `/bin` and `/usr/bin`
+  into the staging directory on another volume: it clones where it can and copies the bytes
+  where it cannot, refusing a symlink planted at the destination.
+- A first `sudo k3sm install` on a stock Mac with no `/usr/local` or `/usr/local/bin` creates the
+  missing directories (`0755`, `root:wheel`) and links `k3sm` there, instead of refusing the link
+  directory. It still refuses a non-symlink already at the link path.
+- A container's `$(NAME)` references in `env` values are expanded in declaration order, as the
+  kubelet does: against the service variables, `envFrom` keys and the entries above it, `valueFrom`
+  ones included. A forward or undefined reference stays as written, and an expansion that would grow
+  past 1 MiB is refused. Declare `status.podIP` first to use it in a later value.
+- A native Pod's `127.0.0.1:<port>` reaches the Pod's own listeners. They are bound to the Pod address,
+  so a dial to loopback never found them; a loopback connect to a port the Pod holds now goes to the
+  Pod address, and every other loopback dial is unchanged.
+- A native Pod gets its own Darwin user temp and cache directories and its own Foundation replacement
+  directory, so the default `swift build` and `swift test` complete in a Pod without a grant on the
+  shared `/var/folders` trees or the volume's `.TemporaryItems`.
+- `git`, `xcrun` and an Xcode pod's bundled `python3` run in a native Pod. `git` and `xcrun` failed
+  when the Pod's `HOME` was a volume mount reached through a link (`git` exited 128), and Xcode's
+  `python3` failed with `Operation not permitted`. A `.gitconfig` on that volume is still not read
+  by the platform `git`; set `GIT_CONFIG_GLOBAL` to the path inside the Pod.
+- A native Pod's process that called `setsid` and outlived its parent is stopped when the Pod is deleted
+  or recreated. It kept running under launchd and could hold the Pod's volume lock into the next Pod.
+- A failed init container's last lines of output are in the error and the Pod's Event, as
+  `init container X exited N: output: "..."`, so the reason a Pod was rejected is visible without
+  the node's logs.
+- A layer pull cut part way resumes with a `Range` request instead of starting again. The partial
+  downloads live in a node-private `image-partial` directory, capped at 5 GiB, and any older than 24
+  hours is swept at start and with each reclaim pass.
+- A registry credential reaches only the registry it belongs to. A layer or manifest request
+  redirected to another host, or to the same host on another port, carries no credential, and that
+  host's authentication challenge is not answered with a token request. A redirect from https to
+  http is refused unless the registry itself is http.
 
 ## v0.2.3 — 2026-10-29
 
