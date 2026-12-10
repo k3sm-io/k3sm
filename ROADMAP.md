@@ -170,11 +170,8 @@ v0.2.3 was released on 2026-10-29.
 
 ## v0.3 (planned)
 
-- **The Linux `vm` path.** The Linux-image capability ships at v0.1 (above); v0.3 adds
-  the remaining two-Mac and vm tests with **published performance figures** (VM boot latency = restart
-  cost, the Rosetta non-TSO ratio, virtiofs I/O vs native APFS), and the remaining ceilings
-  either closed or documented (per-pod network segmentation between micro-VMs, host-path
-  sharing). It also adds darwin/amd64 pod payloads under host Rosetta on the native path.
+- **darwin/amd64 pod payloads under host Rosetta.** The native path also runs darwin/amd64 pod
+  payloads under the host's Rosetta.
 - **llama.cpp serving.** A second native model-serving engine beside MLX: a model resource names a
   GGUF model and its serving settings (context size, parallel slots, GPU layers), and k3sm runs
   llama.cpp's own server, which speaks the common chat-completions API, for it as a native Pod on
@@ -183,9 +180,10 @@ v0.2.3 was released on 2026-10-29.
   every Metal workload requests, whether it runs MLX, llama.cpp, PyTorch or another framework, and
   the media engines become countable resources for video work. Node labels report the chip, the
   memory the GPU can use, and whether the Neural Engine and Apple's on-device model are available.
-  This is a breaking change: `mlx.k3sm.io/gpu` and the `mlx.k3sm.io/*` node labels are retired, and
-  the release notes say how to move a hand-written Pod to the new names. Until they are retired, a
-  node advertises the new names beside the old ones (built, not yet released).
+  In this release a node advertises the new names (`k3sm.io/gpu` and the chip and memory labels)
+  beside the unchanged `mlx.k3sm.io/*` names, so a hand-written Pod keeps working while you move it
+  over. The new GPU, chip and memory names are built, not yet released; the media-engine resources
+  and the Neural Engine labels are still planned. The old names retire in v0.4 (see below).
 
 - **The app finds its own new releases.** The k3sm app checks a release index signed with the
   project's Developer ID for a newer release of itself and of k3sm, says how far behind it is, and
@@ -211,6 +209,9 @@ v0.2.3 was released on 2026-10-29.
 - **De-EXPERIMENTAL HA.** The headline of this line, once it has been run on two Macs with Postgres.
 - **Multi-node graduates.** Multi-node clusters leave EXPERIMENTAL together with the two-server
   control plane.
+- **The old GPU names retire.** `mlx.k3sm.io/gpu` and the `mlx.k3sm.io/*` node labels are removed
+  in favor of the engine-neutral names v0.3 advertises beside them. This is a breaking change, and
+  the release notes say how to move a hand-written Pod to the new names.
 
 ## Not yet assigned to a minor version
 
@@ -283,6 +284,10 @@ v0.2.3 was released on 2026-10-29.
   the native path and is no tenant boundary, so untrusted workloads still go to `vm`. There is no
   shell inside a module, so `kubectl exec` has nothing to reach.
 - **Autoscaling.** Scale-to-zero / activator-fronted model serving.
+- **Published `vm` performance figures and the remaining `vm` gaps.** Measured numbers for VM boot
+  latency (which is the restart cost), the Rosetta non-TSO ratio and virtiofs I/O against native
+  APFS, with the remaining ceilings either closed or documented: per-pod network segmentation
+  between micro-VMs and host-path sharing.
 
 ## Non-goals
 
