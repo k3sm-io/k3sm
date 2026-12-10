@@ -29,6 +29,34 @@ pin, its date, and the tarball's sha256.
   an immutable Secret the server created. While secrets encryption is off,
   delivery is refused unless the server is started with `--allow-plaintext-secrets-delivery`. See
   [Keys](docs/user/keys.md#delivering-an-entry-as-a-secret).
+- A server now keeps a keystore scope for each login account, `user/<uid>`, beside `system`, and
+  serves it on a Unix socket, `<data root>/keystore-sock/keys.sock`, that launchd creates and any
+  account can connect to without `sudo`. The socket takes put, rotate, list, rm and read-for-exec
+  for the caller's own uid only, from login uids (501 and up), at rate limits per uid, and
+  refuses every request when its audit log cannot be written. A Pod cannot connect to the socket,
+  and a Pod's `launch_activate_socket` gets nothing. No `k3sm` command speaks to the socket yet.
+  `sudo k3sm install` creates the socket directory and the append-only floor and audit logs under
+  `keystore-logs/`, and `k3sm doctor` has a `keystore user scope` row that says why the scope is off
+  and what clears it. `sudo k3sm keys floor --rebuild`, `keys audit --rotate` and
+  `keys rm-scope user/<uid>` maintain them. See [Keys](docs/user/keys.md).
+- `sudo k3sm keys rm` leaves a deletion record in a root-owned floor, so an old copy of the entry put
+  back in `server/keystore` is refused instead of opening, and it deletes the Secrets the server
+  delivered for the entry on its next sweep. `sudo k3sm keys floor merge` restores an older
+  `keystore/` without bringing deleted entries back, and exits 4 when its report needs reading and 5
+  when it must be run again. Nothing is deleted while a merge is pending, for 10 minutes after the
+  server starts, or when more than a quarter of the delivered entries disappear at once. A server
+  older than this change refuses the delivery state file it leaves, so a rollback needs that file
+  removed. See [Keys](docs/user/keys.md).
+- `k3sm keys adopt system/<name>` finishes a rotation that stopped between writing the new version
+  and making it current: it shows both versions and makes the newer one current after you confirm.
+  `put`, `rotate` and `adopt` exit 4 when the change was made and a later step failed. See
+  [Keys](docs/user/keys.md).
+- `hack/app-bundle.sh push|pull|watch` publishes a signed macOS app to the cluster registry under
+  `apps/<name>:<tag>` as an OCI artifact (`application/vnd.k3sm.app.bundle.v1`), fetches one by tag
+  or digest, and watches a tag for a new build. Push verifies the code signature and keeps executable
+  modes and symlinks; pull hashes the whole layer and replaces its destination atomically, so a
+  failed fetch leaves the previous archive. Installing and launching stay with the consumer. See
+  [macOS app bundles](docs/user/registry.md#macos-app-bundles).
 - New unpinned Pods prefer a node whose Mac is not CPU-busy. Each node reports a `HostCPUBusy`
   condition from the whole Mac's CPU, Pods and every other process, averaged over about two minutes
   (True from 75%, cleared below 50%), and the server puts the
@@ -272,6 +300,10 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   separately, so it can bind more pods than the node has slots. A refused pod reports `ProviderFailed`
   and is retried on a back-off, so it starts once a slot frees; with `restartPolicy: Never` it stays
   `Failed`.
+- A new sharded `MLXModel` is placed only on nodes whose budget report, at most 90 seconds old, says the
+  node admits new work and has enough safe additional bytes for the rank. A node that declines or falls
+  short is skipped. A node with no report, or a stale one, is judged by the GPU, memory and topology
+  checks alone, as before.
 - The ingest registry is served by k3sm itself, as a `k3sm registry serve` child process, in place of
   zot. Images already in the registry stay where they are, and zot's `cache.db` and `meta.db` are left
   untouched, so a rollback finds them. A server running as root, as a hand-run `sudo k3sm server`, has
