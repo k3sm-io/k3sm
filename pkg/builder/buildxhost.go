@@ -42,12 +42,13 @@ import (
 // released bytes match neither that file (which omits them) nor the SLSA
 // provenance subject digest (efe594… at v0.38.0, which is the pre-signing artifact). The pin
 // below is therefore the sha256 of the RELEASED darwin-arm64 asset itself,
-// recorded 2026-11-06 from
+// recorded 2026-12-09 from
 //
-//	https://github.com/docker/buildx/releases/download/v0.38.1/buildx-v0.38.1.darwin-arm64
+//	https://github.com/docker/buildx/releases/download/v0.38.2/buildx-v0.38.2.darwin-arm64
 //
-// (Mach-O 64-bit arm64, 65479600 bytes, notarized, "Developer ID Application:
-// Docker Inc (9BNSXJN65R)"; the digest matches the release API's asset digest).
+// (Mach-O 64-bit arm64, 65496224 bytes, signed by "Developer ID Application:
+// Docker Inc (9BNSXJN65R)"; the digest matches the release API's asset digest,
+// and codesign --verify --strict passes on the downloaded file.)
 // The signer is unchanged from v0.37.1, the bump that moved it off v0.17.1's
 // "Tonis Tiigi (F32M533787)".
 //
@@ -62,7 +63,7 @@ const (
 	// HostBuildxAsset is the pinned host buildx asset name (the host is darwin/arm64).
 	HostBuildxAsset = "buildx-" + BuildxVersion + "." + hostBuildxPlatform
 	// HostBuildxSHA256 is the released darwin/arm64 asset's sha256.
-	HostBuildxSHA256 = "6f20ba2437865311ef99015bf5d1039c3c8e4d2177c1c64aa41b134b5ecd3012"
+	HostBuildxSHA256 = "81702e18713cfd495bfe594943fa57f470eda16c0653ae3de15cd411df273c41"
 	// HostBuildxTeamID is the Apple Developer Team ID the pinned darwin asset
 	// must be signed by: "Developer ID Application: Docker Inc". It is the ONE
 	// current expected signer, checked at re-pin time by
