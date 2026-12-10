@@ -80,6 +80,12 @@ var payloadDigests = map[string]map[string]string{
 		"kube-scheduler":          "f71048005fa00d5a1d29780a0663870bdf0f859859cbe7668a309ebb96667190",
 		"kubectl":                 "64d4df1e1264aea1a6b06d29cc20758596f7aff175d379baec65b64968f905b5",
 	},
+	"v1.37.3": {
+		"kube-apiserver":          "0ca8433821651b0476377b4abf33447e4891f49989742ad06403e145ae795f91",
+		"kube-controller-manager": "970ac73eff911f9592163fa1b30b3ee89bc9ee089f0298df4b6a49d3cc7a077e",
+		"kube-scheduler":          "8498e02191bd2050cc4e588a96c6a494fa4bbb5f23141e678230db951d01a0a5",
+		"kubectl":                 "a58e67c50f83d67989e156a527d037eb5f6f9e16201bd908d1cb1f164d9835de",
+	},
 }
 
 // ErrPayloadDigestMismatch is returned when a downloaded control-plane binary

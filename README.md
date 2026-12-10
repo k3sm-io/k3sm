@@ -9,7 +9,7 @@ too, in a per-pod Virtualization.framework micro-VM, through an opt-in RuntimeCl
 run on any path yet.
 
 The latest release is v0.2.3 (2026-10-29). The control plane on `main` embeds
-Kubernetes v1.37.1. Multi-node clusters, two Macs joined over a wireguard mesh, and a control plane shared by
+Kubernetes v1.37.3. Multi-node clusters, two Macs joined over a wireguard mesh, and a control plane shared by
 two servers are experimental; both graduate in a later release. Models served on
 the Mac's GPU with MLX have their own resource and CRD (`mlx.k3sm.io/gpu` and `MLXModel`). The
 [roadmap](ROADMAP.md) says what has shipped and what comes next.

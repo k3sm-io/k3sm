@@ -99,10 +99,10 @@ grep_text() { local text=$1; shift; grep "$@" <<<"$text"; }
 # Until they are filled in they hold the PLACEHOLDER below, and a real build
 # refuses before it downloads anything.
 PLACEHOLDER="UNPINNED-copy-from-upstream-for-the-tag"
-KUBE_TAG="v1.37.1"
-KUBE_SRC_SHA512="0bf390bf277b36767b8ad494f7f65ae5e3658a5ab2c62061ec4074cac6a26270f4c6beb08d828d3c2323c44e230d04769fdfa532806925333a64d6fcf130f2f4"
-KUBE_TAG_COMMIT="f78e722310e50bcaca9276be22276d9e91d91308"
-KUBE_TAG_EPOCH="1790183182"
+KUBE_TAG="v1.37.3"
+KUBE_SRC_SHA512="6675e487bdc83a4a898ddfbb78a44994c420bf0f8dd3ccc6bdd8b20c17d83d6599aa10a2c848f376b1fec13e759268080c21d7273eaf786f943fc3e5b01c16f9"
+KUBE_TAG_COMMIT="f81a9c5f95912fd97b7c8aa4966301aeae84a253"
+KUBE_TAG_EPOCH="1795603180"
 KUBE_SRC_URL="https://dl.k8s.io/release/${KUBE_TAG}/kubernetes-src.tar.gz"
 
 # The binaries, in payload order; each is built from ./cmd/<name>.
