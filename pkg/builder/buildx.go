@@ -28,7 +28,7 @@ import (
 //
 // The digest is a HARD PIN, taken from the release's own checksums.txt:
 //
-//	https://github.com/docker/buildx/releases/download/v0.38.1/checksums.txt
+//	https://github.com/docker/buildx/releases/download/v0.38.2/checksums.txt
 //
 // It is verified in-pod on EVERY run, not only on download: the binary lives on
 // a PVC that outlives any single pod, so "we fetched it correctly once" is not
@@ -50,11 +50,11 @@ import (
 // pin (version + tag) stays the single source of truth for both.
 const (
 	// BuildxVersion is the pinned buildx release tag.
-	BuildxVersion = "v0.38.1"
+	BuildxVersion = "v0.38.2"
 	// BuildxAsset is the pinned buildx asset name (the guest is linux/arm64).
 	BuildxAsset = "buildx-" + BuildxVersion + "." + guestBuildxPlatform
 	// BuildxSHA256 is the pinned asset's sha256, from the release checksums.txt.
-	BuildxSHA256 = "3b83b3731916ba433feccaaa689fe5bcdc81c641d92c8e6c2ea865dfa141c97a"
+	BuildxSHA256 = "46c0f334772de3cb0b341cc415caf7339fb5cfc8b8438ebcb5a10e7f23800d36"
 
 	// guestBuildxPlatform is the in-pod asset's platform suffix (the guest arch).
 	guestBuildxPlatform = "linux-arm64"
