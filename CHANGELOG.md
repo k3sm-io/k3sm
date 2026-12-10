@@ -10,6 +10,8 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+## v0.3.0 — 2026-12-10
+
 ### Added
 
 - `sudo k3sm keys put|list|show|rotate|rm|rewrap` keeps key material on a server, encrypted at
