@@ -161,8 +161,7 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   team if it has one. Uninstall removes it. `k3sm status` shows a
   `developer-mode` row while it is on. [Developer mode](docs/user/install.md#developer-mode)
   describes what is no longer checked.
-- A plain `k3sm install` turns developer mode off when its `k3sm` carries a Developer ID signature of
-  any team; the other programs it installs are not checked, and the log line names the team that signed that `k3sm`, which is not a check against the release team. A k3sm.app update's log line names the team every staged program shares. The signature is read from the program's path, and an ad-hoc signed `k3sm` leaves developer mode on.
+- A plain `k3sm install` that turns developer mode off checks only its own `k3sm`: the other programs it installs are not checked, and the log line names the team that signed that `k3sm`, which is not a check against the release team. A k3sm.app update's log line names the team every staged program shares. The signature is read from the program's path, and an ad-hoc signed `k3sm` leaves developer mode on.
 - A node holds a `PreventSystemSleep` power assertion while it runs, so a Mac on AC power does not
   idle-sleep under its pods, and releases it when the node leaves or stops. When the Mac sleeps
   anyway (on battery, or a forced sleep), the node publishes a `Sleeping` condition and a
@@ -206,24 +205,22 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   `registry.log` records each merge and each pass, and
   `registry-state.json` gains a `dedupe` object with the last pass's counts. `du -sk` of the registry
   root falls to one copy; `du` of a single repository still shows its full size. A crash during a
-  merge can leave a link in the repository's `.temps` directory, which garbage collection removes and
-  zot ignores, so a rollback to zot still collects that repository.
-- The registry store k3sm is replacing zot with has an online garbage collector that runs
+  merge can leave a link in the repository's `.temps` directory, which garbage collection removes.
+- The registry store has an online garbage collector that runs
   while pushes continue. A blob's age counts from the last mount, link or upload that named it,
   recorded on disk so a restart keeps it, and a sweep re-reads the index and re-checks each
   candidate under the repository lock before deleting. The first sweep over a store only
   reports what it would reap, no sweep runs within one grace period of start, and a sweep that
   would delete more than half of a repository's blobs stops. A first sweep that the brake
   stops still records that it ran, so the next sweep deletes. It also removes upload sessions
-  and temporary blob links an interrupted write left behind. It is not yet scheduled.
+  and temporary blob links an interrupted write left behind. The cluster registry's collector runs it
+  on a schedule (every 6 hours).
 
-- The registry gains its own OCI distribution API server over the on-disk store, written to
-  replace the zot child in a later release: manifests, blobs, chunked and monolithic uploads,
+- The registry has its own OCI distribution API server over the on-disk store: manifests, blobs, chunked and monolithic uploads,
   cross-repository mounts that link only from the named source, tag and catalog paging, and
   referrers. It requires an access policy, caps each upload's size and the free space it
-  may use, and cuts off request bodies that stall or trickle. It is not yet the server the
-  daemon runs.
-- The new registry server has its access policy: reads are anonymous; the local push credential
+  may use, and cuts off request bodies that stall or trickle.
+- The registry server has its access policy: reads are anonymous; the local push credential
   may push, tag and delete; the push gate's credential may push but never delete. It checks a
   presented secret against the SHA-256 hash the server writes on every start into
   `<work-dir>/registry-state/serve.json` (mode `0600`), so no htpasswd file and no bcrypt are
@@ -266,6 +263,25 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   and a Pod that exits 0 publishes its trees as the new snapshot at its deletion. A failed, running or unknown
   Pod publishes nothing. `sudo k3sm install` creates the `xcode-cache` directory. See
   [Building with Xcode](docs/user/xcode.md).
+- `sudo k3sm share add|remove` and `k3sm share list` give native Pods access to a host directory or
+  Unix socket at its own path, read-write or read-only, from a root-owned list. `sudo k3sm share
+  delegate --user <name> <dir>` lets that account add and remove shares under one directory as itself,
+  with no sudo, and a share can be limited to namespaces. See
+  [Host Shares for Native Pods](docs/user/storage.md#host-shares-for-native-pods).
+- The vm pod fit rules say why a Pod on the `vm` RuntimeClass cannot run, or would run wrong: more than
+  one image, a host-binary image, `fsGroup`, `hostNetwork`, a volume source the guest does not carry, a
+  Memory `emptyDir` mounted at two paths, `subPathExpr`, ephemeral containers and a GPU limit. Each
+  refusal names its own shape. They ship as a ValidatingAdmissionPolicy and an audit of stored
+  objects; the server does not install the policy in this release.
+- A `vm` Pod's guest is sized from its containers' limits: the memory limits are summed into the
+  guest's RAM ceiling, and the CPU limits are summed and rounded up to whole vCPUs.
+- Models are stored as ModelPack OCI artifacts in the cluster registry, one layer per file, and an
+  `MLXModel` serves one from `spec.artifact`. A Pod can mount a stored artifact read-only as an `image`
+  volume. `k3sm model push --variant <value>` records each quantization as an entry in one OCI image
+  index under the tag. See [Models](docs/user/models.md).
+- The keystore records typed credentials, in three kinds beside `opaque` and `ed25519`: a token, an SSH
+  key and an OAuth pair. An entry's kind is fixed, so a rotate or a put of another kind is refused, and
+  an OAuth pair keeps the current version and one previous. See [Keys](docs/user/keys.md).
 
 ### Changed
 
@@ -296,13 +312,12 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   stopped, that no scheduled sweep has reviewed yet, or whose sweep failed. A sweep that stops or
   cannot run is reported and not retried, and does not change the exit status. A dry run sweeps
   nothing.
-- The cluster registry no longer runs or ships a zot child. It is k3sm's own, served by the `k3sm` binary
-  itself, so a release payload and `k3sm payload` carry no `zot` or `zot.version`, and a build from
+- The cluster registry no longer runs or ships a zot child. It is k3sm's own, served by the `k3sm` binary itself as a
+  `k3sm registry serve` child process, so a release payload and `k3sm payload` carry no `zot` or `zot.version`, and a build from
   source no longer fetches zot's modules. An install still removes a `zot` an earlier release left in
-  the work dir, and images already in the store keep serving.
-- The cluster registry is k3sm's own, built into the server, and no separate registry program ships or runs.
-  It serves the same address, `registry-k3sm:6450`, over HTTPS under the cluster CA, collects its own
-  garbage, and takes writes through the same push gate. Images you pushed stay where they are.
+  the work dir, and images already in the store keep serving. It serves the same address,
+  `registry-k3sm:6450`, over HTTPS under the cluster CA, collects its own garbage, and takes writes
+  through the same push gate. Images you pushed stay where they are.
 - A node refuses a GPU pod with a `FailedGPUFit` Event when the units held under `mlx.k3sm.io/gpu` and
   `k3sm.io/gpu` together, plus the pod's own, pass the node's GPU slot count. This now holds for pods that
   name only `mlx.k3sm.io/gpu`, and on a node whose GPU memory ceiling is unknown: a pod bound past the
@@ -535,7 +550,6 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   it as untagged, until prune or the registry's garbage collection removes it.
 - A Pod force-deleted and re-created under the same name before the node synced the delete is now replaced at once: the old Pod stops first, with its preStop hooks and grace period, then the new one starts. Before, the old Pod ran on until the orphan reaper removed it, up to about three minutes, and a new Pod with an identical spec could stay Pending.
 - A `vm` image with paths differing only by case now gets a refusal naming both paths and the fix on a case-insensitive data root, and is refused rather than merged when cloned into a case-insensitive pod rootfs.
-- A `vm` Pod's probes now end when its delete starts, so none runs during `preStop` or while the guest stops. Its relay closes before the guest gets `SIGTERM` and stays closed. It used to close part-way through the grace period and could reopen briefly once the guest had stopped, onto an address macOS may give to another guest. A connection through the relay no longer drains during the grace period. A native Pod's probes are unchanged.
 - A `vm` Pod's probes now end when its delete starts, so none runs during `preStop` or while the guest stops. Its relay now stays up until the guest has stopped, so connections through it can drain and new dials still land during the grace period, then closes once and cannot reopen. It used to close part-way through the grace period and could reopen briefly once the guest had stopped, onto an address macOS may give to another guest. A native Pod's probes are unchanged.
 - The registry now checks a caller's access before it reads the digest or upload id in the request, so
   a caller who may not read or write a repository gets the same 401 or 403 for a malformed digest or
@@ -576,14 +590,13 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   blobs now has to push the blobs first. A descriptor's inline `data` is not honoured: the blob must be in
   the repository, the empty descriptor's included. An index's children and a manifest's subject still need
   not be present; the PUT restarts the garbage collection grace of those that are, on a best-effort basis.
-- A pod whose create failed and which was then deleted no longer keeps its address and references until the node restarts. The orphan reaper releases them once the apiserver has stopped holding the pod.
 - A pod whose create failed and which was then deleted no longer keeps its address and references until the node restarts. The orphan reaper releases them, and removes the pod's log directory, once the apiserver has stopped holding the pod.
 - A pod created under the name of one the node is still finishing a delete for now starts. It could be sent to update the old pod instead, and be left with an address nothing owned or fail for good.
 - A create the runtime refuses after a second create of the same pod took over no longer takes that pod's address and log directory while it runs.
 - A pod deleted while the runtime is still creating it no longer keeps running with no owner. The node deletes it again once the create lands, and keeps the pod's address until that delete has succeeded, so no new pod can be given it beside the running one. A create of a pod the node has already torn down is ignored.
 - The kine that k3sm builds now links `golang.org/x/net` v0.62.0, the version the control-plane binaries and the bundled helm already link, which fixes GO-2026-6860 and GO-2026-6866 in the HTML parser and renderer. It also links the newer `golang.org/x/crypto`, `x/sys`, `x/term`, `x/text` and `x/sync` that x/net version requires. Every node re-stages kine on upgrade.
-- `k3sm` and the etcd, kine and zot it builds now link `github.com/klauspost/compress` v1.20.2, which fixes GO-2026-6865, a panic on two-block frames. Every node re-stages kine and zot on upgrade.
-- The etcd and kine that k3sm builds, and the control-plane binaries (kube-apiserver, kube-scheduler, kube-controller-manager and kubectl), now link OpenTelemetry v1.47.0, which fixes GO-2026-6975 (unbounded memory use when parsing W3C baggage) and GO-2026-6974 (a span attribute length limit that could be bypassed), and in the control-plane binaries also GO-2026-6505 (trace exporter settings, including the endpoint URL, written to info logs). The etcd also links `github.com/gorilla/websocket` v1.5.4-0.20250319132907-e064f32e3674, which fixes GO-2026-6278 (a weak random source for the WebSocket mask key). The etcd, kine and Kubernetes versions stay v3.6.16, v0.17.2 and v1.37.1. Every node re-stages kine on upgrade.
+- `k3sm` and the etcd and kine it builds now link `github.com/klauspost/compress` v1.20.2, which fixes GO-2026-6865, a panic on two-block frames. Every node re-stages kine on upgrade.
+- The etcd and kine that k3sm builds, and the control-plane binaries (kube-apiserver, kube-scheduler, kube-controller-manager and kubectl), now link OpenTelemetry v1.47.0, which fixes GO-2026-6975 (unbounded memory use when parsing W3C baggage) and GO-2026-6974 (a span attribute length limit that could be bypassed), and in the control-plane binaries also GO-2026-6505 (trace exporter settings, including the endpoint URL, written to info logs). The etcd also links `github.com/gorilla/websocket` v1.5.4-0.20250319132907-e064f32e3674, which fixes GO-2026-6278 (a weak random source for the WebSocket mask key). The etcd, kine and Kubernetes versions stay v3.6.16, v0.17.2 and v1.37.3. Every node re-stages kine on upgrade.
 - Turning Spotlight indexing off for the data volume no longer waits indefinitely on `mdutil`. The
   `.metadata_never_index` marker is what excludes the volume and is written first, so the `mdutil`
   call now has a 15 second limit, after which it is stopped and the mount or migration carries on.
@@ -669,7 +682,7 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   file in the data root, which belongs to root. `k3sm install` now creates that one file for the
   service user, mode 0600, and repairs one left owned by root; the data root keeps its mode.
 - The server and agent no longer warn about the mesh key on every start under the service user.
-- The new registry server, which no k3sm command starts yet, holds its clients to more of its limits.
+- The k3sm registry server holds its clients to more of its limits.
   A `DELETE` by digest that sends `If-Match` answers 412 and removes nothing when any tag names the digest; without `If-Match` it
   still removes the tags too. Each principal is limited to its share of the upload sessions and
   answers 503 past it, so the push gate's writers cannot shut out the local CLI, or the reverse.
@@ -770,7 +783,7 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   signature and its version from that one file, so the two checks cannot judge different binaries
   when the installed `k3sm` is a link into a version directory. A link that leads anywhere else
   refuses the install, in developer mode too.
-- A HEAD on the new registry server bounds the write it makes to restart an object's
+- A HEAD on the k3sm registry server bounds the write it makes to restart an object's
   garbage-collection grace: it writes at most once per half-grace per object, never on a tagged
   manifest, and takes the repository lock only for that write, so repeated HEADs no longer queue
   behind pushes and sweeps. A touch that fails on a read-only or degraded store is logged once
@@ -804,8 +817,7 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   read, sent as `If-Match`. The k3sm registry server compares it under the lock the delete takes
   and refuses the delete when a push changed the repository in between, so that push keeps its
   tag, child or referrer; the manifest is listed under the kept manifests as "repository changed
-  at delete", not as a failure. zot, the server the daemon still runs, ignores `If-Match`, so
-  until the k3sm registry replaces it the window described above stays open. A repository
+  at delete", not as a failure. A repository
   deleted since the plan is now reported as gone, no longer as unreadable; one whose directory
   is still there but damaged stays unreadable. An `If-Match` that is empty or malformed is
   refused with 412 and deletes nothing.
