@@ -22,8 +22,8 @@ findings as high severity, and include the affected component and a reproduction
 
 ## Supported versions
 
-Please report against the latest `main`. A supported-versions policy is published
-with the first stable release.
+Security fixes go into the latest published release and `main`. Older releases are
+not patched. Please report against the latest release or `main`.
 
 ## Disclosure process
 
