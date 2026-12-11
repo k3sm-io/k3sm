@@ -147,7 +147,7 @@ const (
 	// BringUpSlowBackoffCap bounds the doubling.
 	BringUpSlowBackoffCap = 10 * time.Minute
 	// BringUpSlowStreakLimit is the streak of consecutive slow laps that parks
-	// the daemon after all: a host that stays overloaded for roughly an hour of
+	// the daemon after all: a host that stays overloaded for about 48 minutes of
 	// backed-off laps (30 s + 1 m + 2 m + 4 m + 8 m + 10 m + 10 m, plus a
 	// ninety-second health wait each) needs an operator, not another lap.
 	BringUpSlowStreakLimit = 8

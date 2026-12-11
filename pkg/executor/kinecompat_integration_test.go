@@ -20,7 +20,8 @@ limitations under the License.
 //
 // Build-tagged `kinecompat` because they need two REAL kine binaries — the pin k3sm is
 // leaving and the pin it is moving to — which the caller builds and names in
-// K3SM_KINE_OLD / K3SM_KINE_NEW. hack/acceptance/B69.sh is that caller.
+// K3SM_KINE_OLD / K3SM_KINE_NEW. The kine upgrade acceptance gate under hack/acceptance
+// is that caller.
 //
 // What they prove is narrow and deliberate: an existing single-node datastore written
 // by the old pin is still fully readable by the new one (FORWARD), and a datastore the
@@ -68,7 +69,7 @@ func kineBinaries(t *testing.T) (old, new string) {
 	old, new = os.Getenv("K3SM_KINE_OLD"), os.Getenv("K3SM_KINE_NEW")
 	for name, p := range map[string]string{"K3SM_KINE_OLD": old, "K3SM_KINE_NEW": new} {
 		if p == "" {
-			t.Fatalf("%s is unset — the kinecompat tests need both kine binaries; run them via hack/acceptance/B69.sh", name)
+			t.Fatalf("%s is unset — the kinecompat tests need both kine binaries; run them via the kine upgrade acceptance gate under hack/acceptance", name)
 		}
 		if _, err := os.Stat(p); err != nil {
 			t.Fatalf("%s=%s: %v", name, p, err)

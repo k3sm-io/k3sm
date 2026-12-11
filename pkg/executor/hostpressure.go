@@ -28,9 +28,10 @@ import (
 // The host-pressure reading behind the slow bring-up classification.
 //
 // The node budget's pressure monitor (pkg/provider) cannot be imported here:
-// pkg/provider imports this package. So this is the narrow slice the slow
-// bring-up needs, the one- and five-minute load averages per core, read from
-// the same vm.loadavg sysctl uptime(1) prints.
+// an in-package pkg/provider test imports this package, so the import would be
+// a cycle. So this is the narrow slice the slow bring-up needs, the one- and
+// five-minute load averages per core, read from the same vm.loadavg sysctl
+// uptime(1) prints.
 
 // HostLoadPerCorePressured is the load average per core at or above which the
 // host counts as under pressure. Two runnable threads per core means every core
