@@ -30,7 +30,9 @@ miss() { echo "release-notes-budget-note: FAIL: $1"; fail=1; }
 
 # Each pattern is matched against the whole file with newlines folded to spaces.
 has() { # file pattern label
-	tr '\n' ' ' <"$1" | tr -s ' ' | grep -qE -- "$2" || miss "$3"
+	local flat
+	flat="$(tr '\n' ' ' <"$1" | tr -s ' ')"
+	grep -qE -- "$2" <<<"$flat" || miss "$3"
 }
 
 n="$(grep -c 'A pinned sharded `MLXModel` answers to its `spec.model` name too' "$CL" || true)"
@@ -43,8 +45,9 @@ has "$CL" 'A first sweep that the brake stops still records that it ran, so the 
 if [ "$SKIP_DOC" -eq 1 ]; then
 	echo "release-notes-budget-note: note: budget doc assertion skipped, no ../apis sibling and K3SM_BUDGET_DOC unset"
 elif [ -f "$DOC" ]; then
-	tr '\n' ' ' <"$DOC" | sed 's#// ##g' | tr -s ' ' | grep -q 'On a same-major resume the magic word already holds, so the page stays recognised while the other header words are rewritten, which is why readers retry' || miss "budget doc magic-word note not narrowed"
-	tr '\n' ' ' <"$DOC" | sed 's#// ##g' | tr -s ' ' | grep -q 'so a page whose header is mid-rewrite is not yet recognised' && miss "budget doc keeps the broad magic-word sentence"
+	flat_doc="$(tr '\n' ' ' <"$DOC" | sed 's#// ##g' | tr -s ' ')"
+	grep -q 'On a same-major resume the magic word already holds, so the page stays recognised while the other header words are rewritten, which is why readers retry' <<<"$flat_doc" || miss "budget doc magic-word note not narrowed"
+	grep -q 'so a page whose header is mid-rewrite is not yet recognised' <<<"$flat_doc" && miss "budget doc keeps the broad magic-word sentence"
 else
 	miss "budget doc not found: $DOC"
 fi

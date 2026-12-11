@@ -852,7 +852,7 @@ t5() {
 		esac
 		out="$(kc exec -n "$NS" "$pod" -- "$PYBIN" -c "$PROBE_COPYRUN" 2>&1 || true)"
 		printf '%s\n' "$out" >"$EV/t.5.$pod.copyrun"
-		measure "t5_${m}_copied_chmod_x_file" "$(grep -o 'COPYRUN-[A-Z]*' <<<"$out" | head -n 1 || echo unread)"
+		measure "t5_${m}_copied_chmod_x_file" "$(grep -o 'COPYRUN-[A-Z]*' <<<"$out" | sed -n 1p || echo unread)"
 	done
 	ph="$(wait_done mst-egress-control)" || { bad "the egress control did not finish ($ph)"; return 1; }
 	logs="$(kc logs mst-egress-control -n "$NS" 2>&1 || true)"

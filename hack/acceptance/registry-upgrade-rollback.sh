@@ -671,9 +671,10 @@ zot_started() {
 # returns. Wait, bounded by REGISTRY_WAIT, until `image ls` answers. It never
 # fails a step: the step that reads the registry next judges it.
 registry_settled() {
-	local deadline=$((SECONDS + REGISTRY_WAIT))
+	local deadline=$((SECONDS + REGISTRY_WAIT)) reach
 	while :; do
-		ku image ls -o json 2>/dev/null | lab_py ls-reachable 2>/dev/null | grep -qx yes && return 0
+		reach="$(ku image ls -o json 2>/dev/null | lab_py ls-reachable 2>/dev/null || true)"
+		grep -qx yes <<<"$reach" && return 0
 		[ "$SECONDS" -lt "$deadline" ] || return 0
 		sleep 5
 	done
@@ -1165,7 +1166,7 @@ s_d3() {
 		return 1
 	}
 	store_verdict "$EVIDENCE/store-zot.txt" "$EVIDENCE/store-k3sm.txt" k3sm >"$EVIDENCE/d.3-verdict.txt" || {
-		why "$(grep -E '^(NONZOT|MODE|OWNER|DB) ' "$EVIDENCE/d.3-verdict.txt" | head -3 | tr '\n' ';') (d.3-verdict.txt)"
+		why "$(grep -E '^(NONZOT|MODE|OWNER|DB) ' "$EVIDENCE/d.3-verdict.txt" | sed -n 1,3p | tr '\n' ';') (d.3-verdict.txt)"
 		return 1
 	}
 	DETAIL="zot-shaped (d.3-verdict.txt)"
@@ -1240,7 +1241,7 @@ s_e3() {
 s_e4() {
 	snapshot rollback || return 1
 	store_verdict "$EVIDENCE/store-zot.txt" "$EVIDENCE/store-rollback.txt" zot >"$EVIDENCE/e.4-verdict.txt" || {
-		why "$(grep -E '^(NONZOT|MODE|OWNER) ' "$EVIDENCE/e.4-verdict.txt" | head -3 | tr '\n' ';') (e.4-verdict.txt)"
+		why "$(grep -E '^(NONZOT|MODE|OWNER) ' "$EVIDENCE/e.4-verdict.txt" | sed -n 1,3p | tr '\n' ';') (e.4-verdict.txt)"
 		return 1
 	}
 	DETAIL="zot-shaped (e.4-verdict.txt)"
@@ -1331,9 +1332,9 @@ lab_main() {
 	case "$EVIDENCE" in /*) ;; *) lab_refuse "--evidence must be absolute" ;; esac
 	for a in "$GC_WAIT" "$ZOT_GC_WAIT"; do case "$a" in '' | *[!0-9]*) lab_refuse "a wait must be seconds (got '$a')" ;; esac; done
 	for a in "$OLD_SET" "$NEW_SET"; do [ -x "$a/k3sm" ] || lab_refuse "$a/k3sm is not an executable: name a stage.sh tree"; done
-	ZOT_BIN="$(find "$OLD_SET" -name zot -type f | head -1)"
+	ZOT_BIN="$(find "$OLD_SET" -name zot -type f | sed -n 1p)"
 	[ -n "$ZOT_BIN" ] || lab_refuse "the old set $OLD_SET has no zot member: it is not a zot-era build"
-	[ -z "$(find "$NEW_SET" -name zot | head -1)" ] || lab_refuse "the new set $NEW_SET has a zot member: it is not main"
+	[ -z "$(find "$NEW_SET" -name zot | sed -n 1p)" ] || lab_refuse "the new set $NEW_SET has a zot member: it is not main"
 	OLD_VER="$("$OLD_SET/k3sm" version 2>/dev/null | sed -n 1p)"
 	NEW_VER="$("$NEW_SET/k3sm" version 2>/dev/null | sed -n 1p)"
 	[ -n "$OLD_VER" ] && [ -n "$NEW_VER" ] || lab_refuse "a set's k3sm does not report its version"

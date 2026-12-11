@@ -261,8 +261,10 @@ measure() {
 	local td; td="$(sha_of "$d/tag-layer")"
 	upload bench/tags "$d/tag-layer" "$td"
 	put_manifest bench/tags t1 "$td" "$(wc -c <"$d/tag-layer" | tr -d ' ')"
+	local code
 	for i in $(seq 2 200); do
-		"${CURL[@]}" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary "@$RUN/m.json" "$BASE/v2/bench/tags/manifests/t$i" | grep -q '^201$'
+		code="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary "@$RUN/m.json" "$BASE/v2/bench/tags/manifests/t$i")"
+		grep -q '^201$' <<<"$code"
 	done
 	t0="$(now)"
 	"${CURL[@]}" "$BASE/v2/bench/tags/tags/list?n=1000" >"$RUN/tags.json"

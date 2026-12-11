@@ -3150,7 +3150,7 @@ fetchcase() {
 	FAKE_KLOG="$WORK/klog" FAKE_APPLIED="$WORK/applied.yaml" FAKE_PV="$PV" KUBECTL="$FAKEKUBECTL" \
 		K3SM_MLX_WORK="$OPCACHE" "$STAGEJOB" fetch 2>&1
 }
-deleted_last() { [ "$(grep -c ' delete pod mlx-serve-stage-reader ' "$WORK/klog")" -ge 2 ] && tail -1 "$WORK/klog" | grep -q ' delete pod mlx-serve-stage-reader '; }
+deleted_last() { [ "$(grep -c ' delete pod mlx-serve-stage-reader ' "$WORK/klog")" -ge 2 ] && grep -q ' delete pod mlx-serve-stage-reader ' <<<"$(tail -1 "$WORK/klog")"; }
 
 mkstage
 out="$(fetchcase)"; rc=$?

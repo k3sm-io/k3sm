@@ -1092,7 +1092,7 @@ load_wrappers() {
 				else
 					case "/$p/" in */./* | */../*) bad="${bad}  $WRAPPERS_FILE:$n: '$p' has a . or .. component"$'\n' ;; esac
 					case "/$p" in */-*) bad="${bad}  $WRAPPERS_FILE:$n: '$p' has a component that starts with -"$'\n' ;; esac
-					if [ -L "$p" ] || git ls-files -s -- "$p" | grep -q '^120000 '; then
+					if [ -L "$p" ] || grep -q '^120000 ' <<<"$(git ls-files -s -- "$p")"; then
 						bad="${bad}  $WRAPPERS_FILE:$n: '$p' is a symlink: a wrapper graph and its lock are regular files"$'\n'
 					fi
 				fi

@@ -373,7 +373,9 @@ fi
 # A lone clone without origin/main skips, saying so; a synced main checks nothing.
 echo "==> [k3sm] DCO sign-off (commits not on origin/main)"
 dco_signed() { # <author-email> <message>: exit 0 iff a Signed-off-by line names the email
-	printf '%s\n' "$2" | grep -iE '^Signed-off-by: ' | grep -qiF "<$1>"
+	local so
+	so="$(grep -iE '^Signed-off-by: ' <<<"$2" || true)"
+	grep -qiF "<$1>" <<<"$so"
 }
 dco_signed 'a+b@users.noreply.github.com' 'x
 

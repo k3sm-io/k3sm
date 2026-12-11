@@ -134,7 +134,7 @@ resolve_gate_mode() {
 					# SwiftPM resource, fixture or documentation catalog the build reads: not a doc.
 					unmapped="$(printf '%s\n' "$changed" | awk '/^$/ { next } /^(Sources|Tests)\// || /\.docc\// { print; next } /\.md$/ || /^docs\// || /^(LICENSE|NOTICE|DCO)$/ { next } { print }')"
 					if [ -n "$unmapped" ]; then
-						mode_reason="--packages: no Swift selector; full gate (the diff against $base changes $(printf '%s\n' "$unmapped" | head -1))"
+						mode_reason="--packages: no Swift selector; full gate (the diff against $base changes $(sed -n 1p <<<"$unmapped"))"
 					else
 						mode=packages mode_reason="--packages: no Swift selector and only doc files changed against $base; vet and test skipped"
 						vet_set=() test_set=()
@@ -152,7 +152,7 @@ resolve_gate_mode() {
 				if [ -z "$base" ] || ! git rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1; then
 					mode_reason="--packages: no $gate_module package listed and the diff base does not resolve; full gate"
 				elif changed="$( { git diff --name-only "$base" -- && git ls-files --others --exclude-standard; } 2>"$ci_tmp/diff.err")"; then
-					if printf '%s\n' "$changed" | grep -q '\.go$'; then
+					if grep -q '\.go$' <<<"$changed"; then
 						echo "FAIL: [$gate_repo] --packages lists no $gate_module package, but the diff against $base holds Go changes:" >&2
 						printf '%s\n' "$changed" | grep '\.go$' | sed 's/^/    /' >&2
 						echo "    the selector cannot legitimately answer that; refusing a silent green" >&2
@@ -163,7 +163,7 @@ resolve_gate_mode() {
 					# empty list cannot say which, so it runs the full gate.
 					unmapped="$(printf '%s\n' "$changed" | grep -v -e '^$' -e '\.md$' -e '^docs/' -e '^LICENSE$' -e '^NOTICE$' -e '^DCO$' || true)"
 					if [ -n "$unmapped" ]; then
-						mode_reason="--packages: no $gate_module package listed and the diff against $base changes a non-doc file the gate cannot map ($(printf '%s\n' "$unmapped" | head -1)); full gate"
+						mode_reason="--packages: no $gate_module package listed and the diff against $base changes a non-doc file the gate cannot map ($(sed -n 1p <<<"$unmapped")); full gate"
 					else
 						mode=packages mode_reason="--packages: no $gate_module package listed and only doc files changed against $base; vet and test skipped"
 						vet_set=() test_set=()

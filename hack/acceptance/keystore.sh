@@ -1334,7 +1334,7 @@ if [ "$mode" = listed ]; then
 	while IFS='|' read -r cid phrase; do
 		[ -n "$cid" ] || continue
 		nclaims=$((nclaims + 1))
-		drow="$(grep -E -- "^\| $cid \| " "$doc" | head -n 1 | tr -d '`' || true)"
+		drow="$(grep -E -- "^\| $cid \| " "$doc" | sed -n 1p | tr -d '`' || true)"
 		k="$(row_index "$cid")"
 		sdesc=""
 		if [ -n "$k" ]; then sdesc="${R_DESC[$k]}"; fi
@@ -1348,7 +1348,7 @@ if [ "$mode" = listed ]; then
 		case "$cid" in ks-*) ;; *) continue ;; esac
 		k="$(row_index "$cid")"
 		[ -n "$k" ] || continue
-		drow="$(grep -E -- "^\| $cid \| " "$doc" | head -n 1 || true)"
+		drow="$(grep -E -- "^\| $cid \| " "$doc" | sed -n 1p || true)"
 		if [ -z "$drow" ]; then
 			drift="$drift; $cid has no row in the design's table"
 			continue
