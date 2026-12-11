@@ -41,16 +41,16 @@ import (
 // user-scope floor", "The audit log"): keystore-user-floor.log and
 // keystore-audit.log, each owned by the service
 // user at mode 0600 with the BSD system append-only flag (SF_APPEND, which
-// chflags spells sappnd) set by root at install. The K0 spike measured that
-// flag on the rig's APFS data volume at kern.securelevel 0: the service user
-// can append and cannot truncate, overwrite, rename, unlink or clear it. The
+// chflags spells sappnd) set by root at install. On an APFS data volume at
+// kern.securelevel 0 that flag was measured to let the service user append
+// and not truncate, overwrite, rename, unlink or clear the file. The
 // store reaches each through an interface on FileStore, and New installs
 // the file-backed ones below; tests may install in-memory fakes.
 //
 // Each file is opened per use through descriptors on the data root and the
-// logs directory, each judged, by openat with O_NOFOLLOW, and judged on its own descriptor: a regular file
-// with one link, owned by the service user, mode 0600, and SF_APPEND set,
-// read through the flag-source seam. A clear flag is errLogNotAppendOnly
+// logs directory, each opened by openat with O_NOFOLLOW and judged on its
+// own descriptor: a regular file with one link, owned by the service user,
+// mode 0600, and SF_APPEND set, read through the flag-source seam. A clear flag is errLogNotAppendOnly
 // and a wrong owner, mode or type errLogUntrusted; nothing is read from or
 // appended to such a file. Opening per use means an append always lands in
 // the file the canonical name holds now, never in one a maintenance verb
@@ -343,9 +343,10 @@ var (
 // the floor holds damage no key can be read from, a put or deliver line and
 // a generation the floor has no line for: a skipped line could be a
 // tombstone, so a live line written now could bring a deleted entry back.
-// No verb clears it yet: root reads the damage and acknowledges damage no
-// key can be read from as root maintenance, which never lifts a key's taint.
-var errFloorDegraded = fmt.Errorf("the user-scope floor %s holds damaged lines, one of which could be a tombstone or a later sequence for this key (or, when no key can be read from it, for any key), so this put, deliver or read is refused; rm and withdraw still run; root must read the damage count (CheckLogBounds, at the server's start), and can acknowledge damage no key can be read from as root maintenance, which never lifts a key's taint", userFloorLogName)
+// No verb clears it: the store's root-only acknowledgement (ackFloorDamage)
+// lifts only damage no key can be read from and has no verb, and nothing
+// lifts a key's taint.
+var errFloorDegraded = fmt.Errorf("the user-scope floor %s holds damaged lines, one of which could be a tombstone or a later sequence for this key (or, when no key can be read from it, for any key), so this put, deliver or read is refused; rm and withdraw still run", userFloorLogName)
 
 // floorTombstone is a tombstone line's last field, where a live line has
 // its sequence.

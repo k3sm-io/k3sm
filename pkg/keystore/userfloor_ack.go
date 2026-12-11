@@ -144,7 +144,7 @@ func (s *FileStore) readFloorAck() (floorAck, bool) {
 	}
 	if err := judgeRootFile(fd, &st, floorAckName, int64(s.floorUID)); err != nil {
 		if fix := rootFileFlagRepair(err, s.dataRoot, floorAckName); fix != "" {
-			slog.Warn("the floor acknowledgement carries a file flag, so it is ignored and acknowledging again cannot replace it; the first repair clears the flag on this root-owned file, then acknowledge again", "file", floorAckName, "repair", fix)
+			slog.Warn("the floor acknowledgement carries a file flag, so it is ignored; the first repair clears the flag on this root-owned file", "file", floorAckName, "repair", fix)
 		}
 		return floorAck{}, false
 	}

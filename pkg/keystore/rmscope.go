@@ -34,9 +34,8 @@ import (
 
 // errScopeHasDeliveries refuses an rm-scope of a scope whose delivery
 // record names any delivery: removing it would leave each delivered Secret
-// with no record to find it by, and rm-scope's revocation of those Secrets
-// (docs/design/keystore.md § "rm-scope revokes first") is not built yet.
-var errScopeHasDeliveries = errors.New("the scope's delivery record names deliveries, and rm-scope does not yet delete their Secrets: withdraw each delivery first; nothing was changed")
+// with no record to find it by, and rm-scope does not revoke them itself.
+var errScopeHasDeliveries = errors.New("the scope's delivery record names deliveries, and rm-scope does not delete their Secrets: withdraw each delivery first; nothing was changed")
 
 // RemoveScopeResult is what a clean RemoveScope did.
 type RemoveScopeResult struct {

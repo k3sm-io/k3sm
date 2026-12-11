@@ -359,11 +359,11 @@ func TestListWithoutScopeIsEmpty(t *testing.T) {
 	}
 }
 
-// deliver, withdraw and deliveries are known operations answered refused
-// until the delivery slice serves them: a stable code, never unknown-op;
+// deliver, withdraw and deliveries are known operations the socket answers
+// refused: a stable code, never unknown-op;
 // they reach no store, each is recorded as the socket's own refusal,
 // not-served, and the connection stays open.
-func TestDeliveryOpsRefusedUntilDeliverySlice(t *testing.T) {
+func TestDeliveryOpsRefusedNotServed(t *testing.T) {
 	st := &countingStore{}
 	h, err := NewOpsHandler(time.Now, st)
 	if err != nil {
@@ -409,7 +409,7 @@ type namedCase struct {
 	lineOp string
 }
 
-// namedCases are U45's operations that take a name: read-for-exec, rotate
+// namedCases are the operations that take a name: read-for-exec, rotate
 // (with a value and from_version), rm, deliver, withdraw and deliveries.
 var namedCases = []namedCase{
 	{OpReadForExec, nil, nil, "exec-read"},
@@ -509,7 +509,7 @@ func assertRefusedLikeAbsent(t *testing.T, r *opsRig, other string) {
 	}
 }
 
-// TestCrossUserRefusedFakePeerCred (U45): a peer with uid B, in its normal
+// TestCrossUserRefusedFakePeerCred: a peer with uid B, in its normal
 // state (a started scope, under its rate limit and share), asks for
 // read-for-exec, rotate (with a value and from_version) and rm of uid A's
 // entry, and lists; every reply is byte for byte the reply for an absent
@@ -517,7 +517,7 @@ func assertRefusedLikeAbsent(t *testing.T, r *opsRig, other string) {
 // own scope only, and nothing of A's scope is opened or audited: A's scope
 // key is unreadable throughout, so an open would answer otherwise, and A's
 // value is unchanged after. (The delivery operations are also asked, but
-// they are not served yet and answer refused to every caller alike, so
+// they are not served on the socket and answer refused to every caller alike, so
 // they show nothing about cross-user refusal here.)
 func TestCrossUserRefusedFakePeerCred(t *testing.T) {
 	r := refusalRig(t)
@@ -546,7 +546,7 @@ func TestCrossUserRefusedFakePeerCred(t *testing.T) {
 	}
 }
 
-// TestCrossUserRefusedShareSpent (U45, the qualifier): once peer B's log
+// TestCrossUserRefusedShareSpent (the qualifier): once peer B's log
 // share is spent, B's own absent name answers from B's own state,
 // log-full, but another uid's name, and a system/ name, still answer
 // not-found in every form, refused before any scope of theirs is opened:
@@ -594,7 +594,7 @@ func TestCrossUserRefusedShareSpent(t *testing.T) {
 	}
 }
 
-// TestNonRootCannotNameSystemEntries (U45): a peer naming a system/ entry,
+// TestNonRootCannotNameSystemEntries: a peer naming a system/ entry,
 // one that exists, is answered as for an absent entry of its own, byte for
 // byte, audited under its own uid; the system entry's directory is
 // unreadable throughout, so an open would answer otherwise.
@@ -635,7 +635,7 @@ func (c *replyWatch) Write(b []byte) (int, error) {
 	return c.Conn.Write(b)
 }
 
-// TestAuditBeforeReply (U32): for put, rotate (with a value and with
+// TestAuditBeforeReply: for put, rotate (with a value and with
 // from_version), read-for-exec, list and rm, and for the store's own
 // refusals among them (rm of an absent entry, put of an existing one,
 // read-for-exec of another uid's), the request's one audit line, with its
@@ -690,7 +690,7 @@ func TestAuditBeforeReply(t *testing.T) {
 	}
 }
 
-// TestAuditFailureAfterCommitRepliesCommittedAuditFailed (U112, the
+// TestAuditFailureAfterCommitRepliesCommittedAuditFailed (the
 // socket's half): with appends failing, a rotate and an rm commit, then
 // fail to append, and answer ok with their reply and the warning
 // committed; audit failed, counted unaudited; a put, a grant, and a read,

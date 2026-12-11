@@ -306,7 +306,7 @@ func noKeystoreSocket(name string, scope doctorUserScope, serr error) checkResul
 	remedy, text := doctorNotActivatedRemedy, socket.NotActivatedRemedy
 	if has {
 		remedy = doctorParentMissingRemedy
-		text = "the plist has the socket entry, but launchd has no `keys` socket for this job: its loaded definition has no such entry, or a parent of the socket path is missing (measured with three missing levels); or the server has not started yet or is restarting; " + socket.ParentMissingRemedy
+		text = "the plist has the socket entry, but launchd has no `keys` socket for this job: its loaded definition has no such entry, or a parent of the socket path is missing; or the server has not started yet or is restarting; " + socket.ParentMissingRemedy
 	}
 	return checkResult{name: name, status: statusWarn, detail: fmt.Sprintf("keystore user scope: start checks pass, but no listening socket at %s [%v]; %s", scope.sockPath, serr, text), remedy: remedy}
 }
