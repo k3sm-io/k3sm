@@ -55,7 +55,8 @@ const (
 var errConnReset = errors.New("read tcp 100.64.1.255:55559->100.64.0.1:6444: read: connection reset by peer")
 
 // rollRig is a worker's Watcher on a fake apiserver that can go away: while
-// down, every read and write of the Node fails the way the tracer's did.
+// down, every read and write of the Node fails the way a real server restart's
+// did (a connection reset).
 type rollRig struct {
 	t  *testing.T
 	cs *fake.Clientset
@@ -245,8 +246,8 @@ func (r *rollRig) phaseOnNode() string {
 	return string(p)
 }
 
-// TestRollSurvivesAStatusWriteLostToAServerRestart is the tracer's stall: the
-// server restarts as a worker writes a phase, the write fails with a connection
+// TestRollSurvivesAStatusWriteLostToAServerRestart is the stall an
+// observed roll hit: the server restarts as a worker writes a phase, the write fails with a connection
 // reset, and the worker must carry the roll on when the server is back, without
 // fetching or swapping anything twice.
 func TestRollSurvivesAStatusWriteLostToAServerRestart(t *testing.T) {
