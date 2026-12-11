@@ -184,11 +184,12 @@ its `keystore-user-scope` row says only what it can check:
     it is refused the socket (measured). The server logs one warning, `launchd activated no
     socket for this server`, and does not retry.
   - with the entry, launchd has no `keys` socket for this job: its loaded definition has no
-    such entry, or a parent of the socket path is missing (measured with three missing
-    levels); or the server has not started yet or is restarting. It names `run sudo k3sm
-    install (it rewrites and reloads the server's definition); if the data root is on a volume
-    that is not mounted, mount it first`. The server logs one warning, `launchd has no keys
-    socket for this job`, and does not retry until it is restarted.
+    such entry, or a parent of the socket path is missing; or the server has not started yet
+    or is restarting. It names `run sudo k3sm install (it rewrites and reloads the server's
+    definition); if the data root is on a volume that is not mounted, mount it first`. The
+    server logs one warning, ``launchd has no `keys` socket for this job: its loaded definition
+    has no such entry, or a parent of the socket path is missing``, and does not retry until it
+    is restarted.
   The PASS line states path facts only. `doctor` cannot see inside the server, so it cannot
   tell whether the server is serving the socket. A socket stays at the path in two cases where
   nothing serves it: after the job is unloaded (`launchctl bootout` leaves `keys.sock`), and
