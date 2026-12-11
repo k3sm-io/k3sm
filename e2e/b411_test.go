@@ -49,7 +49,7 @@ import (
 )
 
 // The apiserver aggregation layer's request-header trust, proven against a
-// live kube-apiserver on a test environment. Run by hack/acceptance/B411.sh under K3SM_LAB=1 on
+// live kube-apiserver on a test environment. Run by the request-header trust acceptance gate under K3SM_LAB=1 on
 // the server Mac, which sets:
 //
 //	B411_WORK_DIR     the server's work dir (default /var/lib/k3sm/server)
@@ -178,7 +178,7 @@ func startB411Backend(t *testing.T, c *Cluster) *b411Backend {
 	ctx := context.Background()
 	node := os.Getenv("B411_SERVER_NODE")
 	if node == "" {
-		t.Fatal("B411_SERVER_NODE is unset: run via hack/acceptance/B411.sh, which pins the backend to the server node")
+		t.Fatal("B411_SERVER_NODE is unset: run via the request-header trust acceptance gate, which pins the backend to the server node")
 	}
 	suffix := runSuffix(t)
 	b := &b411Backend{webhookBackend{suffix: suffix, ns: "b411-" + suffix, svc: "echo-" + suffix}}

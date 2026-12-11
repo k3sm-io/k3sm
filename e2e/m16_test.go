@@ -51,7 +51,7 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-// M16 webhook-delivery criteria — the two tests the M16 plan's R14 names, and the
+// M16 webhook-delivery criteria — the two tests the M16 milestone names, and the
 // only part of the m16.2 rung that can be proven WITHOUT the upstream serving
 // chart. They stand on their own: the chart's operator ships both a validating
 // admission webhook and a CRD conversion webhook referenced BY SERVICE, and on
@@ -111,7 +111,7 @@ import (
 //	  -run '^Test(Admission|Conversion)WebhookDeliveryThroughProxy$' \
 //	  -timeout 20m ./e2e/ -v
 //
-// These carry no TestM16 prefix by design (R14 fixes the names), so the future
+// These carry no TestM16 prefix by design (the milestone fixes the names), so the future
 // hack/acceptance/m16.sh m16.2 rung selects them with that -run pattern.
 
 // webhookProbeImage is the vm-Pod backend image, DIGEST-PINNED. It is the spike's
