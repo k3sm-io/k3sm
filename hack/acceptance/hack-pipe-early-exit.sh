@@ -38,14 +38,18 @@
 # not seen, and neither is a library sourced through a path that is only a
 # variable ("$LIB").
 #
-# Usage: hack/acceptance/hack-pipe-early-exit.sh --check
+# Usage: hack/acceptance/hack-pipe-early-exit.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 FIXTURES="$HERE/testdata/hack-pipe-early-exit"
 ME="$(basename "$0" .sh)"
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 PASS=0; FAIL=0
 ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "FAIL  $2"; FAIL=$((FAIL+1)); fi; }

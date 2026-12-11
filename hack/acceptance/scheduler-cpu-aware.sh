@@ -33,6 +33,7 @@
 #   K3SM_LAB=1 hack/acceptance/scheduler-cpu-aware.sh --lab --place 6 --expect-on mac-b
 #   K3SM_LAB=1 hack/acceptance/scheduler-cpu-aware.sh --lab --place 6 --expect-spread
 #   hack/acceptance/scheduler-cpu-aware.sh --plan
+#   hack/acceptance/scheduler-cpu-aware.sh   (prints LAB-PENDING, exit 3)
 # Env: KUBECTL (default kubectl), K3SM_SCHEDULER_CPU_AWARE_CONTEXT (a kubeconfig context, default the
 # current one), K3SM_LAB_TOLERATE_KEYS (hack/lab/lib/tolerations.sh).
 set -euo pipefail
@@ -207,7 +208,10 @@ EOF
 
 main() {
 	local mode="" node="" want="" n="" expect="" target="" timeout=420
-	[ $# -gt 0 ] || usage
+	if [ $# -eq 0 ]; then
+		echo "LAB-PENDING  $GATE: not a pass: lab-only; run it with K3SM_LAB=1 --lab on the rig (--plan lists the legs)"
+		exit 3
+	fi
 	while [ $# -gt 0 ]; do
 		case "$1" in
 		--plan) plan; exit 0 ;;

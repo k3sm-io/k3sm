@@ -34,7 +34,8 @@
 # listed test that does not exist yet is PENDING, not a pass. The runtimed
 # rows run in the sibling checkout the k3sm module resolves through go.work.
 #
-# Usage: <this script> --check | --self-test
+# Usage: <this script> [--check] | --self-test
+# No argument and --check are the same run.
 # Exit 0 pass, 1 fail, 2 usage, 3 PENDING (everything present passed, and at
 # least one listed test does not exist yet).
 set -euo pipefail
@@ -170,7 +171,7 @@ GO
 }
 
 case "${1:-}:$#" in
---check:1) check ;;
+:0 | --check:1) check ;;
 --self-test:1) self_test ;;
-*) echo "usage: $0 --check | --self-test" >&2; exit 2 ;;
+*) echo "usage: $0 [--check] | --self-test" >&2; exit 2 ;;
 esac

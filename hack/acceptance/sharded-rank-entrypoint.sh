@@ -18,12 +18,14 @@
 # Then py_compile over the module and the module's own selftest driver, which
 # needs no staged tree for its entrypoint rung.
 #
-# Usage: hack/acceptance/sharded-rank-entrypoint.sh --check [<k3sm_shard.py>]
+# Usage: hack/acceptance/sharded-rank-entrypoint.sh [--check [<k3sm_shard.py>]]
 #   The optional path checks another copy of the module (a red-before proof).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
+# No argument is a --check run.
+[ $# -eq 0 ] && set -- --check
 [ "${1:-}" = "--check" ] && [ $# -le 2 ] || { echo "usage: $0 --check [<k3sm_shard.py>]" >&2; exit 2; }
 MODULE="${2:-$K3SM_ROOT/hack/images/mlx-serve/k3sm_shard.py}"
 [ -f "$MODULE" ] || { echo "sharded-rank-entrypoint: FAIL: no module at $MODULE"; exit 1; }

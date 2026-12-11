@@ -97,13 +97,17 @@
 #                                                   with no manifests array included
 # then the gc package, also under -race.
 #
-# Usage: hack/acceptance/registry-gc-manifest-read.sh --check
+# Usage: hack/acceptance/registry-gc-manifest-read.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 LABEL="registry gc"
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 cd "$K3SM_ROOT"
 export CGO_ENABLED=1

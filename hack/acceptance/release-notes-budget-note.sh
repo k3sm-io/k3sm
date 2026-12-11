@@ -13,12 +13,16 @@
 #   - a first GC sweep stopped by the brake still records that it ran
 #   - the magic-word note says a same-major resume stays recognised, which is why readers retry
 #
-# Usage: hack/acceptance/release-notes-budget-note.sh --check
+# Usage: hack/acceptance/release-notes-budget-note.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 CL="${K3SM_CHANGELOG:-$K3SM_ROOT/CHANGELOG.md}"
 DOC="${K3SM_BUDGET_DOC:-$K3SM_ROOT/../apis/budget/v1alpha1/doc.go}"

@@ -16,7 +16,7 @@
 # Inputs are generated from a fixed seed: no download, no network, no
 # cluster, no privilege. The report states the limits of synthetic data.
 #
-# Usage: model-dedupe-measurement.sh --measure [--evidence DIR]
+# Usage: model-dedupe-measurement.sh [--measure [--evidence DIR]]
 #   --evidence  where the report goes (created). Default: a new temp dir,
 #               printed on the last ladder line.
 # Exit 0 pass, 1 fail, 2 usage.
@@ -26,6 +26,8 @@ K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 SELF="$HERE/model-dedupe-measurement.sh"
 GATE=model-dedupe-measurement
 
+# No argument is a --measure run: it is hermetic (generated inputs, a temp evidence dir).
+[ $# -eq 0 ] && set -- --measure
 [ "${1:-}" = "--measure" ] || { echo "usage: $0 --measure [--evidence DIR]" >&2; exit 2; }
 shift
 EVIDENCE=""

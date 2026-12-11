@@ -25,15 +25,16 @@
 # then the status probe, the executor's zot tolerance and reap tiers, and the
 # install's removal of a leftover zot.
 #
-# Usage: hack/acceptance/registry-ingest-child.sh --check
+# Usage: hack/acceptance/registry-ingest-child.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
-if [ "${1:-}" != "--check" ] || [ $# -ne 1 ]; then
-	echo "usage: $0 --check" >&2
-	exit 2
-fi
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 cd "$K3SM_ROOT"
 export CGO_ENABLED=1

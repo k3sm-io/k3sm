@@ -106,6 +106,9 @@
 # (the run log names it); 2 usage; 3 not run (K3SM_LAB unset or a p.0 refusal), the
 # rig untouched.
 #
+# With no argument it runs --self-test, then prints LAB-PENDING and exits 3: the
+# rungs are owed on the rig, never a pass.
+#
 # Usage:  <this script> --plan
 #         <this script> --self-test
 #         K3SM_LAB=1 <this script> --lab --model-dir DIR --model-sums FILE --evidence DIR
@@ -1612,6 +1615,11 @@ usage() {
 }
 
 case "${1:-}" in
+"")
+	[ $# -eq 0 ] || usage
+	self_test
+	echo "LAB-PENDING  $GATE: not a pass: the self-test ran; the rungs need K3SM_LAB=1 --lab on the rig"
+	exit 3 ;;
 --plan) [ $# -eq 1 ] || usage; plan; exit 0 ;;
 --self-test) [ $# -eq 1 ] || usage; self_test; exit 0 ;;
 --lab) shift ;;

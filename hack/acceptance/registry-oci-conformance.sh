@@ -54,7 +54,7 @@
 #   registry-oci-conformance.6  every EXPECTED_SKIPS entry is the skipped branch of an EITHER_OR
 #            pair, and every pair's skipped branch is in EXPECTED_SKIPS
 #
-# Usage: hack/acceptance/registry-oci-conformance.sh --check | --run [--report <dir>]
+# Usage: hack/acceptance/registry-oci-conformance.sh [--check] | --run [--report <dir>]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
@@ -418,6 +418,8 @@ run_suite() {
 	finish
 }
 
+# No argument is a --check run.
+[ $# -eq 0 ] && set -- --check
 mode="" report="$K3SM_ROOT/hack/.ociconformance/report"
 while [ $# -gt 0 ]; do
 	case "$1" in

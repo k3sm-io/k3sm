@@ -22,15 +22,16 @@
 #            A tree really signed with a Developer ID needs the attended signing
 #            pipeline, which runs the same mode over the same policy.
 #
-# Usage: hack/acceptance/registry-zot-removal.sh --check
+# Usage: hack/acceptance/registry-zot-removal.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
-if [ "${1:-}" != "--check" ] || [ $# -ne 1 ]; then
-	echo "usage: $0 --check" >&2
-	exit 2
-fi
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 # ALLOWED: every file under cmd, pkg and hack that may still say zot, by exact
 # path, grouped by why. A row whose file no longer mentions zot is printed as a

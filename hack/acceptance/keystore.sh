@@ -122,7 +122,8 @@
 # with origin/main). KEYSTORE_SKIP_G22=1 marks G22 PENDING instead of running
 # hack/ci.sh, for a run inside a sandbox that cannot run it.
 #
-# Usage: hack/acceptance/keystore.sh --check|--<unit mode> [--lab]|--lab|--listed|--root
+# Usage: hack/acceptance/keystore.sh [--check]|--<unit mode> [--lab]|--lab|--listed|--root
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
@@ -179,10 +180,12 @@ MODES="$MODES kd-author kd-reconcile kd-lifecycle grammar credential typed typed
 MODES="$MODES expiry mount-audit refresh-profiles refresh typed-docs docs lab listed root"
 
 usage() {
-	echo "usage: $0 --check|--rewrap|--verbs|--delivery|--sandbox|--api|--scope|--scope-store|--files|--socket|--socket-ops|--exec|--kd-author|--kd-reconcile|--kd-lifecycle|--grammar|--credential|--typed|--typed-cli|--projection|--expiry|--mount-audit|--refresh-profiles|--refresh|--typed-docs|--docs|--lab|--listed|--root" >&2
+	echo "usage: $0 [--check]|--rewrap|--verbs|--delivery|--sandbox|--api|--scope|--scope-store|--files|--socket|--socket-ops|--exec|--kd-author|--kd-reconcile|--kd-lifecycle|--grammar|--credential|--typed|--typed-cli|--projection|--expiry|--mount-audit|--refresh-profiles|--refresh|--typed-docs|--docs|--lab|--listed|--root" >&2
 	echo "       $0 --<unit mode> --lab   (a unit mode's rows, then only its rig legs)" >&2
 	exit 2
 }
+# No argument is a --check run: the hermetic unit tier.
+[ $# -eq 0 ] && set -- --check
 [ $# -ge 1 ] && [ $# -le 2 ] || usage
 mode=""
 for m in $MODES; do

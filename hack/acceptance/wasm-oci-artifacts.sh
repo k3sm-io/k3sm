@@ -18,7 +18,8 @@
 # listed test that does not exist yet is PENDING, not a pass. The runtimed
 # rows run in the sibling checkout the k3sm module resolves through go.work.
 #
-# Usage: wasm-oci-artifacts.sh --check
+# Usage: wasm-oci-artifacts.sh [--check]
+# No argument and --check are the same run.
 # Exit 0 pass, 1 fail, 2 usage, 3 PENDING (everything present passed, and at
 # least one listed test does not exist yet).
 set -euo pipefail
@@ -27,7 +28,10 @@ K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 SELF="$HERE/wasm-oci-artifacts.sh"
 export CGO_ENABLED=1
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 PASS=0; FAIL=0; PENDING=0
 ladder() {

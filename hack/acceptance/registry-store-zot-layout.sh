@@ -15,11 +15,13 @@
 # --zot <path> additionally has that zot serve a store the round trip wrote
 # (hack/capture-zot-layout.sh --serve-check): the store's output read by zot itself.
 #
-# Usage: hack/acceptance/registry-store-zot-layout.sh --check [--zot <path>]
+# Usage: hack/acceptance/registry-store-zot-layout.sh [--check [--zot <path>]]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
+# No argument is a --check run.
+[ $# -eq 0 ] && set -- --check
 check=0
 zot=""
 while [ $# -gt 0 ]; do

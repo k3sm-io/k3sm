@@ -16,12 +16,16 @@
 #   TestServeConfig     (pkg/registrysvc) the daemon writes both principals'
 #                       SHA-256 secret hashes, 0600, and no plaintext secret
 #
-# Usage: hack/acceptance/registry-auth-access.sh --check
+# Usage: hack/acceptance/registry-auth-access.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 cd "$K3SM_ROOT"
 export CGO_ENABLED=1

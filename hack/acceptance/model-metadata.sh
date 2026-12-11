@@ -34,7 +34,10 @@ K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 SELF="$HERE/model-metadata.sh"
 export CGO_ENABLED=1
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 PASS=0; FAIL=0; PENDING=0
 ladder() {

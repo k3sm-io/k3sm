@@ -108,6 +108,9 @@
 #   K3SM_SPIKE_POD_TIMEOUT (seconds, default 300), KUBECTL (default kubectl,
 #   current context), GO (default go).
 #
+# With no argument it runs nothing: it prints LAB-PENDING and exits 3 (owed on the
+# rig, not a pass).
+#
 # Exit 0 when no leg failed, 1 when one did, 2 usage or refusal (K3SM_LAB unset,
 # not root), 3 a precondition unmet (no data root, no service user, no kubectl or
 # K3SM_SPIKE_NODE for legs 4 and 5, the helper does not build).
@@ -128,6 +131,11 @@ usage() {
 
 LEGS=""
 case "${1:-}" in
+"")
+	[ "$#" -eq 0 ] || usage
+	echo "LAB-PENDING  keystore-spike: not a pass: a lab-only spike; run it as root on the rig with K3SM_LAB=1 --lab | --leg N"
+	exit 3
+	;;
 --lab)
 	[ "$#" -eq 1 ] || usage
 	LEGS="1 2 3 4 5"
