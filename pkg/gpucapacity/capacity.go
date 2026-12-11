@@ -43,10 +43,9 @@ import (
 // GPUSlotFloorBytes is the GPU memory one slot is sized at: 1.5 GiB.
 //
 // It is the per-slot FLOOR, not a measured safe working set — a later safety
-// measurement may revise it, and revising it here revises both the advertised
-// slot count and the request the worker pod template makes, which is the point
-// of having one constant. The worker pod template requests exactly this, so a
-// node advertising N slots has been asked for at most N × this much.
+// measurement may revise it, and revising it here revises the advertised slot
+// count. No worker pod builder in this module reads it: an MLX worker is placed
+// by its model's per-rank memory (mlx.PerRankMemory), not by this floor.
 const GPUSlotFloorBytes int64 = 1536 << 20
 
 // MaxGPUSlots caps the advertised slot count at 2 however much memory the host
