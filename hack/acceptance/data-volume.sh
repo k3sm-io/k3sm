@@ -79,12 +79,17 @@ ladder "$w" "data-volume.1  io.k3sm.datavol is a labelled daemon with a plistCon
 # The mount daemon must be TORN DOWN LAST and BROUGHT UP FIRST, which the
 # manifest expresses as an ordering: the data volume carries everything netd and
 # the server write, so a manifest that put netd first would unmount the volume
-# out from under the daemons still using it.
+# out from under the daemons still using it. Since #928 the manifest derives its
+# daemon entries from order.Start, so the order is pinned there: the datavol job
+# is appended before LongRunning, whose first job is netd.
 o=ok
-dv_line="$(grep -nE 'label: DatavolLabel' "$K3SM_ROOT/pkg/install/manifest.go" | sed -n 1p | cut -d: -f1)"
-nd_line="$(grep -nE 'label: NetdLabel' "$K3SM_ROOT/pkg/install/manifest.go" | sed -n 1p | cut -d: -f1)"
+ORDER_GO="$K3SM_ROOT/pkg/install/order/order.go"
+grep -q 'order\.Start(' "$K3SM_ROOT/pkg/install/manifest.go" || o=no
+dv_line="$(grep -nE 'Job\{Label: DatavolLabel' "$ORDER_GO" | sed -n 1p | cut -d: -f1 || true)"
+nd_line="$(grep -nE 'append\(jobs, LongRunning\(r\)' "$ORDER_GO" | sed -n 1p | cut -d: -f1 || true)"
 if [ -z "$dv_line" ] || [ -z "$nd_line" ] || [ "$dv_line" -ge "$nd_line" ]; then o=no; fi
-ladder "$o" "data-volume.1  the datavol artifact precedes the netd artifact in artifactManifest (lines ${dv_line:-?} < ${nd_line:-?})"
+grep -qE 'return \[\]Job\{\{Label: NetdLabel\}' "$ORDER_GO" || o=no
+ladder "$o" "data-volume.1  the datavol job precedes netd in order.Start, which artifactManifest uses (lines ${dv_line:-?} < ${nd_line:-?})"
 
 r=ok
 grep -q 'k3sm datavol mount' <<<"$(grep -A4 'func Refusal' "$K3SM_ROOT/pkg/dataroot/dataroot.go")" || r=no
