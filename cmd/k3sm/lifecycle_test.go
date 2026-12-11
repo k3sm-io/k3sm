@@ -301,11 +301,11 @@ func TestServiceCredentialDropsRootGroups(t *testing.T) {
 // TestCountJoinedWorkers counts every Node but the server's own.
 func TestCountJoinedWorkers(t *testing.T) {
 	cs := fake.NewClientset(
-		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "k3sm-studio"}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "k3sm-summit"}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "k3sm-book"}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "k3sm-mini"}},
 	)
-	if n, err := countJoinedWorkers(context.Background(), cs, "k3sm-studio"); err != nil || n != 2 {
+	if n, err := countJoinedWorkers(context.Background(), cs, "k3sm-summit"); err != nil || n != 2 {
 		t.Errorf("countJoinedWorkers = %d, %v; want 2", n, err)
 	}
 }

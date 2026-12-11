@@ -178,7 +178,7 @@ func TestJoinerRefusesAnUnacknowledgedMeshClaim(t *testing.T) {
 			memberExists: func() bool { return false },
 			member: func(_ context.Context, req bootstrap.EtcdMemberRequest) (bootstrap.EtcdMemberResponse, error) {
 				sent = req
-				return bootstrap.EtcdMemberResponse{MemberID: 0xb, InitialCluster: "a=https://192.0.2.10:2380,laptop=https://192.0.2.11:2380", MeshClaim: ack}, nil
+				return bootstrap.EtcdMemberResponse{MemberID: 0xb, InitialCluster: "a=https://192.0.2.10:2380,linden=https://192.0.2.11:2380", MeshClaim: ack}, nil
 			},
 			identity: func(peerIP string) (memberIdentity, error) {
 				id := memberIdentity{nodePassword: "pw"}

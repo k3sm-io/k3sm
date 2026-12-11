@@ -214,10 +214,10 @@ func TestRegistryNodePortFlag(t *testing.T) {
 func TestRegistryNodePortServingSANs(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	server := &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "k3sm-studio"},
+		ObjectMeta: metav1.ObjectMeta{Name: "k3sm-summit"},
 		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
 			{Type: corev1.NodeInternalIP, Address: "172.16.5.10"},
-			{Type: corev1.NodeHostName, Address: "k3sm-studio"},
+			{Type: corev1.NodeHostName, Address: "k3sm-summit"},
 		}},
 	}
 	ipStrings := func(ips []net.IP) []string {
@@ -229,9 +229,9 @@ func TestRegistryNodePortServingSANs(t *testing.T) {
 	}
 	newRegistry := func(cs *fake.Clientset, nodePort int) ingestRegistry {
 		return ingestRegistry{
-			nodePort: nodePort, nodeName: "k3sm-studio", meshIP: "100.64.0.1",
+			nodePort: nodePort, nodeName: "k3sm-summit", meshIP: "100.64.0.1",
 			nodes:    cs.CoreV1().Nodes(),
-			hostname: func() (string, error) { return "Studio.local", nil },
+			hostname: func() (string, error) { return "Summit.local", nil },
 			logger:   logger,
 		}
 	}
@@ -259,7 +259,7 @@ func TestRegistryNodePortServingSANs(t *testing.T) {
 		r := newRegistry(cs, 30650)
 		sans := &servingSANs{clusterIP: "10.43.0.20", ext: r.nodePortSANs(t.Context(), registrysvc.NodePortSANs{})}
 		dnsNames, ips := r.servingSANSet(sans)
-		if want := append(registrysvc.FlatServiceDNSNames(""), "studio.local", "studio"); !slices.Equal(dnsNames, want) {
+		if want := append(registrysvc.FlatServiceDNSNames(""), "summit.local", "summit"); !slices.Equal(dnsNames, want) {
 			t.Errorf("DNS SANs = %v, want %v", dnsNames, want)
 		}
 		if got, want := ipStrings(ips), []string{"10.43.0.20", "100.64.0.1", "172.16.5.10"}; !slices.Equal(got, want) {
@@ -298,7 +298,7 @@ func TestRegistryNodePortServingSANs(t *testing.T) {
 	t.Run("flag on, Node not registered yet: the hostname alone", func(t *testing.T) {
 		r := newRegistry(fake.NewSimpleClientset(), 30650)
 		ext := r.nodePortSANs(t.Context(), registrysvc.NodePortSANs{})
-		if len(ext.IPs) != 0 || !slices.Equal(ext.DNS, []string{"studio.local", "studio"}) {
+		if len(ext.IPs) != 0 || !slices.Equal(ext.DNS, []string{"summit.local", "summit"}) {
 			t.Errorf("ext = %+v, want the hostname names and no address", ext)
 		}
 	})

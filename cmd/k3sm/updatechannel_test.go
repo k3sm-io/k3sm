@@ -247,7 +247,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	})
 
 	t.Run("Forbidden reads the pair", func(t *testing.T) {
-		c := newUpdateCluster(publishingServer("studio", "v0.3.0-rc.2", "rc"))
+		c := newUpdateCluster(publishingServer("summit", "v0.3.0-rc.2", "rc"))
 		c.policyAnswers(forbidden)
 		x := &channelIndex{stable: "v0.2.3", listed: []string{"v9.9.9"}}
 		code, rep, errOut, _ := checkReport(t, c, x, nil)
@@ -273,7 +273,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	})
 
 	t.Run("a pair with no channel is an older server's, stable", func(t *testing.T) {
-		c := newUpdateCluster(publishingServer("studio", "v0.2.3", ""))
+		c := newUpdateCluster(publishingServer("summit", "v0.2.3", ""))
 		c.policyAnswers(forbidden)
 		code, rep, errOut, _ := checkReport(t, c, &channelIndex{stable: "v0.2.3"}, nil)
 		if code != 0 || rep.Channel != stable || errOut != "" {
@@ -282,7 +282,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	})
 
 	t.Run("Forbidden with no pair is stable and says so", func(t *testing.T) {
-		c := newUpdateCluster(kubeletNode("studio", "v1.37.1+k3sm.0.2.0"))
+		c := newUpdateCluster(kubeletNode("summit", "v1.37.1+k3sm.0.2.0"))
 		c.policyAnswers(forbidden)
 		code, rep, errOut, _ := checkReport(t, c, &channelIndex{stable: "v0.2.3"}, nil)
 		if code != 0 || rep.Channel != stable || !strings.Contains(errOut, "no server has published a channel") {
@@ -291,7 +291,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	})
 
 	t.Run("a worker reads only the pair", func(t *testing.T) {
-		c := newUpdateCluster(publishingServer("studio", "v0.3.0-rc.2", "rc"))
+		c := newUpdateCluster(publishingServer("summit", "v0.3.0-rc.2", "rc"))
 		c.setPolicy(t, "stable")
 		before := c.policyReads()
 		x := &channelIndex{stable: "v0.2.3"}
@@ -334,7 +334,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	})
 
 	t.Run("an unknown value degrades to stable on a worker and says why", func(t *testing.T) {
-		c := newUpdateCluster(publishingServer("studio", "v0.3.0-rc.2", "beta"))
+		c := newUpdateCluster(publishingServer("summit", "v0.3.0-rc.2", "beta"))
 		x := &channelIndex{stable: "v0.2.3"}
 		code, rep, errOut, _ := checkReport(t, c, x, func(env *updateEnv) { env.worker = true })
 		if code != 0 || rep.Channel != stable || rep.Latest.Tag != "v0.2.3" {
@@ -346,7 +346,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	})
 
 	t.Run("a pair on rc whose latest is no release tag degrades", func(t *testing.T) {
-		c := newUpdateCluster(publishingServer("studio", "v0.3.0-dev", "rc"))
+		c := newUpdateCluster(publishingServer("summit", "v0.3.0-dev", "rc"))
 		code, rep, errOut, _ := checkReport(t, c, &channelIndex{stable: "v0.2.3"}, func(env *updateEnv) { env.worker = true })
 		if code != 0 || rep.Channel != stable || !strings.Contains(errOut, "could not be read") {
 			t.Errorf("exit %d, report %+v, stderr %q", code, rep, errOut)
@@ -642,20 +642,20 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	t.Run("the server's recorder reads the object in its check and its poll", func(t *testing.T) {
 		c := newUpdateCluster()
 		c.setPolicy(t, "rc")
-		r := newUpdateRecorder(t.TempDir(), "studio", fakeIndexURL, fake.NewClientset(), c.dyn, slog.New(slog.DiscardHandler))
+		r := newUpdateRecorder(t.TempDir(), "summit", fakeIndexURL, fake.NewClientset(), c.dyn, slog.New(slog.DiscardHandler))
 		got, err := r.readChannel(context.Background())
 		if err != nil || got.channel != rc {
 			t.Fatalf("poll read %+v, %v", got, err)
 		}
-		pair := newUpdateCluster(publishingServer("studio", "v0.3.0-rc.2", "rc"))
+		pair := newUpdateCluster(publishingServer("summit", "v0.3.0-rc.2", "rc"))
 		pair.policyAnswers(forbidden)
-		r = newUpdateRecorder(t.TempDir(), "studio", fakeIndexURL, pair.cs, pair.dyn, slog.New(slog.DiscardHandler))
+		r = newUpdateRecorder(t.TempDir(), "summit", fakeIndexURL, pair.cs, pair.dyn, slog.New(slog.DiscardHandler))
 		if got, err := r.readChannel(context.Background()); err != nil || got.channel != rc {
 			t.Errorf("a Forbidden poll read %+v, %v; the recorder keeps the pair", got, err)
 		}
 		c = newUpdateCluster()
 		c.setPolicy(t, "beta")
-		r = newUpdateRecorder(t.TempDir(), "studio", fakeIndexURL, fake.NewClientset(), c.dyn, slog.New(slog.DiscardHandler))
+		r = newUpdateRecorder(t.TempDir(), "summit", fakeIndexURL, fake.NewClientset(), c.dyn, slog.New(slog.DiscardHandler))
 		if _, err := r.check(context.Background()); !errors.Is(err, update.ErrUnknownChannel) {
 			t.Errorf("check err = %v, want the unknown channel", err)
 		}
@@ -680,7 +680,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	}
 
 	t.Run("apply with no setting targets stable", func(t *testing.T) {
-		c := newUpdateCluster(kubeletNode("studio", "v1.36.2+k3sm.0.1.7"))
+		c := newUpdateCluster(kubeletNode("summit", "v1.36.2+k3sm.0.1.7"))
 		code, out, errOut := applyOn(t, c, &channelIndex{stable: "v0.2.3", listed: []string{"v0.3.0-rc.1"}}, nil)
 		if code != 0 || errOut != "" {
 			t.Fatalf("exit %d, stderr %q", code, errOut)
@@ -698,7 +698,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	})
 
 	t.Run("apply on rc targets the channel and says a candidate carries no pin", func(t *testing.T) {
-		c := newUpdateCluster(kubeletNode("studio", "v1.36.2+k3sm.0.1.7"))
+		c := newUpdateCluster(kubeletNode("summit", "v1.36.2+k3sm.0.1.7"))
 		c.setPolicy(t, "rc")
 		code, out, errOut := applyOn(t, c, &channelIndex{stable: "v0.2.3", listed: []string{"v0.2.3", "v0.3.0-rc.1"}}, func(env *updateEnv) {
 			env.workDir = "/nonexistent"
@@ -740,7 +740,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 			}, "cannot be trusted", true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				c := newUpdateCluster(kubeletNode("studio", "v1.36.2+k3sm.0.1.7"))
+				c := newUpdateCluster(kubeletNode("summit", "v1.36.2+k3sm.0.1.7"))
 				code, out, errOut := applyOn(t, c, &channelIndex{stable: "v0.2.3"}, func(env *updateEnv) {
 					env.root, env.workDir, env.readPin = true, t.TempDir(), tc.read
 					env.writePin = func(string, updatectl.ReleasePin) error { return nil }
@@ -765,7 +765,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 			{"an unknown value", func(c updateCluster) { c.setPolicy(t, "beta") }},
 			{"Forbidden with an unknown pair", func(c updateCluster) {
 				c.policyAnswers(forbidden)
-				if _, err := c.cs.CoreV1().Nodes().Create(context.Background(), publishingServer("studio", "v0.3.0-rc.2", "beta"), metav1.CreateOptions{}); err != nil {
+				if _, err := c.cs.CoreV1().Nodes().Create(context.Background(), publishingServer("summit", "v0.3.0-rc.2", "beta"), metav1.CreateOptions{}); err != nil {
 					t.Fatal(err)
 				}
 			}},
@@ -799,7 +799,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	})
 
 	t.Run("apply never lets the pair choose a release", func(t *testing.T) {
-		c := newUpdateCluster(publishingServer("studio", "v0.3.0-rc.2", "rc"))
+		c := newUpdateCluster(publishingServer("summit", "v0.3.0-rc.2", "rc"))
 		c.policyAnswers(forbidden)
 		x := &channelIndex{stable: "v0.2.3", listed: []string{"v0.3.0-rc.2"}}
 		code, _, errOut := applyOn(t, c, x, nil)
@@ -823,7 +823,7 @@ func TestUpdateCheckReadsTheChannelFromItsSource(t *testing.T) {
 	})
 
 	t.Run("apply on rc refuses a failed listing, never the stable answer", func(t *testing.T) {
-		c := newUpdateCluster(kubeletNode("studio", "v1.36.2+k3sm.0.1.7"))
+		c := newUpdateCluster(kubeletNode("summit", "v1.36.2+k3sm.0.1.7"))
 		c.setPolicy(t, "rc")
 		code, _, errOut := applyOn(t, c, &channelIndex{stable: "v0.2.3", listFails: true}, nil)
 		if code != exitInternalError || !strings.Contains(errOut, update.ErrChannelList.Error()) {
@@ -1209,7 +1209,7 @@ func TestUpdateChannelPairOnTheNode(t *testing.T) {
 		now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 		wd := installedWorkDir(t)
 		cs := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{
-			Name:   "studio",
+			Name:   "summit",
 			Labels: map[string]string{"node-role.kubernetes.io/control-plane": ""},
 		}})
 		var channel atomic.Value
@@ -1241,7 +1241,7 @@ func TestUpdateChannelPairOnTheNode(t *testing.T) {
 				rollEvery: time.Millisecond,
 				now:       func() time.Time { return now },
 				logger:    slog.New(slog.DiscardHandler),
-				publish:   nodeAnnotationPublisher(cs, "studio"),
+				publish:   nodeAnnotationPublisher(cs, "summit"),
 			}.run(ctx)
 		}()
 		defer func() { cancel(); <-done }()
@@ -1261,7 +1261,7 @@ func TestUpdateChannelPairOnTheNode(t *testing.T) {
 		}
 		node := func() *corev1.Node {
 			t.Helper()
-			n, err := cs.CoreV1().Nodes().Get(context.Background(), "studio", metav1.GetOptions{})
+			n, err := cs.CoreV1().Nodes().Get(context.Background(), "summit", metav1.GetOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1292,13 +1292,13 @@ func TestUpdateChannelPairOnTheNode(t *testing.T) {
 			t.Errorf("annotations moved to %v, want the old pair %v", got.Annotations, pair)
 		}
 		rec, server, ok := status.PublishedUpdateRecord([]corev1.Node{*got})
-		if !ok || server != "studio" || rec.Channel != rc || rec.Latest != "v0.3.0-rc.2" {
+		if !ok || server != "summit" || rec.Channel != rc || rec.Latest != "v0.3.0-rc.2" {
 			t.Errorf("PublishedUpdateRecord = %+v, %q, %v", rec, server, ok)
 		}
 	})
 
 	t.Run("the worker does not list on rc", func(t *testing.T) {
-		c := newUpdateCluster(publishingServer("studio", "v0.3.0-rc.2", "rc"))
+		c := newUpdateCluster(publishingServer("summit", "v0.3.0-rc.2", "rc"))
 		x := &channelIndex{stable: "v0.2.3", listed: []string{"v9.9.9"}}
 		code, rep, _, _ := checkReport(t, c, x, func(env *updateEnv) { env.worker = true })
 		if code != 0 || rep.Channel != rc || rep.Latest.Tag != "v0.3.0-rc.2" {
@@ -1308,7 +1308,7 @@ func TestUpdateChannelPairOnTheNode(t *testing.T) {
 			t.Errorf("a worker on rc asked the release host %d times; only a server lists", asked)
 		}
 		// The same check on stable does ask, so the count above can move.
-		s := newUpdateCluster(publishingServer("studio", "v0.2.3", "stable"))
+		s := newUpdateCluster(publishingServer("summit", "v0.2.3", "stable"))
 		y := &channelIndex{stable: "v0.2.3"}
 		if code, _, _, _ := checkReport(t, s, y, func(env *updateEnv) { env.worker = true }); code != 0 || y.redirects.Load() == 0 {
 			t.Errorf("a worker on stable: exit %d, %d redirects", code, y.redirects.Load())

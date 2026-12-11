@@ -69,7 +69,7 @@ func TestAdminTokenRotationIsReportedOnTheNode(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			cs := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "studio"}})
+			cs := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "summit"}})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			patches := 0
@@ -83,12 +83,12 @@ func TestAdminTokenRotationIsReportedOnTheNode(t *testing.T) {
 				}
 				return false, nil, nil
 			})
-			reportAdminTokenRotation(ctx, cs, "studio", path, time.Millisecond, 4*time.Millisecond, quiet)
+			reportAdminTokenRotation(ctx, cs, "summit", path, time.Millisecond, 4*time.Millisecond, quiet)
 
 			if tc.failures >= 0 && patches != tc.patches {
 				t.Errorf("node patches = %d, want %d", patches, tc.patches)
 			}
-			n, err := cs.CoreV1().Nodes().Get(context.Background(), "studio", metav1.GetOptions{})
+			n, err := cs.CoreV1().Nodes().Get(context.Background(), "summit", metav1.GetOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -111,14 +111,14 @@ func TestAdminTokenRotationIsReportedOnTheNode(t *testing.T) {
 			t.Fatal(err)
 		}
 		const newer = "2026-10-17T10:00:00Z\n0.2.1\n"
-		cs := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "studio"}})
+		cs := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "summit"}})
 		cs.PrependReactor("patch", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
 			if err := os.WriteFile(path, []byte(newer), 0o600); err != nil {
 				t.Error(err)
 			}
 			return false, nil, nil
 		})
-		reportAdminTokenRotation(context.Background(), cs, "studio", path, time.Millisecond, time.Millisecond, quiet)
+		reportAdminTokenRotation(context.Background(), cs, "summit", path, time.Millisecond, time.Millisecond, quiet)
 		if got, err := os.ReadFile(path); err != nil || string(got) != newer {
 			t.Errorf("the newer marker was not left in place: %q, %v", got, err)
 		}
@@ -126,7 +126,7 @@ func TestAdminTokenRotationIsReportedOnTheNode(t *testing.T) {
 
 	t.Run("only a node told its marker path reports", func(t *testing.T) {
 		cs := fake.NewSimpleClientset()
-		stop := startAdminTokenRotationReport(context.Background(), nodeOptions{nodeName: "laptop"}, cs, quiet)
+		stop := startAdminTokenRotationReport(context.Background(), nodeOptions{nodeName: "linden"}, cs, quiet)
 		stop()
 		if got := len(cs.Actions()); got != 0 {
 			t.Errorf("a node with no marker path made %d API calls", got)

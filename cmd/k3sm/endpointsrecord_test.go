@@ -143,7 +143,7 @@ func TestServerEndpointsRecordNamesTheServingSANs(t *testing.T) {
 	if err := os.Mkdir(status.Dir(wd), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	certPEM, _, err := ca.IssueServing("kube-apiserver", []string{"k3sm-studio"}, []net.IP{net.ParseIP("100.64.0.1")}, time.Hour)
+	certPEM, _, err := ca.IssueServing("kube-apiserver", []string{"k3sm-summit"}, []net.IP{net.ParseIP("100.64.0.1")}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestServerEndpointsRecordNamesTheServingSANs(t *testing.T) {
 	if rec == nil || rec.Port != 7444 {
 		t.Fatalf("record = %+v, want port 7444", rec)
 	}
-	for _, h := range []string{"k3sm-studio", "100.64.0.1", "127.0.0.1", "::1", "localhost"} {
+	for _, h := range []string{"k3sm-summit", "100.64.0.1", "127.0.0.1", "::1", "localhost"} {
 		if !slices.Contains(rec.Hosts, h) {
 			t.Errorf("record hosts %v do not name %s", rec.Hosts, h)
 		}

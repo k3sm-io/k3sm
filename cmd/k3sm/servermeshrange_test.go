@@ -49,8 +49,8 @@ import (
 // The two servers of the HA pair the tests model: the first at index 0, the
 // joiner at index 1.
 const (
-	firstServer  = "studio"
-	joinedServer = "laptop"
+	firstServer  = "summit"
+	joinedServer = "linden"
 	joinedMeshIP = "100.64.1.1"
 )
 
@@ -570,7 +570,7 @@ func TestJoinAdvertisesEveryServerAPIEndpoint(t *testing.T) {
 	ctx := context.Background()
 	e, api := enrollerOverHandler(t)
 	seedPeer(t, api, firstServer, "100.64.0.0/24")
-	for _, s := range []struct{ name, cidr string }{{"laptop", "100.64.1.0/24"}, {"mini", "100.64.10.0/24"}, {"parked", "100.64.2.0/24"}} {
+	for _, s := range []struct{ name, cidr string }{{"linden", "100.64.1.0/24"}, {"mini", "100.64.10.0/24"}, {"parked", "100.64.2.0/24"}} {
 		if _, err := e.EnrollSelf(ctx, s.name, netip.MustParsePrefix(s.cidr), enrollRequest(s.name)); err != nil {
 			t.Fatalf("EnrollSelf %s: %v", s.name, err)
 		}

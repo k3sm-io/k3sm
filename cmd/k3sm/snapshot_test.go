@@ -315,7 +315,7 @@ func TestSnapshotSaveDispatchesByPosture(t *testing.T) {
 // server's role flags, or --etcd-peer-ip here), never from a member existing on disk,
 // and the member identity defaults to the installed server's own flags.
 func TestResolveRestoreTarget(t *testing.T) {
-	installedEtcd := []string{"--cluster-init", "--etcd-peer-ip", "192.0.2.10", "--node-name=studio", "--etcd-peer-port", "2390"}
+	installedEtcd := []string{"--cluster-init", "--etcd-peer-ip", "192.0.2.10", "--node-name=summit", "--etcd-peer-port", "2390"}
 	for _, tc := range []struct {
 		name      string
 		installed []string
@@ -324,7 +324,7 @@ func TestResolveRestoreTarget(t *testing.T) {
 	}{
 		{"single-server install", []string{"--mesh-ip", "100.64.0.1"}, restoreFlags{}, restoreTarget{}},
 		{"cluster-init install", installedEtcd, restoreFlags{},
-			restoreTarget{etcd: true, name: "studio", peerIP: "192.0.2.10", peerPort: 2390}},
+			restoreTarget{etcd: true, name: "summit", peerIP: "192.0.2.10", peerPort: 2390}},
 		{"server-join install, flags win", []string{"--server-join=true", "--etcd-peer-ip", "192.0.2.10"},
 			restoreFlags{nodeName: "b", peerIP: "192.0.2.11", peerPort: 2400},
 			restoreTarget{etcd: true, name: "b", peerIP: "192.0.2.11", peerPort: 2400}},
@@ -362,11 +362,11 @@ func TestRestoreDispatchesByPosture(t *testing.T) {
 	}
 	var out bytes.Buffer
 	req := restoreRequest{workDir: "/wd", snapshot: "/s.db", payloadBinDir: "/Library/k3sm/bin",
-		target: restoreTarget{etcd: true, name: "studio", peerIP: "192.0.2.10", peerPort: 2390}}
+		target: restoreTarget{etcd: true, name: "summit", peerIP: "192.0.2.10", peerPort: 2390}}
 	if err := restoreSnapshot(context.Background(), &out, req, r); err != nil {
 		t.Fatal(err)
 	}
-	if gotEtcd == nil || gotEtcd.Name != "studio" || gotEtcd.PeerIP != "192.0.2.10" || gotEtcd.PeerPort != 2390 || gotEtcd.PayloadBinDir != "/Library/k3sm/bin" || kineCalled {
+	if gotEtcd == nil || gotEtcd.Name != "summit" || gotEtcd.PeerIP != "192.0.2.10" || gotEtcd.PeerPort != 2390 || gotEtcd.PayloadBinDir != "/Library/k3sm/bin" || kineCalled {
 		t.Fatalf("etcd dispatch got %+v (kine called %v)", gotEtcd, kineCalled)
 	}
 	for _, want := range []string{"only member of a NEW cluster", "relists", "etcd.restore-x.bak", "Re-join every OTHER server", "--server-join"} {

@@ -101,7 +101,7 @@ func TestUpdateCheckComparesInstalledAndLatest(t *testing.T) {
 	index := fakeReleaseIndex("v0.2.0", "2026-10-01T00:00:00Z", "- **The control plane runs Kubernetes v1.37.1**.")
 	current := version.Info{KubeVersion: "v1.37.1", Version: "0.2.0"}.NodeVersion()
 	behind := version.Info{KubeVersion: "v1.36.2", Version: "0.1.7"}.NodeVersion()
-	cs := fake.NewClientset(kubeletNode("studio", current), kubeletNode("laptop", behind))
+	cs := fake.NewClientset(kubeletNode("summit", current), kubeletNode("linden", behind))
 	now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 	wd := installedWorkDir(t)
 	var out, errOut bytes.Buffer
@@ -129,8 +129,8 @@ func TestUpdateCheckComparesInstalledAndLatest(t *testing.T) {
 		t.Errorf("report = %+v", rep)
 	}
 	wantNodes := []update.Node{
-		{Name: "laptop", Version: behind, State: status.UpdateBehind},
-		{Name: "studio", Version: current, State: status.UpdateCurrent},
+		{Name: "linden", Version: behind, State: status.UpdateBehind},
+		{Name: "summit", Version: current, State: status.UpdateCurrent},
 	}
 	if len(rep.Nodes) != 2 || rep.Nodes[0] != wantNodes[0] || rep.Nodes[1] != wantNodes[1] {
 		t.Errorf("nodes = %+v, want %+v", rep.Nodes, wantNodes)
@@ -159,18 +159,18 @@ func TestUpdateCheckComparesInstalledAndLatest(t *testing.T) {
 	if row.Name != status.RowUpdate || row.State != status.StateBehind || row.Severity != status.SeverityWarn {
 		t.Fatalf("row = %+v, want behind/warn", row)
 	}
-	if !strings.Contains(row.Detail, "v0.2.0 is available") || !strings.Contains(row.Detail, "laptop ("+behind+")") || strings.Contains(row.Detail, "studio") {
+	if !strings.Contains(row.Detail, "v0.2.0 is available") || !strings.Contains(row.Detail, "linden ("+behind+")") || strings.Contains(row.Detail, "summit") {
 		t.Errorf("row detail %q does not name exactly the behind node", row.Detail)
 	}
 
 	// Once every node runs it, the row is ok.
-	cs = fake.NewClientset(kubeletNode("studio", current), kubeletNode("laptop", current))
+	cs = fake.NewClientset(kubeletNode("summit", current), kubeletNode("linden", current))
 	env.inputs.Kube, env.inputs.Installed = cs, version.Info{Version: "0.2.0"}
 	out.Reset()
 	if code := runUpdate(context.Background(), []string{"check"}, env); code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, errOut.String())
 	}
-	for _, want := range []string{"v0.2.0, published 2026-10-01T00:00:00Z", "v1.37.1", "0.2.0 (current)", "laptop", "current"} {
+	for _, want := range []string{"v0.2.0, published 2026-10-01T00:00:00Z", "v1.37.1", "0.2.0 (current)", "linden", "current"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("text output lacks %q:\n%s", want, out.String())
 		}
@@ -412,10 +412,10 @@ func progressing(st metav1.ConditionStatus, reason string) metav1.Condition {
 // both on v0.1.7, and a release index whose latest is v0.2.0.
 func TestUpdateApplyCreatesThePlan(t *testing.T) {
 	behind := version.Info{KubeVersion: "v1.36.2", Version: "0.1.7"}.NodeVersion()
-	server := kubeletNode("studio", behind)
+	server := kubeletNode("summit", behind)
 	server.Labels = map[string]string{"node-role.kubernetes.io/control-plane": "true"}
-	worker := kubeletNode("laptop", behind)
-	holder := "studio"
+	worker := kubeletNode("linden", behind)
+	holder := "summit"
 	lease := &coordinationv1.Lease{
 		ObjectMeta: metav1.ObjectMeta{Name: updatectl.LeaseName, Namespace: updatectl.LeaseNamespace},
 		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &holder},
@@ -435,12 +435,12 @@ func TestUpdateApplyCreatesThePlan(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("apply: exit %d, stderr %s", code, errOut)
 	}
-	for _, want := range []string{"target            v0.2.0", "drain             yes", "signature         required", "1       laptop", "2       studio", "Created the Update current to v0.2.0"} {
+	for _, want := range []string{"target            v0.2.0", "drain             yes", "signature         required", "1       linden", "2       summit", "Created the Update current to v0.2.0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("apply output lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Index(out, "laptop") > strings.Index(out, "studio") {
+	if strings.Index(out, "linden") > strings.Index(out, "summit") {
 		t.Errorf("the server is not last:\n%s", out)
 	}
 	wantSpec := updatesv1alpha1.UpdateSpec{
@@ -457,9 +457,9 @@ func TestUpdateApplyCreatesThePlan(t *testing.T) {
 		Phase:    updatesv1alpha1.UpdatePhaseRolling,
 		Resolved: &updatesv1alpha1.UpdateResolved{Version: "v0.2.0", Digest: "sha256:abc"},
 		Nodes: []updatesv1alpha1.UpdateNodeStatus{
-			{Name: "laptop", From: "v0.1.7", To: "v0.2.0", Phase: updatesv1alpha1.UpdateNodePhaseInstalling, Message: "installing; last progress 2026-10-15T11:59:00Z"},
-			{Name: "studio", From: "v0.1.7", To: "v0.2.0", Phase: updatesv1alpha1.UpdateNodePhasePending, Message: "last progress 2026-10-15T11:58:00Z"},
-			{Name: "studio2", From: "v0.1.7", To: "v0.2.0", Phase: updatesv1alpha1.UpdateNodePhaseDone, AdminTokenRotated: true,
+			{Name: "linden", From: "v0.1.7", To: "v0.2.0", Phase: updatesv1alpha1.UpdateNodePhaseInstalling, Message: "installing; last progress 2026-10-15T11:59:00Z"},
+			{Name: "summit", From: "v0.1.7", To: "v0.2.0", Phase: updatesv1alpha1.UpdateNodePhasePending, Message: "last progress 2026-10-15T11:58:00Z"},
+			{Name: "summit2", From: "v0.1.7", To: "v0.2.0", Phase: updatesv1alpha1.UpdateNodePhaseDone, AdminTokenRotated: true,
 				Message: "runs v0.2.0; " + updatectl.AdminTokenRotatedMessage + "; last progress 2026-10-15T11:57:00Z"},
 		},
 		Conditions: []metav1.Condition{progressing(metav1.ConditionTrue, updatectl.ReasonRolling)},
@@ -481,9 +481,9 @@ func TestUpdateApplyCreatesThePlan(t *testing.T) {
 		t.Fatalf("status json %q: %v", out, err)
 	}
 	wantNodes := []updateStatusNode{
-		{Name: "laptop", From: "v0.1.7", To: "v0.2.0", Phase: "Installing", Message: "installing", LastProgress: "2026-10-15T11:59:00Z"},
-		{Name: "studio", From: "v0.1.7", To: "v0.2.0", Phase: "Pending", LastProgress: "2026-10-15T11:58:00Z"},
-		{Name: "studio2", From: "v0.1.7", To: "v0.2.0", Phase: "Done", LastProgress: "2026-10-15T11:57:00Z", AdminTokenRotated: true,
+		{Name: "linden", From: "v0.1.7", To: "v0.2.0", Phase: "Installing", Message: "installing", LastProgress: "2026-10-15T11:59:00Z"},
+		{Name: "summit", From: "v0.1.7", To: "v0.2.0", Phase: "Pending", LastProgress: "2026-10-15T11:58:00Z"},
+		{Name: "summit2", From: "v0.1.7", To: "v0.2.0", Phase: "Done", LastProgress: "2026-10-15T11:57:00Z", AdminTokenRotated: true,
 			Message: "runs v0.2.0; " + updatectl.AdminTokenRotatedMessage},
 	}
 	if v.Name != "current" || v.Phase != "Rolling" || v.Finished || v.Version != "v0.2.0" || !v.Drain || v.Signature != "required" ||
@@ -500,13 +500,13 @@ func TestUpdateApplyCreatesThePlan(t *testing.T) {
 	// The text form carries the same table, and the remedy under the node
 	// whose credential was re-minted, and only there.
 	_, out, _ = c.run(t, "status")
-	if !strings.Contains(out, "laptop    v0.1.7   v0.2.0   Installing   2026-10-15T11:59:00Z   installing") {
+	if !strings.Contains(out, "linden    v0.1.7   v0.2.0   Installing   2026-10-15T11:59:00Z   installing") {
 		t.Errorf("status text:\n%s", out)
 	}
 	lines := strings.Split(out, "\n")
 	for i, l := range lines {
-		if strings.Contains(l, adminTokenRotatedRemedy) && (i == 0 || !strings.HasPrefix(lines[i-1], "studio2 ")) {
-			t.Errorf("the remedy is not under studio2:\n%s", out)
+		if strings.Contains(l, adminTokenRotatedRemedy) && (i == 0 || !strings.HasPrefix(lines[i-1], "summit2 ")) {
+			t.Errorf("the remedy is not under summit2:\n%s", out)
 		}
 	}
 	if strings.Count(out, adminTokenRotatedRemedy) != 1 {
@@ -534,12 +534,12 @@ func TestUpdateApplyCreatesThePlan(t *testing.T) {
 	c.setStatus(t, updatesv1alpha1.UpdateStatus{
 		Phase: updatesv1alpha1.UpdatePhaseFailed,
 		Nodes: []updatesv1alpha1.UpdateNodeStatus{
-			{Name: "laptop", Phase: updatesv1alpha1.UpdateNodePhaseDone},
-			{Name: "studio", To: "v0.2.1", Phase: updatesv1alpha1.UpdateNodePhaseFailed, Message: "install failed"},
+			{Name: "linden", Phase: updatesv1alpha1.UpdateNodePhaseDone},
+			{Name: "summit", To: "v0.2.1", Phase: updatesv1alpha1.UpdateNodePhaseFailed, Message: "install failed"},
 		},
 		Conditions: []metav1.Condition{
 			progressing(metav1.ConditionFalse, updatectl.ReasonFailed),
-			{Type: updatectl.ConditionFailed, Status: metav1.ConditionTrue, Reason: updatectl.ReasonFailed, Message: "node studio: install failed", LastTransitionTime: metav1.Now()},
+			{Type: updatectl.ConditionFailed, Status: metav1.ConditionTrue, Reason: updatectl.ReasonFailed, Message: "node summit: install failed", LastTransitionTime: metav1.Now()},
 		},
 	})
 	all := map[string]string{
@@ -554,9 +554,9 @@ func TestUpdateApplyCreatesThePlan(t *testing.T) {
 		updatectl.AdminTokenRotatedAnnotation: "0.2.1 2026-10-15T11:04:00Z",
 		"k3sm.io/other":                       "kept",
 	}
-	controllerCordoned := c.node(t, "studio")
+	controllerCordoned := c.node(t, "summit")
 	controllerCordoned.Annotations, controllerCordoned.Spec.Unschedulable = all, true
-	operatorCordoned := c.node(t, "laptop")
+	operatorCordoned := c.node(t, "linden")
 	operatorCordoned.Annotations = map[string]string{updatesv1alpha1.AnnotationUpdateVersion: "v0.2.1", "k3sm.io/other": "kept"}
 	operatorCordoned.Spec.Unschedulable = true
 	for _, n := range []*corev1.Node{controllerCordoned, operatorCordoned} {
@@ -568,12 +568,12 @@ func TestUpdateApplyCreatesThePlan(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("abort: exit %d, stderr %s", code, errOut)
 	}
-	for _, want := range []string{"Marked the Update current to v0.2.1 Cancelled (it was Failed)", "Node studio: uncordoned", "Node laptop: left cordoned", "Node studio: " + adminTokenRotatedRemedy} {
+	for _, want := range []string{"Marked the Update current to v0.2.1 Cancelled (it was Failed)", "Node summit: uncordoned", "Node linden: left cordoned", "Node summit: " + adminTokenRotatedRemedy} {
 		if !strings.Contains(out, want) {
 			t.Errorf("abort output lacks %q:\n%s", want, out)
 		}
 	}
-	for name, cordoned := range map[string]bool{"studio": false, "laptop": true} {
+	for name, cordoned := range map[string]bool{"summit": false, "linden": true} {
 		n := c.node(t, name)
 		if n.Spec.Unschedulable != cordoned {
 			t.Errorf("node %s unschedulable = %v, want %v", name, n.Spec.Unschedulable, cordoned)
@@ -589,7 +589,7 @@ func TestUpdateApplyCreatesThePlan(t *testing.T) {
 	}
 	u := c.get(t)
 	for _, e := range u.Status.Nodes {
-		if want := e.Name == "studio"; e.AdminTokenRotated != want || strings.Contains(e.Message, updatectl.AdminTokenRotatedMessage) != want {
+		if want := e.Name == "summit"; e.AdminTokenRotated != want || strings.Contains(e.Message, updatectl.AdminTokenRotatedMessage) != want {
 			t.Errorf("aborted entry %s: AdminTokenRotated %v, message %q; want the flag and the remedy %v", e.Name, e.AdminTokenRotated, e.Message, want)
 		}
 	}
@@ -674,8 +674,8 @@ func TestUpdateRecorderRecordsTheRoll(t *testing.T) {
 	c.setStatus(t, updatesv1alpha1.UpdateStatus{
 		Phase: updatesv1alpha1.UpdatePhaseRolling,
 		Nodes: []updatesv1alpha1.UpdateNodeStatus{
-			{Name: "laptop", Phase: updatesv1alpha1.UpdateNodePhaseDone},
-			{Name: "studio", Phase: updatesv1alpha1.UpdateNodePhaseInstalling},
+			{Name: "linden", Phase: updatesv1alpha1.UpdateNodePhaseDone},
+			{Name: "summit", Phase: updatesv1alpha1.UpdateNodePhaseInstalling},
 		},
 		Conditions: []metav1.Condition{progressing(metav1.ConditionTrue, updatectl.ReasonRolling)},
 	})
@@ -713,11 +713,11 @@ func TestUpdateRecorderRecordsTheRoll(t *testing.T) {
 		}
 	}
 	rec := waitRecord("the roll and the check", func(r status.UpdateRecord) bool { return r.Roll != nil && r.Latest == "v0.2.0" })
-	if want := (status.UpdateRoll{ObservedAt: now, Version: "v0.2.0", Phase: "Rolling", Node: "studio", NodePhase: "Installing"}); *rec.Roll != want {
+	if want := (status.UpdateRoll{ObservedAt: now, Version: "v0.2.0", Phase: "Rolling", Node: "summit", NodePhase: "Installing"}); *rec.Roll != want {
 		t.Errorf("roll = %+v, want %+v", *rec.Roll, want)
 	}
 	row := status.UpdateRowFrom(rec, now)
-	if row.State != status.StateRolling || row.Wide["phase"] != "Rolling" || row.Wide["node"] != "studio" || !strings.Contains(row.Detail, "node studio Installing") {
+	if row.State != status.StateRolling || row.Wide["phase"] != "Rolling" || row.Wide["node"] != "summit" || !strings.Contains(row.Detail, "node summit Installing") {
 		t.Errorf("row = %+v", row)
 	}
 
@@ -736,7 +736,7 @@ func TestUpdateRecorderRecordsTheRoll(t *testing.T) {
 func TestUpdateRecorderPublishesTheLatestOnItsNode(t *testing.T) {
 	wd := installedWorkDir(t)
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{
-		Name:        "studio",
+		Name:        "summit",
 		Labels:      map[string]string{"node-role.kubernetes.io/control-plane": ""},
 		Annotations: map[string]string{"k3sm.io/update-phase": "Done"},
 	}}
@@ -755,7 +755,7 @@ func TestUpdateRecorderPublishesTheLatestOnItsNode(t *testing.T) {
 			rollEvery: time.Millisecond,
 			now:       func() time.Time { return now },
 			logger:    slog.New(slog.DiscardHandler),
-			publish:   nodeAnnotationPublisher(cs, "studio"),
+			publish:   nodeAnnotationPublisher(cs, "summit"),
 		}.run(ctx)
 	}()
 	defer func() { cancel(); <-done }()
@@ -763,7 +763,7 @@ func TestUpdateRecorderPublishesTheLatestOnItsNode(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	var got *corev1.Node
 	for {
-		n, err := cs.CoreV1().Nodes().Get(context.Background(), "studio", metav1.GetOptions{})
+		n, err := cs.CoreV1().Nodes().Get(context.Background(), "summit", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -786,10 +786,10 @@ func TestUpdateRecorderPublishesTheLatestOnItsNode(t *testing.T) {
 		t.Errorf("annotations = %v, want %v", got.Annotations, want)
 	}
 	rec, server, ok := status.PublishedUpdateRecord([]corev1.Node{*got})
-	if !ok || server != "studio" || rec.Latest != "v0.2.0" || !rec.CheckedAt.Equal(now) {
+	if !ok || server != "summit" || rec.Latest != "v0.2.0" || !rec.CheckedAt.Equal(now) {
 		t.Errorf("PublishedUpdateRecord = %+v, %q, %v", rec, server, ok)
 	}
-	if nodeAnnotationPublisher(nil, "studio") != nil || nodeAnnotationPublisher(cs, "") != nil {
+	if nodeAnnotationPublisher(nil, "summit") != nil || nodeAnnotationPublisher(cs, "") != nil {
 		t.Error("a publisher with no client or no Node name publishes")
 	}
 }
@@ -801,7 +801,7 @@ func TestUpdateRecorderPublishesTheLatestOnItsNode(t *testing.T) {
 func TestUpdateApplyPinRequiresRoot(t *testing.T) {
 	const sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	behind := version.Info{KubeVersion: "v1.36.2", Version: "0.1.7"}.NodeVersion()
-	server := kubeletNode("studio", behind)
+	server := kubeletNode("summit", behind)
 	server.Labels = map[string]string{"node-role.kubernetes.io/control-plane": "true"}
 
 	// pins records the seams' calls; asRoot wires them and sets root.
