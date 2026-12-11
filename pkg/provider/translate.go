@@ -1188,13 +1188,12 @@ func toLocalRefs(refs []corev1.LocalObjectReference) []*runtimev1.LocalObjectRef
 	return out
 }
 
-// toVolumes maps the modeled corev1 volume subset (configMap / secret / emptyDir /
-// downwardAPI / projected / persistentVolumeClaim; image and the expose.k3sm.io
-// csi driver when mounted; hostPath when mounted on a native pod). A
-// volume with an unmodeled source is refused when a container mounts it and
-// skipped when none does (unmodeledVolume). A mounted image volume off the
-// cluster registry is refused (checkImageVolumeRegistry); an unmounted image
-// volume is skipped like any other unmounted unmodeled source.
+// toVolumes maps the modeled corev1 volume subset (configMap, secret, emptyDir,
+// downwardAPI, projected, persistentVolumeClaim; image and the expose.k3sm.io csi
+// driver when mounted; hostPath when mounted on a native pod). A volume with an
+// unmodeled source is refused when a container mounts it and skipped when none
+// does (unmodeledVolume). A mounted image volume off the cluster registry is
+// refused (checkImageVolumeRegistry); an unmounted one is skipped, unmodeled.
 func toVolumes(pod *corev1.Pod, clusterRegistry string) ([]*runtimev1.Volume, error) {
 	vols := pod.Spec.Volumes
 	if len(vols) == 0 {
