@@ -882,7 +882,9 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   Pod address, and every other loopback dial is unchanged.
 - A native Pod gets its own Darwin user temp and cache directories and its own Foundation replacement
   directory, so the default `swift build` and `swift test` complete in a Pod without a grant on the
-  shared `/var/folders` trees or the volume's `.TemporaryItems`.
+  shared `/var/folders` trees or the volume's `.TemporaryItems`. A Pod with GPU access keeps the
+  shared per-user cache directory, because on macOS 27.2 Metal's shader compiler runs in a separate
+  system service that cannot write a per-Pod one, so the GPU Pods on a node share one Metal shader cache.
 - `git`, `xcrun` and an Xcode pod's bundled `python3` run in a native Pod. `git` and `xcrun` failed
   when the Pod's `HOME` was a volume mount reached through a link (`git` exited 128), and Xcode's
   `python3` failed with `Operation not permitted`. A `.gitconfig` on that volume is still not read
