@@ -30,7 +30,7 @@
 #            hack/ociconformance.sh builds, and lists exactly the modules
 #            hack/ociconformance/go.sum.txt hashes the source of
 #   registry-oci-conformance.2  hack/verify-deps.sh screens that go.sum through that lock (its
-#            WRAPPERS table)
+#            wrapper table, hack/deps.wrappers)
 #   registry-oci-conformance.3  the scripts are sane: both parse, the pin in hack/ociconformance.sh
 #            is the one go.mod.txt requires, neither of those two names
 #            @latest, and neither script sets
@@ -215,10 +215,10 @@ check() {
 		ladder fail "registry-oci-conformance.1 $LOCK is missing, lacks $MODULE ${pin:-<no PIN>}, or differs from $SUM's modules"
 	fi
 	# registry-oci-conformance.2
-	if grep -qE "^ociconformance $SUM $LOCK(\"|$)" hack/verify-deps.sh; then
-		ladder ok "registry-oci-conformance.2 hack/verify-deps.sh screens $SUM through $LOCK"
+	if grep -qE "^ociconformance $SUM $LOCK[[:space:]]*$" hack/deps.wrappers; then
+		ladder ok "registry-oci-conformance.2 hack/deps.wrappers screens $SUM through $LOCK"
 	else
-		ladder fail "registry-oci-conformance.2 hack/verify-deps.sh WRAPPERS does not name ociconformance $SUM $LOCK"
+		ladder fail "registry-oci-conformance.2 hack/deps.wrappers does not name ociconformance $SUM $LOCK"
 	fi
 	# registry-oci-conformance.3
 	local why=""
