@@ -5072,6 +5072,14 @@ layer.**
 
 ### KeyDelivery
 
+**Design, not in v0.3.0.** The `KeyDelivery` type and its CRD ship in `apis`, but nothing in
+k3sm reconciles a `KeyDelivery`: there is no admission policy, no `k3sm:keystore-delivery-author`
+ClusterRole and no CA refusal of the reserved names, and the socket answers `deliver`,
+`withdraw` and `deliveries` `refused`. Three parts describe the root verbs as they run:
+`rm-scope`'s v0.3.0 form ("What v0.3.0 builds of it"), "Root walks service-user trees by
+descriptor" and "Every root verb refuses a non-root caller". In v0.3.0 root delivers
+`system/` entries only, through the root-owned declaration file ("Delivery reconciler").
+
 A namespaced declaration, `KeyDelivery` in `keystore.k3sm.io/v1alpha1`, delivers a user
 entry into a namespace as a Secret. It borrows ExternalSecret's explicit target and policy
 fields (a named target Secret, explicit data keys), not its code, since reusing ExternalSecret would
@@ -5139,14 +5147,14 @@ objects lose their claim at once, whatever their check reads.
   | reason | condition | status | when |
   |---|---|---|---|
   | `Authorized` | `Authorized` | `True` | every check below passes |
-  | `EntryUnavailable` | `Authorized` | `False` | check 1 answers `ErrNotFound` or `ErrScopeOwnerChanged` (the latter only once a K7a amendment puts it on the allow-list, Open requirement 10) |
+  | `EntryUnavailable` | `Authorized` | `False` | check 1 answers `ErrNotFound` or `ErrScopeOwnerChanged` (the latter only once it is on the allow-list, "Requirements from the security review") |
   | `NotRecorded` | `Authorized` | `False` | check 2 fails |
   | `NotAuthorized` | `Authorized` | `False` | a SubjectAccessReview in check 3 returns a definitive denial on two consecutive sweeps |
   | `Indeterminate` | `Authorized` | `Unknown` | any outcome not on the allow-list of definitive outcomes ("A denial deletes; an error does not") |
   | `Pending` | `Ready` | `Unknown` | the initial state, before the first sweep decides; and while `Authorized` is `Unknown` |
   | `Delivered` | `Ready` | `True` | the Secret holds the entry's current version, by its version annotation and its `k3sm.io/keystore-digest` |
   | `NotAuthorized` | `Ready` | `False` | `Authorized` is `False`, for any of its reasons; the message names that reason |
-  | `SecretExists` | `Ready` | `False` | a Secret not claimed by a KeyDelivery (unlabelled, or delivered by Phase A) holds the target name |
+  | `SecretExists` | `Ready` | `False` | a Secret not claimed by a KeyDelivery (unlabelled, or delivered from the root-owned declaration file) holds the target name |
   | `SecretClaimed` | `Ready` | `False` | an older KeyDelivery owns the target Secret |
   | `EncryptionOff` | `Ready` | `False` | secrets encryption is off and the override is not set |
   | `UserScopeOff` | `Ready` | `False` | more than one server is registered |
@@ -5170,7 +5178,7 @@ objects lose their claim at once, whatever their check reads.
 
   - `EntryUnavailable`: the Secret this object owns is **deleted** (on two consecutive
     sweeps), since the entry is gone from a scope that opened. An owner change gives this
-    reason only once a K7a amendment puts `ErrScopeOwnerChanged` on the allow-list; until then
+    reason only once `ErrScopeOwnerChanged` is on the allow-list; until then
     it is `Indeterminate`.
   - `NotRecorded`, for a UID the record names withdrawn or a digest mismatch: **deleted** (on
     two consecutive sweeps).
@@ -5200,7 +5208,8 @@ objects lose their claim at once, whatever their check reads.
 `system:serviceaccount:` is refused. Because `requestedBy` is required, held to the
 requester on create and immutable afterwards, the policy's check on create is enough: the
 only value an object can carry is its creator's name. That `request.userInfo.username` reports
-the impersonated user under impersonation is not yet checked; U40 and E3 check it. **Neither
+the impersonated user under impersonation is not yet checked; a unit test and an end-to-end
+leg are to check it. **Neither
 admission layer is the authority.** The authority is the sealed delivery record plus the
 reconciler-time SubjectAccessReviews below. `requestedBy` is checked by admission
 and by the CRD's cross-field rule, which is what lets the reconciler name it as the principal
@@ -5210,7 +5219,7 @@ of those reviews, but it authorises nothing by itself.
 DELETE of `keydeliveries` (the resource itself; `keydeliveries/status` is not matched, so status
 writes are not checked by it). It admits one only when the requester is the object's owner,
 `request.userInfo.username == oldObject.spec.requestedBy`, or is the k3sm server's identity
-(the admin client's user `admin`, `pkg/executor/setup.go:1349`), or carries the group
+(the admin client's user `admin`, `pkg/executor/setup.go`), or carries the group
 `system:masters`. So another author who may edit or delete `keydeliveries` in the namespace
 can neither delete the object nor change it.
 
@@ -5219,23 +5228,23 @@ can neither delete the object nor change it.
   deletion either.
 - *The reconciler's and `withdraw`'s own writes still pass.* The reconciler adds and drops the
   finalizer and deletes through the admin client, whose token maps to `system:masters`
-  (`pkg/executor/setup.go:1349`, `pkg/rbac/doc.go:31`); `withdraw` deletes impersonating
+  (`pkg/executor/setup.go`, `pkg/rbac/doc.go`); `withdraw` deletes impersonating
   `k3sm:local:<peer uid>`, which is the object's `requestedBy`.
 - *The namespace controller may delete.* One more requester is admitted, for DELETE only:
   `system:serviceaccount:kube-system:namespace-controller`. The controller-manager runs each
   controller under its own ServiceAccount (`--use-service-account-credentials=true`,
-  `controllerManagerArgs`, `pkg/executor/supervised.go:1069`), and without this a namespace
+  `controllerManagerArgs`, `pkg/executor/supervised.go`), and without this a namespace
   holding a KeyDelivery could never finish deleting. The finalizer still holds each object
   until the reconciler has deleted its Secret.
 - *The policy fails closed.* Its `failurePolicy` is `Fail`, unlike the advisory policies'
-  `Ignore` (`pkg/policy/admission.go:260`): an evaluation error must not admit a delete by
-  another author. That is why the expressions must never read `object` on a DELETE. U135
+  `Ignore` (`pkg/policy/admission.go`): an evaluation error must not admit a delete by
+  another author. That is why the expressions must never read `object` on a DELETE. A test
   checks `failurePolicy: Fail` and that the namespace controller's exemption admits DELETE
   only, never an UPDATE.
 
 **What the policy sees on a DELETE.** The API server runs validating admission for a DELETE with
 `object` null and `oldObject` set to the stored object. This is checked against the version
-k3sm pins, Kubernetes `v1.37.1` (`DefaultKubeVersion`, `pkg/executor/executor.go:278`) and
+k3sm pins, Kubernetes `v1.37.3` (`DefaultKubeVersion`, `pkg/executor/executor.go`) and
 `k8s.io/apiserver v0.37.1` (`go.mod:33`). There, `AdmissionToValidateObjectDeleteFunc` builds the
 admission attributes with a nil object and a copy of the old one
 (`k8s.io/apiserver@v0.37.1/pkg/registry/rest/delete.go:189` to `:192`), for a single DELETE and
@@ -5265,7 +5274,7 @@ default from "Typed credentials", refusing an `ssh` entry).
   and the **target digest**
   `sha256("k3sm-keystore-delivery-target/v1" ‖ LP(entry) ‖ LP(namespace) ‖ LP(secretName) ‖
   LP(items))`, where `items` is one length-prefixed blob of the items sorted by `key` bytewise,
-  each `LP(field) ‖ LP(key)` ("Typed credentials", U14, U41, U161). The digest is over those
+  each `LP(field) ‖ LP(key)` ("Typed credentials"). The digest is over those
   values only, as the live object's spec gives them, never over the object's serialised shape,
   so a field the API server adds changes no digest, and a reorder of `items` changes none
   either. The store holds each field to its KeyDelivery grammar when it adds an entry and
@@ -5286,7 +5295,9 @@ default from "Typed credentials", refusing an `ssh` entry).
   with a format version byte (1). A reader that meets a record version it does not know refuses
   it, and the reconciler treats that refusal as `Indeterminate`, never as a denial, so a format
   change, read by a build that predates it, cannot delete a Secret.
-- `withdraw` (CLI `k3sm keys undeliver`) deletes the object; the record entry is withdrawn by
+- `withdraw` (CLI `k3sm keys undeliver user/…` in the design; in v0.3.0 `undeliver` takes a
+  `system/` entry only, withdraws its root-file declaration and leaves the Secret for
+  `kubectl delete`) deletes the object; the record entry is withdrawn by
   the reconciler after the Secret is gone. It names the object by namespace and name, so it
   can also delete the caller's own **unrecorded** object (a create whose record append never
   happened, or a copy): the server Gets the object, checks that its `spec.requestedBy` is
@@ -5326,8 +5337,8 @@ that namespace.
 create request carries no name for the authorizer to match, so a rule that lists
 `resourceNames` never allows a create. A review that named the object would pass such a rule
 where the real create fails, so the reconciler asks the question the API server would answer:
-create without a name, update and delete with the Secret's name. E23 checks this against the
-real authorizer.
+create without a name, update and delete with the Secret's name. An end-to-end leg checks
+this against the real authorizer.
 
 Encryption-off refusal applies unchanged, as `EncryptionOff`.
 
@@ -5384,14 +5395,14 @@ list is closed:
    record that opened and authenticated;
 4. a definitive SubjectAccessReview denial, as defined above, on two consecutive sweeps.
 
-The store's typed `ErrScopeOwnerChanged` is not on the list in this release (Open requirement
-10): it is `Indeterminate`, and `doctor` names the scope. A dated K7a amendment that measures
-GeneratedUID stability across Migration Assistant, a macOS upgrade and a directory rebind may add
+The store's typed `ErrScopeOwnerChanged` is not on the list ("Requirements from the security review"): it is
+`Indeterminate`, and `doctor` names the scope. A measurement of GeneratedUID stability across
+Migration Assistant, a macOS upgrade and a directory rebind may add
 it as item 5, and only for a real, non-synthesized GeneratedUID that differs from the bound one;
 a synthesized compatibility UUID is `ErrScopeOwnerUnknown`, which is `Indeterminate` either way.
 
-**Every other outcome is `Indeterminate`**, whatever it is: `ErrScopeOwnerChanged` (Open
-requirement 10), `ErrScopeAbsent` (a missing
+**Every other outcome is `Indeterminate`**, whatever it is: `ErrScopeOwnerChanged`,
+`ErrScopeAbsent` (a missing
 `.user/<uid>/` or `scope.key`, or, in a scope whose `scope.key` opened, a missing `entries/`
 directory or `deliveries` record), `ErrCorrupt` (the floor refusal
 included, which wraps it), `ErrMasterMissing`, `ErrScopeUnsupported`, `ErrBusy`, `ErrLogFull`,
@@ -5404,7 +5415,7 @@ error, and any error this list does not name, including one a later change adds.
 written as an allow-list so that a new sentinel is safe by default: it deletes nothing until a
 change adds it here. `ErrScopeOwnerChanged` would be the outcome for uid reuse, where a new
 person holds the uid and the old owner's credential must not stay delivered to them; it is
-held back from the list until K7a's measurement, so in this release uid
+held back from the list until that measurement, so uid
 reuse is reported by `doctor` and cleared by root with `rm-scope`, and no Secret is deleted
 for it automatically. A departed account whose uid is not reused has no directory record, so the lookup answers a synthesized value,
 which is `ErrScopeOwnerUnknown` and stays `Indeterminate`: the reconciler cannot tell it from a
@@ -5414,8 +5425,8 @@ removal is left to root ("A departed account is left to root"). A UID absent fro
 but it is not on the list, so it deletes nothing.
 
 **An owner change still finds its targets.** A delete of an owner-changed scope's Secret (the
-object's deletion, the orphan sweep, `rm-scope`, and the owner-change delete itself only once a
-K7a amendment allows it, Open requirement 10) needs the record's targets, and the scope no
+object's deletion, the orphan sweep, `rm-scope`, and the owner-change delete itself only once
+it is on the allow-list) needs the record's targets, and the scope no
 longer opens through the normal path. So on `ErrScopeOwnerChanged` the reconciler opens that scope's `scope.key` under `W` without the
 GeneratedUID check (the bound value is the record's own generation field, "Record encoding"),
 and through it reads only the `deliveries` record, which must still authenticate. That read is
@@ -5438,8 +5449,8 @@ what drives them:
   older tree that lacks an entry reads as an absent entry, since the floor line is what marks a
   missing entry as damage rather than removal, so absence is not definitive then.
 - *A revocation-driven delete goes ahead.* A delete driven by a withdrawn record entry, a
-  digest mismatch or a definitive SubjectAccessReview denial (and an owner change, once a K7a
-  amendment allows it, Open requirement 10) never depends on the floor check: each is decided by the allow-list
+  digest mismatch or a definitive SubjectAccessReview denial (and an owner change, once it is
+  on the allow-list) never depends on the floor check: each is decided by the allow-list
   above and the two spaced observations, and none reads a pointer the floor guards.
 
 The record withdrawal that follows a delete writes the `deliveries` record and its floor line,
@@ -5471,7 +5482,7 @@ delivered Secret, as today.
 **Writes.** One labelled `Opaque` Secret per honoured object, whose `data` holds exactly one
 key per item, rendered by `typed.Project` ("Typed credentials"), with:
 
-- the label `k3sm.io/keystore-delivery` (`credential.LabelDelivery`, Phase A's label key) set to
+- the label `k3sm.io/keystore-delivery` (`credential.LabelDelivery`, the root-file delivery's label key) set to
   the constant value `keydelivery` (`credential.LabelValueKeyDelivery`);
 - the version annotation `k3sm.io/keystore-version` (`credential.AnnotationVersion`);
 - the **owner annotation**, two keys: `k3sm.io/keystore-delivery-uid`, holding the
@@ -5483,8 +5494,8 @@ key per item, rendered by `typed.Project` ("Typed credentials"), with:
 The label, the version and the entry keys are public names in `k3sm.io/apis/keystore/credential`,
 because the provider and other readers match on them. `k3sm.io/keystore-delivery-uid` and
 `k3sm.io/keystore-digest` are read only by the reconciler, `rm-scope` and the mount audit, so
-they are declared in `pkg/keystore/reconcile`, not in `apis`. The label value is a constant
-because Phase A's label value is an entry name, and `user/<uid>/<name>` is not a valid label
+they are to be declared in the reconciler's package, not in `apis`. The label value is a constant
+because the root-file delivery's label value is an entry name, and `user/<uid>/<name>` is not a valid label
 value (a label value allows no `/`), so the entry goes in the annotation. Everywhere this
 document says "the owner annotation names a UID", the UID is read from
 `k3sm.io/keystore-delivery-uid`.
@@ -5525,13 +5536,15 @@ is re-created or repaired by the reconciler, but that write is not the owner's a
   between the Secret write and the record write leaves the recorded version one behind, so the
   next sweep's write is charged to the owner once more, which is the safe direction.
 
-**A KeyDelivery never touches a Phase A Secret.** A Secret belongs to the KeyDelivery
+**A KeyDelivery never touches a root-file Secret.** A Secret belongs to the KeyDelivery
 reconciler only when it carries the label value `keydelivery` and a `k3sm.io/keystore-entry`
-annotation naming a `user/` entry. A Phase A Secret carries no `k3sm.io/keystore-entry`, so
+annotation naming a `user/` entry. A Secret delivered from the root-owned declaration file
+carries no `k3sm.io/keystore-entry`, so
 it is never claimed by a KeyDelivery, even for a system entry that happens to be named
 `keydelivery`, and the KeyDelivery reconciler never overwrites or deletes one: a target
-Secret that is present and not claimed by a KeyDelivery, unlabelled or delivered by Phase A,
-is `SecretExists`. In the other direction, the Phase A reconciler leaves alone any Secret that
+Secret that is present and not claimed by a KeyDelivery, unlabelled or delivered from the
+root-owned file, is `SecretExists`. In the other direction, the root-file reconciler leaves
+alone any Secret that
 carries `k3sm.io/keystore-entry`, so neither reconciler writes the other's Secret.
 
 **Ownership at deletion rests on the record, not the ownerReference.** The reconciler owns a
@@ -5573,7 +5586,7 @@ can set both; the sealed record is what neither that writer nor an admin can for
   writes no new line however often its Secret is updated, and there is no
   per-`resourceVersion` set. Lines for newly seen pairs are rate-limited to 10 a minute, and at
   most one summary `refused` line a minute carries the count dropped since the last one, the
-  way U33's pre-frame refusals are summarised. Once the reconciler budget is spent these lines
+  way the listener's pre-frame refusals are summarised. Once the reconciler budget is spent these lines
   are dropped and counted, and `doctor` warns. So a forger cannot drain a user's share, fill
   the log or grow the reconciler's memory by planting or rewriting Secrets, and no uid's reads
   or mutations are refused for it.
@@ -5624,7 +5637,8 @@ scope out or an unmounted volume also reads as absent. A scope whose `scope.key`
 transient failure (`ErrScopeOwnerUnknown`,
 `ErrBusy`, any other error) keeps the finalizer and retries. This is lifecycle, not authority:
 the object is already being deleted, so treating an absent scope as withdrawn here deletes
-nothing that the object's deletion did not already. This differs on purpose from Phase A's root-file delivery, which never deletes: a
+nothing that the object's deletion did not already. This differs from the root-file
+delivery, which never deletes, because a
 revocation that leaves a long-lived token in place is not a revocation.
 
 **`rm-scope` revokes first.** Removing a scope must not leave its delivered Secrets in place
@@ -5663,19 +5677,17 @@ given. An owner change is not such a case: step 1 reads the record without the G
 check, as the reconciler does on `ErrScopeOwnerChanged`, and deletes by its targets. With
 that flag it lists every Secret labelled for KeyDelivery whose owner annotation names an
 entry of this scope, marking each match `unauthenticated (annotation only)`, with every control character stripped
-from the annotation text it prints, as every root verb and `doctor` strip it (Open requirement
-14, U136), since nothing
+from the annotation text it prints, as every root verb and `doctor` strip it, since nothing
 sealed ties it to the scope, deletes none of them, leaves them for root to judge, and then removes the
 scope; it still refuses when the API server is unreachable, since it cannot list. The
 KeyDeliveries that named the scope then drop their finalizers as for a removed scope.
 
-*What the append-only files build of it.* `rm-scope` lands with the append-only files without
-steps 0 to 2: it reads the `deliveries` record as step 1 does and refuses, changing nothing, a
-scope whose record names any delivery, so no delivered Secret is left without a record to find
-it by; a scope whose record names none it removes (step 3). The binding listing,
-`--keep-bindings`, `--remove-bindings`, the Secret deletes, `keystore-removed-scopes.json` and
-`--orphan-secrets` land with the KeyDelivery reconciler (lifecycle), which owns their rows:
-U75, U77, U95, U103, U106, U114, U115, U123, U125 and U130.
+*What v0.3.0 builds of it.* `rm-scope` runs without steps 0 to 2: it reads the `deliveries`
+record as step 1 does and refuses, changing nothing, a scope whose record names any delivery,
+so no delivered Secret is left without a record to find it by; a scope whose record names
+none it removes (step 3), and lists its key in `keystore-removed-scopes.json`. The binding
+listing, `--keep-bindings`, `--remove-bindings`, the Secret deletes and `--orphan-secrets`
+are design, not in v0.3.0: they come with the `KeyDelivery` reconciler.
 
 **Root walks service-user trees by descriptor.** `.user/<uid>/` is the service user's, so
 every name in it may be a symlink, a FIFO or a directory swapped mid-walk. Every root path that
@@ -5683,9 +5695,9 @@ reads or changes a keystore tree therefore walks it by descriptor: `rm-scope`, `
 --rebuild`, Rewrap of each `scope.key` and every other root write under `server/keystore/`
 , `sudo k3sm install` over an existing tree (which judges and keeps what it finds),
 `uninstall --purge` (which clears the logs' flags and removes the trees) and `doctor` (which
-reads sizes, flags and scopes). The purge already walks the data root off one descriptor with a
-device and inode check (`purgeTree`, `pkg/install/install_darwin.go:2542`); the keystore trees
-follow the rules below on every one of these paths (U80, U105, run as root). Each walks it the way the maintenance verbs walk the data root ("Root
+reads sizes, flags and scopes). The purge walks the data root off one descriptor with a
+device and inode check (`purgeTree`, `pkg/install/install_darwin.go`); the keystore trees
+follow the rules below on every one of these paths. Each walks it the way the maintenance verbs walk the data root ("Root
 never acts by path where the service user can write"):
 
 - each step is `openat` relative to the parent's descriptor with `O_NOFOLLOW` (and
@@ -5699,7 +5711,7 @@ never acts by path where the service user can write"):
   its fixed size, a directory listing at the store's entry bound; a longer file is refused;
 - after each open the verb re-checks with `fstat` and `SameFile` that the descriptor is the
   object the parent's listing named, and never follows a directory that was swapped between
-  the listing and the open (U80, U105, run as root).
+  the listing and the open.
 
 **Every root verb refuses a non-root caller.** `rm-scope`, `floor --rebuild`, `audit
 --rotate`, `rewrap` and `deliver system/…` check the effective uid through the euid source
@@ -5718,7 +5730,7 @@ for it, which revokes the scope's deliveries first.
 The docs and the CLI say so.
 
 **Identity.** The reconciler uses the admin client the server already holds for `pkg/addons`,
-as Phase A decided; the impersonated create is the only new use of it. A ClusterRole
+as the root-file delivery does; the impersonated create is the only new use of it. A ClusterRole
 `k3sm:keystore-delivery-author` ships **unbound**. It grants `create`, `update` and `delete` on
 `keydeliveries` only, and nothing on Secrets: the reconciler's admin client writes the Secret,
 never the user. An admin binds it per user and namespace to `k3sm:local:<uid>`. Because check 3
@@ -5735,20 +5747,20 @@ Mac. The user docs say so beside the RBAC example.
 
 **The reservation is enforced, not only documented.** k3sm's own CA refuses both in every
 issuing path, the way it already refuses the update signer's identity
-(`refuseUpdateSignerIdentity`, `pkg/certs/updatesigner.go:62`):
+(`refuseUpdateSignerIdentity`, `pkg/certs/updatesigner.go`):
 
-- the refusal goes in `issueLeaf` (`pkg/certs/ca.go:342`), the one core below `signLeaf`
-  (`pkg/certs/ca.go:334`) and `IssueUpdateSigner`, so every leaf is covered: `IssueClient`
-  (`pkg/certs/ca.go:222`), whose CN and Organization are caller-supplied, the serving and
-  server-client issuers, and both CSR signers, `SignClientCSR` (`pkg/certs/ca.go:298`) and
-  `SignServingCSR` (`pkg/certs/ca.go:315`);
+- the refusal goes in `issueLeaf` (`pkg/certs/ca.go`), the one core below `signLeaf`
+  (`pkg/certs/ca.go`) and `IssueUpdateSigner`, so every leaf is covered: `IssueClient`
+  (`pkg/certs/ca.go`), whose CN and Organization are caller-supplied, the serving and
+  server-client issuers, and both CSR signers, `SignClientCSR` (`pkg/certs/ca.go`) and
+  `SignServingCSR` (`pkg/certs/ca.go`);
 - the CSR paths through them are the join exchange's `ApproveAndSignNodeCSR`,
-  `ApproveAndSignKubeletServing` and `ApproveAndSignNetserveCSR` (`pkg/bootstrap/csr.go:200`,
-  `:230` and `:266`), after the CSR is parsed (`pkg/bootstrap/server.go:680`). Each sets the
+  `ApproveAndSignKubeletServing` and `ApproveAndSignNetserveCSR` (`pkg/bootstrap/csr.go`),
+  after the CSR is parsed (`pkg/bootstrap/server.go`). Each sets the
   subject itself, so a CSR's own subject never reaches a certificate; the check in
   `issueLeaf` holds even if a later path passes a requested subject through;
 - the Kubernetes CSR API issues nothing: the controller-manager is started with no
-  `--cluster-signing-*` key (`controllerManagerArgs`, `pkg/executor/supervised.go:1069`), and a
+  `--cluster-signing-*` key (`controllerManagerArgs`, `pkg/executor/supervised.go`), and a
   test holds that, so a change that adds a cluster signer must add the same refusal there.
 
 A CN of `k3sm:local:` followed by anything, or an Organization entry `k3sm:local-users`, is
@@ -5766,16 +5778,17 @@ before every sweep gates the KeyDeliveries, so when a second server registers at
 listener stops, closing its connections, and each KeyDelivery gets
 `Ready=False` and `SecretRetained=True`, both with reason `UserScopeOff`. The Secrets already
 delivered stay, at their last versions, and nothing rotates or deletes them; `doctor` and the
-user docs say so and that they must be deleted by hand if the user scope is not brought back
-. The system scope keeps Phase A's behaviour. The
-limitations page says so. Replicating the keystore across servers is a later design.
+user docs say so and that they must be deleted by hand if the user scope is not brought back.
+(The `KeyDelivery` half of this paragraph is design, not in v0.3.0.) The system scope works
+as on a single server. The limitations page says so. Replicating the keystore across servers is a later design.
 
 ### Package layout and seams
 
 - `pkg/keystore` stays Kubernetes-free: it imports no client-go package, and a `go list -deps`
   test asserts it.
-- The socket server is `pkg/keystore/socket` and the KeyDelivery reconciler
-  `pkg/keystore/reconcile`, siblings that import `pkg/keystore`, never the reverse.
+- The socket server is `pkg/keystore/socket`, which imports `pkg/keystore`, never the
+  reverse. The KeyDelivery reconciler (design, not in v0.3.0) is to be its sibling,
+  `pkg/keystore/reconcile`.
 - Each consumer declares the small interface it needs at its own site. The socket server's has
   no reveal, show or rewrap method; the reconciler's reads a value only for a delivery it has
   authorised, and its value read takes that authorisation as an argument it cannot build
@@ -5792,24 +5805,24 @@ injects the fake it needs. A unit test that forgets to inject one panics instead
 the host. A test injects a fake through a helper that saves the seam's current value and
 restores it with `t.Cleanup`, so no fake outlives its test and no test sees another's. One guard
 row per package proves the stubs are in place: `TestRealPrimitivesUnreachable` calls each seam
-without injecting a fake and expects each panic. Integration and rig tests use the real
+without injecting a fake and expects each panic. Integration and end-to-end tests use the real
 primitive; an integration test calls it directly, never through a seam the stub holds, and its
 row says integration.
 
-**Which packages carry seams, and their guards.** The seam-bearing packages are a closed list,
-and a repo-level guard holds it: `k3sm/pkg/keystore::TestEverySeamPackageHasAGuard` names
-each package below, parses its test files, and fails when one lacks the `TestMain` stub install
-or its `TestRealPrimitivesUnreachable`; it also fails when a package outside the list declares
-a seam (a package-level variable of a function type whose name ends in `Seam`). Each change that
-adds a seam package adds it to the list in the same change.
+**Which packages carry seams, and their guards.** The seam-bearing packages are a closed list.
+A repo-level guard that names each package below, parses its test files, and fails when one
+lacks the `TestMain` stub install or its `TestRealPrimitivesUnreachable`, or when a package
+outside the list declares a seam (a package-level variable of a function type whose name ends
+in `Seam`), is design, not in v0.3.0. Each change that adds a seam package adds it to the list
+in the same change.
 
-| package | its seams | guard row |
+| package | its seams | guard |
 |---|---|---|
-| `pkg/keystore` | clock, uid resolver, chflags flag source, GeneratedUID lookup | U47 |
-| `pkg/keystore/socket` | clock, chflags flag source, euid source (the listener's service-uid check); the server-side peer-credential source and the peer-sandbox source (`sandbox_check` on the peer's audit token, Open requirement 15) are constructor parameters of the listener, not package variables | U48 |
-| `pkg/keystore/reconcile` | clock (sweep interval, backoff, the two-sweep count) | U59 |
-| `cmd/k3sm` | clock, uid resolver, peer-credential source (client side), server code identity, exec, euid source, file-attribute writer (the maintenance verbs) | U60 |
-| `pkg/install` | euid source, file-attribute writer | U61 |
+| `pkg/keystore` | clock, uid resolver, chflags flag source, GeneratedUID lookup | `TestRealPrimitivesUnreachable` |
+| `pkg/keystore/socket` | clock, chflags flag source, euid source (the listener's service-uid check); the server-side peer-credential source and the peer-sandbox source (`sandbox_check` on the peer's audit token) are constructor parameters of the listener, not package variables | `TestRealPrimitivesUnreachable` |
+| `pkg/keystore/reconcile` (design, not in v0.3.0) | clock (sweep interval, backoff, the two-sweep count) | none yet |
+| `cmd/k3sm` | clock, uid resolver, euid source, file-attribute writer (the maintenance verbs); in the design also the client-side peer-credential source, server code identity and exec | `TestRealPrimitivesUnreachable` |
+| `pkg/install` | euid source, file-attribute writer | `TestRealPrimitivesUnreachable` |
 | `pkg/policy` | none: its tests evaluate the policy's CEL in process and reach no host primitive | none |
 
 | seam | the real primitive it replaces | what the unit fake gives | what `TestMain` installs |
@@ -5821,28 +5834,28 @@ adds a seam package adds it to the list in the same change.
 | GeneratedUID lookup | `mbr_uid_to_uuid`, with its deadline | a fixed GeneratedUID, a changed one, an error, or a lookup past the deadline | a panicking stub |
 | peer-sandbox source | `sandbox_check` on the peer's audit token (`LOCAL_PEERTOKEN`) on the connected descriptor, server side | sandboxed or not per connection, or a lookup error, which refuses | none: it is the listener's constructor parameter, and the constructor refuses nil |
 | audit sink | the append to `keystore-audit.log` | an in-memory log, and one whose append fails | none: it writes a file under the test's own directory, not a host primitive |
-| server code identity | `LOCAL_PEERTOKEN` on the client's connected descriptor, `SecCodeCopyGuestWithAttributes` and the cdhash of the installed binary | a peer cdhash and an installed cdhash, equal or not, or a lookup error | a panicking stub |
-| exec | `syscall.Exec` in `k3sm keys exec` | a recorder of the path, argv and environment it was given, which returns instead of replacing the process | a panicking stub |
+| server code identity (design, not in v0.3.0) | `LOCAL_PEERTOKEN` on the client's connected descriptor, `SecCodeCopyGuestWithAttributes` and the cdhash of the installed binary | a peer cdhash and an installed cdhash, equal or not, or a lookup error | a panicking stub |
+| exec (design, not in v0.3.0) | `syscall.Exec` in `k3sm keys exec` | a recorder of the path, argv and environment it was given, which returns instead of replacing the process | a panicking stub |
 | euid source | `os.Geteuid`, behind the root check of every root verb, `install` and the maintenance verbs | any euid, so the refusal of a non-root caller and the root path are both unit-tested | a panicking stub |
 | file-attribute writer | `chown`, `chmod` and `chflags` (`sappnd` set and cleared) in `install` and in `floor --rebuild` and `audit --rotate` | a recorder of each call in order, and one that fails a chosen call, which is how the crash order is unit-tested | a panicking stub |
 
 What each new seam does not cover is integration-tier only: that the real `syscall.Exec`
-replaces the process with the value in the child's environment alone is E5; that the real
-`chown`, `chmod` and `chflags` leave the modes and flags this design names is U50 (root-run)
-and E1, E17 and E20 on the rig; the real euid is the root path every `--root` row (R1) runs.
+replaces the process with the value in the child's environment alone is an end-to-end leg
+(design, with `exec`); that the real `chown`, `chmod` and `chflags` leave the modes and flags
+this design names is a root-run test and end-to-end legs; the real euid is the root path every
+`--root` row runs.
 
 ### Deployment and rollback
 
-The user scope ships in one step, with no flag and no phased rollout: a new feature, an additive CRD (a new kind), a single-node
+The keystore ships in v0.3.0 with no flag and no phased rollout: a new feature, an additive CRD (a new kind), a single-node
 daemon behaviour change and an install-tree change. The keystore is not in kine, so there is
 no datastore migration. The skew window:
 
 | state | effect |
 |---|---|
 | server new, worker old | workers run no keystore code; delivered Secrets mount like any Secret |
-| server rolled back to the release before M20 | that release has **no keystore at all**: the keystore files are left unused, the CRD stays installed, no reconciler runs; delivered Secrets stay and nothing rotates them; KeyDeliveries are inert and, carrying the finalizer, cannot finish deleting until it is stripped |
-| server rolled back to a build with Phase A but before the scope-key Rewrap | user scopes are ignored (dot name) and its Rewrap refuses while `.user` exists, so the master cannot be rewrapped out from under them |
-| CLI new, server old (between the symlink flip and the restart) | `HELLO` finds no common version; the CLI says restart the server |
+| server rolled back to v0.2.3 or earlier | that release has **no keystore at all**: the keystore files are left unused, the CRD stays installed, no reconciler runs; delivered Secrets stay and nothing rotates them; KeyDeliveries are inert and, carrying the finalizer, cannot finish deleting until it is stripped |
+| CLI new, server old (between the symlink flip and the restart; design, with the non-root client) | `HELLO` finds no common version; the CLI says restart the server |
 | more than one server registered | the user scope stays off, with a `doctor` row and `UserScopeOff` |
 
 **Before deploying:** the cluster runs with `--secrets-encryption`, or delivery is refused
@@ -5853,10 +5866,10 @@ the user scope stays off: a missing or wrong directory or log Warns at start and
 retry; a server plist without the `Sockets` entry, which launchd fixed at the job's bootstrap,
 is the terminal "launchd activated no socket for this server", Warned once and never retried;
 `doctor` names `sudo k3sm install` for both, and "mount the data root, then `sudo k3sm
-restart`" when the plist has the entry but the socket's parent was missing at the server's start, and the CLI's error names the command; the
+restart`" when the plist has the entry but the socket's parent was missing at the server's start; the
 system scope works.
 
-**Rollback** is revert, rebuild and reinstall the previous binary. The release before M20 has
+**Rollback** is revert, rebuild and reinstall the previous binary. v0.2.3 and earlier have
 no keystore, so a downgrade leaves every keystore file unused rather than misread. Three
 cautions for the runbook:
 
@@ -5874,16 +5887,16 @@ first sweep.
 
 ### Threat model for the user scope
 
-Phase A's statement stands unchanged. The user scope adds an **authorization and ownership
+The system scope's threat model stands unchanged. The user scope adds an **authorization and ownership
 boundary on the store and its API**, not a confidentiality boundary between Pods. Identity is
 the uid throughout.
 
 | principal | can | cannot |
 |---|---|---|
 | root | everything: every scope's values (through `M`), the floors, the audit log; the only principal that delivers or reads a system entry | (not defended against) |
-| the service user (the server, runtimed, kine, the control plane, and any of its processes outside Seatbelt) | read `M` and every `K_u`, hence every value; append to the floor log and the audit log, including forged audit lines | lower the user floor, truncate or delete audit lines (outside residual 12: bytes appended late in a maintenance verb through a descriptor held on the old log are dropped), write the system floor |
-| a native Pod (the service uid, under Seatbelt) | read a Secret delivered into a namespace it may read, like any Secret | reach `keys.sock`, `keystore-sock/`, `server/`, the logs or Phase A's files (Seatbelt first); run under an explicit drop target of 501 or above, which is the second layer the sandbox change adds ("Pod denies"); a root Pod is outside this model |
-| the entry's owner (a login uid of 501 or above) | put, rotate (including from a version), list, rm and exec its own entries; declare deliveries where RBAC lets `k3sm:local:<uid>` write keydeliveries and that Secret | reveal a value through any verb but exec; touch another uid's scope or any system entry; see another user's names through any verb |
+| the service user (the server, runtimed, kine, the control plane, and any of its processes outside Seatbelt) | read `M` and every `K_u`, hence every value; append to the floor log and the audit log, including forged audit lines | lower the user floor, truncate or delete audit lines (outside the maintenance-verb residual below: bytes appended late in a maintenance verb through a descriptor held on the old log are dropped), write the system floor |
+| a native Pod (the service uid, under Seatbelt) | read a Secret delivered into a namespace it may read, like any Secret | reach `keys.sock`, `keystore-sock/`, `server/`, the logs or the system scope's files (Seatbelt first); run under an explicit drop target of 501 or above, which is the second layer the sandbox change adds ("Pod denies"); a root Pod is outside this model |
+| the entry's owner (a login uid of 501 or above) | put, rotate (including from a version), list and rm its own entries over the socket; in the design (not in v0.3.0) also exec them through the CLI and declare deliveries where RBAC lets `k3sm:local:<uid>` write keydeliveries and that Secret | reveal a value through any verb but exec; touch another uid's scope or any system entry; see another user's names through any verb |
 | another login user | the same for its own scope | list, read, rotate, delete or deliver the owner's entries; learn their names |
 | a holder of the admin kubeconfig (by default the installing user) | delete any KeyDelivery, read any delivered Secret, bind RBAC | create a working delivery for someone else's entry (a replayed, copied or retargeted object fails the UID and digest check, a forged one has no sealed record); read an undelivered value |
 | the server's admin client | impersonate exactly `k3sm:local:<peer uid>` and `k3sm:local-users` for a create | impersonate any other user or group, a uid taken from the request or the entry name, or send `Impersonate-Uid` or `Impersonate-Extra-*` |
@@ -5894,16 +5907,16 @@ the uid throughout.
    `read-for-exec`: a malicious package the user installs can read every value in that user's
    scope, within the exec-read cap. Pinning the caller's code identity (`LOCAL_PEERTOKEN` with
    a code-signing requirement) would narrow it to the signed `k3sm` binary, but development
-   builds are ad-hoc signed and the value would still reach the child. It is not pinned, by
-   ruling; the limitations page says so.
+   builds are ad-hoc signed and the value would still reach the child. It is not pinned; the
+   limitations page says so.
 2. The child's environment is readable by the same uid and by root (`ps -E`); `exec` is
    unconfined, with the user's own reach.
 3. A KeyDelivery object, including the entry's name, is visible to anyone who may read
    keydeliveries in that namespace: names are hidden from other users on the Mac, not from the
    namespace's readers.
 4. A delivered value is in kine (encrypted only with `--secrets-encryption`) and in every
-   Pod-readable Secret on the node, exactly as Phase A says. Direct mounts (Phase B) would
-   remove the kine copy, not the Pod reach.
+   Pod-readable Secret on the node, exactly as for the system scope. Direct mounts, a later
+   design, would remove the kine copy, not the Pod reach.
 5. A local user can spend the server's CPU, up to 16 MiB of disk within quota, two
    connections, and its own share of each shared log, which every line it causes is charged
    to, reads included. Past that share its own mutations and reads are refused with
@@ -5925,9 +5938,9 @@ the uid throughout.
    reconciler budget by 1 MiB more, so the overshoot is bounded by the
    host's eligible local accounts, and `doctor` warns when it is non-zero. A namespace writer
    who plants forged Secrets spends only the reconciler budget, never a uid's share.
-6. A user account deleted and recreated under the same uid loses its old scope, by design
-  , and root must clear it; its delivered Secrets stay until root runs `rm-scope` (Open
-   requirement 10, residual 13). A user account deleted with its uid not reused keeps its
+6. A user account deleted and recreated under the same uid loses its old scope, by design,
+   and root must clear it; its delivered Secrets stay until root runs `rm-scope` (see the
+   GeneratedUID residual below). A user account deleted with its uid not reused keeps its
    delivered Secrets until root runs `rm-scope`: the reconciler cannot tell a missing
    directory record from a directory service that is not up, so it reports the scope
    (`doctor`, `OwnerUnresolvable`) and deletes nothing.
@@ -5937,7 +5950,7 @@ the uid throughout.
    value keeps it.
 9. The service user can append forged audit lines; the log proves nothing against that writer.
 10. The user scope is off on a cluster with more than one server.
-11. Phase A's `keystore-floor.json` and `keystore-delivery.json` are root 0644, so a local
+11. The system scope's `keystore-floor.json` and `keystore-delivery.json` are root 0644, so a local
     login user can read the system entries' names, and the declared delivery targets. This is
     accepted: the service user must read the floor, and neither file holds a value. Pods are
     covered by the data-root denies ("Pod denies"). What a login user cannot do with a system
@@ -5949,7 +5962,7 @@ the uid throughout.
     once its flag is cleared (step 6) never reaches the new log, which was flagged before it was
     reachable, and the retired log is never read again ("The swap").
 13. The GeneratedUID's stability across a macOS upgrade, a Migration Assistant transfer or a
-    directory rebind is not measured; K0 measured it only across processes and a restart. A
+    directory rebind is not measured; it was measured only across processes and a restart. A
     change there reads as `ErrScopeOwnerChanged`, which in this release is `Indeterminate` and
     a `doctor` report, never a deletion: the account's scope no longer
     opens, its delivered Secrets stay at their last versions, and root judges it. So does a
@@ -5958,8 +5971,8 @@ the uid throughout.
 14. macOS can give a deleted account's uid to a new account. The GeneratedUID binding keeps
     the new account out of the old scope (`withdraw` included), but RoleBindings and
     ClusterRoleBindings naming `k3sm:local:<uid>` stay and grant the new account what the old
-    one had, until root removes them; `rm-scope` lists them and refuses while any exist,
-    unless `--keep-bindings` is given.
+    one had, until root removes them. In the design `rm-scope` lists them and refuses while
+    any exist, unless `--keep-bindings` is given (design, not in v0.3.0).
 15. Rewrap does not re-key `K_u`. Someone who holds an old master and an old copy of a user's
     `scope.key` (a backup, a disk image) can still open that user's records after a Rewrap,
     including values stored since. The only remedy in this release is the documented one: after
@@ -5973,8 +5986,8 @@ the uid throughout.
     value.
 17. Root Pods are out of the user-scope threat model. A Pod with no drop on a root daemon runs
     as root, and runtimed does not refuse it (`CheckPodUID` in
-    `runtimed/pkg/supervisor/privdrop.go` judges only a drop, and a gid-only drop that leaves uid 0 is refused). The socket refuses peer uid 0 before any frame
-   , and root owns the host anyway (Phase A), so a root Pod gains nothing here that root
+    `runtimed/pkg/supervisor/privdrop.go` judges only a drop, and a gid-only drop that leaves uid 0 is refused). The socket refuses peer uid 0 before any frame,
+    and root owns the host anyway, so a root Pod gains nothing here that root
     lacks. Short of that, the drop refusals hold on a root daemon too: a gid in 1 to 500 that the
     host assigns is refused as the primary or a supplemental group, the service identity is
     resolved on every check, and a symlink at an installed path refuses every drop
@@ -6001,13 +6014,13 @@ the uid throughout.
     naming that uid's scope, and bury any entry with a tombstone, so the entry reads as
     deleted. None of this reaches a value, and nothing narrower is promised: the service user
     holds `M`, so it could delete the records outright. Per-uid shares, which keep one uid's
-    lines from spending another's budget for writers other than the server, arrive with the
-    socket. A `withdraw` of an already withdrawn delivery appends no floor line once the
+    lines from spending another's budget for writers other than the server, are the socket's.
+    A `withdraw` of an already withdrawn delivery appends no floor line once the
     floor holds the record's sequence ("Revocation always succeeds"), so repeating one costs
     no budget.
 ### What the user scope does not do
 
-Phase B direct mounts; a ServiceAccount rotate transport, deferred to a new endpoint with its
+Direct mounts into Pods; a ServiceAccount rotate transport, deferred to a new endpoint with its
 own design; grants of system entries to non-root users; a per-user re-key of `K_u` in this
 release; a per-user
 kubeconfig or any Kubernetes identity for local users (the socket is the path); the user scope
@@ -6015,186 +6028,175 @@ on a worker node or across several servers; a hash chain on the audit log; un-sh
 a Pod already read; a hardware-backed master; a `k3sm status` field or app change (the `doctor`
 rows are not a contract).
 
-### Open requirements carried to the slices
+### Requirements from the security review
 
-A finding from the design's last review round that is not closed here is a binding
-requirement on the slice named beside it, re-checked by that slice's own security review.
-Each entry names the defect, the required fix, the owning slice and the row whose test fails
-without the fix. Where the design's text above states the behaviour an entry changes, that
-text points here.
+Each entry names a defect the design's security review found, the required fix and the test
+that fails without it. Where the design's text above states the behaviour an entry changes,
+that text points here. An entry whose fix belongs to a part not in v0.3.0 says so.
 
 1. **The old log is service-user-owned while unflagged.** During `audit --rotate` and
    `floor --rebuild` the old file, and every archive `audit --rotate` shifts, is unflagged
    between its flag clear and its next flag set while still owned by the service user, so a
-   service-user process can open it by path with `O_TRUNC` and truncate it. *Fix (as built,
-   2026-11-23):* the flag refuses root's `fchown`, so the old log is not re-owned: it is
-   retired. The whole log directory is swapped out with `RENAME_SWAP` into the root-only
-   `keystore-staging/`, and only then is the old log's flag cleared and the retired set removed
-   unread; `.1` is a fresh root-owned unflagged copy, and the older archives are carried by hard
-   link, never unflagged ("The swap"). *Test:* U118, root-run: the old log's one attribute call
-   is its flag clear, after the swap; U90, root-run: at every step the canonical log by path is a
-   complete judged log, and nothing the service user's held descriptors do to the retired log
-   reaches the new one.
-2. **Any local user can hold the floor lock (K8, and merged Phase A code).** Phase A's floor
-   writers take `flock(2)` on the data-root directory itself (`pkg/keystore/floor.go:368` to
-   `:375`); the data root is root:wheel 0755, so any local user can open it, take the lock and
-   hold it, and every root verb that writes the floor, the revocation and recovery verbs
-   included, then fails with the lock timeout. *Fix:* the floor lock moves to a file
-   `keystore-lock` in the data root, root-owned 0600, created by the first root verb through
-   the data-root descriptor rules ("Root never acts by path where the service user can write"),
-   which only root can open. Every root verb that writes the system floor or a keystore file in
-   the data root takes it, before the store `.lock` (§ "Concurrency") and with the same bounded wait: `put`,
-   `rotate`, `rm`, `rewrap`, `deliver system/…`, the floor raise at the start of `list` and
-   `show`, `rm-scope`, `floor --rebuild` and `audit --rotate`. The server never takes it. This
-   changes Phase A code already merged and Phase A's "Concurrency" text, so it is also filed as
-   its own change. *Test:* U119, root-run: a non-root process other than the service user
-   holding the old data-root flock blocks none of those verbs (the service user still owns
-   `keystore/.lock`; see "Concurrency").
+   service-user process can open it by path with `O_TRUNC` and truncate it. *Fix (as built):*
+   the flag refuses root's `fchown`, so the old log is not re-owned: it is retired. The whole
+   log directory is swapped out with `RENAME_SWAP` into the root-only `keystore-staging/`, and
+   only then is the old log's flag cleared and the retired set removed unread; `.1` is a fresh
+   root-owned unflagged copy, and the older archives are carried by hard link, never unflagged
+   ("The swap"). *Tests (root-run):* the old log's one attribute call is its flag clear, after
+   the swap; at every step the canonical log by path is a complete judged log, and nothing the
+   service user's held descriptors do to the retired log reaches the new one.
+2. **Any local user could hold the floor lock.** The system floor's writers took `flock(2)`
+   on the data-root directory itself; the data root is root:wheel 0755, so any local user could
+   open it, take the lock and hold it, and every root verb that writes the floor, the
+   revocation and recovery verbs included, then failed with the lock timeout. *Fix (as
+   built):* the floor lock is a file `keystore-lock` in the data root, root-owned 0600, created
+   by the first root verb through the data-root descriptor rules ("Root never acts by path
+   where the service user can write"), which only root can open. Every root verb that writes
+   the system floor or a keystore file in the data root takes it, before the store `.lock`
+   (§ "Concurrency") and with the same bounded wait: `put`, `rotate`, `rm`, `rewrap`,
+   `deliver system/…`, the floor raise at the start of `list` and `show`, `rm-scope`,
+   `floor --rebuild` and `audit --rotate`. The server never takes it. *Test (root-run):* a
+   non-root process other than the service user holding a data-root flock blocks none of those
+   verbs (the service user still owns `keystore/.lock`; see "Concurrency").
 3. **The activated listener must reach no child.** The listening descriptor launchd
    passes to the server must not be inherited by any process the server starts. *Fix:* the
    server sets `FD_CLOEXEC` on it before any other work, and no spawn path passes it on.
-   *Test:* U120, server-side integration: spawn each child type (an `exec.Command` child, the
+   *Test (server-side integration):* spawn each child type (an `exec.Command` child, the
    runtimed helper, a Pod through the exec shim), list each one's open descriptors, and fail if
    the listening socket is among them.
-4. **Under activation the client sees launchd as the credential peer (K9a, measured in K7a).**
-   K7a measured (amendment 2026-11-23), from a login user's process, that the client-side
-   `LOCAL_PEERCRED` reads euid 0 gid 0 (launchd, which created the socket) for every client,
-   while `LOCAL_PEERTOKEN` names the accepting server (euid the service uid, its pid) and the
-   code lookup from the token resolves the server's code and cdhash. *Binding rule, the client
-   check:* the client writes to the socket only when all three hold: `LOCAL_PEERCRED` uid 0,
-   the audit token's euid equal to the service uid, and the token's code the installed
-   binary's cdhash. uid 0 is never accepted on its own, and a token naming root, launchd
-   or any uid but the service uid is refused. *Test:* U121: a client whose peer reads as uid 0
-   with a token naming launchd, root or another uid, or other code, refuses and writes
-   nothing; one whose token names the service uid and the installed cdhash proceeds.
-5. **A Pod might obtain the listener from launchd, or reach the socket by path (K9a, measured
-   in K7a).** A process descended from the server's job can ask launchd for the job's sockets
-   with `launch_activate_socket`, and Pods descend from it (`runtimed/pkg/runtime/podreap.go:40`).
-   Two denies are in question, and they differ:
-   (i) *No launchd activation-lookup deny is added, and launchd's answer is not relied on.* In
-   K7a (amendment 2026-11-23) launchd answered `ESRCH` to a Pod process and to every other
+4. **Under activation the client sees launchd as the credential peer.** Measured on
+   2026-11-23, from a login user's process: the client-side `LOCAL_PEERCRED` reads euid 0 gid 0
+   (launchd, which created the socket) for every client, while `LOCAL_PEERTOKEN` names the
+   accepting server (euid the service uid, its pid) and the code lookup from the token
+   resolves the server's code and cdhash. *Rule for the client check (design, not in v0.3.0,
+   with the non-root CLI):* the client writes to the socket only when all three hold:
+   `LOCAL_PEERCRED` uid 0, the audit token's euid equal to the service uid, and the token's
+   code the installed binary's cdhash. uid 0 is never accepted on its own, and a token naming
+   root, launchd or any uid but the service uid is refused. *Test:* a client whose peer reads
+   as uid 0 with a token naming launchd, root or another uid, or other code, refuses and
+   writes nothing; one whose token names the service uid and the installed cdhash proceeds.
+5. **A Pod might obtain the listener from launchd, or reach the socket by path.** A process
+   descended from the server's job can ask launchd for the job's sockets with
+   `launch_activate_socket`, and Pods descend from it. Two denies are in question, and they
+   differ:
+   (i) *No launchd activation-lookup deny is added, and launchd's answer is not relied on.*
+   Measured on 2026-11-23, launchd answered `ESRCH` to a Pod process and to every other
    process but the job. That is measured on macOS 27.2.1 only; it is a bonus barrier, not a
    guarantee, and another macOS release may answer otherwise. The activated form ships because
    the barriers relied on do not depend on it: the Seatbelt deny of (ii) and the listener's
-   sandboxed-peer refusal. No Pod profile carries a lookup deny. *Test:*
-   rig leg E27 (a Pod's `launch_activate_socket` for the server's socket name gets no
-   descriptor), which also owes the macOS 26 measurement; U122.
+   sandboxed-peer refusal. No Pod profile carries a lookup deny. *Test:* an end-to-end leg (a
+   Pod's `launch_activate_socket` for the server's socket name gets no descriptor), which also
+   carries the macOS 26 measurement.
    (ii) *The Seatbelt path deny on `keystore-sock/` is required and stays.* It is the first
-   barrier between a Pod and the socket: without it a native Pod connected to `keys.sock` (K0
-   leg 4). Every Pod profile carries runtimed's keystore stanza
+   barrier between a Pod and the socket: without it a native Pod connected to `keys.sock`
+   (measured 2026-11-21). Every Pod profile carries runtimed's keystore stanza
    (`runtimed/pkg/sandbox/keystore.go`, `keystoreDenyStanza`), which denies connect and bind on
    `keystore-sock/` and `keys.sock`, and the provider's socket denies name `keys.sock`
-   (U46, `k3sm/pkg/provider::TestRuntimedSocketDeniedToPods`). The server checks at start that
+   (`k3sm/pkg/provider::TestRuntimedSocketDeniedToPods`). The server checks at start that
    the Pod profile its embedded runtime renders for its own posture carries this deny for the
-   data root it serves, in every spelling, and keeps the user scope off if it does not (K7a
-   amendment; `this build's Pod profile does not deny the keystore socket`). *Test:*
+   data root it serves, in every spelling, and keeps the user scope off if it does not
+   (`this build's Pod profile does not deny the keystore socket`). *Test:*
    `k3sm/cmd/k3sm::TestServerPodProfileDeniesKeystoreSocket`, which renders the profile with
    the linked runtimed for the default and for custom data roots, so a k3sm built against a
    runtimed without the deny fails it; `TestKeystorePodProfileMismatchTurnsScopeOff`.
-6. **Same-target cross-record deletion.** Two honoured records, of two uids, can name
-   the same `(namespace, secretName)`. The orphan sweep, the lost-authority delete and
-   `rm-scope` match a Secret against one record's target, so one uid's tombstone, or a forged
-   owner annotation naming it, could delete the Secret another uid's live delivery owns.
-   *Fix:* none of the three deletes a Secret that another honoured record claims at the same
+6. **Same-target cross-record deletion** (design, not in v0.3.0, with the `KeyDelivery`
+   reconciler). Two honoured records, of two uids, can name the same
+   `(namespace, secretName)`. The orphan sweep, the lost-authority delete and `rm-scope` match
+   a Secret against one record's target, so one uid's tombstone, or a forged owner annotation
+   naming it, could delete the Secret another uid's live delivery owns. *Fix:* none of the
+   three deletes a Secret that another honoured record claims at the same
    `(namespace, secretName)`; the owner annotation never selects which record's tombstone
-   governs a delete; and no line is charged to the victim. *Test:* U123,
-   `TestForgedTombstoneAnnotationOnOtherUsersLiveSecretIsNotDeleted`, which drives the
+   governs a delete; and no line is charged to the victim. *Test:* one that drives the
    target-matching decision the reconciler and `rm-scope` share.
-7. **A tombstone whose target is reused never prunes.** Pruning only on a Get that
-   answers not found keeps a tombstone forever once someone else's Secret stands at its target.
-   *Fix:* a tombstone is pruned when its target is not this UID's owned Secret (gone, or held
-   by anything that fails the ownership test for this UID) on two observations at least 60 s
-   apart. *Test:* U124: an occupied target still prunes.
-8. **A delete can land on a replaced Secret.** A Secret can be deleted and re-created
-   under the same name between the ownership read and the delete. *Fix:* every reconciler
-   Secret delete or update and every `rm-scope` delete passes `Preconditions{UID,
-   ResourceVersion}` from the ownership read, and a precondition failure is `Indeterminate`.
-   *Test:* U125: a fake client swaps the Secret between the read and the delete, and the delete
-   is refused.
+7. **A tombstone whose target is reused never prunes** (design, not in v0.3.0). Pruning only
+   on a Get that answers not found keeps a tombstone forever once someone else's Secret stands
+   at its target. *Fix:* a tombstone is pruned when its target is not this UID's owned Secret
+   (gone, or held by anything that fails the ownership test for this UID) on two observations
+   at least 60 s apart. *Test:* an occupied target still prunes.
+8. **A delete can land on a replaced Secret** (design, not in v0.3.0). A Secret can be
+   deleted and re-created under the same name between the ownership read and the delete.
+   *Fix:* every reconciler Secret delete or update and every `rm-scope` delete passes
+   `Preconditions{UID, ResourceVersion}` from the ownership read, and a precondition failure is
+   `Indeterminate`. *Test:* a fake client swaps the Secret between the read and the delete, and
+   the delete is refused.
 9. **One source can spend the whole reconciler budget.** *Fix:* the 1 MiB reconciler
    budget is split by source: 384 KiB for forged-Secret `refused` lines, 384 KiB for drift
-   repairs and their summaries, 256 KiB for pre-frame refusals; the forged and repair budgets
-   are also capped at 64 KiB per namespace. Dropped counts are persisted: each summary line
-   carries the count dropped since the last summary line written for that source, so the count
-   reaches the log with the next line written, not only memory. *Test:* U126.
+   repairs and their summaries (both design, not in v0.3.0), 256 KiB for pre-frame refusals;
+   the forged and repair budgets are also capped at 64 KiB per namespace. Dropped counts are
+   persisted: each summary line carries the count dropped since the last summary line written
+   for that source, so the count reaches the log with the next line written, not only memory.
 10. **`ErrScopeOwnerChanged` is not yet a deleting outcome.** GeneratedUID stability
     across Migration Assistant, a macOS upgrade and a directory rebind is not measured, so a
     change there could delete every delivered Secret of a user who still owns them. *Fix:*
-    until a K7a amendment records that measurement, `ErrScopeOwnerChanged` is `Indeterminate`
-    plus a `doctor` report naming the scope; it is not on the allow-list, and the Secrets stay.
-    *Test:* U127.
+    until that is measured, `ErrScopeOwnerChanged` is `Indeterminate` plus a `doctor` report
+    naming the scope; it is not on the allow-list, and the Secrets stay.
 11. **Rewrap writes under the service user's tree by path.** *Fix:* Rewrap of each
     `scope.key`, and every root write under `server/keystore/`, walks by descriptor and joins
-    the list in "Root walks service-user trees by descriptor". *Test:* U128, root-run, and a
-    Rewrap case in U80.
-12. **A departed account blocks a rebuild, and a removed scope keeps its claims (K7a and
-    K13b).** *Fix:* `floor --rebuild` reads any scope whose `scope.key` opens under `W`
-    without the GeneratedUID check, so `ErrScopeOwnerUnknown` blocks nothing. A scope
-    listed in `keystore-removed-scopes.json` counts as definitive for claims, so its stale
-    objects lose their claim, and `rm-scope` also deletes that scope's KeyDeliveries (K13b;
-    U130).
-13. **Missing rows (K9a, K7a, K13b; the policy's row K12).** *Fix:* rows for the
-    `MNT_IGNORE_OWNERSHIP` start refusal; the modes of `.user/<uid>/`, `scope.key`
-    and `deliveries`; `keystore-removed-scopes.json`, added to the on-disk layout and
-    the Pod-deny list, root-owned, its mode and a strict parse; the reconciler's
-    store interface reading a value only for an authorised delivery; and the
-    policy's `failurePolicy: Fail` with the namespace-controller exemption covering DELETE only
-    (K12, which ships the policy; U135).
-14. **Annotation text reaches root's terminal.** A namespace writer controls
-    Secret annotations. *Fix:* every root verb and `doctor` line that prints annotation text
-    strips control characters first. *Test:* U136.
-15. **A Pod at the service uid relies on the uid check alone behind Seatbelt (K9a, measured
-    in K7a).** In the shipped posture Pods and the listener share the service uid; the
-    eligibility rule refuses that uid, but nothing independent of the uid refuses a Pod process
-    that passed a Seatbelt miss. *Fix:* the listener refuses, before the first frame, any peer
-    that is sandboxed: it calls `sandbox_check` on the peer's audit token (`LOCAL_PEERTOKEN`)
-    through a cgo seam behind an interface, the listener's peer-sandbox source, a constructor
-    parameter like the peer-credential source. K7a measures that `sandbox_check` on a peer token
-    reports a Seatbelt-confined Pod process as sandboxed and an unconfined login shell as not.
-    *Test:* U137 with a fake token source, and rig leg E26: a real Pod's connect is refused with
-    the keystore deny stanza removed.
-16. **launchd keeps the socket listening while the server does not accept.** Under
-    activation launchd holds `keys.sock` bound and listening whether the server is serving,
-    paused by the maintenance marker, backing off, off or not running, so a client's connect
-    succeeds into the backlog and then waits. *Fix:* the client (the non-root CLI) puts a
-    deadline on the connect and on `HELLO`, and reports the server unavailable when either
-    passes, rather than hang. *Test:* the non-root CLI's change names it.
+    the list in "Root walks service-user trees by descriptor". *Test:* root-run, with a
+    Rewrap case.
+12. **A departed account blocks a rebuild, and a removed scope keeps its claims.** *Fix:*
+    `floor --rebuild` reads any scope whose `scope.key` opens under `W` without the
+    GeneratedUID check, so `ErrScopeOwnerUnknown` blocks nothing. A scope listed in
+    `keystore-removed-scopes.json` counts as definitive for claims, so its stale objects lose
+    their claim, and `rm-scope` also deletes that scope's KeyDeliveries (the claims and the
+    KeyDelivery deletes are design, not in v0.3.0).
+13. **Missing rows.** *Fix:* rows for the `MNT_IGNORE_OWNERSHIP` start refusal; the modes of
+    `.user/<uid>/`, `scope.key` and `deliveries`; `keystore-removed-scopes.json`, added to the
+    on-disk layout and the Pod-deny list, root-owned, its mode and a strict parse; and, with the
+    `KeyDelivery` design (not in v0.3.0), the reconciler's store interface reading a value only
+    for an authorised delivery and the admission policy's `failurePolicy: Fail` with the
+    namespace-controller exemption covering DELETE only.
+14. **Annotation text reaches root's terminal** (design, not in v0.3.0, with the verbs that
+    print delivered Secrets' annotations). A namespace writer controls Secret annotations.
+    *Fix:* every root verb and `doctor` line that prints annotation text strips control
+    characters first.
+15. **A Pod at the service uid relies on the uid check alone behind Seatbelt.** In the
+    shipped posture Pods and the listener share the service uid; the eligibility rule refuses
+    that uid, but nothing independent of the uid refuses a Pod process that passed a Seatbelt
+    miss. *Fix (as built):* the listener refuses, before the first frame, any peer that is
+    sandboxed: it calls `sandbox_check` on the peer's audit token (`LOCAL_PEERTOKEN`) through a
+    cgo seam behind an interface, the listener's peer-sandbox source, a constructor parameter
+    like the peer-credential source. That `sandbox_check` on a peer token reports a
+    Seatbelt-confined Pod process as sandboxed is measured for a self-sandboxed process
+    ("Peer identity"), not yet for a real Pod. *Test:* a fake token source, and an end-to-end
+    leg: a real Pod's connect is refused with the keystore deny stanza removed.
+16. **launchd keeps the socket listening while the server does not accept** (design, not in
+    v0.3.0, with the non-root CLI). Under activation launchd holds `keys.sock` bound and
+    listening whether the server is serving, paused by the maintenance marker, backing off,
+    off or not running, so a client's connect succeeds into the backlog and then waits.
+    *Fix:* the client (the non-root CLI) puts a deadline on the connect and on `HELLO`, and
+    reports the server unavailable when either passes, rather than hang.
 
-### Facts from the rig spike
+### Measured facts
 
-A script-only spike on the rig's server measured these before any code depends on them. A
-spike never counts as proof. Its result is quoted here as a dated amendment, which also picks
-the floor variant.
+Script-only probes measured these before any code depended on them. A probe never counts as
+proof; its results are quoted here with their dates, and they pick the floor variant.
 
-**K0 amendment, 2026-11-21.** The spike ran on the rig's server (macOS 27, APFS data volume,
-`kern.securelevel` 0) from a recorded build, as root, and cleaned up after itself. Evidence:
-the K0 spike's evidence of 2026-11-21 (`status.txt`, `leg1.txt` to `leg4-*.txt`,
-`leg3b-unresolved-uid.txt`).
+**2026-11-21.** A probe ran on a server Mac (macOS 27, APFS data volume, `kern.securelevel`
+0) from a recorded build, as root, and cleaned up after itself.
 
-**K0 note, 2026-11-23.** K0 measured the service user's operations on a flagged file, not
-root's. The order the maintenance verbs first used, flag the new log and then hand it to the
-service user, was not measured before 2026-11-23; that day's probe (§ "SF_APPEND, as
-measured") found root's `fchown` of a flagged file refused, and that day's second probe
-measured the directory swap: the swap now hands the new log to its owner first and flags it
+**2026-11-23.** The 2026-11-21 probe measured the service user's operations on a flagged
+file, not root's. The order the maintenance verbs first used, flag the new log and then hand
+it to the service user, was not measured before 2026-11-23; that day's probe (§ "SF_APPEND,
+as measured") found root's `fchown` of a flagged file refused, and that day's second probe
+measured the directory swap: the swap hands the new log to its owner first and flags it
 second, inside the root-only `keystore-staging/`, before it is reachable.
 
 | the fact | result | where it applies |
-|---|---|---|---|
-| 1 | `sappnd` on an APFS data volume as the service user: append works, the whole defeat list fails, owner `chmod` widens nothing; the securelevel, whether root can clear the flag, whether a rename over an `sappnd` target needs the clear first | **Measured.** Append works. All 12 defeat attempts fail with EPERM and leave the inode intact: truncate, ftruncate, open-truncate, `pwrite` at offset 0, `F_PUNCHHOLE`, `link`, `fclonefileat` then rename over, rename over, rename away, unlink, `chflags nosappnd`, and `chmod`. At securelevel 0 root can clear the flag. Root's rename over a flagged target fails with EPERM, so maintenance clears the old file's flag before the rename. **The flag variant is chosen**; the floor helper variant is not built. | "The user-scope floor" |
-| 2 | `LOCAL_PEERCRED` both ways, a login uid over SSH; `LOCAL_PEERTOKEN` and the code lookup on the client side | **`LOCAL_PEERCRED` measured both ways**: the server saw root (euid 0) and the login user (euid 501), and each client saw the server as the service user (euid 250). **Pending:** `LOCAL_PEERTOKEN` and resolving the server's code and cdhash from it were not in the spike; K7a measures them before the client's server pin is built, and the pin's rows stay pending until then. If either is unusable from a login user's process, the user scope does not ship ("The client pins the server"). | "The socket" |
-| 3 | `mbr_uid_to_uuid` is stable across a server restart; its cold latency; what it returns for a uid with no record | **Measured.** The GeneratedUID equals `dscl`'s and is stable across processes. Cold first lookup about 1.4 ms, worst of 20 cold processes 2.8 ms, warm median 0.17 ms, so a 250 ms deadline has wide margin. A uid with no record returns the synthesized form `FFFFEEEE-DDDD-CCCC-BBBB-AAAA<uid hex>` with status 0, and so does root; the synthesized-prefix rule is required. | "Key hierarchy" |
-| 4 | a Pod with the data-root denies cannot reach the socket or any `keystore-*` path; without them, what a Pod reaches today | **Without the denies, measured:** a native Pod on the server connected to `keys.sock` (two accepts), so the denies are a hard prerequisite of any keystore file or socket (K5 before K8). Phase A's two data-root files did not exist on the rig, so their readability today is unmeasured. **Pending:** the Pod with the denies is the K5 rig leg. | "Pod denies", "Threat model" |
-| 5 | which uid a native Pod's processes run as; whether a Pod spec field or runtimed path can make it 501 or above | **Measured for a default Pod:** uid 250 (the service user), below 501, and the socket saw peer euid 250. **Pending:** the spec-field and runtimed-path half (`runAsUser` and the other fields) is K5's row U15. Pods and the server share uid 250, which is why the client pins the server by more than its uid. | "Pod denies" (layer 2, row U15) |
+|---|---|---|
+| `sappnd` on an APFS data volume as the service user: append works, the whole defeat list fails, owner `chmod` widens nothing; the securelevel, whether root can clear the flag, whether a rename over an `sappnd` target needs the clear first | **Measured.** Append works. All 12 defeat attempts fail with EPERM and leave the inode intact: truncate, ftruncate, open-truncate, `pwrite` at offset 0, `F_PUNCHHOLE`, `link`, `fclonefileat` then rename over, rename over, rename away, unlink, `chflags nosappnd`, and `chmod`. At securelevel 0 root can clear the flag. Root's rename over a flagged target fails with EPERM, so maintenance clears the old file's flag before the rename. **The flag variant is chosen**; the floor helper variant is not built. | "The user-scope floor" |
+| `LOCAL_PEERCRED` both ways, a login uid over SSH; `LOCAL_PEERTOKEN` and the code lookup on the client side | **`LOCAL_PEERCRED` measured both ways**: the server saw root (euid 0) and the login user (euid 501), and each client saw the server as the service user (euid 250). `LOCAL_PEERTOKEN` on the client side was measured on 2026-11-23 (below). | "The socket" |
+| `mbr_uid_to_uuid` is stable across a server restart; its cold latency; what it returns for a uid with no record | **Measured.** The GeneratedUID equals `dscl`'s and is stable across processes. Cold first lookup about 1.4 ms, worst of 20 cold processes 2.8 ms, warm median 0.17 ms, so a 250 ms deadline has wide margin. A uid with no record returns the synthesized form `FFFFEEEE-DDDD-CCCC-BBBB-AAAA<uid hex>` with status 0, and so does root; the synthesized-prefix rule is required. | "Key hierarchy" |
+| a Pod with the data-root denies cannot reach the socket or any `keystore-*` path; without them, what a Pod reaches | **Without the denies, measured:** a native Pod on the server connected to `keys.sock` (two accepts), so the denies are a hard prerequisite of any keystore file or socket. The system scope's two data-root files did not exist on that Mac, so their readability without the denies is unmeasured. The Pod with the denies is an end-to-end leg. | "Pod denies", "Threat model for the user scope" |
+| which uid a native Pod's processes run as; whether a Pod spec field or runtimed path can make it 501 or above | **Measured for a default Pod:** uid 250 (the service user), below 501, and the socket saw peer euid 250. Not measured: the spec-field and runtimed-path half (`runAsUser` and the other fields). Pods and the server share uid 250, which is why the client pins the server by more than its uid. | "Pod denies" (layer 2) |
 
-**K7a amendment, 2026-11-23: socket activation ships.** Every fact below was measured on
-macOS 27.2.1 only; rig leg E27 owes the same measurements on macOS 26, the oldest supported
-release. The activation probe (`hack/acceptance/keystore-activation-probe`) ran on a worker lab
-Mac as root, with a test job carrying `UserName` and a `Sockets` entry at mode 0666, and cleaned
-up after itself; the missing-parent run used the same probe on 2026-11-24, as root, with its own
-test job (evidence: `missing-parent-2026-11-24/RESULT.md` and `probe.log` in the keystore
-evidence set, beside the probe's 2026-11-23 logs); the respawn run did too, on the worker lab
-Mac, with the probe exec'd directly by launchd (evidence: `activation-respawn-2026-11-24/RESULT.md`
-and `probe.log` in the same set). Measured on macOS 27.2.1:
+**2026-11-23: socket activation ships.** Every fact below was measured on macOS 27.2.1 only;
+an end-to-end leg is to make the same measurements on macOS 26, the oldest supported release.
+The activation probe (`hack/acceptance/keystore-activation-probe`) ran on a second Mac as root,
+with a test job carrying `UserName` and a `Sockets` entry at mode 0666, and cleaned up after
+itself; the missing-parent run used the same probe on 2026-11-24, as root, with its own test
+job, and so did the respawn run, with the probe exec'd directly by launchd. Measured on
+macOS 27.2.1:
 
 - At bootstrap launchd records the socket but has not bound it at the path (`launchctl print`
   shows `needs_rename = 1`). It binds it, root:daemon 0666 in the root 0755 directory, when the
@@ -6228,13 +6230,12 @@ and `probe.log` in the same set). Measured on macOS 27.2.1:
   path), never that a server is listening.
 
 On that evidence the activated form ships, not the deny-plus-pin fallback, and the client check
-changes: the client accepts the `LOCAL_PEERCRED` uid 0 that activation produces only beside an
-audit token whose euid is the service uid and whose code has the installed binary's cdhash.
-U36, U121 and Open requirement 4 are reworded to that check. Open requirement 5 splits in two:
-the launchd activation-lookup deny is not needed, since a Pod gets `ESRCH`; the Seatbelt path
-deny on `keystore-sock/` stays required. Open requirement 16 is new.
+is the one in "The client pins the server": the client accepts the `LOCAL_PEERCRED` uid 0 that
+activation produces only beside an audit token whose euid is the service uid and whose code
+has the installed binary's cdhash. The launchd activation-lookup deny is not needed, since a Pod
+gets `ESRCH`; the Seatbelt path deny on `keystore-sock/` stays required.
 
-Delivered with this amendment: the server plist's `Sockets` entry `keys` at
+What the activated form builds: the server plist's `Sockets` entry `keys` at
 `<dataRoot>/keystore-sock/keys.sock`, mode 0666; install's `keystore-sock/`, root:wheel 0755
 (set through its descriptor when install creates it, whatever the umask), removed by uninstall
 only once the server's bootout succeeded; and the server's one activation per process, for one
@@ -6245,7 +6246,7 @@ writer blocks new readers), and then confirms `FD_CLOEXEC` on every descriptor u
 lock. The tradeoff: launchd sets the flag (measured on macOS 27.2.1); were it ever unset, a Go
 fork in the window between the call and the confirm could inherit the descriptor, which the
 confirm cannot take back, so the server closes what it holds and refuses to serve for the life
-of the process, and the release gate requires E27's macOS 26 measurement of the flag. It
+of the process. The macOS 26 measurement of the flag is not yet made. It
 requires one listening `SOCK_STREAM` socket whose address has the shape of launchd's bind name
 (a shape check only, since that is all an activated descriptor reports), and then judges the
 path clients connect to, `keystorepaths.SocketPath(dataRoot)`, with `doctor`'s rule: a
@@ -6270,30 +6271,16 @@ in both cases: when the installed plist lacks the `Sockets` entry, and otherwise
 restarting. Its pass text states path facts only: whether the server is serving the socket is
 not checked.
 
-**What is reachable meanwhile.** Until the non-root CLI ships with the client check (U36,
-U121) and the connect and `HELLO` deadlines, the socket's only clients are
-ones that speak the raw protocol themselves. In that window the barriers are the server's own
-refusals: the eligible-uid floor and ceiling, the refusal of the service uid and of root, the
-refusal of a sandboxed peer, and the per-uid rate limits, budgets and caps. Rig leg E27 must
-pass on macOS 26 before any release that includes this change. Not measured here: the 50 ms
-exclusive hold bound and GeneratedUID stability.
+**What is reachable in v0.3.0.** The non-root CLI, with its client check and its connect and
+`HELLO` deadlines, is not built, so the socket's only clients are ones that speak the raw
+protocol themselves. The barriers are the server's own refusals: the eligible-uid floor and
+ceiling, the refusal of the service uid and of root, the refusal of a sandboxed peer, and the
+per-uid rate limits, budgets and caps.
 
-**Owed to K7a.** K7a is the measurement run before the changes that depend on it, recorded
-as a dated amendment like K0's. It measures: `LOCAL_PEERTOKEN` and the code lookup from it on
-the client side (leg 2's pending half); root's `fchown` of a file it has just flagged `sappnd`;
-the 50 ms exclusive hold target ("The audit log", lock modes); whether the client-side
-`LOCAL_PEERCRED` and `LOCAL_PEERTOKEN` name the accepting process or the one that listened
-("The client pins the server", Open requirement 4); and whether launchd activates a
-`Sockets` socket for a job with `UserName` set, root-owned in a root-owned directory, with the
-server receiving it through `launch_activate_socket` ("The socket's directory is root's"). If
-that one fails, the deny-plus-pin fallback ships. It also measures: whether a Pod can obtain the listener from launchd
-; GeneratedUID stability across Migration Assistant, a macOS upgrade and a
-directory rebind; and `sandbox_check` on a peer's audit token for a
-confined Pod process and an unconfined login shell.
-
-Two facts are open but are not spike legs: whether the admission policy sees the impersonated
-user in `request.userInfo.username`, and whether the rig runs with
-`--secrets-encryption`.
+**Not yet measured.** The 50 ms exclusive hold target ("The audit log", lock modes);
+GeneratedUID stability across Migration Assistant, a macOS upgrade and a directory rebind;
+`sandbox_check` on a real Pod process's audit token; the activation facts above on macOS 26;
+and whether the admission policy sees the impersonated user in `request.userInfo.username`.
 
 ## Typed credentials
 
@@ -7238,7 +7225,7 @@ carried by the unit rows.
 | quotas: the 257th entry and the byte budget answer `ErrQuota`; the 65th live delivery answers `ErrQuota` to `deliver`; `rm` and `withdraw` still work | `k3sm/pkg/keystore::TestUserScopeQuota`, `TestUserScopeQuotaCountsDeliveriesAndGeneration`, `TestDeliveryRecordQuota`, `TestRevocationIsUnconditional`, `TestWithdrawFloorFaults`, `TestWithdrawRepeatAppendsNoFloorLine`, `TestWithdrawRefusesRollbackBelowSeen`, `TestWithdrawRefusesRollbackAfterFloorLineFailed`, `TestRepeatWithdrawCatchUpIsRevocation`, `TestWithdrawAuditRevokeFlag`, `TestDeliveriesCatchUpSurvivesRestart`, `TestDeliverCatchesUpFloor`, `TestCatchUpUserAtStartSurvivesRestart`, `TestUserScopeRefusedBeforeStart`, `TestStartUserScopesChecksBoundsFirst`, `TestCheckLogBoundsFailsClosed`, `TestCheckLogBoundsReportsDamage`, `TestExportPrereqsChecked`, `TestWithdrawBelowReadableFloorRefused`, `TestDeleteOwnerChanged`, `TestRmLookupRefusalKinds`, `TestDeliveriesSeenIsProcessWide` | tested |
 | the delivery record stores UID, the full target tuple (`entry`, `namespace`, `secretName`, `items`, `requestedBy`) under its seal, and the target digest; add, look up and withdraw round-trip under the floor; the plaintext starts with the format version byte and the digest with the `k3sm-keystore-delivery-target/v1` label; the digest covers `entry`, `namespace`, `secretName` and the key-sorted `items`, and a reorder of `items` leaves it unchanged | `k3sm/pkg/keystore::TestDeliveryRecordDigestRoundTrip`, `TestDeliveryRecordVersionByteAndDigestLabel`, `TestDeliveryDigestCoversTargetAndItems`, `TestDeliveryFieldGrammarAtAdd`, `TestDeliveryFieldGrammarAtParse` | tested |
 | (reserved for the K0 amendment if leg 5 finds a second Pod-uid path) | none | pending |
-| every Pod profile variant (native, vm, container-vm, xcode, expose-paths, wasm (a native Pod whose process is the `k3sm-wasmhost` helper, `runtimed/pkg/wasmhost/doc.go:20`), the profile an exec-session process runs under (`runtimed/pkg/execsession/doc.go:17`), a custom Pod root distinct from the data root) denies every `keystore-*` name in the data root and the `keystore-sock/` tree; the keystore names are in `DataRootDenyTrees` and so in `protectedPrefixes`; `ReadOnlyPaths`, `ExposePaths` or a hostPath naming the data root or a keystore path is refused; an empty `Posture.DataRoot` still gets the denies under the work dir; a vm or container-vm guest gets no data-root share; over the whole rendered profile of every variant, including a Pod root equal to the data root and a Pod root that is a parent of it, no emitted allow matches any keystore path; the keystore stanza is the profile's last rule, written in the `/var`, `/private/var` and `/System/Volumes/Data` spellings, and the `keystore-` prefix deny is a regex rule in either letter case; a caller path naming a keystore path is refused with `ErrProtectedPath` and a pods root under a `keystore-*` name is refused; beside the read and connect cases, a file write, create, unlink and rename and a `network-bind` on `keystore-sock/`, on `keys.sock` and on every `keystore-*` name are each refused; every case also holds through `/System/Volumes/Data/private/var/lib/k3sm/...` and through the data volume's mount path | `runtimed/pkg/sandbox::TestDataRootDeniesKeystorePathsEveryProfile`, `TestShimProfileKeepsTheKeystoreDeniesLast`, `TestKeystoreDenyStanzaShape`, `TestDataRootRefusesPodRootUnderKeystoreName`, `TestValidateRefusesKeystoreExtraPaths`, `TestEmptyDataRootFailsClosed`, `TestDataRootRefusesWhatCannotHoldTheDeny`, `TestKeystoreDeniesUnderSandboxExec`; rig leg E10 | tested |
+| every Pod profile variant (native, vm, container-vm, xcode, expose-paths, wasm (a native Pod whose process is the `k3sm-wasmhost` helper, `runtimed/pkg/wasmhost/doc.go`), the profile an exec-session process runs under (`runtimed/pkg/execsession/doc.go`), a custom Pod root distinct from the data root) denies every `keystore-*` name in the data root and the `keystore-sock/` tree; the keystore names are in `DataRootDenyTrees` and so in `protectedPrefixes`; `ReadOnlyPaths`, `ExposePaths` or a hostPath naming the data root or a keystore path is refused; an empty `Posture.DataRoot` still gets the denies under the work dir; a vm or container-vm guest gets no data-root share; over the whole rendered profile of every variant, including a Pod root equal to the data root and a Pod root that is a parent of it, no emitted allow matches any keystore path; the keystore stanza is the profile's last rule, written in the `/var`, `/private/var` and `/System/Volumes/Data` spellings, and the `keystore-` prefix deny is a regex rule in either letter case; a caller path naming a keystore path is refused with `ErrProtectedPath` and a pods root under a `keystore-*` name is refused; beside the read and connect cases, a file write, create, unlink and rename and a `network-bind` on `keystore-sock/`, on `keys.sock` and on every `keystore-*` name are each refused; every case also holds through `/System/Volumes/Data/private/var/lib/k3sm/...` and through the data volume's mount path | `runtimed/pkg/sandbox::TestDataRootDeniesKeystorePathsEveryProfile`, `TestShimProfileKeepsTheKeystoreDeniesLast`, `TestKeystoreDenyStanzaShape`, `TestDataRootRefusesPodRootUnderKeystoreName`, `TestValidateRefusesKeystoreExtraPaths`, `TestEmptyDataRootFailsClosed`, `TestDataRootRefusesWhatCannotHoldTheDeny`, `TestKeystoreDeniesUnderSandboxExec`; rig leg E10 | tested |
 | runtimed refuses a Pod identity it may not hold through `Credential.CheckPodIdentity` (`pkg/supervisor/privdrop.go`), not in `resolveCredential`: at `startContainer`, at `Exec` (an exec session), at the resident shim's `dropShim` and in `RunLaunchSequence`. A drop target uid is refused if it is 0, negative, 501 or above, or the service uid; groups are refused if they are 0, 20, 80, the privileged system groups (wheel, daemon, kmem, sys, tty, operator, procview, procmod, _developer), the service gid, negative or out of range, and a gid of 501 or above is refused unless it is an admitted `fsGroup`; a missing group defaults to `nobody`; a gid-only drop that leaves uid 0 is refused; an inherited uid with no drop (the daemon's own euid: the service uid, a rootless server's login uid or root on a root daemon) is allowed. The system gids (1, 2, 3, 4, 5, 8, 9, 204) are refused as the primary gid and as a supplemental gid (`runtimed/pkg/supervisor::TestRunLaunchSequenceRefusesPodGroups`, `runtimed/pkg/runtime::TestPodGroupsRefused`, `runtimed/pkg/supervisor::TestFSGroupGidAllowList`). A gid in 1..500 is refused for a Pod drop, as the primary or a supplemental group, when the host assigns it; an unassigned gid is allowed, and so is `nobody`; the never-list is always refused, a lookup error refuses, and an operator-admitted `fsGroup` the host assigns is still refused (`runtimed/pkg/supervisor::TestPodGroupsHostAssigned`). The service identity (the `_k3sm` lookup and the owners of the installed directories) is resolved again on every drop check (`runtimed/pkg/runtime::TestStartContainerResolvesTheServiceOwnerEachStart`), and a symlink at an installed path refuses every drop (`runtimed/pkg/runtime::TestSymlinkedWorkDirRefusesDrops`). When the account lookup returns not-found, a drop to the owner of the installed work dir or the keystore socket dir is refused (the installed service-uid fallback: `runtimed/pkg/supervisor::TestResolveServiceIdentityInstalledOwner`, `runtimed/pkg/runtime::TestServiceUIDFromInstalledDirs`). The live check is strict, a denial is an EPERM and planting is included (`runtimed/pkg/sandbox::TestKeystoreDeniesUnderSandboxExec`, `runtimed/pkg/sandbox::TestShimProfileKeepsTheKeystoreDeniesLast`) | `runtimed/pkg/runtime::TestStartContainerRefusesAPodIdentity`, `TestExecRefusesAPodIdentity`, `TestPodUIDInLoginRangeRefused`, `TestPodGroupsRefused`, `TestServiceUIDFromInstalledDirs`; `runtimed/internal/execshim::TestDropShim`; `runtimed/pkg/runtime::TestStartContainerResolvesTheServiceOwnerEachStart`, `TestSymlinkedWorkDirRefusesDrops`; `runtimed/pkg/supervisor::TestRunLaunchSequenceRefusesPodUID`, `TestRunLaunchSequenceRefusesPodGroups`, `TestFSGroupGidAllowList`, `TestResolveServiceIdentityInstalledOwner`, `TestPodGroupsHostAssigned`; `runtimed/pkg/sandbox::TestKeystoreDeniesUnderSandboxExec`, `TestShimProfileKeepsTheKeystoreDeniesLast`; rig legs E21, E22 | tested |
 | CRD: `entry`, `secretName`, `items`, `requestedBy` required with no default and immutable by CEL transition rules (`items` as a map); `requestedBy` matches its pattern and, for a user entry, equals `k3sm:local:` plus the entry's uid; `conditions` is `listType=map` keyed by `type`; status subresource on; reasons listed; a `system/…` entry is refused | `apis/config/crd::TestKeyDeliveryCRDMatchesTheGoTypes`, `TestKeyDeliveryImmutableFields`, `TestKeyDeliveryRequiredFields`, `TestKeyDeliveryRequestedByMatchesEntryUID`, `TestKeyDeliveryConditionsListMap`, `TestKeyDeliveryRefusesSystemEntry` | tested |
 | the CRD pattern, its `maxLength` of 269, the uid range rule and the 253-byte name-length rule pass the shared entry-grammar vectors, `user/1/` and `system/` each with a 254-byte name refused | `apis/config/crd::TestEntryGrammarVectors` | tested |
