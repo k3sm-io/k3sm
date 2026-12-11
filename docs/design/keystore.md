@@ -6821,7 +6821,7 @@ Two observers; the server holds the durable record.
     new `put` or `rotate` is limited to once per entry per 10 minutes.
   - Every other failure gives `RefreshFailing` with a closed cause, retried with backoff, and
     `Expired` once the access token lapses.
-  - **Park and failure state persists** (planned refresher design, not in v0.3.0) in `keystore-run/refresh-state.json`, the service user's,
+  - **Park and failure state persists** (planned refresher design, not in v0.3.0) in the refresher's state file in the keystore run directory, the service user's,
     mode 0600, atomically replaced: per entry name the state, the cause, the park version and
     `last_refresh_at`. Names and states only, never a secret. Losing it costs one retry per parked
     pair, which re-learns the same answer.
@@ -7467,7 +7467,7 @@ reboot leg is attended.
 | on the real `server/github-e2e` pair, `k3sm keys refresh` (recorded during the tracer) | the pod's `access_token` hash changes without a restart; one `refresh-now` and one refresher line; `refresh_state ok`; `CredentialValid=True Valid`; PENDING (exit 3) if the pair is missing or not `ok` | yes | the refresher |
 | a separate entry holding a planted random refresh token against the real token endpoint, delivered; `k3sm keys refresh` | `Revoked` through the profile's `revokedErrorCodes` (the endpoint answers HTTP 200 with an `error` field); one `CredentialRevoked` Warning Event; parked: a second `refresh-now` sends nothing; a positive-controlled scan as in the planted-pair leg | no | the refresher |
 | two pods mount a delivered Secret; delete one; churn 200 short pods; rotate the entry 40 times in a minute | `pod-mount` for every first-seen pod, `pod-unmount`s, `pod-refresh` lines with one rate summary; no `ErrLogFull`; `put` still works | no | the mount audit |
-| precondition: `refresh-profile list` shows a profile; a pod reads a sibling non-keystore file in the same directory (positive control), then `keystore-refresh-profiles.json` and `keystore-run/refresh-state.json` (both planned refresher files, not in v0.3.0) | the sibling read succeeds; both keystore reads are EPERM; a regression guard, which cannot fail before refresh profiles land | no | the `keystore-*` prefix deny |
+| precondition: `refresh-profile list` shows a profile; a pod reads a sibling non-keystore file in the same directory (positive control), then `keystore-refresh-profiles.json` and the refresher's state file in the keystore run directory (both planned refresher files, not in v0.3.0) | the sibling read succeeds; both keystore reads are EPERM; a regression guard, which cannot fail before refresh profiles land | no | the `keystore-*` prefix deny |
 | a profile with `https://localhost:<port>/token`, a loopback listener on that port counting accepted connections, a pair naming it, `k3sm keys refresh` | `RefreshFailing` with cause `dial-refused`; the listener counted 0 connections; the redirect case is unit-only | no | refresh profiles |
 
 ## Open questions

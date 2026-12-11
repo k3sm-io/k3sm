@@ -2043,7 +2043,7 @@ DESIGN §5c.
   separate-binary virtualization-entitlement signing (M4 packaging).
 Exit (§9 M5): a Linux image runs under `runtimeClassName: vm`, Service/DNS-reachable, beside native pods.
 **DELIVERED 2026-09-01** — proven by `hack/lab/m11.sh` on a single entitled VZ Mac (M11 absorbed the M5 lab
-remainder); `hack/lab/m5.sh` graduated into the M11 lab gate per the M4-lab precedent (re-point + skeleton
+remainder); the old M5 lab script graduated into the M11 lab gate per the M4-lab precedent (re-point + skeleton
 flip + old-script delete in one change).
 
 ## M6 — HA: multi-server control plane (last phase) 🟡
@@ -2116,7 +2116,7 @@ only after datastore-compat is verified, else it escapes to the named kine/SQLit
   SECURITY go real; `repo-settings.sh`; NOTICE verification).
 Gate machinery: `hack/acceptance/m7.sh` is the single umbrella gate execing `hack/acceptance/m7/{ci,docs,hygiene}.sh`
 (a directory **outside** the `m[0-9]*.sh` orphan glob); manual:false skeletons exit non-zero unconditionally; the
-`M4-lab` row **re-points to `hack/lab/m7.sh`** (`hack/lab/m4.sh` deleted and tombstoned). Launch itself is **M9**.
+`M4-lab` row **re-points to `hack/lab/m7.sh`** (the old M4 lab script deleted and tombstoned). Launch itself is **M9**.
 
 ## M8 — MLX: native Apple-Silicon ML serving ✅
 Placeholder entry. **Launch-blocking** (launch
@@ -2242,7 +2242,7 @@ Guest hostPath stays fail-closed pending human-gated guest-hostPath work — ref
 integration-skeleton + `M11-lab` manual, requires vz+signing) land with M11's **first wave** (kept
 out of the docs-only roadmap encoding). Lab legs per the M11 design §M11 — incl. the
 Service-consumed guest leg and the amd64 fail-closed leg; measured per-VM footprint files the
-overhead reconcile. `hack/lab/m5.sh` graduates per the M4-lab precedent (re-point + skeleton flip +
+overhead reconcile. The old M5 lab script graduates per the M4-lab precedent (re-point + skeleton flip +
 old-script delete + tombstone in one change).
 
 ## M16 — MLX serving fleet ⬜
@@ -2316,7 +2316,7 @@ M16 replaces it with the real ten-rung ladder, flipping `skeleton` to `false` in
 the chart install, the live RBAC re-assertion, conversion, the worker's guardrails, discovery,
 `/v1/models`, a completion **inside a placeholder budget with per-hop timing**, the conformance
 kit, the warm-prefix routing rung, deletion with zero `Terminating` objects, and a `kickstart`
-re-run that records the time back to serving. The `M16-lab` row and `hack/lab/m16.sh` are written
+re-run that records the time back to serving. The `M16-lab` row and its lab script are written
 **only** on the single-slot branch, where the routing rung needs a second node.
 
 ## Retroactive record — `pkg/datavol`, the data-volume feature ✅

@@ -12,6 +12,12 @@ pin, its date, and the tarball's sha256.
 
 ## v0.3.0 — 2026-12-10
 
+This release keeps keys on the server in an encrypted keystore, managed with `k3sm keys` and
+delivered into the cluster as Secrets. It adds the `stable` and `rc` update channels and a developer
+mode for installing builds from source. A node now advertises the GPU as `k3sm.io/gpu`, beside the
+unchanged `mlx.k3sm.io` names, `k3sm model import` brings a Hugging Face model into the cluster
+registry, and the control plane runs Kubernetes v1.37.3.
+
 ### Added
 
 - `sudo k3sm keys put|list|show|rotate|rm|rewrap` keeps key material on a server, encrypted at
