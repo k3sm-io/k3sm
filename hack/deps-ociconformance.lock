@@ -20,9 +20,9 @@ github.com/opencontainers/distribution-spec/conformance v0.0.0-20250123160558-a1
 github.com/opencontainers/go-digest v1.0.0 # 2020-05-14T01:46:00Z
 github.com/pmezard/go-difflib v1.0.0 # 2016-01-10T10:55:54Z
 github.com/stretchr/testify v1.6.1 # 2020-06-05T10:48:45Z
-golang.org/x/net v0.33.0 # 2024-12-18T19:34:41Z
-golang.org/x/sys v0.28.0 # 2024-12-03T18:44:20Z
-golang.org/x/text v0.21.0 # 2024-12-04T16:04:30Z
+golang.org/x/net v0.64.0 # 2026-12-08T21:49:24Z
+golang.org/x/sys v0.50.0 # 2026-11-06T19:57:40Z
+golang.org/x/text v0.44.0 # 2026-11-09T16:29:39Z
 golang.org/x/tools v0.21.1-0.20240508182429-e35e4ccd0d2d # 2024-05-08T18:24:29Z
 google.golang.org/protobuf v1.28.0 # 2022-03-22T07:56:23Z
 gopkg.in/yaml.v3 v3.0.1 # 2022-05-27T08:35:30Z

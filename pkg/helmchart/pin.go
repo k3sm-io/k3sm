@@ -60,16 +60,16 @@ const (
 	// HelmRaisedModules names the modules the wrapper raises above the versions
 	// helm's own go.mod requires, as space-separated path@version, each the first
 	// release fixing a govulncheck finding reachable in the pinned helm. Helm
-	// v4.3.1 requires golang.org/x/net v0.60.0, so x/net is raised to v0.62.0,
-	// which fixes GO-2026-6860 and GO-2026-6866. It already requires
-	// golang.org/x/crypto v0.58.0, the version x/net v0.62.0 needs, so x/crypto is
-	// no longer raised. A raise is at least 14 days old when adopted unless a
-	// security fix cannot wait: x/net v0.62.0 was adopted the day it was
-	// published, by the same exemption hack/release/build-cp.sh records for the
-	// control plane. The wrapper build itself checks no publish date. The
-	// wrapper's go.mod requires exactly these versions (ValidateHelmPin), and a
-	// staged helm's build info must carry them.
-	HelmRaisedModules = "golang.org/x/net@v0.62.0"
+	// v4.3.1 requires golang.org/x/net v0.60.0, so x/net is raised to v0.64.0,
+	// which fixes GO-2026-6860, GO-2026-6866, GO-2026-7051 and GO-2026-7052.
+	// x/net v0.64.0 requires golang.org/x/crypto v0.60.0, so minimal version
+	// selection moves x/crypto with it and x/crypto is not raised on its own. A
+	// raise is at least 14 days old when adopted unless a security fix cannot
+	// wait: x/net v0.64.0 and x/crypto v0.60.0 carry security-fix exemptions in
+	// hack/deps.cooldown-exempt. The wrapper build itself checks no publish date.
+	// The wrapper's go.mod requires exactly these versions (ValidateHelmPin), and
+	// a staged helm's build info must carry them.
+	HelmRaisedModules = "golang.org/x/net@v0.64.0"
 	// HelmMinGoVersion is the oldest Go release a staged helm may be built with:
 	// the first that fixes the standard library findings reachable in helm. The
 	// payload toolchain (hack/release/lib/gochild.sh PAYLOAD_GO_VERSION) builds
@@ -88,7 +88,7 @@ const (
 	// wrapper module, whose dependency set is the "+deps<n>" suffix. Bump the
 	// suffix with every change to helmchild's go.sum, so a work dir or payload
 	// built from the previous set re-stages instead of trusting its marker.
-	HelmBuildVariant = "nocgo+deps3"
+	HelmBuildVariant = "nocgo+deps4"
 
 	// helmVersionPackage is the package helm's release build stamps.
 	helmVersionPackage = HelmModule + "/internal/version"

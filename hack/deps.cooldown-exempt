@@ -11,3 +11,5 @@
 #
 # The reason is required. Delete a line once its version is older than the
 # cooldown; the script prints a note for every line that no longer matches.
+golang.org/x/net v0.64.0 security fix: GO-2026-7051, GO-2026-7052
+golang.org/x/crypto v0.60.0 security fix: GO-2026-7051, GO-2026-7052 (required by golang.org/x/net v0.64.0)

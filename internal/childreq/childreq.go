@@ -43,15 +43,16 @@ import (
 
 // XNetVersion is the golang.org/x/net version kine is built against.
 // v0.60.0 fixed GO-2026-6603, GO-2026-6610, GO-2026-6611, GO-2026-6612 and
-// GO-2026-6617 in its HTTP/2 code (kine's pinned tag selects v0.59.0). v0.62.0
-// is the x/net the control-plane binaries and the bundled helm are built against,
-// which fixes GO-2026-6860 and GO-2026-6866 in the HTML parser and renderer.
-// v0.62.0 requires newer golang.org/x/crypto, x/sys, x/term and x/text than the
-// tag selects, and that x/text requires a newer golang.org/x/sync, so raising
-// x/net moves those five too; each is raised explicitly below so the build stays
-// -mod=readonly with every hash recorded here. hack/release/stage.sh reads this
-// line as the floor a staged kine must link.
-const XNetVersion = "v0.62.0"
+// GO-2026-6617 in its HTTP/2 code (kine's pinned tag selects v0.59.0), and v0.62.0
+// fixed GO-2026-6860 and GO-2026-6866 in the HTML parser and renderer. v0.64.0 is
+// the x/net the control-plane binaries and the bundled helm are built against,
+// which fixes GO-2026-7051 and GO-2026-7052 in idna. v0.64.0 requires newer
+// golang.org/x/crypto, x/sys, x/term and x/text than the tag selects, and that
+// x/text requires a newer golang.org/x/sync, so raising x/net moves those five
+// too; each is raised explicitly below so the build stays -mod=readonly with
+// every hash recorded here. hack/release/stage.sh reads this line as the floor a
+// staged kine must link.
+const XNetVersion = "v0.64.0"
 
 // XCryptoVersion, XSysVersion, XTermVersion and XTextVersion are the versions
 // golang.org/x/net XNetVersion requires, and XSyncVersion the version
@@ -59,11 +60,11 @@ const XNetVersion = "v0.62.0"
 // v0.48.0, v0.46.0, v0.42.0 and v0.23.0. They are raised only because x/net
 // needs them.
 const (
-	XCryptoVersion = "v0.58.0"
-	XSysVersion    = "v0.49.0"
-	XTermVersion   = "v0.47.0"
-	XTextVersion   = "v0.43.0"
-	XSyncVersion   = "v0.24.0"
+	XCryptoVersion = "v0.60.0"
+	XSysVersion    = "v0.50.0"
+	XTermVersion   = "v0.48.0"
+	XTextVersion   = "v0.44.0"
+	XSyncVersion   = "v0.25.0"
 )
 
 // CompressVersion is the github.com/klauspost/compress version kine is
@@ -103,32 +104,32 @@ type Requirement struct {
 var Raises = []Requirement{{
 	Path:     "golang.org/x/net",
 	Version:  XNetVersion,
-	Sum:      "h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=",
-	GoModSum: "h1:WgDCOTH8iwtB66T4/GfI94AHo/hhdb7Hah9NDseQfiI=",
+	Sum:      "h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=",
+	GoModSum: "h1:gOcQcV4PHo2QhD63hJ2d6hB5KrznRWNqYXmFsfIVSWc=",
 }, {
 	Path:     "golang.org/x/crypto",
 	Version:  XCryptoVersion,
-	Sum:      "h1:COkYLr4k7nDI4r6QtMML2AfzeIswWHAJthLS6K/M/54=",
-	GoModSum: "h1:Xh+kl5A+M0gMiWDytH2Hhr5Z7WbNCpv/eB/EFgfSk+w=",
+	Sum:      "h1:ZZMKc4TJTB73XU6H3cfAlI5bOWTnn47DUwAop52Vv/I=",
+	GoModSum: "h1:NhOHI5RBk/SM9yMD4GtHS6kNo+dnvAWYDXffMinM6+U=",
 }, {
 	Path:     "golang.org/x/sys",
 	Version:  XSysVersion,
-	Sum:      "h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=",
+	Sum:      "h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=",
 	GoModSum: "h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=",
 }, {
 	Path:     "golang.org/x/term",
 	Version:  XTermVersion,
-	Sum:      "h1:cpyOwQkr2Nzxe2p6KnrTG7Ei2wtzjsuSjhpXXepZ/BM=",
-	GoModSum: "h1:efAfAuG6RKABvg1ArGebRkvX6LXul14SM67o2e4mUCY=",
+	Sum:      "h1:G6UU1eiSB8nl3DzeUGt7Mg+2SctI8tPS6Z5/mBt6cOk=",
+	GoModSum: "h1:BRDLHCZr2SUjIeBHHpRyQeC9xzSAVbzY2rvKgafnHf4=",
 }, {
 	Path:     "golang.org/x/text",
 	Version:  XTextVersion,
-	Sum:      "h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=",
-	GoModSum: "h1:hbSIYA/amXcRXTFSZqh8tWHEoqRvvbKPJ2uz/KU+a+s=",
+	Sum:      "h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo=",
+	GoModSum: "h1:S4FR1waQ9LbjQTls97SyRjDaUUVkaM+cXwwuG/G+MwY=",
 }, {
 	Path:     "golang.org/x/sync",
 	Version:  XSyncVersion,
-	Sum:      "h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=",
+	Sum:      "h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=",
 	GoModSum: "h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=",
 }, {
 	Path:     "github.com/klauspost/compress",
