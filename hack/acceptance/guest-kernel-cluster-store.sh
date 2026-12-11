@@ -95,4 +95,4 @@ ladder "$(run "$K3SM_ROOT" ./pkg/provider/ TestNewRuntimedGuestFromClusterStore)
 echo "----------------------------------------"
 echo "$GATE: $PASS passed, $FAIL failed, $PENDING pending"
 [ "$FAIL" = 0 ] || exit 1
-[ "$PENDING" = 0 ] || { echo "$GATE: PENDING: not a pass" >&2; exit 3; }
+[ "$PENDING" = 0 ] || { echo "$GATE: LAB-PENDING: not a pass ($PENDING listed test(s) not in the tree yet)" >&2; exit 3; }

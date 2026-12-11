@@ -117,7 +117,7 @@ check() {
 	echo "$GATE: $PASS passed, $FAIL failed, $PENDING pending"
 	local rc
 	rc="$(verdict "$PASS" "$FAIL" "$PENDING")"
-	[ "$rc" != 3 ] || echo "$GATE: PENDING: not a pass" >&2
+	[ "$rc" != 3 ] || echo "$GATE: LAB-PENDING: not a pass ($PENDING listed test(s) not in the tree yet)" >&2
 	exit "$rc"
 }
 
