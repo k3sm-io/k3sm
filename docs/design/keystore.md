@@ -14,8 +14,10 @@ Status: v0.3.0 ships the system scope and the server side of the user scope.
 
 A section or paragraph marked **Design, not in v0.3.0** describes planned behaviour, not what
 the release does. The planned parts are the non-root CLI client and `k3sm keys exec`,
-deliveries over the socket and the `KeyDelivery` reconciler, and the refresher for typed
-credentials (the typed credentials themselves ship).
+deliveries over the socket and the `KeyDelivery` reconciler, and typed credentials (tokens, SSH
+keys and OAuth pairs) with their refresher. The store's typed record kinds and calls are in the
+code and unit-tested, but no verb or socket operation creates or reads a typed credential, so a
+v0.3.0 user cannot store one ("Typed credentials").
 
 One point worth stating up front because it resolves an apparent tension elsewhere: this
 design needs no operator passphrase and no KDF. The master key is a file k3sm mints from
@@ -6287,10 +6289,12 @@ and whether the admission policy sees the impersonated user in `request.userInfo
 ## Typed credentials
 
 **Design, not in v0.3.0.** The store's typed records, the envelope codec
-(`pkg/keystore/typed`) and the typed store calls (`PutCredential`, `RotateCredential`,
-`RotateIf`, `CurrentCredential`, `GetCredential`) are in the code, and so are the public names
-in `apis/keystore/credential`, but no verb or socket operation reaches them: `k3sm keys put
---kind` takes `opaque` or `ed25519`, and the socket stores `opaque` only. Projection, expiry
+(`pkg/keystore/typed`) and the typed store calls (`PutCredential`, `GenerateSSH`,
+`RotateCredential`, `RotateIf`, `CurrentCredential`, `GetCredential`) are in the code, with
+their unit rows checked, and so are the public names in `apis/keystore/credential`, but no verb
+or socket operation reaches them: `k3sm keys put --kind` takes `opaque` or `ed25519`, the socket
+stores `opaque` only, and a raw-value put of a typed kind is refused, so no v0.3.0 command
+creates a typed entry. Projection, expiry
 conditions and Events, the per-pod mount audit, `keys generate` and `keys pubkey`, refresh
 owners, the refresher, refresh profiles, the wire additions and the extra `list -o json`
 fields are not built. The whole section below describes that design.
@@ -7423,7 +7427,8 @@ property or only this run can show it. **Fails without** names what the leg show
 lacking the feature; every leg must fail there, and the gate runs each leg once against the
 previous release's build to record that. Each leg is pending until a recorded `--lab` run
 passes it. The legs that need a part marked "Design, not in v0.3.0" (the non-root CLI and
-`keys exec`, `KeyDelivery` and the typed-credential refresher) cannot pass on v0.3.0. The
+`keys exec`, `KeyDelivery`, and typed credentials with their verbs, projection, expiry, mount
+audit and refresh, which are the last nine legs) cannot pass on v0.3.0. The
 reboot leg is attended.
 
 | what | expected | end-to-end only | fails without |

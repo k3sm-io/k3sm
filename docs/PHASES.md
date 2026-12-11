@@ -2145,7 +2145,7 @@ WITH MLX v1; `m8.sh` joins the launch-gate set — the public flip is M9). **Str
   contract; **authors + gates** `mlx-quickstart.md` and `examples/mlxmodel.yaml` (re-homed 2026-08-29 from M7).
 Prerequisite (runtimed M11 — the OCI-layer unpacker, re-homed 2026-07-11 from M8 with the
 Linux-layer re-sequencing): the whole M8 product path is blocked on it; the MLX runtimed slice consumes it
-via its **d7-only** depends edge (narrowed 2026-08-29 from the whole M11 wave — d1–d5 need only d7's output). k3sm's M8
+via its depends edge on the unpacker deliverable only (narrowed 2026-08-29 from the whole Linux-layer wave; the other guest deliverables need only the unpacker's output). k3sm's M8
 consumes GPUFacts once M8 lands (a separate item ships the plumbing against a stubbed fact source first).
 
 ## M10 — Kubernetes conformance hardening ⬜
@@ -2192,7 +2192,7 @@ per-pod `/32` removes the last L4 chokepoint → M10 can then only hint. The res
   `hack/acceptance/m10-ingress.sh`. Post-launch v0.2 headline.
 - ⬜ **M10** — NetworkPolicy (L4 subset) + honest-limit doc (**hard cut**, additive): a userspace-proxy dst-VIP
   allow/deny subset documented as **policy hint, not tenant isolation** (pod-to-pod over pod IPs bypasses the
-  proxy; shared uid → isolation routes to `vm`); draws the DNS-to-NetworkPolicy causal link in M10.
+  proxy; shared uid → isolation routes to `vm`); records that per-pod `/32` traffic bypasses the Service proxy, which limits NetworkPolicy enforcement to Service-VIP traffic.
 Gate machinery: `hack/acceptance/m10.sh` (manual:false integration **skeleton**, always-red `# K3SM-SKELETON`
 until real — its eventual non-skeleton form is a **composite** execing the M10 criteria) + `hack/lab/m10.sh`
 (manual:true lab **skeleton**, the cross-node per-pod-IP / in-pod SRV/PTR slice). New conformance criteria are
@@ -2225,7 +2225,7 @@ unit-green-only.
 
 ### M11 — capability labels + image-platform annotation + guest-network wiring + admission/docs ⬜
 **Cross-repo dep:** `apis:M11` + `runtimed:M11` + `darwin-net:M11` (one slice each).
-**Deliverables** — frontmatter `M11…d5`: d1 `k3sm.io/rosetta{,-linux}` labels (the runtimed-conditions pattern,
+**Deliverables** — five pieces: d1 `k3sm.io/rosetta{,-linux}` labels (the runtimed-conditions pattern,
 delete-on-loss with its **own named k3sm test**); d2 arch truthfulness via an injected
 seam, both-legs table (the k3sm binary stays darwin/arm64 — Rosetta support is pod payloads, never an
 Intel binary); d3 `k3sm.io/image-platform` → per-container stamp, pre-pull fail-closed for

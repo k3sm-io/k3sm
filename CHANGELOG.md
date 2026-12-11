@@ -279,9 +279,11 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   `MLXModel` serves one from `spec.artifact`. A Pod can mount a stored artifact read-only as an `image`
   volume. `k3sm model push --variant <value>` records each quantization as an entry in one OCI image
   index under the tag. See [Models](docs/user/models.md).
-- The keystore records typed credentials, in three kinds beside `opaque` and `ed25519`: a token, an SSH
-  key and an OAuth pair. An entry's kind is fixed, so a rotate or a put of another kind is refused, and
-  an OAuth pair keeps the current version and one previous. See [Keys](docs/user/keys.md).
+- The keystore's record format has three typed credential kinds beside `opaque` and `ed25519`: a
+  token, an SSH key and an OAuth pair. No `k3sm keys` verb or socket operation creates or reads one
+  yet: `keys put --kind` takes `opaque` or `ed25519`, and the socket stores `opaque` only. Storing,
+  delivering and refreshing typed credentials are planned; see
+  [the keystore design](docs/design/keystore.md#typed-credentials).
 
 ### Changed
 
