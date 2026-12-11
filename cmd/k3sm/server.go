@@ -633,9 +633,7 @@ func runServer(args []string) (err error) {
 	}
 	stopAddons := startEmbeddedAddons(ctx, plan, restCfg, cs, logger)
 	defer timedTeardownStep(logger, "add-on-regate", stopAddons)
-	// The helm controller, the manifest directory and keystore delivery, then the
-	// keystore socket (it fails off, never the server). Each starts here (a defer's
-	// arguments run now); each stop drains before exec.Stop's (LIFO).
+	// Helm controller, manifest dir, keystore delivery, then the keystore socket (fails off, never the server); each starts now (defer args run now) and stops before exec.Stop (LIFO).
 	stopHelm := startHelmController(ctx, plan, restCfg, cs, logger)
 	defer timedTeardownStep(logger, "helm-controller", stopHelm)
 	defer timedTeardownStep(logger, "manifest-dir", startManifestDir(ctx, restCfg, cs, logger))
