@@ -6,7 +6,7 @@
 #   INTEGRATION (default; a dev Mac, NO root). Boots a single-node `k3sm server`
 #   (hostprocess runtime, --network none, so no svclb hoster runs) on off-default
 #   ports, so it can run beside an installed node: apiserver :6458, kine :2398,
-#   kubelet :10356, scheduler :10368, controller-manager :10366 (the B416_*_PORT
+#   kubelet :10356, scheduler :10368, controller-manager :10366 (the K3SM_SERVICELB_MULTINODE_POOLS_*_PORT
 #   knobs override each). Then it runs e2e/TestNodePoolSelection, the report
 #   channel proof against a real apiserver (Node,RBAC + NodeRestriction):
 #     i.1  system:node:<X> may merge-patch svclb.k3sm.io/bound on Node X;

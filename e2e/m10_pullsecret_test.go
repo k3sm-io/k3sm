@@ -136,7 +136,7 @@ func TestM10_ImagePullSecret(t *testing.T) {
 	ctx := context.Background()
 	node := pullSecretNode(t, c)
 	suffix := runSuffix(t)
-	ns := "b80-" + suffix
+	ns := "pullsecret-" + suffix
 	sentinel := "PULLPROBE-SENTINEL-" + randomHex(t, 8)
 
 	// The strings that must never surface. The username is not among them: it

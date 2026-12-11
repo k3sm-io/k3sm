@@ -92,7 +92,7 @@
 #   K3SM_SOAK_CHURN_TARGET    writes/sec the pool is sized for  (default 150)
 #   K3SM_SOAK_CHURN_FLOOR     min sustained writes/sec          (default 20)
 #   K3SM_SOAK_MIN_PROBES      min probes for a valid run        (default 100)
-#   K3SM_SOAK_INSTANCE        `k3sm dev` instance name          (default b28-soak)
+#   K3SM_SOAK_INSTANCE        `k3sm dev` instance name          (default m7-soak)
 #
 # EXCLUSIVE HOST
 #
@@ -122,7 +122,7 @@ EXEC_PKG="$REPO_ROOT/pkg/executor"
 : "${K3SM_SOAK_CHURN_FLOOR:=20}"
 : "${K3SM_SOAK_CHURN_TARGET:=150}"
 : "${K3SM_SOAK_MIN_PROBES:=100}"
-: "${K3SM_SOAK_INSTANCE:=b28-soak}"
+: "${K3SM_SOAK_INSTANCE:=m7-soak}"
 
 PROBE_NS="k3sm-soak-probe"
 CHURN_NS="k3sm-soak-churn"
@@ -318,7 +318,7 @@ for tool in curl perl go lsof; do
 	command -v "$tool" >/dev/null 2>&1 || { echo "soak needs $tool on PATH" >&2; exit 2; }
 done
 
-WORK="$(mktemp -d /tmp/b28-soak.XXXXXX)"
+WORK="$(mktemp -d /tmp/m7-soak.XXXXXX)"
 KUBECONFIG_FILE="$WORK/kubeconfig"
 K3SM_BIN="$WORK/k3sm"
 RUNFLAG="$WORK/churning"

@@ -14,7 +14,7 @@
 #   an installed k3sm node, which holds the defaults (:6444 apiserver, :2379 kine,
 #   :10250 kubelet, :10259 scheduler, :10257 controller-manager). It uses
 #   apiserver :6454, kine :2394, kubelet :10350, scheduler :10364 and
-#   controller-manager :10362 (the B4_*_PORT knobs below override each), the same
+#   controller-manager :10362 (the K3SM_NODE_IDENTITY_*_PORT knobs below override each), the same
 #   off-default band the kubelet-serving-cert lab tier boots in, and taken by no other gate. Then it
 #   runs the build-tagged e2e/TestNodeIdentity_InProcessNodeIdentityScoped against it:
 #     leg 1  the node's Lease and nodes/status are written by system:node:<node>
