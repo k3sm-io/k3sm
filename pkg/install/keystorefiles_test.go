@@ -115,7 +115,7 @@ func (r *attrRecorder) fakeStat(svcUID int) func(int, *unix.Stat_t) error {
 	}
 }
 
-// U21 (install's half): the keystore step creates keystore-run/,
+// Install's half of the keystore file layout: the keystore step creates keystore-run/,
 // keystore-logs/ and both logs, each built with its own directory in
 // keystore-staging/ (the audit log's with an empty archives/, root's
 // 0700): the log created root's 0600 with nothing written,
@@ -330,7 +330,7 @@ func TestKeystoreAppendOnlyFilesAtInstall(t *testing.T) {
 }
 
 // TestRealPrimitivesUnreachable proves TestMain's stubs are in place: each
-// seam, called without a fake, panics naming its primitive (U61).
+// seam, called without a fake, panics naming its primitive.
 func TestRealPrimitivesUnreachable(t *testing.T) {
 	for _, tt := range []struct {
 		primitive string

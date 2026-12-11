@@ -38,8 +38,7 @@ func loggedRecord(t *testing.T) *buildRecord {
 }
 
 // TestEngineBuildxWithoutATerminalIsAPlainCopy pins the non-terminal path:
-// buildx's stderr reaches the process's stderr byte for byte, exactly as it
-// did before builds kept logs, and the log gets the same text with terminal
+// buildx's stderr reaches the process's stderr byte for byte, and the log gets the same text with terminal
 // control removed.
 func TestEngineBuildxWithoutATerminalIsAPlainCopy(t *testing.T) {
 	var stderr bytes.Buffer

@@ -32,16 +32,16 @@ import (
 // (the delete-on-loss precedent this mirrors) and pins three properties:
 //
 //  1. the label KEYS are the documented literals (a const rename is a red test, not a
-//     silently-renamed node label the roadmap's four docs no longer describe);
+//     silently-renamed node label the documentation no longer describes);
 //  2. presence-only with DELETE on loss — proven against PRE-SEEDED labels, because an
 //     absence-only assertion also passes against an empty map, i.e. before any code
 //     exists, and so cannot distinguish delete() from "never set";
 //  3. the conjunction: a Rosetta-installed but VZ-INCAPABLE node carries
 //     k3sm.io/rosetta but NOT k3sm.io/rosetta-linux.
 //
-// Every assertion is a t.Run SUBTEST of this one function on purpose — the named gate
-// runs `go test -run '^TestRosettaLabelDeleteOnLoss$'`, so a sibling top-level test
-// would be silently filtered out and never run.
+// Every assertion is a t.Run SUBTEST of this one function on purpose — a run of
+// `go test -run '^TestRosettaLabelDeleteOnLoss$'` would silently filter out a
+// sibling top-level test.
 //
 // It is deliberately NOT t.Parallel: the configureNode_* subtests call configureNode,
 // which reads the hostMemBytes package var that TestNodeCapacityFromHostMemory swaps.
@@ -67,15 +67,15 @@ func TestRosettaLabelDeleteOnLoss(t *testing.T) {
 			t.Errorf("label %s = %q, want %q; labels=%v", key, got, runtimeclass.LabelTrue, n.Labels)
 		}
 	}
-	// The keys are pinned in the roadmap (four docs incl. a conformance-register row),
+	// The keys are documented as literals,
 	// so they are asserted as VERBATIM literals here — not via the constants, which
 	// would make a rename invisible.
 	t.Run("label_keys_are_the_documented_literals", func(t *testing.T) {
 		if runtimeclass.LabelRosetta != "k3sm.io/rosetta" {
-			t.Errorf("LabelRosetta = %q, want %q (fixed by the roadmap; four docs cite it)", runtimeclass.LabelRosetta, "k3sm.io/rosetta")
+			t.Errorf("LabelRosetta = %q, want %q (a documented literal)", runtimeclass.LabelRosetta, "k3sm.io/rosetta")
 		}
 		if runtimeclass.LabelRosettaLinux != "k3sm.io/rosetta-linux" {
-			t.Errorf("LabelRosettaLinux = %q, want %q (fixed by the roadmap; four docs cite it)", runtimeclass.LabelRosettaLinux, "k3sm.io/rosetta-linux")
+			t.Errorf("LabelRosettaLinux = %q, want %q (a documented literal)", runtimeclass.LabelRosettaLinux, "k3sm.io/rosetta-linux")
 		}
 		if runtimeclass.LabelTrue != "true" {
 			t.Errorf("LabelTrue = %q, want %q", runtimeclass.LabelTrue, "true")

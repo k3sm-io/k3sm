@@ -92,5 +92,5 @@ func (KernelPeerSandbox) Sandboxed(token AuditToken) (bool, error) { return peer
 // What it does NOT prove: that a sandboxed peer still reads as 1. A check
 // that answered 0 for every process would pass it and admit Pods; only a
 // sandboxed peer on each supported macOS shows the other half, which is the
-// rig leg's job. Off darwin it always fails.
+// on-hardware test's job. Off darwin it always fails.
 func SandboxSelfCheck() error { return sandboxSelfSeam() }

@@ -105,7 +105,7 @@ func TestPodSpec(t *testing.T) {
 	pod := Config{}.Pod()
 	spec := pod.Spec
 
-	t.Run("no securityContext anywhere (Resolution 5)", func(t *testing.T) {
+	t.Run("no securityContext anywhere", func(t *testing.T) {
 		if spec.SecurityContext != nil {
 			t.Errorf("pod carries a podSecurityContext; the vm is the boundary, none is allowed")
 		}

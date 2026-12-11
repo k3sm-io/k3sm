@@ -41,7 +41,7 @@ import (
 // serverMeshKeyRef is the file name, under both the server work dir and the
 // root-only mesh key dir, holding this control-plane node's wireguard private
 // key. It is DISTINCT from the agent's meshKeyRef so a server and a joined
-// worker on one Mac (the single-host acceptance posture) never overwrite each
+// worker on one Mac never overwrite each
 // other's identity in install.MeshKeyDir.
 //
 // Like the agent's, it is pkg/install's constant: the privileged install
@@ -112,7 +112,7 @@ func loadOrCreateServerNodePassword(workDir string) (string, error) {
 // control-plane node's OWN name, so no join can take it.
 //
 // The server enrolls itself directly and never passes through the join handler,
-// so before this its own name was simply UNBOUND: the first join to present that
+// so its own name would be UNBOUND without this: the first join to present that
 // name bound it and was then treated as that node for the rest of the exchange.
 // Binding it here closes that, and closes it for the case the join handler's name
 // guard cannot see — an HA sibling, whose SelfNodeName is its own and not this
@@ -183,7 +183,7 @@ var selfBindRetryBase = 2 * time.Second
 // usableUnderlayIP and reduced by firstProxyableIP — and not a scan that
 // includes tunnels.
 //
-// That difference is the whole reason this function changed. At bring-up the
+// That difference is the reason for the derivation. At bring-up the
 // mesh utun does not exist yet, so a tunnel-including scan happened to be
 // harmless; the moment this derivation runs PERIODICALLY (meshEndpointRefresher)
 // the device is up and carrying this node's mesh /32, and the scan would pick

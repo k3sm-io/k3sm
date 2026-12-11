@@ -25,7 +25,7 @@ import (
 	"testing"
 )
 
-// TestFloorMergeStagedNodeBudget (U192): a staged tree with more nodes
+// TestFloorMergeStagedNodeBudget: a staged tree with more nodes
 // than the walk takes in all is refused by the read-only check, as
 // ErrCorrupt naming the budget, before any node is handed to the service
 // user and before the floor is written.
@@ -62,7 +62,7 @@ func TestFloorMergeStagedNodeBudget(t *testing.T) {
 	}
 }
 
-// TestStagedHoldsUserScopes (U192): the merge reports a staged tree that
+// TestStagedHoldsUserScopes: the merge reports a staged tree that
 // holds a user scope's directory under .user, whose deletions since the
 // backup the system floor does not carry over, and not one without.
 func TestStagedHoldsUserScopes(t *testing.T) {

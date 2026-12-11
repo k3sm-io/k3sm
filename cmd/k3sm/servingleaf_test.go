@@ -35,9 +35,9 @@ import (
 )
 
 // TestSingleNodeServingLeafIsClusterCASigned is the gate for the single-node
-// apiserver serving leaf. A server with no --mesh-ip used to issue no leaf at all:
-// kube-apiserver self-signed into its own --cert-dir, so nothing it served chained
-// to the cluster CA the rest of the cluster trusts. provisionControlPlane must now
+// apiserver serving leaf. A server with no --mesh-ip that issued no leaf would leave
+// kube-apiserver to self-sign into its own --cert-dir, so nothing it served would
+// chain to the cluster CA the rest of the cluster trusts. provisionControlPlane must
 // issue the leaf from the cluster CA on the single-node branch, through the one
 // issuance path, with loopback-aware names (never a nil IP), a 0600 key, and
 // RootCAFile on the cluster CA; re-issuing it keeps the CA pin and replaces the

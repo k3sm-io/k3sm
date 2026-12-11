@@ -32,8 +32,8 @@ import (
 )
 
 // runKubeconfig implements `k3sm kubeconfig`: print the admin kubeconfig, or
-// (--write) merge the k3sm cluster/user/context into an existing kubeconfig
-// (default ~/.kube/config) with an atomic write + .bak backup so the operator's
+// (--write) merge the k3sm cluster/user/context into a kubeconfig (default
+// ~/.kube/config, created with its directory when absent) with an atomic write + .bak backup so the operator's
 // own kubectl can reach the cluster. --server retargets the API endpoint for
 // remote access; for any non-loopback server a CA (--certificate-authority) is
 // REQUIRED — k3sm refuses to persist an insecure (skip-TLS-verify) admin context
@@ -42,7 +42,7 @@ import (
 // The kubeconfig it starts from is the control-plane work dir's admin file when
 // that is readable (root, or the _k3sm service user). It is not readable by an
 // ordinary user — the service user's work dir is mode 0700 — so there the
-// --context-name context that `sudo k3sm install` merged into the caller's own
+// context named by --context-name that `sudo k3sm install` merged into the caller's own
 // kubeconfig is used instead. Setting K3SM_WORK_DIR pins the work-dir file with
 // no fallback. A worker has no such file of its own (loadKubeconfigSource).
 func runKubeconfig(args []string) error {
@@ -56,7 +56,7 @@ func runKubeconfig(args []string) error {
 		target  string
 		setCurr bool
 	)
-	fs.BoolVar(&write, "write", false, "merge into an existing kubeconfig instead of printing to stdout")
+	fs.BoolVar(&write, "write", false, "merge into a kubeconfig (created when absent) instead of printing to stdout")
 	fs.StringVar(&path, "path", defaultKubeconfigDest(), "kubeconfig to merge into (with --write)")
 	fs.StringVar(&server, "server", "", "override the apiserver URL (e.g. for remote access)")
 	fs.StringVar(&caFile, "certificate-authority", "", "PEM CA bundle to embed (required when --server is non-loopback)")
@@ -99,7 +99,7 @@ func runKubeconfig(args []string) error {
 		return err
 	}
 	if cl := merged.Clusters[target]; cl != nil && cl.InsecureSkipTLSVerify {
-		fmt.Fprintf(os.Stderr, "warning: merged context %q has insecure-skip-tls-verify — k3sm never writes it; pin the cluster CA instead\n", target)
+		fmt.Fprintf(os.Stderr, "warning: merged context %q has insecure-skip-tls-verify; pass --certificate-authority to pin the cluster CA instead\n", target)
 	}
 	data, err := clientcmd.Write(*merged)
 	if err != nil {

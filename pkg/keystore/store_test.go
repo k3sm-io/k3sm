@@ -198,7 +198,7 @@ func TestNotFound(t *testing.T) {
 	check("with another entry")
 }
 
-// TestDeleteThenPutRefusesReplayedRecord is gate row G4: after Delete and a
+// TestDeleteThenPutRefusesReplayedRecord: after Delete and a
 // new Put of the same name, the old entry's v1 restored over the new one
 // fails to open, because the new entry has a new generation.
 func TestDeleteThenPutRefusesReplayedRecord(t *testing.T) {
@@ -263,7 +263,7 @@ func TestRecordMovedBetweenEntries(t *testing.T) {
 	}
 }
 
-// TestMasterMint is gate row G10: the master is minted only by the first Put,
+// TestMasterMint: the master is minted only by the first Put,
 // from the store's entropy source, never over existing entries, and never
 // from a caller's value.
 func TestMasterMint(t *testing.T) {
@@ -396,7 +396,7 @@ func TestMasterMint(t *testing.T) {
 	}
 }
 
-// TestMasterTrust is gate row G11: the master is opened without following a
+// TestMasterTrust: the master is opened without following a
 // symlink and judged on the open descriptor; a wrong mode, owner, size or
 // fingerprint, or an untrusted directory, is ErrMasterUntrusted.
 func TestMasterTrust(t *testing.T) {
@@ -495,7 +495,7 @@ func within(t *testing.T, fn func() (Version, []byte, error)) (Version, []byte, 
 	}
 }
 
-// TestFIFORefused is part of gate row G14 (never a hang): a FIFO planted at
+// TestFIFORefused (never a hang): a FIFO planted at
 // any file the store reads is refused at once, not waited on.
 func TestFIFORefused(t *testing.T) {
 	ctx := context.Background()
@@ -773,7 +773,7 @@ func TestReadErrorIsNotCorrupt(t *testing.T) {
 	}
 }
 
-// TestLockBoundedWait is gate row G14: a held lock gives a timeout error
+// TestLockBoundedWait: a held lock gives a timeout error
 // after the bound, never a hang, and a cancelled context ends the wait, for
 // every verb that takes it, Rotate and Rewrap included.
 //
@@ -901,7 +901,7 @@ func TestDirectoryOwnerRefused(t *testing.T) {
 	}
 }
 
-// TestLockExcludes is part of gate row G14: two operations that overlap
+// TestLockExcludes: two operations that overlap
 // do not interleave. A Put is held at its v1 write, inside the exclusive
 // lock; a Current started then waits, in a synctest bubble's time, for as long
 // as the Put holds it, and reads the committed entry once the Put releases.
@@ -999,7 +999,7 @@ func TestConcurrentOperations(t *testing.T) {
 	}
 }
 
-// TestOwnership is gate row G15: every file and directory the store creates
+// TestOwnership: every file and directory the store creates
 // is handed to the service user, on its descriptor, at the layout's modes.
 func TestOwnership(t *testing.T) {
 	ctx := context.Background()
@@ -1087,7 +1087,7 @@ func TestOwnership(t *testing.T) {
 	}
 }
 
-// TestListMarksCorruptEntry is the library half of gate row G16: List returns
+// TestListMarksCorruptEntry: List returns
 // every entry, marks one that cannot be opened with Err (and nothing else),
 // and leaves the healthy ones intact.
 func TestListMarksCorruptEntry(t *testing.T) {

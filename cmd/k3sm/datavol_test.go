@@ -80,7 +80,7 @@ func TestInstallFlagsDataVolume(t *testing.T) {
 			t.Errorf("CreatedBy = %q, want the k3sm version that wrote the record", got.CreatedBy)
 		}
 		// The gate-only waiver must never be reachable from a flag: it exists so
-		// a lab run can prove the create path on a two-gigabyte scratch volume,
+		// an integration run can prove the create path on a two-gigabyte scratch volume,
 		// and an operator reaching it would get a volume permanently inside the
 		// band that triggers reclamation.
 		if got.AllowSmallQuota {
@@ -89,7 +89,7 @@ func TestInstallFlagsDataVolume(t *testing.T) {
 	})
 
 	t.Run("the requested options are carried through", func(t *testing.T) {
-		opts, err := parseInstallFlags([]string{"--data-volume", "--data-volume-name", "k3sm-lab", "--data-volume-size", "256g", "--data-volume-encrypt", "--remove-old-data-root"})
+		opts, err := parseInstallFlags([]string{"--data-volume", "--data-volume-name", "k3sm-data", "--data-volume-size", "256g", "--data-volume-encrypt", "--remove-old-data-root"})
 		if err != nil {
 			t.Fatalf("parse: %v", err)
 		}
@@ -97,8 +97,8 @@ func TestInstallFlagsDataVolume(t *testing.T) {
 		if err != nil {
 			t.Fatalf("dataVolumeOptions: %v", err)
 		}
-		if got.Name != "k3sm-lab" || got.QuotaBytes != 256<<30 || !got.Encrypt {
-			t.Errorf("options = %+v, want name k3sm-lab, 256 GiB, encrypted", got)
+		if got.Name != "k3sm-data" || got.QuotaBytes != 256<<30 || !got.Encrypt {
+			t.Errorf("options = %+v, want name k3sm-data, 256 GiB, encrypted", got)
 		}
 		if !opts.removeOldDataRoot {
 			t.Error("--remove-old-data-root was not parsed")

@@ -168,7 +168,7 @@ type FileStore struct {
 	uid, gid  uint32
 	// scope is the scope every record is sealed and opened under, supplied
 	// from the store's identity and never read from a file. New sets
-	// scopeSystem, the only scope Phase A constructs.
+	// scopeSystem; a user scope is a UserScope view, not a FileStore.
 	scope string
 
 	// The seams below are fixed by New; tests replace them.
@@ -1713,9 +1713,9 @@ func parseVersionName(n string) (uint64, bool) {
 // and writes keystore-floor.json if that changes it, which also rebuilds an
 // absent floor (the restore procedure in docs/design/keystore.md § "Backup
 // and snapshots"). Put, Rotate and Delete raise it themselves at their start.
-// The read verbs (the CLI's list and show, in a later pull request) must call
-// RaiseFloor at their start to raise a floor that lags its pointers; until
-// they do, nothing raises it on read: Current, Get and List only check it. It
+// The CLI's read verbs, list and show, call RaiseFloor at their start to
+// raise a floor that lags its pointers (cmd/k3sm raiseForRead); Current, Get
+// and List themselves only check it. It
 // takes the exclusive lock and the floor's lock, and runs as root. A keystore
 // with no entries directory or no master has nothing to raise. While a
 // restore is unfinished (keystore-floor.json.pre-restore in the data root)

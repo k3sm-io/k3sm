@@ -34,10 +34,10 @@ import (
 
 // Leaving the cluster on `sudo k3sm uninstall`.
 //
-// An uninstalled worker used to stay in the cluster forever: its Node kept
+// An uninstalled worker would otherwise stay in the cluster forever: its Node would keep
 // showing up in `kubectl get nodes` as NotReady, and — the expensive half —
-// every remaining peer kept a wireguard entry and a route for a Mac that will
-// never answer again, because the MeshPeer that programs them was still there.
+// every remaining peer would keep a wireguard entry and a route for a Mac that will
+// never answer again, because the MeshPeer that programs them would still be there.
 // Nothing else removes them: the node is gone, and no controller reaps a
 // MeshPeer.
 //

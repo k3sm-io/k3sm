@@ -51,7 +51,7 @@ import (
 )
 
 // THE CLUSTER REGISTRY FROM THIS MAC. Every write k3sm makes to the cluster
-// registry (build, load, import, push) goes through the push gate with a
+// registry (build, load, import, push, the pull mirror and migrate) goes through the push gate with a
 // builder token minted through the caller's kubeconfig, on every Mac:
 //
 //   - on a server, to the loopback gate on 127.0.0.1 at the port its state

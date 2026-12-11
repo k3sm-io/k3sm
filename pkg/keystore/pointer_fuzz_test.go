@@ -34,7 +34,7 @@ func writtenPointer(version, seq uint64, oauth bool) []byte {
 	return rangePlaintext(version, seq, low)
 }
 
-// FuzzPointerPlaintext is U151's pointer invariant: decodePointer accepts
+// FuzzPointerPlaintext is the pointer invariant: decodePointer accepts
 // exactly what the writers produce, up to each kind's version limit
 // (maxOAuthVersion for oauth, maxVersion otherwise). A plaintext it accepts re-encodes to
 // itself through the writer's own form for that kind, and is ErrCorrupt

@@ -49,14 +49,14 @@ import (
 // appends its entry's line after the pointer, and a read refuses a pointer
 // below its line (userfloor.go).
 //
-// The interrupted-put rule is not brought back yet: the system scope's rule
-// needs the floor to tell a crashed Put (generation, maybe v1) from a
-// committed entry whose current, or current and v1, were unlinked, and the
-// user scope does not consult its floor for that. So it treats every entry
-// directory without a current pointer as damage: ErrCorrupt, never
-// ErrNotFound, and never removed, a crashed user Put included
-// (openUserEntry, createUserEntry). No caller outside this package reaches
-// the user scope before the socket does (TestUserScopeIsUnexported).
+// The user scope has no interrupted-put rule: the system scope's rule needs
+// the floor to tell a crashed Put (generation, maybe v1) from a committed
+// entry whose current, or current and v1, were unlinked, and the user scope
+// does not consult its floor for that. So it treats every entry directory
+// without a current pointer as damage: ErrCorrupt, never ErrNotFound, and
+// never removed, a crashed user Put included (openUserEntry,
+// createUserEntry). Outside this package only pkg/keystore/socket reaches
+// the user scope (TestUserScopeIsUnexported).
 
 const (
 	// scopeKeyName is a scope's wrapped key, scopeEntriesName its entries'
@@ -451,8 +451,8 @@ func (u *UserScope) checkNewName(entries *os.Root, name string) error {
 // createUserEntry makes name's directory in entries with a fresh
 // generation. An existing directory is never removed: one with a current
 // pointer is ErrExists, and one without is damage (openUserEntry), since
-// without the user-scope floor a crashed Put cannot be told from a committed
-// entry whose pointer was unlinked.
+// the user scope does not ask its floor to tell a crashed Put from a
+// committed entry whose pointer was unlinked.
 func (u *UserScope) createUserEntry(entries *os.Root, name string) (*entry, error) {
 	made, err := u.s.mkdirAt(entries, name)
 	if errors.Is(err, fs.ErrExist) {

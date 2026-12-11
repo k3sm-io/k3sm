@@ -48,7 +48,7 @@ func TestRuntimedSocketPath(t *testing.T) {
 			want: runtimed.DefaultSocketPath,
 		},
 		{
-			// A `k3sm dev` cluster or a lab node roots elsewhere and must serve
+			// A `k3sm dev` cluster or a custom data root roots elsewhere and must serve
 			// beside its OWN image store, never contend for the shared one.
 			name: "a custom root serves under its own run dir",
 			root: "/opt/k3sm-lab/data",

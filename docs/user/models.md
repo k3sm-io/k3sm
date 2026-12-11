@@ -4,12 +4,13 @@ k3sm stores a model as a [ModelPack](https://github.com/modelpack/model-spec) OC
 registry, under `registry-k3sm:6450/models/<name>`. You put a model there once, from your Mac, and every
 node pulls it from the cluster. No pod needs internet access to get its weights.
 
-Three verbs manage these artifacts:
+Four verbs manage these artifacts:
 
 | Verb | What it does |
 |---|---|
 | `k3sm model push [--variant <value>] <dir> <name>[:tag]` | Builds an artifact from the files in a directory and pushes it, optionally as one variant of the model. |
-| `k3sm model import hf://<org>/<repo>[@<revision>] [<name>[:tag]]` | Imports a Hugging Face repository at a pinned commit and pushes it. |
+| `k3sm model import hf://<org>/<repo>[@<revision>] [<name>[:tag]]` | Imports a model repository from an `hf://` source at a pinned commit and pushes it. |
+| `k3sm model ls [-o json]` | Lists the models in the cluster registry with their weight format, quantization, parameter size and size. See [the cluster registry](registry.md#models). |
 | `k3sm model rm <name>[:tag]` | Removes a tag. |
 
 The tag defaults to `latest`. Each verb that writes prints the manifest digest and a `models/<name>@sha256:…`
@@ -77,7 +78,7 @@ reports `InvalidSpec`, naming the variant, when no entry or more than one entry 
 is set but the reference names a single manifest, and when the reference names an index but `quantization`
 is not set.
 
-## Import From Hugging Face
+## Import From an hf:// Source
 
 ```sh
 k3sm model import hf://mlx-community/Qwen3-0.6B-4bit@main

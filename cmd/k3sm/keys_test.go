@@ -390,7 +390,7 @@ func (h *keysHarness) keysFloorEntries() map[string]json.RawMessage {
 	return doc.Entries
 }
 
-// TestKeysRmCorruptEntry is G16's rm half through the CLI: an entry list
+// TestKeysRmCorruptEntry is the rm half through the CLI: an entry list
 // reports corrupt is removed by rm, with its floor entry, and the healthy
 // entry beside it is untouched.
 func TestKeysRmCorruptEntry(t *testing.T) {
@@ -808,7 +808,7 @@ func recursiveChange(line string) bool {
 	return false
 }
 
-// TestKeysRollbackRoundTrip is G21's CLI test: the rollback recipes in
+// TestKeysRollbackRoundTrip is the CLI test: the rollback recipes in
 // docs/user/keys.md run as written. A restore of a saved keystore/, with the
 // floor saved at the same moment, under the backup's name, into a directory
 // only its owner can open, brings a deleted entry back, and without the
@@ -1374,7 +1374,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 	}
 }
 
-// TestKeysReadVerbsRaiseFloor is G7's CLI half: list, show and show --reveal
+// TestKeysReadVerbsRaiseFloor is the CLI half: list, show and show --reveal
 // raise the floor before they read. With root's record removed, as the
 // restore procedure removes it, each one writes it again, and calls
 // RaiseFloor before the read.
@@ -2509,7 +2509,7 @@ func (r failReaderRand) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-// U101: rewrap prints the user-scope warning while keystore/.user exists,
+// rewrap prints the user-scope warning while keystore/.user exists,
 // before it starts and again when it finishes: Rewrap re-seals each
 // scope.key but does not re-key K_u. With no .user it prints none.
 func TestRewrapWarnsWhenUserScopesExist(t *testing.T) {
@@ -2562,7 +2562,7 @@ func TestRewrapWarnsWhenUserScopesExist(t *testing.T) {
 	})
 }
 
-// TestKeysAdopt is G9's CLI half: keys adopt is root-only, prints the
+// TestKeysAdopt is the CLI half: keys adopt is root-only, prints the
 // current version and the orphan above it, and adopts only with --yes or a
 // confirmation typed at a terminal. The orphan here is a newer version
 // behind a copied-back pointer with the floor lagging, which leaves the
@@ -2761,9 +2761,9 @@ func (c committedStore) Adopt(ctx context.Context, name string, orphan keystore.
 	return v, fmt.Errorf("%w: injected failure after the commit point", keystore.ErrCommitted)
 }
 
-// TestKeysCommittedExitCode is review round 4, item 6: put, rotate and adopt
+// TestKeysCommittedExitCode pins that put, rotate and adopt
 // exit keysCommitted, not keysRefused, when the write committed and a step
-// after it failed, and the usage text names the code.
+// after it failed, and that the usage text names the code.
 func TestKeysCommittedExitCode(t *testing.T) {
 	h := newKeysHarness(t)
 	h.wrap = func(s keysStore) keysStore { return committedStore{s} }
@@ -2931,7 +2931,7 @@ func TestKeysEvictionExitsCommitted(t *testing.T) {
 	})
 }
 
-// TestKeysPendingMergeGuard (U192): while the restore's
+// TestKeysPendingMergeGuard: while the restore's
 // keystore-floor.json.pre-restore is in the data root, put and rotate
 // refuse, naming keys floor merge, and list, show and rm still run, with a
 // warning on stderr (show finds nothing: the restored tree is staged until
@@ -2981,7 +2981,7 @@ func TestKeysPendingMergeGuard(t *testing.T) {
 	h.mustRun(0, "rm", "system/k", "--yes")
 }
 
-// TestKeysFloorMergeCommittedRerun (U192): a merge whose floor write landed
+// TestKeysFloorMergeCommittedRerun: a merge whose floor write landed
 // but whose rename failed (every keystore-floor.json.merged-<unix> name the
 // clock can reach during the run is taken) prints its full report and exits
 // keysNotRenamed (5), not keysCommitted, which means a burial was dropped;
@@ -3033,7 +3033,7 @@ func TestKeysFloorMergeCommittedRerun(t *testing.T) {
 	h.put("system/n", []byte("n"))
 }
 
-// TestKeysFloorMergeMovesPlantedAside (U192): a symlink planted at the
+// TestKeysFloorMergeMovesPlantedAside: a symlink planted at the
 // keystore directory while the restored tree is staged is reported on
 // stdout and stderr; --dry-run names where it would go and moves nothing,
 // and the merge moves it into pre-restore.d and exits 4, dry run too, so the
@@ -3066,7 +3066,7 @@ func TestKeysFloorMergeMovesPlantedAside(t *testing.T) {
 	}
 }
 
-// TestKeysFloorMergeCommittedRerunRefused (U192): a rerun after exit 5
+// TestKeysFloorMergeCommittedRerunRefused: a rerun after exit 5
 // finds the floor already written, so a staged tree it refuses, dry run
 // included, exits 5 with committed wording, never "Nothing is written".
 func TestKeysFloorMergeCommittedRerunRefused(t *testing.T) {
@@ -3135,7 +3135,7 @@ func TestKeysReadVerbsWarnEviction(t *testing.T) {
 	}
 }
 
-// TestKeysFloorMergeTakesNoFile (U192): floor merge reads only the data
+// TestKeysFloorMergeTakesNoFile: floor merge reads only the data
 // root's keystore-floor.json.pre-restore, so naming any file, the backup's
 // saved floor or the guard file itself, is a usage error that changes
 // nothing, the guard left in place.
@@ -3165,7 +3165,7 @@ func TestKeysFloorMergeTakesNoFile(t *testing.T) {
 	h.mustRun(0, "floor", "merge")
 }
 
-// TestKeysFloorMergeAcceptDrops (U192): a merge that would drop a deletion
+// TestKeysFloorMergeAcceptDrops: a merge that would drop a deletion
 // since the backup because the per-name cap binds is refused (exit 1),
 // naming the cap and --accept-drops; an rm under the guard is kept, and
 // --accept-drops writes the merge, prints each burial dropped, exits 4 and
@@ -3208,7 +3208,7 @@ func TestKeysFloorMergeAcceptDrops(t *testing.T) {
 	h.mustRun(1, "show", "system/k")
 }
 
-// TestKeysFloorMergeDryRun (U192): floor merge --dry-run prints the full
+// TestKeysFloorMergeDryRun: floor merge --dry-run prints the full
 // report the merge would make, writes nothing and renames nothing, so the
 // guard stays; the merge run after it writes that report.
 func TestKeysFloorMergeDryRun(t *testing.T) {
@@ -3239,7 +3239,7 @@ func TestKeysFloorMergeDryRun(t *testing.T) {
 	}
 }
 
-// TestKeysFloorMergeReportCodes (U192): floor merge exits 4 when it keeps an
+// TestKeysFloorMergeReportCodes: floor merge exits 4 when it keeps an
 // entry with --keep or leaves one unverified (a restored pointer, or a
 // moved-aside one, that does not authenticate), as for a drop, and its dry run
 // exits as it would. A kept entry the moved-aside floor records as deleted

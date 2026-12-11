@@ -33,7 +33,7 @@ import (
 // nobrowse volume: mdutil reports "unknown indexing state" because Spotlight
 // does not track one, and tmutil is gated behind Full Disk Access and exits 80
 // even as root. Neither replacement needs privilege, which is why this is a
-// unit test and not a lab rung.
+// unit test and not a hardware gate.
 func TestIndexingMarkers(t *testing.T) {
 	ctx := context.Background()
 

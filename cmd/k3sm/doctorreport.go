@@ -88,7 +88,7 @@ var reportedLabels = []string{install.DatavolLabel, install.NetdLabel, install.S
 //
 // What that buys is bounded, and the bound is worth stating: status.Redact
 // recognises the credential-bearing argv flags (--token, --agent-token,
-// --server-token, --server-ca-hash), the two literal shapes k3sm mints
+// --server-token, --server-ca-hash, --node-password), the two literal shapes k3sm mints
 // (`k3sm-<opaque>` and `K10<sha256>::…`), and the userinfo password of a URL —
 // and NOT a bare node-password hex, which has no distinguishing shape to match.
 // No code path logs one today, which is what makes the bundle safe rather than

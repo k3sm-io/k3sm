@@ -359,13 +359,13 @@ const KeystoreSocketMode = 0o666
 // compares the control-plane step with executor.StopBound,
 // TestExitTimeOutCountsTheBudgetHistoryStop and TestExitTimeOutCountsTheEvictionLoopStop
 // compare the budget history and eviction loop steps with provider.BudgetHistoryStopBound
-// and provider.EvictionStopTimeout (both owners importable from a test), and hack/acceptance/B253.sh's CI tier reads runtimed's
+// and provider.EvictionStopTimeout (both owners importable from a test), and the ExitTimeOut acceptance gate's CI tier reads runtimed's
 // close grace out of its module and compares it with the close step. The steps
 // whose owners live in package main have no importable owner and no gate; the
 // headroom absorbs a small drift in any of them.
 //
 // The sums are rounded UP to the next multiple of ten, because an ExitTimeOut is
-// read by operators in a plist and 30 is legible where 27 invites the question of
+// read by operators in a plist and 40 is legible where 37 invites the question of
 // what the 7 was for. Rounding up can only add headroom.
 //
 // A changed ExitTimeOut reaches a Mac only through the plist launchd reads, so it
@@ -501,9 +501,9 @@ func teardownBudget(steps []teardownStep) int {
 func roundUpToTen(seconds int) int { return ((seconds + 9) / 10) * 10 }
 
 // serverExitTimeOutSeconds is serverExitTimeOut written out as a literal, for
-// the shell gates that cannot run the derivation: hack/acceptance/B253.sh and
-// hack/acceptance/status.sh read it as their fallback when the installed plist
-// cannot be read, and b253.1 pins the line. TestExitTimeOutCoversTheDaemonTeardown
+// the shell gates that cannot run the derivation: the ExitTimeOut acceptance
+// gate and hack/acceptance/status.sh read it as their fallback when the
+// installed plist cannot be read, and the ExitTimeOut gate pins the line. TestExitTimeOutCoversTheDaemonTeardown
 // binds it to the derivation.
 //
 //lint:ignore U1000 read by the shell gates, not by Go; the test binds it to the derivation.

@@ -153,7 +153,7 @@ permissions their shares set.
 ### Namespace scope
 
 A share line may end with `namespaces=<ns>[,<ns>...]`, each a namespace name (an RFC 1123 label) or
-a prefix pattern ending in one `*` (`yurei-p-*`; a bare `*` is refused). A line with no field is
+a prefix pattern ending in one `*` (`team-p-*`; a bare `*` is refused). A line with no field is
 node-wide, so every file written before the field existed parses and behaves the same. An empty
 field, an empty or repeated name, or an invalid one fails the whole file: the line is never read as
 node-wide. `Authorize` takes the Pod's namespace and considers only the lines that admit it, so a
@@ -163,15 +163,15 @@ longer pattern, then node-wide); and read-write only between lines equally speci
 `rw` line never overrides a narrower `ro` one. The refusal names the
 Pod's own namespace and never another, nor whether a line for another namespace covers the path.
 
-One path may carry a line per namespace set, each with its own mode (`rw /c namespaces=yurei-system`
-beside `ro /c namespaces=yurei-*`). `yurei-system`, which both admit, is named exactly by the `rw`
-line and gets read-write; every other `yurei-` namespace gets read-only. `k3sm share add` replaces the path's
+One path may carry a line per namespace set, each with its own mode (`rw /c namespaces=team-system`
+beside `ro /c namespaces=team-*`). `team-system`, which both admit, is named exactly by the `rw`
+line and gets read-write; every other `team-` namespace gets read-only. `k3sm share add` replaces the path's
 line for the same set, and a node-wide line and a namespaced one replace each other.
 
 A delegation line may carry the same field, before the prefix, as a cap:
 
 ```
-delegate uid=501 user=dev modes=rw namespaces=yurei-p-*,yurei-system /Users/dev/Code
+delegate uid=501 user=dev modes=rw namespaces=team-p-*,team-system /Users/dev/Code
 ```
 
 Under a cap, `CheckDelegated` also requires each namespace a user line names to be within it (an

@@ -107,10 +107,10 @@ func closedChan() <-chan struct{} {
 //
 // A stopping `k3sm server` runs its two longest teardown stages — the embedded
 // runtime's close (every vm host helper) and the control-plane stop (kine, the
-// apiserver, the scheduler, the controller-manager) — and they used to run
-// strictly serially, because startNode deferred the first and runServer deferred
-// the second, on opposite sides of a function boundary. launchd's single ExitTimeOut
-// therefore had to cover their SUM, and a blown ExitTimeOut is answered with a
+// apiserver, the scheduler, the controller-manager) — and if they ran
+// strictly serially (startNode deferring the first and runServer the second, on
+// opposite sides of a function boundary), launchd's single ExitTimeOut
+// would have to cover their SUM, and a blown ExitTimeOut is answered with a
 // SIGKILL of the daemon that orphans exactly the children the teardown is reaping.
 // The stages share no resource but the mounted data root, which neither unmounts.
 //

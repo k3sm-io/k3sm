@@ -157,7 +157,7 @@ func TestServerMeshBringUpIsLogAndContinue(t *testing.T) {
 // kernel default are dropped by the peer's wireguard as outside AllowedIPs.
 //
 // Asserted on the netserve.Config composite literal inside runServer, so a field
-// silently dropped in a later edit reddens here rather than in a two-Mac lab.
+// silently dropped in a later edit reddens here rather than in a two-Mac run.
 func TestServerNetserveWiresTheMeshEgressSource(t *testing.T) {
 	var cfg *ast.CompositeLit
 	runServerTrace(t).inspect(func(n ast.Node) bool {
@@ -200,15 +200,14 @@ func TestServerNetserveWiresTheMeshEgressSource(t *testing.T) {
 }
 
 // TestRunServerEnsuresTheMeshIPAliasBeforeTheControlPlane is the ordering pin for
-// the second defect the first real --mesh-ip boot exposed.
+// the mesh IP alias.
 //
 // runServer hands --mesh-ip to the executor as the apiserver's BindAddress at step
-// 1, but until the mesh bring-up wiring the only code that ever plumbed that address was mesh.Start —
-// at the mesh bring-up, several phases later. So a mesh IP that is not already a host address
-// dies at `listen tcp 100.64.0.1:6444: bind: can't assign requested address`
-// before any of this file's other pins can even be reached, and the operator has
-// to alias it by hand. The lab tier booted --mesh-ip 127.0.0.1, which every
-// host already answers on, so the ordering was never exercised.
+// 1, while mesh.Start runs at the mesh bring-up, several phases later. Without the
+// alias plumbed first, a mesh IP that is not already a host address dies at
+// `listen tcp 100.64.0.1:6444: bind: can't assign requested address` before any of
+// this file's other pins can even be reached. A boot with --mesh-ip 127.0.0.1,
+// which every host already answers on, cannot exercise the ordering.
 //
 // The ensure must therefore precede BOTH the executor's construction and its
 // Start. Its no-mesh behaviour is not asserted here but in the ensure itself
@@ -273,10 +272,10 @@ func TestRunServerEnsuresTheMeshIPAliasBeforeTheControlPlane(t *testing.T) {
 //
 // A worker reaches this server's API over the mesh, so every second between the
 // apiserver answering and the wireguard device existing is a second the worker's
-// path is down while the server's own probe already says ok. Measured on a
-// two-Mac roll, the worker's window ran 14.5 s past the server's own, the time
-// the admission policies, the RBAC graph, the add-ons, the helm controller, the
-// manifest directory and the registry took before the enroll ran.
+// path is down while the server's own probe already says ok. Enrolling after the
+// cluster provisioning would add to that window the time the admission policies,
+// the RBAC graph, the add-ons, the helm controller, the manifest directory and the
+// registry take (about 14.5 s measured across two Macs).
 //
 // Nothing in that provisioning is an input to the enroll: the MeshPeer CRD is
 // applied by ensureMeshPeerCRD itself, and the enroll, its node-password bind,

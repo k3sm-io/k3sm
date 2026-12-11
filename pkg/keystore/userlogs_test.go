@@ -85,7 +85,7 @@ func appendLogBytes(t *testing.T, s *FileStore, name string, b []byte) {
 	}
 }
 
-// U20: a user-scope current put back below the user-scope floor is refused,
+// A user-scope current put back below the user-scope floor is refused,
 // by Current and by List, with the user-scope floor message, which names
 // floor --rebuild and says removing keystore-floor.json does not help. The
 // user scope has no rotate yet, so the later write the copy predates is
@@ -234,7 +234,7 @@ func TestWithdrawMalformedFloorRefused(t *testing.T) {
 	}
 }
 
-// U21 (the store's half): a log whose SF_APPEND flag is clear, or which is
+// The store's half: a log whose SF_APPEND flag is clear, or which is
 // not the service user's 0600 regular file with one link, is refused with a
 // named error, and a grant over it writes nothing. The flag is read on the
 // descriptor through the flag source.
@@ -314,7 +314,7 @@ func TestFlagCheckRefusesUnflagged(t *testing.T) {
 	t.Run("start step and doctor check", testLogCheckRefusesAtStart)
 }
 
-// U23: every audited operation writes one v:1 line, and no line carries
+// Every audited operation writes one v:1 line, and no line carries
 // the value, its encodings or any length field.
 func TestAuditLineNeverCarriesValue(t *testing.T) {
 	ctx := context.Background()
@@ -378,7 +378,7 @@ func TestAuditLineNeverCarriesValue(t *testing.T) {
 	}
 }
 
-// U23: the reader ignores fields it does not know, and refuses another
+// The reader ignores fields it does not know, and refuses another
 // format version, a line that is not a JSON object, and one over 1 KiB.
 func TestAuditReaderIgnoresUnknownFields(t *testing.T) {
 	r, err := parseAuditLine([]byte(`{"v":1,"ts":"2026-11-22T00:00:00Z","op":"put","via":"socket","caller":{"uid":501,"user":"alice","pid":4242},"scope":"user/501","name":"a","namespace":"","result":"ok","future":[1,2,3]}`))
@@ -401,7 +401,7 @@ func TestAuditReaderIgnoresUnknownFields(t *testing.T) {
 	}
 }
 
-// U24: past the hard cap every mutating user operation is ErrLogFull and
+// Past the hard cap every mutating user operation is ErrLogFull and
 // writes nothing, an rm or withdraw that revokes nothing included; a
 // revocation still goes ahead, drawing on its own uid's revocation budget,
 // and is refused only once that budget is spent, never for another uid's
@@ -488,7 +488,7 @@ func TestLogHardCapRefusesMutations(t *testing.T) {
 	})
 }
 
-// U24: a line over 1 KiB is refused and never written, by the audit log
+// A line over 1 KiB is refused and never written, by the audit log
 // and by the floor; the longest line the store can write today fits.
 func TestAuditLineBoundedAtOneKiB(t *testing.T) {
 	s, _, _ := fileLogScope(t)

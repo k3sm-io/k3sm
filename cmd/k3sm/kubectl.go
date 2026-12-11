@@ -186,7 +186,7 @@ func (c kubectlConfig) argv(args []string) []string {
 //  1. K3SM_WORK_DIR set — that work dir's admin kubeconfig, or an error. The
 //     caller named a server, so there is no fallback to a different cluster.
 //  2. The resolved work dir's admin kubeconfig, when it is there — the root and
-//     _k3sm-service-user case, unchanged from before this fallback existed. Not
+//     _k3sm-service-user case. Not
 //     on a worker: it runs no control plane, so a file there is left over from
 //     an earlier server install and names an apiserver this node may no longer
 //     reach, with an admin credential this node has no business using.

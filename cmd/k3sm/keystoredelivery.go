@@ -85,7 +85,7 @@ func keystoreDeliveryGate(plan serverPlan) (encryptionOn, allowPlaintext bool) {
 	return plan.cfg.EncryptionProviderConfig != "", plan.opts.allowPlaintextSecretsDelivery
 }
 
-// startKeystoreDelivery is step 3c”': the keystore delivery reconciler
+// startKeystoreDelivery starts the keystore delivery reconciler
 // (pkg/keystore/deliver), beside the add-on reconcilers and on the same
 // system:masters admin client, adding no role, binding or ServiceAccount. It
 // is handed the encryption verdict this start already made

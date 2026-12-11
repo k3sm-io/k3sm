@@ -77,8 +77,7 @@ limitations under the License.
 // (a "vm" class that lost its nodeSelector) can at worst let a vm pod SCHEDULE onto a
 // non-VZ node, where runtimed then REFUSES it — an AVAILABILITY failure, NOT an isolation
 // escape (the pod never runs unconfined). The reconcile is defense-in-depth robustness
-// of guard #1, with guard #2 as the fail-closed backstop. (Today all vm pods are
-// Unschedulable — no node is VZ-labelled yet — so it protects the FUTURE VZ mechanism.) The class's handler
+// of guard #1, with guard #2 as the fail-closed backstop. The class's handler
 // half is IMMUTABLE at the apiserver, so Provision compares and WARNS on a wrong handler
 // but never Update-repairs it (an Update carrying a handler change is rejected Invalid and
 // would block the nodeSelector repair); a wrong handler is itself fail-closed via guard
@@ -96,21 +95,21 @@ limitations under the License.
 // the caller treats a provisioning error as log-and-continue, matching the advisory
 // admission policies.
 //
-// # Lab-gated remainder (NOT built here — needs a VZ Mac + the entitlement)
+// # What this package does not cover
 //
-// The verifiable foundation (provider dispatch + this RuntimeClass + the node-label
-// gate) is unit-proven. The LIVE vm leg is the lab remainder:
+// The foundation (provider dispatch + this RuntimeClass + the node-label gate) is
+// unit-proven; booting the guest is runtimed's and the provider's:
 //
-//   - VM dispatch end-to-end: the CARRIER half is now wired — the provider calls
-//     darwin-net podnet.Network.SetupGuest, folds it together with the rendered and
-//     structured guest resolv.conf, and runtimed's vm branch reads it back through
-//     the optional runtime.GuestNetworker seam (no apis change), so the guest IP /
-//     gateway / NAT subnet / DNS VIP reach sandbox.VMSpec.Network. What stays
-//     lab-gated is BOOTING the Linux guest with it: CreateVM is a stub on a host
-//     without a VZ Mac and the entitlement. Note the seam landed on
-//     runtime.GuestNetworker, not the supervisor.GuestNetwork this comment once
-//     predicted.
-//   - status.podIP for a vm pod now publishes the allocated podCIDR /32 — the
+//   - VM dispatch: the provider calls darwin-net podnet.Network.SetupGuest, folds it
+//     together with the rendered and structured guest resolv.conf, and runtimed's vm
+//     branch reads it back through the optional runtime.GuestNetworker seam (no apis
+//     change), so the guest IP / gateway / NAT subnet / DNS VIP reach
+//     sandbox.VMSpec.Network. runtimed's sandbox.VMBackend.CreateVM boots the Linux
+//     guest on a node whose VZ probe passes, through the per-pod k3sm-vmhost helper
+//     the release signs with the virtualization entitlement. Off darwin, CreateVM
+//     refuses (ErrVMBootNotImplemented), and SelectBackend fails a vm pod closed
+//     before it.
+//   - status.podIP for a vm pod publishes the allocated podCIDR /32 — the
 //     PUBLISHED identity of the two-address model. It is deliberately live on no
 //     interface: the guest's DHCP lease is the LIVE TRANSPORT address, carried by
 //     the guest agent's Health report and consumed only by the host's dial paths
@@ -119,16 +118,10 @@ limitations under the License.
 //     live /32).
 //   - Foreign runAsUser/fsGroup admission: the foreign-user VAP rejects them
 //     because the host-process path cannot honor a foreign uid, but a vm pod's guest
-//     CAN. The VAP should therefore EXEMPT runtimeClassName: vm. It is deferred (not
-//     implemented here) on purpose: it is observable only once the VM boots (a vm
-//     pod is Unschedulable until a VZ node exists), and keeping the admission surface
-//     minimal until the capability is real is the fail-closed default.
-//   - The guest resolv.conf injection (pinned static/immutable per darwin-net's
-//     caveat) and the separate-binary virtualization-entitlement signing are
-//     lab/packaging remainders.
-//   - Rosetta: only the ADVERTISEMENT half is landed (the probes + LabelRosetta /
-//     LabelRosettaLinux). Actually EXECUTING a translated darwin/amd64 Mach-O under
-//     Seatbelt, and a live Rosetta-for-Linux guest, remain lab remainders — so a node
-//     may truthfully carry the capability label before the translated exec path is
-//     end-to-end proven.
+//     CAN. The VAP does not exempt runtimeClassName: vm; keeping the admission
+//     surface minimal is the fail-closed default.
+//   - Rosetta: only the ADVERTISEMENT half is built (the probes + LabelRosetta /
+//     LabelRosettaLinux). EXECUTING a translated darwin/amd64 Mach-O under Seatbelt,
+//     and a Rosetta-for-Linux guest, are not wired — so a node may truthfully carry
+//     the capability label before the translated exec path runs end to end.
 package runtimeclass

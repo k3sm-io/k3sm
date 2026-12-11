@@ -28,7 +28,7 @@ import (
 	"k3sm.io/runtimed/pkg/keystorepaths"
 )
 
-// U104 (install's half): the keystore step creates keystore-sock/ at 0755,
+// Install's half of the socket directory: the keystore step creates keystore-sock/ at 0755,
 // the data root owner's and in the socket group (root:wheel in production,
 // the test user's own group here: keystoreSockGID), whatever the data
 // root's group; keeps one that is already right; and refuses one at another

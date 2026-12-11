@@ -84,7 +84,7 @@ func dropsSetup(t *testing.T, s *FileStore, server string) {
 	setFloorLimits(t, smallFloorSize, 3100)
 }
 
-// TestFloorMergeRerunAfterAcceptDrops (U192): a committed --accept-drops
+// TestFloorMergeRerunAfterAcceptDrops: a committed --accept-drops
 // merge whose tree move failed prunes burials it added; a rerun, with or
 // without the flag, never plans the floor again (the pending retired record
 // names the floor written), so it leaves the floor bytes identical, finishes
@@ -119,7 +119,7 @@ func TestFloorMergeRerunAfterAcceptDrops(t *testing.T) {
 	}
 }
 
-// TestFloorMergeKeptOnlyWritesRecord (U192): a first run whose only change
+// TestFloorMergeKeptOnlyWritesRecord: a first run whose only change
 // is a --keep writes its retired record, renamed with the input, naming the
 // kept entry.
 func TestFloorMergeKeptOnlyWritesRecord(t *testing.T) {
@@ -140,7 +140,7 @@ func TestFloorMergeKeptOnlyWritesRecord(t *testing.T) {
 	}
 }
 
-// TestFloorMergePointerOnlyRefusalNotCommitted (U192): a first run whose
+// TestFloorMergePointerOnlyRefusalNotCommitted: a first run whose
 // only change is raising a restored record to its authenticated pointer,
 // with the staged tree refused, writes nothing and says so: it is not
 // reported as committed.
@@ -182,7 +182,7 @@ func TestFloorMergePointerOnlyRefusalNotCommitted(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRerunKeepsRetiredSets (U192): an rm under the guard before
+// TestFloorMergeRerunKeepsRetiredSets: an rm under the guard before
 // the merge is merged; once the merge is written (its tree move failed) an
 // rm still succeeds, and the rerun keeps its burial, writes no floor and
 // keeps the first run's retired sets in the record renamed with the input.
@@ -230,7 +230,7 @@ func TestFloorMergeRerunKeepsRetiredSets(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRerunFloorChanged (U192): a pending record whose floor is
+// TestFloorMergeRerunFloorChanged: a pending record whose floor is
 // neither the live one nor the one the merge read fails closed, committed,
 // and changes nothing.
 func TestFloorMergeRerunFloorChanged(t *testing.T) {
@@ -255,7 +255,7 @@ func TestFloorMergeRerunFloorChanged(t *testing.T) {
 	}
 }
 
-// TestFloorMergeUndoRecord (U192): --undo reads only the retired record
+// TestFloorMergeUndoRecord: --undo reads only the retired record
 // whose input is the live floor: a stale record of another merge is
 // refused, the matching one is used, and a record named for a later second
 // (a clock stepped back) is never chosen for its name.
@@ -297,7 +297,7 @@ func TestFloorMergeUndoRecord(t *testing.T) {
 	}
 }
 
-// TestFloorMergeAbsentAsideTree (U192): with pre-restore.d present but no
+// TestFloorMergeAbsentAsideTree: with pre-restore.d present but no
 // moved-aside tree in it, each entry the moved-aside floor holds live is
 // reported unverified; with none live, nothing is.
 func TestFloorMergeAbsentAsideTree(t *testing.T) {
@@ -324,7 +324,7 @@ func TestFloorMergeAbsentAsideTree(t *testing.T) {
 	})
 }
 
-// TestFloorMergeRerunAfterMoveNotUnverified (U192): a rerun after the tree
+// TestFloorMergeRerunAfterMoveNotUnverified: a rerun after the tree
 // moved into place but the input's rename failed reports no name
 // unverified: it reads no staged pointer.
 func TestFloorMergeRerunAfterMoveNotUnverified(t *testing.T) {
@@ -353,7 +353,7 @@ func TestFloorMergeRerunAfterMoveNotUnverified(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRemovedStagedNamed (U192): a refusal after the merge
+// TestFloorMergeRemovedStagedNamed: a refusal after the merge
 // removed staged directories the merged floor refuses names them and never
 // says nothing is written.
 func TestFloorMergeRemovedStagedNamed(t *testing.T) {
@@ -375,7 +375,7 @@ func TestFloorMergeRemovedStagedNamed(t *testing.T) {
 	}
 }
 
-// TestFloorMergeMoveSyncCommitted (U192): a directory fsync that fails
+// TestFloorMergeMoveSyncCommitted: a directory fsync that fails
 // after the staged tree's rename is returned, committed.
 func TestFloorMergeMoveSyncCommitted(t *testing.T) {
 	ctx := context.Background()
@@ -394,7 +394,7 @@ func TestFloorMergeMoveSyncCommitted(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRemovesAsideBuriedStaged (U192): a burial the merge adds
+// TestFloorMergeRemovesAsideBuriedStaged: a burial the merge adds
 // from the moved-aside floor for the generation staged under a name the
 // restored floor holds no live record of removes that staged directory.
 func TestFloorMergeRemovesAsideBuriedStaged(t *testing.T) {
@@ -421,7 +421,7 @@ func TestFloorMergeRemovesAsideBuriedStaged(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRemovesDroppedStaged (U192): the staged directory of a
+// TestFloorMergeRemovesDroppedStaged: the staged directory of a
 // generation whose burial --accept-drops pruned is removed, so a copy of it
 // is not moved into place.
 func TestFloorMergeRemovesDroppedStaged(t *testing.T) {
@@ -443,7 +443,7 @@ func TestFloorMergeRemovesDroppedStaged(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRefusesTwoDevices (U192): pre-restore.d on another device
+// TestFloorMergeRefusesTwoDevices: pre-restore.d on another device
 // than the keystore's directory is refused before anything is written.
 func TestFloorMergeRefusesTwoDevices(t *testing.T) {
 	ctx := context.Background()

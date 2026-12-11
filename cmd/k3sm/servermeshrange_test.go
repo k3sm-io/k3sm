@@ -43,14 +43,14 @@ import (
 
 // This file pins that every control-plane server's pod range is the /24 its own
 // --mesh-ip names, and that range is reserved — by an atomic claim object — before
-// anything is written for it. The two-server lab run is the live proof; these are
+// anything is written for it. A two-server run is the live proof; these are
 // the unit tier.
 
 // The two servers of the HA pair the tests model: the first at index 0, the
 // joiner at index 1.
 const (
-	firstServer  = "studio"
-	joinedServer = "laptop"
+	firstServer  = "summit"
+	joinedServer = "linden"
 	joinedMeshIP = "100.64.1.1"
 )
 
@@ -163,7 +163,7 @@ func TestJoinedServerEnrolsAtItsOwnMeshIndex(t *testing.T) {
 			t.Errorf("the node's alias check refuses %s in step 2b's range %s: %v", joinedMeshIP, sm.podCIDR, err)
 		}
 		// Why the seed matters: the first-server default is the range the alias
-		// check refuses for this mesh IP, which is the exit the joiner used to take.
+		// check refuses for this mesh IP, which is the exit a joiner without the seed would take.
 		if err := checkNodeAliasAddr(joinedMeshIP, defaultNodePodCIDR(), install.DefaultServiceCIDR); err == nil {
 			t.Error("the alias check admits the joined server's mesh IP in the first server's range; this subtest would be vacuous")
 		}
@@ -570,7 +570,7 @@ func TestJoinAdvertisesEveryServerAPIEndpoint(t *testing.T) {
 	ctx := context.Background()
 	e, api := enrollerOverHandler(t)
 	seedPeer(t, api, firstServer, "100.64.0.0/24")
-	for _, s := range []struct{ name, cidr string }{{"laptop", "100.64.1.0/24"}, {"mini", "100.64.10.0/24"}, {"parked", "100.64.2.0/24"}} {
+	for _, s := range []struct{ name, cidr string }{{"linden", "100.64.1.0/24"}, {"mini", "100.64.10.0/24"}, {"parked", "100.64.2.0/24"}} {
 		if _, err := e.EnrollSelf(ctx, s.name, netip.MustParsePrefix(s.cidr), enrollRequest(s.name)); err != nil {
 			t.Fatalf("EnrollSelf %s: %v", s.name, err)
 		}

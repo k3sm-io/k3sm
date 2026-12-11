@@ -396,10 +396,10 @@ func (s *FileStore) judgeArchive(dir int, name string, st *unix.Stat_t) error {
 // nothing is left, and rotate copies instead.
 var errCloneRefused = errors.New("the audit log could not be cloned")
 
-// cloneArchive makes name in the root-only archives directory nad a clone
-// of the old log (cloneFileAt), then makes it the archive: the clone holds
+// cloneArchive makes name in the root-only archives directory a clone of
+// the old log (cloneFileAt), then makes it the archive: the clone holds
 // the whole file, its flag and its extended attributes (measured as root,
-// U195), so on its own descriptor its flag is cleared, every extended
+// TestSappndMeasuredFacts), so on its own descriptor its flag is cleared, every extended
 // attribute is removed (stripXattrs; when one cannot be, as a protected
 // system attribute cannot, the clone is unlinked and the error is
 // errCloneRefused, so rotate copies), any extended ACL is removed

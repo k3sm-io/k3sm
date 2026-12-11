@@ -244,7 +244,7 @@ func TestShareRunningCountIsTheRecount(t *testing.T) {
 	planned("a revocation past the hard cap", 1002, auditLine{op: "rm", scope: userScopeOf(1002), name: "token", result: "ok", revoke: true}, false)
 }
 
-// U67: past its share a revocation bypasses the share and draws on the
+// Past its share a revocation bypasses the share and draws on the
 // uid's socket margin, in both logs; the share stays at its limit.
 func TestRevocationBypassesShareUsesReserve(t *testing.T) {
 	ctx := context.Background()
@@ -266,7 +266,7 @@ func TestRevocationBypassesShareUsesReserve(t *testing.T) {
 	}
 }
 
-// U67: an rm that names nothing changes nothing, so it is charged like any
+// An rm that names nothing changes nothing, so it is charged like any
 // line and refused past the share; it never draws on the margin.
 func TestNoOpRevocationChargedToShare(t *testing.T) {
 	ctx := context.Background()
@@ -285,7 +285,7 @@ func TestNoOpRevocationChargedToShare(t *testing.T) {
 	}
 }
 
-// U67: a uid that spent its socket margin keeps its reconciler allowance
+// A uid that spent its socket margin keeps its reconciler allowance
 // whole: its next socket revocation is refused, the reconciler's
 // revocation for it is written, on the allowance alone.
 func TestReserveKeepsReconcilerPart(t *testing.T) {
@@ -306,7 +306,7 @@ func TestReserveKeepsReconcilerPart(t *testing.T) {
 	}
 }
 
-// U67: the reconciler allowance has its own limit and spending it leaves
+// The reconciler allowance has its own limit and spending it leaves
 // the socket margin whole, so the uid's own rm still succeeds.
 func TestSocketMarginSeparateFromReconcilerAllowance(t *testing.T) {
 	ctx := context.Background()
@@ -335,7 +335,7 @@ func TestSocketMarginSeparateFromReconcilerAllowance(t *testing.T) {
 	}
 }
 
-// U67: one uid that spent its share and both budgets refuses none of
+// One uid that spent its share and both budgets refuses none of
 // another uid's revocations, socket or reconciler.
 func TestRevocationAllowanceIsPerUID(t *testing.T) {
 	ctx := context.Background()

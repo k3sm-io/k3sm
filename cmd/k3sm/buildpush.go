@@ -126,7 +126,7 @@ func pushFailure(o buildOptions, ref name.Tag, err error) error {
 // other registry is refused with errForeignTag: the cluster registry records
 // only names that are its own, so a Pod spec naming ghcr.io/... never resolves
 // to a copy the cluster made behind the operator's back. --push is what sends
-// such a tag to the registry it names (see deliver).
+// such a tag to the registry it names (see deliver in buildstore.go).
 //
 // The tag is parsed with an EMPTY default registry, so a bare repository gains
 // no "library/" element: the image is recorded under the repository the
@@ -275,7 +275,7 @@ func resolvePushTarget(ctx context.Context, tag, workDir string) (name.Tag, push
 func nodeRegistryAuthority(workDir string) (string, error) {
 	cred, err := ownPushCredential(workDir)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w (the server runs its registry unless started with --registry-port 0; or give --tag a full registry reference such as registry.example.com/me/app:v1)", errNoNodeRegistry, err)
+		return "", fmt.Errorf("%w: %w (this node's registry is not running (it is off when the server is started with --registry-port 0), or give --tag a full registry reference such as registry.example.com/me/app:v1)", errNoNodeRegistry, err)
 	}
 	_, port, err := net.SplitHostPort(cred.Address)
 	if err != nil {

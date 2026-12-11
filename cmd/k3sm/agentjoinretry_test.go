@@ -179,7 +179,7 @@ func TestAgentWaitsOutARateLimitedJoin(t *testing.T) {
 		t.Parallel()
 		// Source order, read off agentTokenJoin. The rows above prove awaitJoin
 		// waits; this pins that the path an install actually takes runs through
-		// it, rather than calling the join client directly as it used to.
+		// it, rather than calling the join client directly.
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, "agent.go", nil, 0)
 		if err != nil {

@@ -179,8 +179,7 @@ func recordFor(t *testing.T, cfg install.Config) (read func(string) ([]byte, err
 // TestAPIServerServingCertTLSSAN is the --tls-san gate: the real serving-cert
 // writer issues every validated extra name beside the fixed set from the
 // existing cluster CA, which is never changed, on a mesh and a single-node server
-// alike (inverted from the refusal a single-node server used to get, when it
-// self-signed); invalid, colliding and non-local requests are refused before
+// alike (a single-node server is not refused); invalid, colliding and non-local requests are refused before
 // anything is written; the install record keeps and replaces the list; and a
 // rotation checks the reissued leaf still carries the recorded names.
 func TestAPIServerServingCertTLSSAN(t *testing.T) {

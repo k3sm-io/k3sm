@@ -48,15 +48,14 @@ func testDeniedLocalPorts() []int {
 // regression instead of catching it.
 //
 // k3sm-reject-foreign-user is the load-bearing member. It is the admission
-// half of the documented no-per-pod-uid-isolation ceiling, and it was previously
-// provisioned ONLY under the netd-helper backend — so a `--network none` or
-// `--network direct` cluster had no such object and ADMITTED a pod requesting a
-// foreign fsGroup/runAsUser, which is exactly what the first root `--network direct` run observed.
+// half of the documented no-per-pod-uid-isolation ceiling, and it is provisioned
+// under every network backend — provisioned only under the netd-helper backend, a
+// `--network none` or `--network direct` cluster would have no such object and
+// ADMIT a pod requesting a foreign fsGroup/runAsUser.
 //
-// k3sm-warn-pod-hand-set-internet-egress is a member of the set: the policy landed
-// with its package-level tests, but bring-up never called the provisioner, so a live
-// cluster carried six policies and this list is what makes that seventh one's
-// absence a failing test rather than a `kubectl get vap` count nobody runs.
+// k3sm-warn-pod-hand-set-internet-egress is a member of the set: package-level tests
+// alone do not prove bring-up calls the provisioner, so this list is what makes
+// a missing policy a failing test rather than a `kubectl get vap` count nobody runs.
 //
 // k3sm-warn-pod-hand-set-xcode-toolchain is a member of the set — the second hand-set
 // opt-in advisory, listed here for the same reason as the first: the two annotations

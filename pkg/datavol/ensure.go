@@ -50,7 +50,7 @@ type Options struct {
 	// AllowSmallQuota waives the MinQuotaBytes floor.
 	//
 	// It exists ONLY for the acceptance gate, whose scratch volumes are a
-	// couple of gigabytes so a lab run does not need 32 GiB of free container
+	// couple of gigabytes so a gate run does not need 32 GiB of free container
 	// to prove the create, quota and delete paths. `k3sm install` never sets
 	// it, and no CLI flag reaches it.
 	AllowSmallQuota bool

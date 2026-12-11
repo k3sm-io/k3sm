@@ -1525,7 +1525,7 @@ cat "%s" >&2
 	# with no dependency to fetch: each dependency is a local replace.
 	local bm="$tmp/bi-k3sm" bd="$tmp/bi-dep" br="$tmp/bi-runtimed" bn="$tmp/bi-netdep" bx="$tmp/bi-rep/k3sm/hack/plantrep"
 	# The planted import paths, held in variables so the fixture lines below do
-	# not trip B1021's early-warning text scan of the release scripts.
+	# not trip the early-warning text scan of the release scripts.
 	local plantinit='import "os"\n\nfunc init() {\n\tif os.Getenv("K3SM_PLANT") != "" {\n\t\tprintln("plant")\n\t}\n}\n'
 	local hk=hack hp rp np vp bv="$tmp/bi-v2dep"
 	hp="k3sm.io/k3sm/$hk" rp="k3sm.io/runtimed/$hk" np="k3sm.io/darwin-net/$hk" vp="k3sm.io/apis/v2/$hk"

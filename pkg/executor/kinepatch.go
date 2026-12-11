@@ -222,14 +222,14 @@ func kineBuildArgs(version, out string) []string {
 		"-o", out, "."}
 }
 
-// kinePatchSetID is the patch-set suffix of kineBuildVariant ("p4" of "nocgo+p4").
+// kinePatchSetID is the patch-set suffix of kineBuildVariant ("p7" of "nocgo+p7").
 func kinePatchSetID() string {
 	_, id, _ := strings.Cut(kineBuildVariant, "+")
 	return id
 }
 
 // kineStampedVersion is the version a patched kine build reports: the upstream pin
-// plus the patch set, "v0.17.2+p4" (the bare pin with no patch set). `kine --version`
+// plus the patch set, "v0.17.2+p7" (the bare pin with no patch set). `kine --version`
 // prints it.
 func kineStampedVersion(version string) string {
 	if id := kinePatchSetID(); id != "" {

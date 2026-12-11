@@ -90,7 +90,7 @@ func refScopeFileCap(n string) (int64, bool) {
 	return 0, false
 }
 
-// FuzzStagedChild (U192) drives the staged tree's entry-file allowlist,
+// FuzzStagedChild drives the staged tree's entry-file allowlist,
 // stagedChild, with any name under each kind of node, and checks it against
 // an allowlist written apart from it: no name that is empty, "." or "..", or
 // holds a slash or a NUL is ever accepted; a file is accepted under an

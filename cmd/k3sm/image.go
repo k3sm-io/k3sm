@@ -301,7 +301,7 @@ func parseImageArgs(args []string, errOut io.Writer) (imageOptions, error) {
 	// One flag, several meanings, chosen by the subcommand — the spelling `docker`
 	// uses for both. It is validated per subcommand at parse time so `inspect -o
 	// out.tar` fails before anything is dialled.
-	fs.StringVar(&o.output, "o", "", "save: the file to write the archive to; inspect: json, for the registry's documents instead of the table; prune: json, for one document with both halves; ls, df: json")
+	fs.StringVar(&o.output, "o", "", "save: the file to write the archive to; inspect: json, for the registry's documents instead of the table; prune: json, for one document with both halves; ls: json or ndjson; df: json")
 	fs.StringVar(&o.output, "output", "", "alias for -o")
 	fs.DurationVar(&o.timeout, "timeout", metadataTimeout, "overall deadline for the call; load, import, push, pull and save have none by default, and abandon a request only when it moves no byte for "+requestIdleTimeout.String())
 	if err := fs.Parse(args); err != nil {
@@ -444,7 +444,7 @@ func parseImageArgs(args []string, errOut io.Writer) (imageOptions, error) {
 
 // imageSubcommands is the verb list an argument error names, kept in one place
 // so a new verb cannot be advertised in the usage and forgotten in the errors.
-const imageSubcommands = "pull, tag, untag, inspect, save, load, import, push, prune, ls, df"
+const imageSubcommands = "pull, tag, untag, inspect, save, load, import, push, prune, ls, df, migrate"
 
 // streamingSubcommands are the verbs that move image content rather than
 // metadata: they carry no overall deadline unless the operator chose one, and

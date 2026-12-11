@@ -79,7 +79,7 @@ func checkUserDeleted(t *testing.T, op string, err error) {
 	}
 }
 
-// U20: an entry tree copied back after rm is refused as deleted, by Current
+// An entry tree copied back after rm is refused as deleted, by Current
 // and List: rm buries the generation in the user-scope floor.
 func TestUserFloorRefusesCopyBackAfterRm(t *testing.T) {
 	ctx := context.Background()

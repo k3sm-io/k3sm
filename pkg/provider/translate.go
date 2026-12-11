@@ -418,7 +418,7 @@ func clusterCIDRs(dnsVIP string) []netip.Prefix {
 // injectBindDisciplineEnv appends the K3SM_POD_IP environment the DYLD bind() interpose
 // (shim/getaddrinfo_shim.c) reads to rewrite a pod's wildcard binds onto its own /32,
 // giving same-node pods separate per-IP port spaces (two pods can both hold :8080 —
-// ≥1024 TCP+UDP, the lab-measured carve). It is the keystone of the bind
+// ≥1024 TCP+UDP, the measured carve). It is the keystone of the bind
 // discipline: the DYLD shim
 // annotation only loads the dylib; without this env the interpose passes every bind
 // through unchanged and the same-node EADDRINUSE collision class stands.
@@ -1188,12 +1188,12 @@ func toLocalRefs(refs []corev1.LocalObjectReference) []*runtimev1.LocalObjectRef
 	return out
 }
 
-// toVolumes maps the modeled corev1 volume subset (configMap / secret / emptyDir /
-// downwardAPI / projected / persistentVolumeClaim, and image when mounted). A
-// volume with an unmodeled source is refused when a container mounts it and
-// skipped when none does (unmodeledVolume). A mounted image volume off the
-// cluster registry is refused (checkImageVolumeRegistry); an unmounted image
-// volume is skipped like any other unmounted unmodeled source.
+// toVolumes maps the modeled corev1 volume subset (configMap, secret, emptyDir,
+// downwardAPI, projected, persistentVolumeClaim; image and the expose.k3sm.io csi
+// driver when mounted; hostPath when mounted on a native pod). A volume with an
+// unmodeled source is refused when a container mounts it and skipped when none
+// does (unmodeledVolume). A mounted image volume off the cluster registry is
+// refused (checkImageVolumeRegistry); an unmounted one is skipped, unmodeled.
 func toVolumes(pod *corev1.Pod, clusterRegistry string) ([]*runtimev1.Volume, error) {
 	vols := pod.Spec.Volumes
 	if len(vols) == 0 {

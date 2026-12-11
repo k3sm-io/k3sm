@@ -11,7 +11,8 @@ run on any path yet.
 The latest release is v0.3.0 (2026-12-10). The control plane on `main` embeds
 Kubernetes v1.37.3. Multi-node clusters, two Macs joined over a wireguard mesh, and a control plane shared by
 two servers are experimental; both graduate in a later release. Models served on
-the Mac's GPU with MLX have their own resource and CRD (`mlx.k3sm.io/gpu` and `MLXModel`). The
+the Mac's GPU with MLX have their own CRD (`MLXModel`) and request the GPU as `k3sm.io/gpu` or
+`mlx.k3sm.io/gpu`; the `mlx.k3sm.io` names retire in v0.4. The
 [roadmap](ROADMAP.md) says what has shipped and what comes next.
 
 ## What's in the binary
@@ -26,22 +27,26 @@ k3sm ships as a single binary. Its subcommands:
 | `install` / `uninstall` | Install or remove the k3sm launchd daemons (run as root) |
 | `stop` / `start` / `restart` | Stop the node fully and keep it stopped across reboots, start it again, or restart the daemons with pods kept running |
 | `network` | Choose whether NodePort, LoadBalancer and ingress listeners answer on the LAN (`network lan on\|off\|status`) |
+| `share` | Choose the host paths native Pods may reach at their own path, and let a user add shares under a delegated directory without `sudo` (`share add\|remove\|list\|delegate\|undelegate`) |
+| `expose` | Choose the host accounts a native Pod may publish a volume to (`expose allow\|revoke\|list`) |
 | `datavol` | Manage the APFS volume the data root can live on (`datavol mount\|status\|delete`) |
 | `token` | Mint cluster join tokens |
 | `certificate` | Re-issue the control-plane leaf certificates over the existing CA |
 | `snapshot` | Save, restore, list and prune datastore snapshots |
 | `secrets-encrypt` | Report the state of secrets encryption at rest |
+| `keys` | Keep key material encrypted at rest on this server (`keys put\|list\|show\|rotate\|rm\|rewrap`, with `deliver`, `adopt`, `audit` and more; run as root) |
 | `interconnect` | Arm or disarm a Thunderbolt cable between Macs as an opt-in network (alpha) |
 | `build` | Build a Dockerfile into an image: natively for copy-only recipes, on the cluster's build engine for `RUN` |
 | `builder` | Manage the in-cluster buildkitd build engine and its bundled buildx |
 | `image` | Load, import, pull, tag, untag, push, save, prune, list (`ls`, `df`) and inspect images in the cluster registry and this node's pull cache, and migrate a node's older images into the registry |
+| `model` | Store models in the cluster registry as ModelPack OCI artifacts (`model push\|import\|ls\|rm`) |
 | `registry` | Mint the cluster registry's push token for any OCI tool, through your kubeconfig (`registry token\|login`) |
 | `payload` | Stage the control-plane binaries an install copies into place |
 | `kubectl` | Run the bundled kubectl against this cluster, with `KUBECONFIG` preset |
 | `kubeconfig` | Print the admin kubeconfig, or write/merge it into `~/.kube/config` |
 | `status` | Show what is running (daemons, apiserver, node, workloads, data root), with a one-line verdict and the fix for whatever is down |
 | `alerts` | List only what needs attention, each with its cause, the evidence, numbered fix steps and the docs page (`-o json` for scripts and tools) |
-| `update` | Check for a newer release, or roll the whole cluster to one, workers first and the server last (`update check\|apply\|status\|cancel\|abort`) |
+| `update` | Check for a newer release, or roll the whole cluster to one, workers first and the server last (`update check\|apply\|status\|cancel\|abort\|channel`) |
 | `doctor` | Run preflight environment and datastore-posture checks |
 | `netd` | Run the root-privileged network helper (launched by its own daemon) |
 | `dev` | Bring up a disposable single-node cluster for local development |
@@ -152,8 +157,8 @@ into the single binary a user installs; `app` is the macOS app on top of it.
 | k3sm (this repo) | Distribution: the Virtual Kubelet node, the embedded control plane, the CLI | k3s |
 | [app](https://github.com/k3sm-io/app) | The macOS app: a menu bar status item and a window with the cluster, this Mac, the nodes and a workloads console; it reads `k3sm status -o json` | none |
 | [linux-guest](https://github.com/k3sm-io/linux-guest) | The pinned guest kernel and initramfs releases the `vm` RuntimeClass boots | none |
-| [k3sm-sdk-cpp](https://github.com/k3sm-io/k3sm-sdk-cpp) | A C++ SDK for applications that read node pressure and headroom from k3sm (header-only, CMake; the API is being designed) | none |
-| [k3sm-sdk-swift](https://github.com/k3sm-io/k3sm-sdk-swift) | A Swift SDK for applications that read node pressure and headroom from k3sm (SwiftPM; the API is being designed) | none |
+| [k3sm-sdk-cpp](https://github.com/k3sm-io/k3sm-sdk-cpp) | A C++ SDK for applications that read node pressure and headroom from k3sm (header-only, CMake; the page reader, change notifier and page writer are in) | none |
+| [k3sm-sdk-swift](https://github.com/k3sm-io/k3sm-sdk-swift) | A Swift SDK for applications that read node pressure and headroom from k3sm (SwiftPM; the status types, the page reader and the change notifier are in, and the rest of the client is not) | none |
 
 ## Documentation
 

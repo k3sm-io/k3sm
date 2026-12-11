@@ -30,8 +30,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The lossy-run record (docs/design/keystore.md § "The maintenance
-// report"). A maintenance verb's report lives in the marker only until the
+// The lossy-run record (docs/design/keystore.md § "The user-scope floor",
+// "A lossy report outlives the marker"). A maintenance verb's report lives in the marker only until the
 // next run replaces or removes it. A committed run whose report drops any
 // line or key also appends one record to keystore-maintenance-runs in the
 // data root, before the marker goes: the run id, the verb, the UTC time,

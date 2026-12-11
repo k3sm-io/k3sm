@@ -28,12 +28,12 @@ import (
 	"k3sm.io/k3sm/pkg/executor"
 )
 
-// legacyAgentPodRoot is the pod root `k3sm agent` used to COMPILE IN as its
-// flag default: the process's temp dir plus a fixed name. On macOS that resolves
+// legacyAgentPodRoot is the pod root earlier `k3sm agent` builds compiled in as
+// their flag default: the process's temp dir plus a fixed name. On macOS that resolves
 // to the daemon user's per-user `$TMPDIR` under /var/folders, which the OS purges
 // on its own schedule — and the directory is not "logs/state", it is runtimed's
 // on-disk root: the image cache, every pod dir, and the data of every PVC bound
-// on this node. A joined worker therefore kept its durable data somewhere the
+// on this node. A joined worker on such a build kept its durable data somewhere the
 // system is entitled to delete.
 //
 // It survives as the MIGRATION probe, nothing more: resolveAgentPodRoot keeps an
@@ -77,7 +77,7 @@ type podRootChoice struct {
 //     logAgentPodRoot emits is how they are told to make it;
 //   - else the durable default, executor.RuntimeRoot(workDir) — the work dir's
 //     PARENT, which is exactly the derivation `k3sm server` uses for an empty
-//     --pod-root (cmd/k3sm/serverprovision.go:255). One rule, two roles: the SBPL work
+//     --pod-root (preflightServer, cmd/k3sm/serverprovision.go). One rule, two roles: the SBPL work
 //     dir then resides under the daemon home and the sandbox's containment check
 //     stays active.
 //

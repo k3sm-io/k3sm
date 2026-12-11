@@ -42,7 +42,7 @@ func freshFloorVerdict(t *testing.T, s *FileStore, maxKeys int) error {
 	return l.check()
 }
 
-// U24: ordinary put and rm churn up to the floor's key bound never makes
+// Ordinary put and rm churn up to the floor's key bound never makes
 // the floor damage. A grant past the bound is refused with ErrLogFull
 // naming floor --rebuild and audit --rotate, before anything is written; a
 // revocation of a key the floor holds (rm's tombstone, a withdraw's floor
@@ -190,7 +190,7 @@ func TestWithdrawRepeatAppendsNoFloorLine(t *testing.T) {
 	}
 }
 
-// U20: a withdraw over a floor it cannot verify never re-seals a record put
+// A withdraw over a floor it cannot verify never re-seals a record put
 // back from a backup. With a delivery withdrawn after the backup, the backup
 // restored, the floor's flag clear and the process's own mark gone (a
 // restart), a withdraw is refused with errWithdrawUnsealed and the record
@@ -229,7 +229,7 @@ func TestWithdrawUnverifiedFloorSealsNothing(t *testing.T) {
 	}
 }
 
-// U20: an rm over a floor whose last line has no newline buries and
+// An rm over a floor whose last line has no newline buries and
 // removes: its burial writes a newline first, so the torn bytes are a line
 // of their own, which the reader skips as damage, and the tombstone reads
 // back whole. The next read is served, and a grant of a name the torn
@@ -276,7 +276,7 @@ func TestRmOverTornFloorTailBuries(t *testing.T) {
 	}
 }
 
-// U23: a grant over an audit log whose last line has no newline records a
+// A grant over an audit log whose last line has no newline records a
 // whole, parseable ok line: the append writes a newline first, so the torn
 // bytes are a line of their own, which the tolerant reader drops. Past the
 // hard cap the same holds for a revocation, and the reader charges its line

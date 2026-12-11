@@ -32,8 +32,8 @@ import (
 
 // GuestArtifactsSubdir is the component under the runtimed on-disk root that
 // holds this node's content-addressed guest boot artifact cache. It
-// cites the runtimed constant so the in-process node and the standalone lab
-// twin can never derive different cache layouts.
+// cites the runtimed constant so the in-process node and a standalone
+// k3sm-runtimed can never derive different cache layouts.
 //
 // It is a SIBLING of the vm spine's other state (the orphan-record store's
 // <root>/vmreap, the per-pod <root>/run/vm/<pod>) rather than a child of any of

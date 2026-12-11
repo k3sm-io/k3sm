@@ -88,7 +88,7 @@ func mustCredential(t *testing.T, s *FileStore, name string) (Version, typed.Cre
 	return v, c
 }
 
-// TestTypedIssuedAtStampedAndSealed is U144: a token's issuedAt and an oauth
+// TestTypedIssuedAtStampedAndSealed: a token's issuedAt and an oauth
 // pair's accessIssuedAt come from the store's clock at put and rotate,
 // whatever the caller passed.
 func TestTypedIssuedAtStampedAndSealed(t *testing.T) {
@@ -124,7 +124,7 @@ func TestTypedIssuedAtStampedAndSealed(t *testing.T) {
 	}
 }
 
-// TestCreatedHeaderEditChangesNoTypedTime is U144: the record's created
+// TestCreatedHeaderEditChangesNoTypedTime: the record's created
 // header is unauthenticated display metadata, so editing it moves Created
 // and no sealed time.
 func TestCreatedHeaderEditChangesNoTypedTime(t *testing.T) {
@@ -149,7 +149,7 @@ func TestCreatedHeaderEditChangesNoTypedTime(t *testing.T) {
 	}
 }
 
-// TestListShowsUnsupportedKind is U145's store half: an entry holding a
+// TestListShowsUnsupportedKind is the store half: an entry holding a
 // record of an unassigned kind lists with ErrKindUnsupported, not
 // ErrCorrupt, which the CLI shows as unsupported.
 func TestListShowsUnsupportedKind(t *testing.T) {
@@ -171,7 +171,7 @@ func TestListShowsUnsupportedKind(t *testing.T) {
 	}
 }
 
-// TestRotateAndPutCannotChangeKind is U146.
+// TestRotateAndPutCannotChangeKind.
 func TestRotateAndPutCannotChangeKind(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTypedStore(t)
@@ -206,7 +206,7 @@ func TestRotateAndPutCannotChangeKind(t *testing.T) {
 	}
 }
 
-// TestTypedPutValidation is U147.
+// TestTypedPutValidation.
 func TestTypedPutValidation(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTypedStore(t)
@@ -252,7 +252,7 @@ func TestTypedPutValidation(t *testing.T) {
 	}
 }
 
-// TestStoreGenerateSSHUsesRandomSeam is U148's store half: the seed comes
+// TestStoreGenerateSSHUsesRandomSeam is the store half: the seed comes
 // from the store's random seam, and only the public key comes back.
 func TestStoreGenerateSSHUsesRandomSeam(t *testing.T) {
 	s, _ := newTypedStore(t)
@@ -272,7 +272,8 @@ func TestStoreGenerateSSHUsesRandomSeam(t *testing.T) {
 	}
 }
 
-// encodings are the forms U149 scans every result for.
+// encodings are the forms the planted-refresh-token tests scan every
+// result for.
 func encodings(secret []byte) []string {
 	return []string{
 		string(secret),
@@ -304,7 +305,7 @@ func leaks(secret []byte, vals ...any) string {
 	return ""
 }
 
-// TestPlantedRefreshTokenNeverReturned is U149: a planted refresh token
+// TestPlantedRefreshTokenNeverReturned: a planted refresh token
 // appears in no result, value or error of any exported method of *FileStore
 // or *UserScope, nor in any audit or user-scope floor line they wrote. Every
 // exported method is enumerated by reflection, so a new
@@ -620,8 +621,8 @@ func reflectArgs(ctx context.Context, mt reflect.Type) ([]reflect.Value, bool) {
 
 // plantUserTyped replaces version 1 of u's entry input, an opaque entry,
 // with a record of the typed kind kind sealing e, under the scope's keys:
-// a user scope has no typed put yet, and U149 reads a typed pair through
-// every UserScope method.
+// a user scope has no typed put, and the refresh-token tests read a typed
+// pair through every UserScope method.
 func plantUserTyped(t *testing.T, u *UserScope, input string, kind Kind, e typed.Envelope) {
 	t.Helper()
 	name, err := u.own("current", input)
@@ -659,7 +660,7 @@ func plantUserTyped(t *testing.T, u *UserScope, input string, kind Kind, e typed
 	}
 }
 
-// TestGetReturnsRedactedCredential is U149: a typed entry reads back as a
+// TestGetReturnsRedactedCredential: a typed entry reads back as a
 // typed.Credential, which has no field a refresh token could fill, and the
 // raw reads refuse it.
 func TestGetReturnsRedactedCredential(t *testing.T) {
@@ -694,7 +695,7 @@ func TestGetReturnsRedactedCredential(t *testing.T) {
 	}
 }
 
-// TestRotateIfStaleVersionRefused is U150.
+// TestRotateIfStaleVersionRefused.
 func TestRotateIfStaleVersionRefused(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTypedStore(t)
@@ -724,7 +725,7 @@ func TestRotateIfStaleVersionRefused(t *testing.T) {
 	}
 }
 
-// TestRotateIfRefusesVersionBuiltOutside is U150's limit of the identity: a
+// TestRotateIfRefusesVersionBuiltOutside is the limit of the identity: a
 // caller outside the package can set only a Version's exported fields, so
 // even a copy of every exported field of the current version, as read, has
 // no identity and is refused as stale. Only the Version a read returned is
@@ -752,7 +753,7 @@ func TestRotateIfRefusesVersionBuiltOutside(t *testing.T) {
 	}
 }
 
-// TestRotateIfRefusesRecreatedEntry is U150: an entry deleted and put again
+// TestRotateIfRefusesRecreatedEntry: an entry deleted and put again
 // restarts at version 1, so a refresher holding a version of the old entry
 // whose number the new one reaches again is refused; the identity of a
 // version read from the new entry is accepted. The clock is fixed and the
@@ -830,7 +831,7 @@ func prunedPair(t *testing.T) (*FileStore, string) {
 	return s, server
 }
 
-// TestOAuthPruneKeepsTwo is U151: oauth keeps the current version and one
+// TestOAuthPruneKeepsTwo: oauth keeps the current version and one
 // previous; token and ssh keep every version.
 func TestOAuthPruneKeepsTwo(t *testing.T) {
 	s, server := prunedPair(t)
@@ -856,7 +857,7 @@ func TestOAuthPruneKeepsTwo(t *testing.T) {
 	}
 }
 
-// TestPointerLowWaterMark is U151: a pointer is 16 bytes until a prune and
+// TestPointerLowWaterMark: a pointer is 16 bytes until a prune and
 // 24 bytes, carrying low, after one; a sealed low out of range is corrupt.
 func TestPointerLowWaterMark(t *testing.T) {
 	s, server := newTypedStore(t)
@@ -910,7 +911,7 @@ func readString(t *testing.T, p string) string {
 	return string(b)
 }
 
-// TestListPrunedOAuthEntryNotCorrupt is U152: a pruned entry lists healthy,
+// TestListPrunedOAuthEntryNotCorrupt: a pruned entry lists healthy,
 // with its committed range only, even with a leftover below low.
 func TestListPrunedOAuthEntryNotCorrupt(t *testing.T) {
 	s, server := prunedPair(t)
@@ -924,7 +925,7 @@ func TestListPrunedOAuthEntryNotCorrupt(t *testing.T) {
 	}
 }
 
-// TestRewrapHandlesPrunedOAuth is U152: Rewrap re-seals low..current and
+// TestRewrapHandlesPrunedOAuth: Rewrap re-seals low..current and
 // unlinks a leftover below low.
 func TestRewrapHandlesPrunedOAuth(t *testing.T) {
 	s, server := prunedPair(t)
@@ -945,7 +946,7 @@ func TestRewrapHandlesPrunedOAuth(t *testing.T) {
 	}
 }
 
-// TestDeletePrunedOAuthEntry is U152: Delete removes a pruned entry and its
+// TestDeletePrunedOAuthEntry: Delete removes a pruned entry and its
 // leftovers.
 func TestDeletePrunedOAuthEntry(t *testing.T) {
 	s, server := prunedPair(t)
@@ -961,7 +962,7 @@ func TestDeletePrunedOAuthEntry(t *testing.T) {
 	}
 }
 
-// TestGapInsideCommittedRangeIsCorrupt is U152: a version missing inside
+// TestGapInsideCommittedRangeIsCorrupt: a version missing inside
 // low..current is damage.
 func TestGapInsideCommittedRangeIsCorrupt(t *testing.T) {
 	s, server := prunedPair(t)
@@ -975,7 +976,7 @@ func TestGapInsideCommittedRangeIsCorrupt(t *testing.T) {
 	}
 }
 
-// TestCopyBackAcrossPruneCaught is U152: a pointer copied back from before a
+// TestCopyBackAcrossPruneCaught: a pointer copied back from before a
 // prune fails the floor's sequence check.
 func TestCopyBackAcrossPruneCaught(t *testing.T) {
 	s, server := newTypedStore(t)
@@ -993,7 +994,7 @@ func TestCopyBackAcrossPruneCaught(t *testing.T) {
 	}
 }
 
-// TestFromVersionRefusedForOAuth is U153; token keeps the rollback.
+// TestFromVersionRefusedForOAuth: token keeps the rollback.
 func TestFromVersionRefusedForOAuth(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTypedStore(t)
@@ -1076,7 +1077,7 @@ func sealPointer(t *testing.T, s *FileStore, server, name string, pt []byte) {
 	}
 }
 
-// TestPointerCanonicalForm is U151: the low-water mark has one encoding. A
+// TestPointerCanonicalForm: the low-water mark has one encoding. A
 // 24-byte pointer recording low = 1, which the 16-byte form says, and a
 // 24-byte pointer over an entry that is not oauth, which never prunes, are
 // corrupt, at the sequence the floor records.
@@ -1119,7 +1120,7 @@ func TestPointerCanonicalForm(t *testing.T) {
 	}
 }
 
-// TestOAuthRetentionWindowOnRead is U151's read half of the retention
+// TestOAuthRetentionWindowOnRead is the read half of the retention
 // window: an oauth pointer reads only in the form a rotation writes, low =
 // version-1 in the 24-byte form from version 3, and the 16-byte form only at
 // versions 1 and 2. A pointer widening or narrowing the window is ErrCorrupt
@@ -1180,7 +1181,7 @@ func sealVersion(t *testing.T, s *FileStore, server, name string, version uint64
 	}
 }
 
-// TestRotateFromRefusesOtherKind is U146's rollback case: RotateFrom refuses,
+// TestRotateFromRefusesOtherKind is the rollback case: RotateFrom refuses,
 // with ErrKindMismatch, a source version whose kind is not the entry's
 // current kind, and writes nothing.
 func TestRotateFromRefusesOtherKind(t *testing.T) {

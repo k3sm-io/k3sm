@@ -39,9 +39,13 @@ const devUsage = `k3sm dev — a disposable single-node dev cluster (more than e
 
 Usage: k3sm dev <up|down|list|load> [flags]
 
-  up   [--name N] [--datapath]   boot a disposable instance and select its kubeconfig context
-  down [--name N] [--all]        tear an instance (or every instance) down + reclaim its aliases/context
-  list                           the durable instance registry (survives sleep/reboot)
+  up   [--name N] [--datapath] [--kubeconfig F]
+                                 boot a disposable instance and select its kubeconfig context
+                                 (merged into F, default $KUBECONFIG, else ~/.kube/config)
+  down [--name N] [--all] [--kubeconfig F]
+                                 tear an instance (or every instance) down + reclaim its aliases/context
+                                 (F overrides the kubeconfig recorded at up)
+  list (or ls)                   the durable instance registry (survives sleep/reboot)
   load <path>                    stage a native-arm64 binary → print its non-portable 'image: <abs>' line
 
 Tiers:
@@ -54,7 +58,8 @@ and macOS-native single-process workloads. Operators that depend on Service/Clus
 DNS, Service-backed webhooks, NetworkPolicy isolation, metrics.k8s.io, or lifecycle Events diverge here —
 see docs/conformance-profile.md before relying on those.
 
-NOT kind: k3sm is deliberately non-conformant. This framing is internal dev tooling.
+This is not kind: k3sm is deliberately not a conformant Kubernetes, and k3sm dev is
+developer tooling for code that runs within those limits.
 `
 
 // runDev is the `k3sm dev up|down|list|load` verb: arg-parse → pkg/dev (mirrors
@@ -165,7 +170,7 @@ func runDevList(args []string) error {
 	for _, s := range statuses {
 		// running | unknown | stale. `unknown` is a root-owned instance probed from
 		// an unprivileged shell (kill EPERM): the process EXISTS, so calling it
-		// `stale` — the word that invites a cleanup — was a lie.
+		// `stale` — the word that invites a cleanup — would be false.
 		status := s.Liveness.String()
 		// An empty Runtime on a pre-fallback manifest reads as runtimed (the default
 		// before the hostprocess-fallback field existed).

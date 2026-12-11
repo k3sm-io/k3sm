@@ -74,7 +74,7 @@ func writeStaged(t *testing.T, s *FileStore, rel string, data []byte) string {
 	return p
 }
 
-// TestChownStagedRefusesShape (U192): the merge hands over only a tree in
+// TestChownStagedRefusesShape: the merge hands over only a tree in
 // the keystore's shape. Each tree below is refused by the read-only walk
 // and by the handover, naming the path inside the tree.
 func TestChownStagedRefusesShape(t *testing.T) {
@@ -158,7 +158,7 @@ func TestChownStagedRefusesShape(t *testing.T) {
 	}
 }
 
-// TestChownStagedRefusesACL (U192): a file with an extended ACL is refused,
+// TestChownStagedRefusesACL: a file with an extended ACL is refused,
 // so no grant set on the backup reaches the live keystore.
 func TestChownStagedRefusesACL(t *testing.T) {
 	if runtime.GOOS != "darwin" {
@@ -174,7 +174,7 @@ func TestChownStagedRefusesACL(t *testing.T) {
 	wantShapeRefused(t, s, "k/v9")
 }
 
-// TestChownStagedRefusesForeignOwner (U192): a file owned by anyone but the
+// TestChownStagedRefusesForeignOwner: a file owned by anyone but the
 // service user (or the unknown owner an ownership-ignoring volume reports)
 // is refused, root included: a root-owned single-link file in the staged
 // tree is exactly what a copied hard link to a root file looks like.
@@ -198,7 +198,7 @@ func TestChownStagedRefusesForeignOwner(t *testing.T) {
 	wantShapeRefused(t, s, "owned by uid")
 }
 
-// TestChownStagedRecheckSeam (U192): a node swapped after the read-only walk
+// TestChownStagedRecheckSeam: a node swapped after the read-only walk
 // is judged again on the descriptor the handover changes, and a link made
 // to a file between its checks and its fchown is caught by the fstat after
 // it, with the file's owner and mode put back.
@@ -246,7 +246,7 @@ func TestChownStagedRecheckSeam(t *testing.T) {
 	})
 }
 
-// TestChownStagedNameBound (U192): a directory in the staged tree holding
+// TestChownStagedNameBound: a directory in the staged tree holding
 // more names than the walk accepts is refused.
 func TestChownStagedNameBound(t *testing.T) {
 	s, server := newTestStore(t)
@@ -260,7 +260,7 @@ func TestChownStagedNameBound(t *testing.T) {
 	wantShapeRefused(t, s, "more than 3 names")
 }
 
-// TestChownStagedSetsModes (U192): the handover sets the modes Put writes,
+// TestChownStagedSetsModes: the handover sets the modes Put writes,
 // 0700 on each directory and 0600 on each file, and accepts a user scope's
 // files and a writeFile temporary file.
 func TestChownStagedSetsModes(t *testing.T) {
@@ -302,7 +302,7 @@ func TestChownStagedSetsModes(t *testing.T) {
 	}
 }
 
-// TestFloorMergeShapeDryRunParity (U192): a dry run refuses the tree the
+// TestFloorMergeShapeDryRunParity: a dry run refuses the tree the
 // real run refuses, with the same error, and neither writes the floor.
 func TestFloorMergeShapeDryRunParity(t *testing.T) {
 	ctx := context.Background()
@@ -323,7 +323,7 @@ func TestFloorMergeShapeDryRunParity(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRemovesBuriedLiveStaged (U192): the merge removes the staged
+// TestFloorMergeRemovesBuriedLiveStaged: the merge removes the staged
 // directory of every entry it buries live, not only those rm buried under
 // the guard, so a later prune that drops the burial brings nothing back. A
 // name --keep keeps is not buried live, and its directory moves into place.
@@ -388,7 +388,7 @@ func emptyFloors(t testing.TB, rec retiredRecord) retiredRecord {
 	return rec
 }
 
-// TestParseRetired (U192): the retired record parses only in the one
+// TestParseRetired: the retired record parses only in the one
 // encoding a merge writes, its floors each the floor file its sha256 names.
 func TestParseRetired(t *testing.T) {
 	sum := sha256Hex(nil)
@@ -447,7 +447,7 @@ func TestParseRetired(t *testing.T) {
 	}
 }
 
-// TestOpenStagingRefusesACL (U192): pre-restore.d with an extended ACL is
+// TestOpenStagingRefusesACL: pre-restore.d with an extended ACL is
 // refused, dry run included, nothing written: its mode is what keeps the
 // service user out of the staged tree, and an ACL entry grants past it.
 func TestOpenStagingRefusesACL(t *testing.T) {

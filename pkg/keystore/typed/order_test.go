@@ -29,7 +29,7 @@ func envelopeOf(fields ...[]byte) []byte {
 	return cat(append([][]byte{{EnvelopeVersion}}, fields...)...)
 }
 
-// TestExpiryOrderEnforced is review round 4, item 4: Decode refuses, as
+// TestExpiryOrderEnforced: Decode refuses, as
 // ErrCorrupt, a token whose expiresAt is not after its issuedAt and an oauth
 // pair whose accessExpiresAt is not after its accessIssuedAt, and Encode
 // refuses both as ErrInvalidCredential, so the two still agree.

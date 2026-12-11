@@ -74,7 +74,9 @@ func StateDir(workDir string) string { return filepath.Join(workDir, "registry")
 // which the orphan reclaim still matches, for a work dir.
 func ConfigPath(workDir string) string { return filepath.Join(StateDir(workDir), "config.json") }
 
-// HTPasswdPath returns the bcrypt credential file the registry authenticates against.
+// HTPasswdPath returns the bcrypt htpasswd file WriteCredential writes for a
+// work dir. The registry server does not read it: it authenticates against the
+// SHA-256 digests in its serve config (pkg/ociregistry/auth).
 func HTPasswdPath(workDir string) string { return filepath.Join(StateDir(workDir), "htpasswd") }
 
 // CredentialPath returns the plaintext push credential for a work dir —
@@ -130,8 +132,8 @@ func htpasswdLine(c Credential) (string, error) {
 }
 
 // WriteCredential writes both halves of the credential for workDir: the bcrypt
-// htpasswd file the registry authenticates against, and the plaintext file `k3sm image
-// push` reads. Both are 0600. Each of extra adds its bcrypt line to the
+// htpasswd file (HTPasswdPath), and the plaintext file `k3sm image push`
+// reads. Both are 0600. Each of extra adds its bcrypt line to the
 // htpasswd file and nothing else: an extra credential's plaintext stays with
 // its caller.
 //

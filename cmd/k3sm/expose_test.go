@@ -42,7 +42,7 @@ type exposeFixture struct {
 }
 
 var exposeAccounts = map[string]account{
-	"miko":   {name: "miko", uid: 501, gid: 20},
+	"alice":  {name: "alice", uid: 501, gid: 20},
 	"ana":    {name: "ana", uid: 502, gid: 20},
 	"_k3sm":  {name: "_k3sm", uid: 271, gid: 20},
 	"daemon": {name: "daemon", uid: 1, gid: 1},
@@ -108,7 +108,7 @@ func (f *exposeFixture) mkdir(t *testing.T, rel string) {
 	}
 }
 
-const exposeSeed = "rw /private/tmp/code\nexpose uid=501 user=miko namespaces=apps access=read\n"
+const exposeSeed = "rw /private/tmp/code\nexpose uid=501 user=alice namespaces=apps access=read\n"
 
 // TestExposeAllow pins `k3sm expose allow`: it writes a grant line, merges
 // namespaces into the account's existing grant, sets the access only when
@@ -126,19 +126,19 @@ func TestExposeAllow(t *testing.T) {
 	}{
 		{"new_grant_is_read", "", 0, []string{"--user", "ana", "--namespace", "tools"}, 0,
 			[]string{"expose uid=502 user=ana namespaces=tools access=read"}, ""},
-		{"merges_namespaces_keeps_access", exposeSeed, 0, []string{"--user", "miko", "--namespace", "yurei-system,apps"}, 0,
-			[]string{"expose uid=501 user=miko namespaces=apps,yurei-system access=read"}, ""},
-		{"sets_access", exposeSeed, 0, []string{"--user", "miko", "--namespace", "apps", "--access", "read-write"}, 0,
-			[]string{"expose uid=501 user=miko namespaces=apps access=read-write"}, ""},
-		{"bad_access", exposeSeed, 0, []string{"--user", "miko", "--namespace", "apps", "--access", "write"}, 1,
-			[]string{"expose uid=501 user=miko namespaces=apps access=read"}, "not read or read-write"},
-		{"bad_namespace", "", 0, []string{"--user", "miko", "--namespace", "Apps"}, 1, nil, "not a namespace name"},
+		{"merges_namespaces_keeps_access", exposeSeed, 0, []string{"--user", "alice", "--namespace", "team-system,apps"}, 0,
+			[]string{"expose uid=501 user=alice namespaces=apps,team-system access=read"}, ""},
+		{"sets_access", exposeSeed, 0, []string{"--user", "alice", "--namespace", "apps", "--access", "read-write"}, 0,
+			[]string{"expose uid=501 user=alice namespaces=apps access=read-write"}, ""},
+		{"bad_access", exposeSeed, 0, []string{"--user", "alice", "--namespace", "apps", "--access", "write"}, 1,
+			[]string{"expose uid=501 user=alice namespaces=apps access=read"}, "not read or read-write"},
+		{"bad_namespace", "", 0, []string{"--user", "alice", "--namespace", "Apps"}, 1, nil, "not a namespace name"},
 		{"system_uid", "", 0, []string{"--user", "daemon", "--namespace", "apps"}, 1, nil, "system account (uid 1)"},
 		{"service_user", "", 0, []string{"--user", "_k3sm", "--namespace", "apps"}, 1, nil, "system account (uid 271)"},
 		{"unknown_user", "", 0, []string{"--user", "ghost", "--namespace", "apps"}, 1, nil, "unknown user ghost"},
-		{"not_root", exposeSeed, 501, []string{"--user", "miko", "--namespace", "tools"}, 3,
-			[]string{"expose uid=501 user=miko namespaces=apps access=read"}, "run as root"},
-		{"no_namespace", "", 0, []string{"--user", "miko"}, 2, nil, "--namespace is required"},
+		{"not_root", exposeSeed, 501, []string{"--user", "alice", "--namespace", "tools"}, 3,
+			[]string{"expose uid=501 user=alice namespaces=apps access=read"}, "run as root"},
+		{"no_namespace", "", 0, []string{"--user", "alice"}, 2, nil, "--namespace is required"},
 		{"no_user", "", 0, []string{"--namespace", "apps"}, 2, nil, "--user is required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -173,7 +173,7 @@ func TestExposeAllow(t *testing.T) {
 // every live exposure directory in the affected namespaces and from nothing
 // else; a failure there is an error exit.
 func TestExposeRevoke(t *testing.T) {
-	seed := "expose uid=501 user=miko namespaces=apps,tools access=read-write\nexpose uid=502 user=ana namespaces=apps access=read\n"
+	seed := "expose uid=501 user=alice namespaces=apps,tools access=read-write\nexpose uid=502 user=ana namespaces=apps access=read\n"
 	layout := func(t *testing.T, f *exposeFixture) {
 		f.mkdir(t, "expose/apps/web-0/sockets")
 		f.mkdir(t, "expose/apps/web-0/sockets/deeper")
@@ -197,33 +197,33 @@ func TestExposeRevoke(t *testing.T) {
 		revoked   []string
 		stderr    string
 	}{
-		{"one_namespace", 0, []string{"--user", "miko", "--namespace", "apps"}, nil, 0,
-			[]string{"expose uid=501 user=miko namespaces=tools access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
+		{"one_namespace", 0, []string{"--user", "alice", "--namespace", "apps"}, nil, 0,
+			[]string{"expose uid=501 user=alice namespaces=tools access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
 			[]string{"/expose/apps/web-0/sockets uid=501", "/expose/apps/web-1/state uid=501"}, ""},
-		{"whole_grant", 0, []string{"--user", "miko"}, nil, 0,
+		{"whole_grant", 0, []string{"--user", "alice"}, nil, 0,
 			[]string{"expose uid=502 user=ana namespaces=apps access=read"},
 			[]string{"/expose/apps/web-0/sockets uid=501", "/expose/apps/web-1/state uid=501", "/expose/tools/cli-0/out uid=501"}, ""},
 		{"namespace_with_no_exposures", 0, []string{"--user", "ana", "--namespace", "apps"}, nil, 0,
-			[]string{"expose uid=501 user=miko namespaces=apps,tools access=read-write"},
+			[]string{"expose uid=501 user=alice namespaces=apps,tools access=read-write"},
 			[]string{"/expose/apps/web-0/sockets uid=502", "/expose/apps/web-1/state uid=502"}, ""},
 		// With no grant left, revoke still sweeps the account's entries, so a
 		// revoke that failed half-way can be run again to finish.
 		{"no_grant_left_sweeps", 0, []string{"--user", "ana", "--namespace", "tools"}, nil, 0,
-			[]string{"expose uid=501 user=miko namespaces=apps,tools access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
+			[]string{"expose uid=501 user=alice namespaces=apps,tools access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
 			[]string{"/expose/tools/cli-0/out uid=502"}, ""},
 		{"no_grant_no_account", 0, []string{"--user", "nosuch", "--namespace", "tools"}, nil, 1,
-			[]string{"expose uid=501 user=miko namespaces=apps,tools access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
+			[]string{"expose uid=501 user=alice namespaces=apps,tools access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
 			nil, "no exposure grant to nosuch"},
-		{"acl_failure_is_an_error", 0, []string{"--user", "miko", "--namespace", "tools"}, errors.New("EPERM"), 1,
-			[]string{"expose uid=501 user=miko namespaces=apps access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
-			[]string{"/expose/tools/cli-0/out uid=501"}, "removing miko's access"},
+		{"acl_failure_is_an_error", 0, []string{"--user", "alice", "--namespace", "tools"}, errors.New("EPERM"), 1,
+			[]string{"expose uid=501 user=alice namespaces=apps access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
+			[]string{"/expose/tools/cli-0/out uid=501"}, "removing alice's access"},
 		// A failure on one leaf never stops the others: every live exposure
 		// is attempted, and the failure is the exit status.
-		{"acl_failure_attempts_every_leaf", 0, []string{"--user", "miko"}, errors.New("EPERM"), 1,
+		{"acl_failure_attempts_every_leaf", 0, []string{"--user", "alice"}, errors.New("EPERM"), 1,
 			[]string{"expose uid=502 user=ana namespaces=apps access=read"},
 			[]string{"/expose/apps/web-0/sockets uid=501", "/expose/apps/web-1/state uid=501", "/expose/tools/cli-0/out uid=501"}, "run the same revoke again"},
-		{"not_root", 501, []string{"--user", "miko"}, nil, 3,
-			[]string{"expose uid=501 user=miko namespaces=apps,tools access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
+		{"not_root", 501, []string{"--user", "alice"}, nil, 3,
+			[]string{"expose uid=501 user=alice namespaces=apps,tools access=read-write", "expose uid=502 user=ana namespaces=apps access=read"},
 			nil, "run as root"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -265,7 +265,7 @@ func TestExposeList(t *testing.T) {
 	for _, tc := range []struct {
 		name, seed, want string
 	}{
-		{"grants", exposeSeed, "expose uid=501 user=miko namespaces=apps access=read\n"},
+		{"grants", exposeSeed, "expose uid=501 user=alice namespaces=apps access=read\n"},
 		{"none", "rw /private/tmp/code\n", "no exposure grants"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

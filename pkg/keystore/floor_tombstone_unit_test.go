@@ -28,8 +28,7 @@ import (
 )
 
 // The tombstone's bound, pruning and encoding: docs/design/keystore.md §
-// "Pointer sequence and floor", "A deleted entry put back is refused", gate
-// row U192.
+// "Pointer sequence and floor", "A deleted entry put back is refused".
 
 // buriedEntry is a record with no live entry that buries gen once per
 // delete sequence in deleted, oldest first.
@@ -41,7 +40,7 @@ func buriedEntry(gen string, deleted ...uint64) floorEntry {
 	return e
 }
 
-// TestTombstonePrune (U192): tombstones take at most maxTombstoneSize of the
+// TestTombstonePrune: tombstones take at most maxTombstoneSize of the
 // floor and only what live entries leave of maxFloorSize; prune removes them
 // oldest first (lowest delete sequence) and never a live entry, and size is
 // the encoding's length with tombstones in it.
@@ -119,7 +118,7 @@ func TestTombstonePrune(t *testing.T) {
 	})
 }
 
-// TestTombstoneNeverRefusesPut (U192): a floor full only because of its
+// TestTombstoneNeverRefusesPut: a floor full only because of its
 // tombstones refuses no Put and no Rotate: the write prunes the oldest
 // tombstone and records the live entry. A Delete over a full floor still
 // runs. It lowers the floor's limits (setSmallFloorLimits);
@@ -167,7 +166,7 @@ func tombstoneNeverRefusesPut(t *testing.T) {
 	}
 }
 
-// TestParseFloorTombstones (U192): a floor with no tombstones field parses
+// TestParseFloorTombstones: a floor with no tombstones field parses
 // as a floor that buries nothing; a floor with tombstones, a name with a live
 // entry and burials included, parses and encodes back byte for byte; a
 // burial is parsed as strictly as an entry, and the bounds hold on read.
@@ -259,7 +258,7 @@ func captureWarn(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-// TestPruneLogsAtWarn (U192): every burial a floor write drops is logged at
+// TestPruneLogsAtWarn: every burial a floor write drops is logged at
 // Warn with the count and the names: the per-name cap's drop, and the
 // floor's prune. A Delete whose own new burial the same write prunes says
 // so. It lowers the per-name cap to smallBuriedPerName and the floor's

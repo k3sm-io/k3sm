@@ -29,7 +29,7 @@ import (
 	"time"
 )
 
-// TestMergeFloorIgnoresEntryLock (U192): the merge writes only the
+// TestMergeFloorIgnoresEntryLock: the merge writes only the
 // root-owned floor under keystore-lock and never takes keystore/.lock, which
 // the service user can hold or replace, so a held .lock leaves the merge's
 // burials written. A .lock replaced by a directory is no file the keystore
@@ -86,7 +86,7 @@ func TestMergeFloorIgnoresEntryLock(t *testing.T) {
 	}
 }
 
-// TestMergeFloorRefusesWrongInput (U192): the merge refuses, writing
+// TestMergeFloorRefusesWrongInput: the merge refuses, writing
 // nothing, onto an absent live floor (the saved floor was never put back),
 // from a guard file that is the live floor's own inode (a hard link) and
 // from a guard file equal to the live floor.
@@ -140,7 +140,7 @@ func TestMergeFloorRefusesWrongInput(t *testing.T) {
 	}
 }
 
-// TestPendingMergeGuard (U192): while keystore-floor.json.pre-restore is in
+// TestPendingMergeGuard: while keystore-floor.json.pre-restore is in
 // the data root, a restore is unfinished, so Put, Rotate and Rewrap refuse,
 // naming keys floor merge, and RaiseFloor writes nothing (Delete runs:
 // TestPendingMergeDeleteMakesRoom); a
@@ -186,7 +186,7 @@ func TestPendingMergeGuard(t *testing.T) {
 	mustRotate(t, s, "k", "two")
 }
 
-// TestEvictionReportedCommitted (U192): every verb whose floor write evicts
+// TestEvictionReportedCommitted: every verb whose floor write evicts
 // a tombstone reports it as committed and ErrTombstoneEvicted: a Rotate and
 // a RaiseFloor whose write pruned one, and a Delete whose burial evicted one
 // and whose tree removal then failed (here on a .lock replaced by a
@@ -256,7 +256,7 @@ func TestEvictionReportedCommitted(t *testing.T) {
 	}
 }
 
-// TestMergeFloorRefusesUnmatchedKeep (U192): a keep name that matched
+// TestMergeFloorRefusesUnmatchedKeep: a keep name that matched
 // nothing, an entry the merge would not have buried, refuses the merge with
 // nothing written.
 func TestMergeFloorRefusesUnmatchedKeep(t *testing.T) {
@@ -279,7 +279,7 @@ func TestMergeFloorRefusesUnmatchedKeep(t *testing.T) {
 	}
 }
 
-// TestMergeFloorCommittedRerun (U192): a merge whose write landed but whose
+// TestMergeFloorCommittedRerun: a merge whose write landed but whose
 // rename failed (here the merged name is taken, the clock seam pinning it)
 // returns its full report as committed, leaves the guard, and a rerun of the
 // same input, read again under keystore-lock, writes nothing, renames the
@@ -351,7 +351,7 @@ func TestMergeFloorCommittedRerun(t *testing.T) {
 	})
 }
 
-// TestMergePending (U192): MergePending reports errMergePending while
+// TestMergePending: MergePending reports errMergePending while
 // keystore-floor.json.pre-restore is in the data root, and nil once it is
 // gone.
 func TestMergePending(t *testing.T) {
@@ -390,7 +390,7 @@ func TestMergePending(t *testing.T) {
 	}
 }
 
-// TestDeleteNotFoundReportsEviction (U192): a Delete of a name with nothing
+// TestDeleteNotFoundReportsEviction: a Delete of a name with nothing
 // recorded and nothing under it still raises the other entries' floors
 // first, and a raise whose write prunes a burial is committed: the answer is
 // ErrNotFound, reported with the eviction as committed, and as not deleted

@@ -92,7 +92,7 @@ func openDeliveriesFile(t *testing.T, s *FileStore, server string) (record, []by
 	return r, pt
 }
 
-// U14: add, look up and withdraw round-trip under the floor; the record
+// Add, look up and withdraw round-trip under the floor; the record
 // keeps the UID, the KeyDelivery's name, the full target tuple and the
 // digest under its seal, re-sealed at the next sequence on every write; a
 // copied-back older record is refused against the floor.
@@ -184,7 +184,7 @@ func TestDeliveryRecordDigestRoundTrip(t *testing.T) {
 	}
 }
 
-// U14: the plaintext starts with the format version byte (1), the digest
+// The plaintext starts with the format version byte (1), the digest
 // is sha256 under the k3sm-keystore-delivery-target/v1 label, and a record
 // version this build does not know is refused, never read as empty.
 func TestDeliveryRecordVersionByteAndDigestLabel(t *testing.T) {
@@ -233,7 +233,7 @@ func TestDeliveryRecordVersionByteAndDigestLabel(t *testing.T) {
 	}
 }
 
-// U14: the digest covers entry, namespace, secretName and the key-sorted
+// The digest covers entry, namespace, secretName and the key-sorted
 // items; a reorder of items leaves it unchanged, and requestedBy is not in
 // it.
 func TestDeliveryDigestCoversTargetAndItems(t *testing.T) {
@@ -297,7 +297,7 @@ func TestScopeWithoutDeliveriesIsAbsent(t *testing.T) {
 	}
 }
 
-// U13: the 65th live delivery answers ErrQuota to deliver; withdraw still
+// The 65th live delivery answers ErrQuota to deliver; withdraw still
 // works at the bound, and frees a live place; at 320 entries in all,
 // tombstones included, deliver is ErrQuota too.
 func TestDeliveryRecordQuota(t *testing.T) {
@@ -335,7 +335,7 @@ func TestDeliveryRecordQuota(t *testing.T) {
 	}
 }
 
-// U13: the 257th entry and the byte budget answer ErrQuota to put; rm still
+// The 257th entry and the byte budget answer ErrQuota to put; rm still
 // works at either bound and makes room.
 func TestUserScopeQuota(t *testing.T) {
 	ctx := context.Background()
@@ -492,7 +492,7 @@ func scopeFileBytes(t *testing.T, server string) int64 {
 	return total
 }
 
-// U13: the byte budget counts the deliveries record and the new entry's
+// The byte budget counts the deliveries record and the new entry's
 // generation file, not only its version record and pointer: a put that fits
 // only without them is ErrQuota, and the refusal does not claim a withdraw
 // frees room.

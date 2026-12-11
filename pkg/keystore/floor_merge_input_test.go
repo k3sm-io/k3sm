@@ -25,7 +25,7 @@ import (
 	"testing"
 )
 
-// TestMergeFloorReadsOnlyTheGuardFile (U192): the merge reads only the data
+// TestMergeFloorReadsOnlyTheGuardFile: the merge reads only the data
 // root's keystore-floor.json.pre-restore and takes no path, so the backup's
 // saved floor, or a copy of the moved-aside floor anywhere else, is never
 // its input: with no guard file it refuses, naming the file, and the live
@@ -86,7 +86,7 @@ func TestMergeFloorReadsOnlyTheGuardFile(t *testing.T) {
 	})
 }
 
-// TestFloorMergeBoundsRestoredRaise (U192): the merge raises a restored live
+// TestFloorMergeBoundsRestoredRaise: the merge raises a restored live
 // record to its authenticated restored pointer by at most one sequence, the
 // lag a crash between the pointer flip and the floor write leaves. A
 // pointer further past the record, here at seq+3 and at or below the

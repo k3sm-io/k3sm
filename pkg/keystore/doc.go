@@ -18,36 +18,36 @@ limitations under the License.
 // kept encrypted at rest on a server, rotated without a window in which no
 // version is current, and delivered into the cluster as Secrets.
 //
-// # Status
+// # What it holds
 //
-// The implementation is contributed under issue k3sm#731 against the design in
-// docs/design/keystore.md, as a series of pull requests. FileStore is the core
-// store: Put, Current, Get, List and Delete, the record encoding, the master
-// key and its checks, the store lock and the ownership of what a root-run verb
-// writes, Rotate with the pointer sequence and the root-owned floor that
-// refuses an older pointer copied back, and Rewrap, which re-seals every
-// record under a new master in two resumable phases. FileStore satisfies
-// Store. The `k3sm keys` verbs (cmd/k3sm) drive it, and the delivery
-// reconciler (pkg/keystore/deliver) reads it in the server.
+// FileStore is the core store: Put, Current, Get, List and Delete, the
+// record encoding, the master key and its checks, the store lock and the
+// ownership of what a root-run verb writes, Rotate with the pointer sequence
+// and the root-owned floor that refuses an older pointer copied back, and
+// Rewrap, which re-seals every record under a new master in two resumable
+// phases. FileStore satisfies Store. The design is docs/design/keystore.md.
 //
-// # Scope (Phase A)
+// The package covers:
 //
-// Phase A covers:
-//
-//   - named, versioned entries of two kinds, Ed25519 private keys and opaque
-//     bytes;
+//   - named, versioned entries of five kinds: Ed25519 private keys, opaque
+//     bytes, and the typed credentials token, SSH key and OAuth pair
+//     (pkg/keystore/typed);
 //   - encryption at rest, rotation, listing, deletion, and re-wrapping every
 //     entry under a new master key;
+//   - the system scope, the node's own store, and a user scope per macOS
+//     user (UserScope), sealed under its own scope key and reached through
+//     the non-root socket (pkg/keystore/socket), with the user-scope floor
+//     and the audit log, append-only files every user scope shares;
 //   - the operator verbs `sudo k3sm keys
-//     put|list|show|rotate|rm|rewrap|deliver|undeliver`, which never print a
-//     value unless asked with --reveal;
+//     put|list|show|rotate|rm|adopt|rewrap|floor|deliver|undeliver|rm-scope|audit`
+//     (cmd/k3sm), which never print a value unless asked with --reveal;
 //   - a control-plane reconciler (pkg/keystore/deliver), in the style of
 //     pkg/addons, that writes one labelled Secret per declared target,
 //     refuses delivery while secrets encryption is off unless the operator
 //     overrides that explicitly, and modifies only Secrets it created.
 //
-// Keys that never enter the datastore (Phase B) and KMS v2 envelope encryption
-// of the datastore (Phase C) are separate, later work and are out of scope here.
+// Keys that never enter the datastore and KMS v2 envelope encryption of the
+// datastore are out of scope here.
 //
 // # Threat model
 //
@@ -59,9 +59,12 @@ limitations under the License.
 //
 // # Fixed storage decisions
 //
-// These are settled and are not reopened by the design review:
+// These are settled:
 //
-//   - Standard library only. No new module enters the graph for the keystore.
+//   - The cryptography is the standard library's: AES-256-GCM, HMAC-SHA256
+//     and crypto/rand. Beyond the standard library and k3sm's own modules,
+//     the package tree imports golang.org/x/sys and golang.org/x/crypto/ssh,
+//     and the reconciler imports client-go, apimachinery and fsnotify.
 //   - The master key is a mode 0600 file owned by the service user, with a
 //     fingerprint beside it, in a directory separate from the entries, so a
 //     copy of the entries alone decrypts nothing. It lives in its own
@@ -98,6 +101,5 @@ limitations under the License.
 // # Acceptance
 //
 // docs/design/keystore.md specifies the acceptance gate, hack/acceptance/
-// keystore.sh, one test per requirement. The implementation is complete when
-// that gate passes.
+// keystore.sh, one test per requirement.
 package keystore

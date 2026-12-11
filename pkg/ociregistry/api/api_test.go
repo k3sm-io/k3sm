@@ -274,7 +274,7 @@ func TestDistributionAPI(t *testing.T) {
 		}
 	})
 
-	// Resolution 11: delete semantics.
+	// Delete semantics.
 	t.Run("delete/a tag DELETE removes only that row", func(t *testing.T) {
 		f := newFixture(t)
 		body := f.image(t, "app", "v1", "l")
@@ -384,7 +384,7 @@ func TestDistributionAPI(t *testing.T) {
 		want(t, f.do(http.MethodHead, "/v2/app/blobs/"+d.String(), nil), 200, "")
 	})
 
-	// Resolution 12: manifest PUT, the accept and reject table.
+	// Manifest PUT, the accept and reject table.
 	t.Run("manifest-put", func(t *testing.T) {
 		raw, err := os.ReadFile("testdata/manifest-put/cases.json")
 		if err != nil {
@@ -533,7 +533,7 @@ func TestDistributionAPI(t *testing.T) {
 		}
 	})
 
-	// Resolution 12: uploads.
+	// Uploads.
 	t.Run("upload/Location is path-only and both upload UUID headers are set", func(t *testing.T) {
 		f := newFixture(t)
 		w := f.do(http.MethodPost, "/v2/team/app/blobs/uploads/", nil)
@@ -649,7 +649,7 @@ func TestDistributionAPI(t *testing.T) {
 		}
 	})
 
-	// Resolution 12: paging.
+	// Paging.
 	t.Run("paging/n=0 is an empty list", func(t *testing.T) {
 		f := newFixture(t)
 		f.image(t, "app", "v1", "l")
@@ -694,7 +694,7 @@ func TestDistributionAPI(t *testing.T) {
 		}
 	})
 
-	// Resolution 13: referrers.
+	// Referrers.
 	t.Run("referrers/a live scan with a filter and an empty answer for an unknown subject", func(t *testing.T) {
 		f := newFixture(t)
 		subject := f.image(t, "app", "v1", "l")

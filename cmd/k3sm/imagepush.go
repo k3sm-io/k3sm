@@ -41,7 +41,7 @@ import (
 )
 
 // registryTokenEnv overrides the docker config chain with a token read from the
-// environment. It exists for the non-interactive case — a lab Mac or a release
+// environment. It exists for the non-interactive case — a test Mac or a release
 // step that holds a token but has never run `docker login`.
 const registryTokenEnv = "K3SM_REGISTRY_TOKEN"
 

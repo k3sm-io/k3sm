@@ -29,7 +29,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// U50: a log whose st_flags carry any bit beside SF_APPEND is refused as
+// A log whose st_flags carry any bit beside SF_APPEND is refused as
 // untrusted: an immutable or user append-only flag is not what install
 // sets, and an owner who could set one could later clear it.
 func TestLogRefusesExtraFlags(t *testing.T) {
@@ -46,7 +46,7 @@ func TestLogRefusesExtraFlags(t *testing.T) {
 	}
 }
 
-// U50: a data root carrying any flag beside SF_APPEND is refused.
+// A data root carrying any flag beside SF_APPEND is refused.
 func TestLogDataRootRefusesExtraFlags(t *testing.T) {
 	ctx := context.Background()
 	s, _, u := fileLogScope(t)
@@ -65,7 +65,7 @@ func TestLogDataRootRefusesExtraFlags(t *testing.T) {
 	}
 }
 
-// U50: a log or data root with a non-empty extended ACL is refused: an ACL
+// A log or data root with a non-empty extended ACL is refused: an ACL
 // can grant a write the mode does not show. The ACL is a real one, written
 // with chmod +a and read back through fgetattrlist on the descriptor.
 func TestLogRefusesExtendedACL(t *testing.T) {

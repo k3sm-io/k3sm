@@ -43,7 +43,7 @@ func resolverTable(t *testing.T, table map[string]uint32) *[]string {
 	return asked
 }
 
-// U10: user/<shortname>/<name> resolves through the uid resolver to the
+// user/<shortname>/<name> resolves through the uid resolver to the
 // uid's entry, and the resolution is stated.
 func TestShortNameResolvesToUID(t *testing.T) {
 	asked := resolverTable(t, map[string]uint32{"alice": 501, "root": 0})
@@ -74,7 +74,7 @@ func TestShortNameResolvesToUID(t *testing.T) {
 	}
 }
 
-// U11: the store's resolver takes the grammar from apis/keystore/entry and
+// The store's resolver takes the grammar from apis/keystore/entry and
 // gives every shared vector's verdict, with or without short-name
 // resolution in front of it.
 func TestEntryGrammarVectorsResolver(t *testing.T) {
@@ -100,7 +100,7 @@ func TestEntryGrammarVectorsResolver(t *testing.T) {
 	}
 }
 
-// U11: Phase A's checkName, as a fourth consumer, gives every vector whose
+// The system scope's checkName, as a fourth consumer, gives every vector whose
 // scope part is valid the vector's verdict on its name part.
 func TestEntryGrammarVectorsCheckName(t *testing.T) {
 	n := 0
@@ -136,7 +136,7 @@ func namePart(s string) (string, bool) {
 	return name, true
 }
 
-// U11: user/0 is no scope: root has no user scope.
+// user/0 is no scope: root has no user scope.
 func TestCheckScopeRefusesUserZero(t *testing.T) {
 	if err := checkScope("user/0"); err == nil {
 		t.Fatal("checkScope accepted user/0")
@@ -159,7 +159,7 @@ func TestCheckScopeRefusesUserZero(t *testing.T) {
 	}
 }
 
-// U11: an all-digit second segment is always a uid, even when an account of
+// An all-digit second segment is always a uid, even when an account of
 // that name exists; it never reaches the resolver.
 func TestAllDigitSegmentIsAlwaysUID(t *testing.T) {
 	asked := resolverTable(t, map[string]uint32{"1000": 2000, "0501": 777})
@@ -175,7 +175,7 @@ func TestAllDigitSegmentIsAlwaysUID(t *testing.T) {
 	}
 }
 
-// U11: pkg/keystore imports no Kubernetes package.
+// pkg/keystore imports no Kubernetes package.
 func TestKeystoreIsKubernetesFree(t *testing.T) {
 	gobin, err := exec.LookPath("go")
 	if err != nil {

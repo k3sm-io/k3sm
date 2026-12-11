@@ -16,9 +16,8 @@ gates run `shellcheck` over their `hack/` scripts and fail when it is not availa
 ### No CI on GitHub, and containers only
 
 There are no GitHub Actions workflows in any k3sm repository, ever, and Actions stays
-disabled; all gates run locally in k3sm pods, through Yureisha CI (the `yureisha/ci`
-commit status) or the repository's own gate script (`hack/ci.sh`). A pull request that
-adds a file under `.github/workflows/` is not merged.
+disabled; all gates run locally in k3sm pods, through each repository's own gate script
+(`hack/ci.sh`). A pull request that adds a file under `.github/workflows/` is not merged.
 
 For supply-chain safety the gate tools run in containers, not on your host: do not
 `brew install`, `go install`, `cargo install` or `pip install` a tool onto the host Mac
@@ -29,7 +28,7 @@ missing.
 ### Go repositories
 
 The Go gate runs `gofmt -l`, `go vet`, `go build`, `go test` (`go test -race` in
-`k3sm`), the per-file license-header check, `staticcheck -tests=false ./...`,
+`apis`, `runtimed`, `darwin-net` and `k3sm`), the per-file license-header check, `staticcheck -tests=false ./...`,
 a `go mod tidy` no-diff check, `hack/verify-deps.sh`, and `govulncheck`, and it compiles
 any integration-tagged tests without running them. Each Go
 repository documents its commands in `docs/GO-STANDARDS.md`. Two tools are pinned,
@@ -160,7 +159,7 @@ that. A one-line change with a self-explanatory subject needs no body.
    ## Review
    - **Notes**: <review context, known trade-offs, rejected alternatives>
 
-   ## Ledger
+   ## Docs and status
    <Docs or status updates riding this PR, or "None.">
 
    ## Checklist

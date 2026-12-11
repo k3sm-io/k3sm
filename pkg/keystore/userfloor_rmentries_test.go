@@ -26,7 +26,7 @@ import (
 	"testing"
 )
 
-// U20: an rm whose scope.key reads and whose owner check passes, but whose
+// An rm whose scope.key reads and whose owner check passes, but whose
 // entries/ is missing, buries the floor's live generations for the name
 // first, then returns ErrScopeAbsent; the tree put back is refused as
 // deleted.

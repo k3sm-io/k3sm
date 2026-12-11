@@ -82,7 +82,7 @@ func TestHostPinAdmitsTheRecordedBase(t *testing.T) {
 		}
 	}
 	if err := (HostPin{}).CheckRaw("https://192.0.2.50:8443/a"); !errors.Is(err, ErrRefused) {
-		t.Errorf("a pin with no recorded base admitted the lab host: %v", err)
+		t.Errorf("a pin with no recorded base admitted a private host: %v", err)
 	}
 	// Plain http on a loopback base is admitted on that host and port only.
 	lb, err := ParseReleaseBase("http://127.0.0.1:9000/r")
@@ -106,11 +106,11 @@ func TestHostPinAdmitsTheRecordedBase(t *testing.T) {
 	})}
 	f := HTTPFetcher{Client: client, Pin: pin}
 	if _, err := f.Fetch(context.Background(), "https://192.0.2.50:8443/start"); !errors.Is(err, ErrRefused) {
-		t.Errorf("a redirect from the lab base to a foreign host: Fetch = %v, want ErrRefused", err)
+		t.Errorf("a redirect from the private base to a foreign host: Fetch = %v, want ErrRefused", err)
 	}
 	body, err := f.Fetch(context.Background(), "https://192.0.2.50:8443/releases/a.tar.gz")
 	if err != nil {
-		t.Fatalf("Fetch from the lab base = %v", err)
+		t.Fatalf("Fetch from the private base = %v", err)
 	}
 	_ = body.Close()
 }

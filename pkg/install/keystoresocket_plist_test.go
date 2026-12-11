@@ -21,7 +21,7 @@ import (
 	"testing"
 )
 
-// U104 (the plist's half): the server plist carries one Sockets entry,
+// The plist's half of the keystore socket: the server plist carries one Sockets entry,
 // KeystoreSocketsEntry, at <dataRoot>/keystore-sock/keys.sock and mode
 // 0666 (438), for the default and a custom data root; the agent, netd and
 // data-volume plists carry none.

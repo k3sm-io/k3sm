@@ -52,8 +52,8 @@ const (
 // handshake while the node stays Ready, and nothing in the cluster, the log or
 // the status report names the certificate as the cause.
 //
-// What this test is NOT: a live apiserver dial. The handshake itself is the
-// lab tier. This is the hermetic half, and it is the half that decides whether
+// What this test is NOT: a live apiserver dial. The handshake itself is exercised
+// only on a real machine. This is the hermetic half, and it is the half that decides whether
 // an operator can find the cause at all: real CA-issued certificates through
 // pkg/certs, the real store writer and reader, the real start decision, and
 // the real report.

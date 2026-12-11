@@ -47,7 +47,7 @@ func copyBack(t *testing.T, saved, dir string) {
 	restoreTree(t, saved, dir)
 }
 
-// U20: rm buries every live floor generation whatever stands at the name.
+// rm buries every live floor generation whatever stands at the name.
 // The entry directory replaced by a file, then by a symlink: each time rm
 // removes it, reports the odd shape after the commit, and the original tree
 // copied back is refused as deleted.

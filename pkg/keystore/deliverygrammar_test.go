@@ -51,7 +51,7 @@ var badDeliveries = []struct {
 	{"item key dot-dot prefix", func(d *delivery) { d.items[0].Key = "..marker" }},
 }
 
-// U14: a delivery's fields are held to their KeyDelivery grammar at add:
+// A delivery's fields are held to their KeyDelivery grammar at add:
 // each bad field is refused, nothing is written, and the refusal's audit
 // line carries a fixed placeholder, never the value.
 func TestDeliveryFieldGrammarAtAdd(t *testing.T) {
@@ -97,7 +97,7 @@ func encodeWithDigest(ds ...delivery) []byte {
 	return marshalDeliveries(ds)
 }
 
-// U14: the parser holds a record to the same grammar: an entry with a bad
+// The parser holds a record to the same grammar: an entry with a bad
 // field and a correct digest is ErrCorrupt.
 func TestDeliveryFieldGrammarAtParse(t *testing.T) {
 	if _, err := parseDeliveries(encodeWithDigest(testDelivery(1))); err != nil {

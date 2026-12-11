@@ -412,7 +412,7 @@ func (m *Manager) Up(ctx context.Context, opts UpOptions) (Instance, error) {
 	// (every acceptance/e2e suite does) raced them and failed spuriously, either at
 	// admission ("serviceaccount \"default\" not found") or at volume materialisation
 	// ("configMap default/kube-root-ca.crt: file does not exist",
-	// FAILURE_REASON_ROOTFS_SETUP). Observed on lab hardware 2026-08-27: both objects
+	// FAILURE_REASON_ROOTFS_SETUP). Observed on test hardware 2026-08-27: both objects
 	// existed at AGE=1s, and the same criteria passed against a warm cluster — a
 	// race, not a missing controller. Block until the namespace is actually usable,
 	// the readiness gate kubeadm and kind both apply.
@@ -427,7 +427,7 @@ func (m *Manager) Up(ctx context.Context, opts UpOptions) (Instance, error) {
 
 	// A bootstrapped namespace is still not a schedulable cluster: the node
 	// registers on its own clock, well after the apiserver is serving. Measured on
-	// lab hardware 2026-08-27: the server logged `starting k3sm node` at 12:34:36
+	// test hardware 2026-08-27: the server logged `starting k3sm node` at 12:34:36
 	// and `node ... ready` at 12:36:06 — ~90s later — while `dev up` had already
 	// returned at 12:34, so a caller listing nodes right after `up` saw none, and
 	// every pod it created sat Unschedulable ("no nodes available to schedule
@@ -1049,7 +1049,7 @@ func awaitBootstrapObjects(ctx context.Context, timeout time.Duration, kubeconfi
 // nodeRegistrationTimeout bounds the wait for a Ready node.
 //
 // Picked against the measured numbers and deliberately clear of them:
-// registration was observed taking ~90s on lab hardware (2026-08-27), so a 90s
+// registration was observed taking ~90s on test hardware (2026-08-27), so a 90s
 // bound — the sibling defaultNamespaceBootstrapTimeout's budget — would sit
 // EXACTLY at the observed latency and flake. 5m matches cmd/k3sm's sibling
 // nodeStartupTimeout (the node's own view of the same event) and leaves a wide

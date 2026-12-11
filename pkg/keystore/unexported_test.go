@@ -29,7 +29,7 @@ import (
 )
 
 // TestUserScopeIsUnexported holds the user scope inside this package and
-// pkg/keystore/socket, the socket slice's package, for which the ban on
+// pkg/keystore/socket, the socket server's package, for which the ban on
 // references is lifted (referenceAllowed): no other package outside
 // pkg/keystore (its other sub-packages and cmd/k3sm included) may
 // reference UserScope,
@@ -38,18 +38,15 @@ import (
 // whole, since a reference cannot be told to use only its system form
 // without types.
 //
-// The order is what makes the hold matter. The socket is the first
-// production caller of the user scope, and it lands after the change that
-// adds the delivery record (kind 0xFD). So no production scope can exist
-// without its deliveries record, and no migration is needed for scopes this
-// build's mint wrote without one; it also keeps the floor gap
-// (userscope.go) out of reach until the user-scope floor lands.
+// The socket is the user scope's only production caller, and every scope it
+// mints has its delivery record (kind 0xFD), so no production scope exists
+// without one and none needs a migration.
 //
 // The hold is also mechanical: UserScope refuses until startUserScopes
 // (CheckLogBounds, then catchUpUser) has run. And before any exported
-// identifier reaches the user scope, the tests of three rows must exist,
+// identifier reaches the user scope, three groups of tests must exist,
 // checked with go/ast over their packages' test files (exportPrereqs), so
-// the socket slice that lifts the ban cannot land ahead of them. A test
+// the socket that lifts the ban cannot land ahead of them. A test
 // counts only if its body calls t.Error* or t.Fatal* on its *testing.T
 // parameter outside a constant-false branch, and never Skip, SkipNow or
 // Skipf. An exported identifier reaches the user scope when a file outside
@@ -59,23 +56,23 @@ import (
 // ResolveEntry, ParseEntry, Deliver, Withdraw or Delivery, directly or
 // through same-package calls (inPackageExports), past the reasoned
 // allowlist inPackageReachAllow:
-//   - U51, the per-uid byte shares, in pkg/keystore/socket:
+//   - the per-uid byte shares, in pkg/keystore/socket:
 //     TestLogSharePerUIDRefusesOnlyThatUID, TestLogShareAtMostOneSixteenthOfHardCap,
 //     TestShareRefusalIsNotGlobalAppendFailure, TestReadRateLimitPerUID,
 //     TestReadsChargedToShare, TestShareExhaustionIsolatedPerUID;
-//   - U193, the rebuild, in pkg/keystore: TestRebuildCarriesTombstonesForward;
-//   - U194, the rebuild after rm-scope, in pkg/keystore:
+//   - the rebuild, in pkg/keystore: TestRebuildCarriesTombstonesForward;
+//   - the rebuild after rm-scope, in pkg/keystore:
 //     TestRebuildDropsRemovedScopeKeys.
 //
-// The socket slice lifts the ban on references, never the prerequisite
+// The socket package lifts the ban on references, never the prerequisite
 // check: a reference from pkg/keystore/socket is no failure, but it still
 // counts as an exported identifier reaching the user scope, so the
 // prerequisites are checked whenever one exists.
 //
 // This is a guardrail, not a proof: a syntactic scan without types can be
 // walked around (a call through an interface value or a func-typed field,
-// reflection, a generated file). The socket slice's mandatory security
-// review is the backstop that judges what actually reaches the user scope.
+// reflection, a generated file). Security review of the socket package is
+// the backstop that judges what actually reaches the user scope.
 func TestUserScopeIsUnexported(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -150,20 +147,19 @@ func TestUserScopeIsUnexported(t *testing.T) {
 func referenceAllowed(dir string) bool { return dir == "pkg/keystore/socket" }
 
 // exportPrereqs are the tests that must exist, each in its package's test
-// files, before any exported identifier reaches the user scope: U51's (the
-// per-uid byte shares), U193's (the rebuild) and U194's (the rebuild after
-// rm-scope).
+// files, before any exported identifier reaches the user scope: the per-uid
+// byte shares', the rebuild's and the rebuild-after-rm-scope's.
 var exportPrereqs = []struct {
 	row, dir string
 	tests    []string
 }{
-	{"U51", "pkg/keystore/socket", []string{
+	{"logshares", "pkg/keystore/socket", []string{
 		"TestLogSharePerUIDRefusesOnlyThatUID", "TestLogShareAtMostOneSixteenthOfHardCap",
 		"TestShareRefusalIsNotGlobalAppendFailure", "TestReadRateLimitPerUID",
 		"TestReadsChargedToShare", "TestShareExhaustionIsolatedPerUID",
 	}},
-	{"U193", "pkg/keystore", []string{"TestRebuildCarriesTombstonesForward"}},
-	{"U194", "pkg/keystore", []string{"TestRebuildDropsRemovedScopeKeys"}},
+	{"rebuild", "pkg/keystore", []string{"TestRebuildCarriesTombstonesForward"}},
+	{"rebuildrmscope", "pkg/keystore", []string{"TestRebuildDropsRemovedScopeKeys"}},
 }
 
 // userScopeReach are the names whose reference, in pkg/keystore, reaches

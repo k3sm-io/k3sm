@@ -206,11 +206,11 @@ type nodeOptions struct {
 	// ONLY constructor that sets it true). `k3sm node` stands up no cluster-DNS
 	// resolver of its own — only `k3sm server`/`k3sm agent` call netserve.New
 	// before reaching this shared bring-up (grep `netserve.New` across cmd/k3sm) —
-	// so runtimedConfig uses this flag to guard the K3SM_DNS_* env injection off
-	// left unset (the zero value, false), a standalone node would inject
-	// env pointing at a VIP with nothing listening, blackholing every pod's
-	// cluster-DNS lookup for ~2s per search candidate before falling through,
-	// where the pre-injection behavior deferred to the host resolver immediately.
+	// so runtimedConfig uses this flag to guard the K3SM_DNS_* env injection off.
+	// Left unset (the zero value, false), a standalone node would inject env
+	// pointing at a VIP with nothing listening, blackholing every pod's
+	// cluster-DNS lookup for ~2s per search candidate before falling through to
+	// the host resolver.
 	standalone bool
 
 	// transportOverrides is the Service-proxy seam the provider publishes a vm
@@ -574,17 +574,17 @@ func runNode(args []string) error {
 
 // standaloneDNSGuard is the guard against the standalone-node dead-VIP
 // blackhole: `k3sm node --runtime runtimed` threads --dns-vip/--cluster-domain
-// into runtimedConfig, which used to always inject the K3SM_DNS_* env the
-// DYLD getaddrinfo shim reads — but this command starts no resolver on that VIP
+// into runtimedConfig, which otherwise injects the K3SM_DNS_* env the DYLD
+// getaddrinfo shim reads — but this command starts no resolver on that VIP
 // (only server.go/agent.go call netserve.New before reaching the shared
-// startNode/buildProvider/runtimedConfig path). A pod's shim then dialed a dead
-// VIP: a silent ~2s-per-search-candidate timeout instead of an immediate defer
-// to the host resolver.
+// startNode/buildProvider/runtimedConfig path). A pod's shim would then dial a
+// dead VIP: a silent ~2s-per-search-candidate timeout instead of an immediate
+// defer to the host resolver.
 //
-// The operator decision (2026-08-28) is DEV-ONLY: guard the injection off
-// rather than build a standalone resolver. So an explicit --dns-vip — a request
-// this process cannot honor — fails fast with a clear error (better than a
-// silent blackhole); an unset one (the flag's new "" default) just logs that
+// Standalone `k3sm node` is dev-only, so the injection is guarded off rather
+// than given a standalone resolver. An explicit --dns-vip — a request this
+// process cannot honor — fails fast with a clear error (better than a silent
+// blackhole); an unset one (the flag's "" default) just logs that
 // cluster DNS is unavailable here, and runtimedConfig (opts.standalone) leaves
 // the injection inputs empty so no K3SM_DNS_* env reaches any pod.
 //
@@ -805,7 +805,7 @@ const nodeAPIRequestTimeout = 90 * time.Second
 // startNode itself needs a live apiserver.
 //
 // The budget is QPS 50 / Burst 100, the upstream kubelet's kubeAPIQPS and
-// kubeAPIBurst defaults (k8s v1.37.1), which is the fidelity target: the node
+// kubeAPIBurst defaults, which is the fidelity target: the node
 // stands in for a kubelet and should pace itself like one. BuildConfigFromFlags
 // leaves both fields at zero, which client-go turns into 5/10 — one bucket the
 // node's status writes, informers, leases, events, and volume reads all share,
@@ -1046,8 +1046,8 @@ func startNode(ctx context.Context, opts nodeOptions) error {
 	// returns before they ever do leaves it nil, which the wrapper reads as "nothing
 	// to drain". Both the write and the read happen on startNode's own goroutine.
 	var nodeExited <-chan struct{}
-	// ADDITIVE, and it moves nothing: the close above is the same closure, deferred
-	// in the same place, run by awaitNodeExit on the same two paths. The wrapper
+	// The close above is the same closure, deferred in the same place, run by
+	// awaitNodeExit on the same two paths. The wrapper
 	// only prefixes it with opts.onExitBegin, so a caller with its own teardown
 	// (`k3sm server`, whose control-plane stop is the other long stage of a stopping
 	// daemon) gets that stage started while the runtime closes and overlaps
@@ -1483,7 +1483,7 @@ func runEvictionManager(ctx context.Context, prov any, cfg provider.EvictionConf
 // nodeStartupTimeout bounds startNode's wait for the VK node to signal readiness.
 //
 // Picked against two measured numbers and deliberately far from both: a healthy
-// bring-up on the lab Macs signals Ready in SECONDS (provider construction plus
+// bring-up on the test Macs signals Ready in SECONDS (provider construction plus
 // the first Node registration), while the 2026-08-27 wedge was still sitting in
 // this wait at THREE MINUTES with the VK run loop alive and no Node object ever
 // created. 5m is ~2 orders of magnitude past the healthy path — a slow but
@@ -1540,8 +1540,8 @@ func awaitNodeReady(ctx context.Context, ready <-chan struct{}, errc <-chan erro
 // recorder is the EventRecorder both provider paths emit pod
 // lifecycle Events to: the HostProcess path emits Pulled/Created/Started/Killing,
 // the runtimed path emits the BackOff crash-loop Event.
-// buildProvider constructs the VK provider for the selected runtime and reports the
-// node's runtimed-advertised capabilities — the source of every k3sm.io/* capability
+//
+// It also reports the node's runtimed-advertised capabilities — the source of every k3sm.io/* capability
 // node label (k3sm.io/virtualization and k3sm.io/rosetta{,-linux}).
 //
 // The capabilities travel as ONE provider.NodeCapabilities struct, never as adjacent
@@ -1645,8 +1645,9 @@ func buildProvider(ctx context.Context, opts nodeOptions, cs kubernetes.Interfac
 //   - buildPodNetAdapter, below — the node's ALLOCATING Network. darwin-net stays
 //     the sole node-/24 allocator, and this is the instance that holds that
 //     allocator's state.
-//   - ensureAdvertisedNodeAlias (server.go step 4g) — a stateless throwaway used
-//     ONLY for EnsureNodeAlias, which touches the alias manager and nothing else:
+//   - ensureAdvertisedNodeAlias (lbhosting.go, run from server step 4g in
+//     serverphases.go) — a stateless throwaway used ONLY for EnsureNodeAlias,
+//     which touches the alias manager and nothing else:
 //     the node's .1 lies outside the allocator's [.2,.254] range, so no IPAM state
 //     is read or written and the two instances cannot disagree about any pod's IP.
 //
@@ -2098,7 +2099,7 @@ func nodeCapacity(numCPU int, memBytes uint64, maxPods int64) corev1.ResourceLis
 // system-reserved headroom for the CO-LOCATED control plane. apiserver, scheduler,
 // KCM, kine/SQLite, runtimed, and the node-agent all run in the single io.k3sm.server
 // launchd job, with a combined real working set of roughly 1.2-2.3Gi — so 2Gi is a
-// conservative floor, refinable by measurement (a test run measures the true RSS). It DOMINATES
+// conservative floor, refinable by measuring the true RSS. It DOMINATES
 // the 10% term on small/8Gi hosts (10% of 8Gi = 800Mi < 2Gi); the 10% term scales the
 // apiserver watch-cache up on larger Macs. See memReserveBytes.
 const defaultMemReserveBytes int64 = 2 * 1024 * 1024 * 1024
@@ -2170,9 +2171,9 @@ func configureNode(n *corev1.Node, name, ip, listen string, caps provider.NodeCa
 	labels["type"] = "k3sm"
 
 	// Remove kubernetes.io/role, which is NOT ours: the vendored virtual-kubelet
-	// library hard-codes role=agent into the default Node object it builds
-	// (v1.12.0 node/nodeutil/controller.go:296-302), and this function runs AFTER
-	// that defaulting (pkg/provider/vkadapter/vkadapter.go:169-171), so the key is
+	// library hard-codes role=agent into the default Node object nodeutil.NewNode
+	// builds, vkadapter's defaultNodeSpec copies that object verbatim, and this
+	// function runs AFTER that defaulting (NodeConfig.ConfigureNode), so the key is
 	// already present on n before the first line above.
 	//
 	// It has to go because a JOINED WORKER registers as system:node:<name>, and the
@@ -2180,7 +2181,7 @@ func configureNode(n *corev1.Node, name, ip, listen string, caps provider.NodeCa
 	// labels — the kubelet.kubernetes.io/ and node.kubernetes.io/ namespaces plus a
 	// fixed list (hostname, os, arch, the topology and instance-type keys); every
 	// other kubernetes.io/k8s.io-namespaced key is forbidden on create AND on update
-	// (k8s v1.37.1 plugin/pkg/admission/noderestriction/admission.go, over
+	// (upstream plugin/pkg/admission/noderestriction/admission.go, over
 	// k8s.io/kubelet/pkg/apis/well_known_labels.go). role is
 	// not on that list, so leaving it here makes the apiserver reject the worker's
 	// Node create outright — and, since the label set rides every status patch, its
@@ -2192,7 +2193,7 @@ func configureNode(n *corev1.Node, name, ip, listen string, caps provider.NodeCa
 	// workloads to itself, which is exactly what the plugin exists to prevent).
 	delete(labels, "kubernetes.io/role")
 
-	// Well-known topology labels, GA keys only (the v1.37.1 scheduler reads these; the
+	// Well-known topology labels, GA keys only (the upstream scheduler reads these; the
 	// deprecated failure-domain.beta.kubernetes.io aliases are cruft). zone is set to THIS
 	// node's name — == kubernetes.io/hostname by construction (same `name`): a DELIBERATE
 	// per-node failure domain, since each Mac is a genuine independent one. A zone
@@ -2249,9 +2250,10 @@ func configureNode(n *corev1.Node, name, ip, listen string, caps provider.NodeCa
 	// of RAM to pod requests and starve apiserver/scheduler/KCM/kine/runtimed/node-agent
 	// (all in the one io.k3sm.server job). Capacity stays the true hw.memsize; cpu/pods
 	// pass through unchanged. This is a SCHEDULING-ONLY hold-back — no kubepods cgroup
-	// enforces it at runtime, so it lowers (not eliminates) the chance macOS jetsam kills
-	// the largest process (the control plane); the runtime fix, a jetsam-priority band,
-	// is not yet built. See nodeAllocatable / DESIGN §5a.
+	// enforces it at runtime, so it lowers (not eliminates) the chance macOS kills the
+	// largest process (the control plane) under memory pressure. At runtime runtimed
+	// marks pod processes for the pressure kill instead, so a pod, not the control
+	// plane, is the first candidate. See nodeAllocatable / DESIGN §5a.
 	capMem := n.Status.Capacity.Memory().Value()
 	reserve := memReserveBytes(capMem)
 	n.Status.Allocatable = nodeAllocatable(n.Status.Capacity, reserve)

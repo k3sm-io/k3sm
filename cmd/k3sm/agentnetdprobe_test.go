@@ -28,13 +28,12 @@ import (
 	"k3sm.io/k3sm/pkg/install"
 )
 
-// TestAgentWaitsOutALateNetdHelper is the daemon half of the 2026-09-17
-// ordering: io.k3sm.netd was bootstrapped 24ms before io.k3sm.agent, the
-// agent's helper probe failed with "no such file", and that start was recorded
-// as a bring-up failure — the record `k3sm install` reads to decide whether
-// this node joined. The probe used to return that first failure straight out of
-// the start, so a helper one second late cost a recorded failure and a launchd
-// respawn.
+// TestAgentWaitsOutALateNetdHelper is the daemon half of the
+// ordering in which io.k3sm.netd is bootstrapped moments before io.k3sm.agent:
+// the agent's helper probe can fail with "no such file", and a start that
+// returned that first failure would be recorded as a bring-up failure — the
+// record `k3sm install` reads to decide whether this node joined — so a helper
+// one second late would cost a recorded failure and a launchd respawn.
 //
 // The grace is bounded, so a helper that is genuinely not coming back is still
 // a start failure, and the error names the last refusal rather than a timeout

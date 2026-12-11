@@ -178,11 +178,11 @@ func TestRunServerWiresTheCrashLoopBreaker(t *testing.T) {
 	}
 }
 
-// TestRunServerHasOneAnswerOnFatalFaults pins the narrowing that k3sm#344
-// asked for: the repo used to say, in two comments and one test, that a fatal
-// return under KeepAlive is an unbounded respawn loop — the opposite of what the
-// component-exit path does. There is one answer now: unsurvivable faults exit and
-// the breaker bounds the loop; survivable ones continue.
+// TestRunServerHasOneAnswerOnFatalFaults pins that a fatal
+// return under KeepAlive is not described as an unbounded respawn loop, which
+// would be the opposite of what the component-exit path does. There is one answer:
+// unsurvivable faults exit and the breaker bounds the loop; survivable ones
+// continue.
 //
 // It reads every non-test server*.go file: the log-and-continue sites live in
 // runServer's phase helpers.

@@ -400,13 +400,13 @@ func TestShareNamespace(t *testing.T) {
 	other := filepath.Join(f.base, "Other")
 
 	env, out, errb := f.env(0)
-	if code := runShareWith([]string{"add", "--no-acl", "--namespace", "yurei-system", "--namespace", "yurei-p-*", other}, env); code != 0 {
+	if code := runShareWith([]string{"add", "--no-acl", "--namespace", "team-system", "--namespace", "team-p-*", other}, env); code != 0 {
 		t.Fatalf("add --namespace = %d (%s)", code, errb)
 	}
-	if !strings.Contains(string(f.stored), "rw "+other+" namespaces=yurei-p-*,yurei-system\n") {
+	if !strings.Contains(string(f.stored), "rw "+other+" namespaces=team-p-*,team-system\n") {
 		t.Errorf("stored = %q, want the namespaced line", f.stored)
 	}
-	if !strings.Contains(out.String(), "yurei-p-*,yurei-system") {
+	if !strings.Contains(out.String(), "team-p-*,team-system") {
 		t.Errorf("add output = %q, want the namespaces named", out)
 	}
 	for _, args := range [][]string{
@@ -425,7 +425,7 @@ func TestShareNamespace(t *testing.T) {
 		}
 	}
 	env, out, _ = f.env(501)
-	if code := runShareWith([]string{"list"}, env); code != 0 || !strings.Contains(out.String(), "rw "+other+" namespaces=yurei-p-*,yurei-system\t(root)") {
+	if code := runShareWith([]string{"list"}, env); code != 0 || !strings.Contains(out.String(), "rw "+other+" namespaces=team-p-*,team-system\t(root)") {
 		t.Errorf("list = %d %q, want the namespaces shown", code, out)
 	}
 
@@ -472,8 +472,8 @@ func TestShareNamespace(t *testing.T) {
 }
 
 // TestShareNamespaceSamePath pins that one path can carry a line per
-// namespace set: adding `ro --namespace yurei-*` keeps the `rw
-// --namespace yurei-system` line, re-adding the same set replaces its own
+// namespace set: adding `ro --namespace team-*` keeps the `rw
+// --namespace team-system` line, re-adding the same set replaces its own
 // line, a namespaced add replaces the path's line for every namespace (the
 // way a share is narrowed), and remove --namespace takes one line only.
 func TestShareNamespaceSamePath(t *testing.T) {
@@ -500,28 +500,28 @@ func TestShareNamespaceSamePath(t *testing.T) {
 		return strings.Join(ls, "|")
 	}
 	add(code)
-	add("--namespace", "yurei-system", code)
-	if got, want := lines(), "rw "+code+" namespaces=yurei-system"; got != want {
+	add("--namespace", "team-system", code)
+	if got, want := lines(), "rw "+code+" namespaces=team-system"; got != want {
 		t.Fatalf("after narrowing: %q, want %q (the line for every namespace replaced)", got, want)
 	}
-	add("--read-only", "--namespace", "yurei-*", code)
-	want := "ro " + code + " namespaces=yurei-*|rw " + code + " namespaces=yurei-system"
+	add("--read-only", "--namespace", "team-*", code)
+	want := "ro " + code + " namespaces=team-*|rw " + code + " namespaces=team-system"
 	if got := lines(); got != want {
 		t.Fatalf("after the ro line: %q, want %q", got, want)
 	}
-	add("--namespace", "yurei-system", code) // same set: replaces only its own line
+	add("--namespace", "team-system", code) // same set: replaces only its own line
 	if got := lines(); got != want {
-		t.Errorf("after re-adding yurei-system: %q, want %q", got, want)
+		t.Errorf("after re-adding team-system: %q, want %q", got, want)
 	}
 	env, out, _ := f.env(501)
 	if c := runShareWith([]string{"list"}, env); c != 0 || !strings.Contains(out.String(), "ro "+code) || !strings.Contains(out.String(), "rw "+code) {
 		t.Errorf("list = %d %q, want both lines", c, out)
 	}
 	env, _, errb := f.env(0)
-	if c := runShareWith([]string{"remove", "--no-acl", "--namespace", "yurei-*", code}, env); c != 0 {
+	if c := runShareWith([]string{"remove", "--no-acl", "--namespace", "team-*", code}, env); c != 0 {
 		t.Fatalf("remove --namespace = %d (%s)", c, errb)
 	}
-	if got, want := lines(), "rw "+code+" namespaces=yurei-system"; got != want {
+	if got, want := lines(), "rw "+code+" namespaces=team-system"; got != want {
 		t.Errorf("after remove --namespace: %q, want %q", got, want)
 	}
 	env, _, _ = f.env(0)

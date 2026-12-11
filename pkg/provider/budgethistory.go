@@ -64,7 +64,7 @@ import (
 //     last 24 h: a pod that kills itself in a loop drops its own oldest entry,
 //     never another pod's, so it cannot push other pods out of the windows.
 //     The windows then under-count that pod; the totals stay exact;
-//   - the intent ledger: a record, written BEFORE every k3sm-initiated stop, of
+//   - the intent list: a record, written BEFORE every k3sm-initiated stop, of
 //     which pod (or which container) k3sm is about to stop, so a later exit 137
 //     can be told apart from a SIGKILL k3sm did not send. Beside it, the
 //     identity of the latest termination classified per (pod UID, container),
@@ -160,7 +160,7 @@ const (
 	// budgetHistoryRingPerPod is the most ring entries of the last 24 h one pod
 	// holds (in this run); past it the pod's own oldest entry goes.
 	budgetHistoryRingPerPod = 16
-	// budgetIntentMax and budgetSeenMax bound the intent ledger and the
+	// budgetIntentMax and budgetSeenMax bound the intent list and the
 	// classified-termination list; past them the oldest entry goes first. Both
 	// are pruned by pod lifetime, so they hold only live pods' entries: a
 	// node-wide drain records one pod intent per pod, far under the bound.
@@ -1234,7 +1234,7 @@ func (r *runtimedRuntime) StopBudgetHistory() bool {
 // was read.
 //
 // It runs on the orphan reaper's tick, so a node with no apiserver client never
-// prunes by pod lifetime. Its ledger is still bounded: budgetIntentMax and
+// prunes by pod lifetime. Its intent list is still bounded: budgetIntentMax and
 // budgetSeenMax drop the oldest entry first, which is pruning by age at the
 // caps.
 func (r *runtimedRuntime) pruneBudgetHistory(listed map[string]bool, mark uint64) {

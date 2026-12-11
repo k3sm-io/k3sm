@@ -29,7 +29,7 @@ import (
 
 // Node-side pod admission under pressure: the kubelet eviction manager's
 // admit handler (pkg/kubelet/eviction/eviction_manager.go, managerImpl.Admit,
-// read at v1.36.2) and the rejection the kubelet records for a refused pod
+// read at v1.36.2 and unchanged in behavior at v1.37.1) and the rejection the kubelet records for a refused pod
 // (pkg/kubelet/kubelet.go, Kubelet.rejectPod), plus one k3sm rule from the
 // node budget.
 //
@@ -67,8 +67,8 @@ import (
 // either.
 
 // The kubelet's admission literals: the eviction manager's reason and message
-// (pkg/kubelet/eviction/helpers.go, v1.36.2, the message with its trailing
-// space) and rejectPod's message prefix (pkg/kubelet/kubelet.go).
+// (pkg/kubelet/eviction/helpers.go, v1.36.2 and identical at v1.37.1, the
+// message with its trailing space) and rejectPod's message prefix (pkg/kubelet/kubelet.go).
 const (
 	nodeConditionMessageFmt  = "The node had condition: %v. "
 	podRejectedMessagePrefix = "Pod was rejected: "

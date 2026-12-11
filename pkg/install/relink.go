@@ -128,8 +128,8 @@ func developerDirOf(dir string) (string, bool) {
 	return "", false
 }
 
-// shadowRelinker is the part of System that makes a Relink shadow copy
-// (B1786): the xcodebuild copy cloned out of Xcode.app.
+// shadowRelinker is the part of System that makes a Relink shadow copy:
+// the xcodebuild copy cloned out of Xcode.app.
 type shadowRelinker interface {
 	// RelinkRpaths rewrites every LC_RPATH of path that starts with
 	// @executable_path to the absolute, cleaned path it names when the binary

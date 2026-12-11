@@ -93,7 +93,7 @@ func closed(fd int) bool {
 	return errors.Is(err, unix.EBADF)
 }
 
-// U120 (the server's half): the activation calls launchd outside
+// The server's half: the activation calls launchd outside
 // syscall.ForkLock and confirms FD_CLOEXEC under it, never binds, closes the original, and
 // serves a close-on-exec duplicate that an exec'd child does not hold. It
 // activates once per process: a Close leaves the socket open and serving,

@@ -25,7 +25,7 @@ import (
 	"k3sm.io/k3sm/pkg/keystore/typed"
 )
 
-// TestExpiryCheckedOnSealedSeconds is review round 4, item 4: an expiry is
+// TestExpiryCheckedOnSealedSeconds: an expiry is
 // compared with the issue time as the envelope seals both, in whole
 // seconds, so an expiry less than a second after the clock (sealed equal
 // to the issue time) is refused, for a token and for an oauth access token.

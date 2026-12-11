@@ -33,8 +33,8 @@ limitations under the License.
 // two kinds of leftovers a crash makes: an upload session whose inode a commit
 // linked into blobs/ before it could remove the session (a second link, which
 // the store's session check refuses, so a cancel cannot), and a .tmp-<uuid>
-// link a blob replacement left before its rename, in .temps or, from an earlier
-// build, among the blobs. A temp link is never counted as a blob.
+// link a blob replacement left before its rename, in .temps or, defensively,
+// among the blobs. A temp link is never counted as a blob.
 //
 // Protection is on disk. Every mount, link and upload commit touches the
 // shared blob inode's mtime under the repository's lock, so age is the time
@@ -49,7 +49,8 @@ limitations under the License.
 // ErrChanged. Upload sessions are reaped only after taking their own lock
 // without waiting, so a session an upload holds is never touched.
 //
-// Three brakes bound the damage of a mistake. No sweep runs within one grace
+// Four brakes bound the damage of a mistake: the start grace, per-repository
+// review, the lost-rows stop and the half-delete stop. No sweep runs within one grace
 // period of the collector's start, so a write made just before a restart has
 // had its full grace. Review is per repository: the registry-state/gc-ran
 // marker names the repositories a report-only sweep has reviewed, and a sweep

@@ -38,11 +38,10 @@ import (
 	"testing"
 )
 
-// TestListenNetdNeverTakesTheSharedDirForRoot pins the 2026-09-02 boot-order
-// fix: the run directory is shared with the service user's own control socket,
-// its ownership policy belongs to `k3sm install`, and netd must never chown it
-// root:wheel. The old behavior locked _k3sm out of its own socket dir on every
-// boot. This is a source-shape pin (the unit tier cannot chown as non-root):
+// TestListenNetdNeverTakesTheSharedDirForRoot pins that netd never chowns the
+// run directory. It is shared with the service user's own control socket, its
+// ownership policy belongs to `k3sm install`, and a root:wheel chown would lock
+// _k3sm out of its own socket dir on every boot. This is a source-shape pin (the unit tier cannot chown as non-root):
 // the root:wheel chown is gone, and the service-user alignment is present.
 // The behavior is pinned by TestNetdAlignmentUsesTheOwnershipTable.
 func TestListenNetdNeverTakesTheSharedDirForRoot(t *testing.T) {

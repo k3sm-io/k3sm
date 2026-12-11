@@ -51,7 +51,7 @@ import (
 // It is deliberately NOT the ":port" form. `net.Listen("tcp", ":80")` yields a
 // DUAL-STACK [::] socket with IPV6_V6ONLY=0, which would additionally expose the
 // listener on every IPv6 link-local/SLAAC address — a surface neither the mesh
-// (IPv4 /24 AllowedIPs) nor the ratified parity argument (Docker Desktop's vpnkit
+// (IPv4 /24 AllowedIPs) nor the parity argument (Docker Desktop's vpnkit
 // and k3s' klipper-lb both publish IPv4) covers. netip.AddrFrom4 pins Is4().
 var wildcardBindAddr = netip.AddrFrom4([4]byte{})
 

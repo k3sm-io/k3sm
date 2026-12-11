@@ -51,7 +51,7 @@ func swappedGenerationEntry(t *testing.T, s *FileStore, server string) (authed, 
 	return authed, floorOnly, swapped
 }
 
-// U20: an rm's burial is one write(2) of every tombstone, the generation
+// An rm's burial is one write(2) of every tombstone, the generation
 // the pointer authenticates first, reserved by one block reservation for
 // the whole buffer.
 func TestRmBurialIsOneWrite(t *testing.T) {

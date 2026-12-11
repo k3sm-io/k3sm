@@ -53,7 +53,8 @@ const DeveloperModeMarkerPath = "/Library/k3sm.developer-mode"
 // developerModeMarkerMode is the marker's mode: root:wheel 0644.
 const developerModeMarkerMode fs.FileMode = 0o644
 
-// DeveloperModeMarkerContent is the one fixed line the marker carries.
+// DeveloperModeMarkerContent is the one line the marker carries: a fixed text
+// and the UTC time of the install that wrote it.
 func DeveloperModeMarkerContent(now time.Time) []byte {
 	return []byte("developer mode enabled by k3sm install on " + now.UTC().Format(time.RFC3339) + "\n")
 }

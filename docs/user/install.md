@@ -186,8 +186,9 @@ node credential. A server rewrites the admin kubeconfig for `--user`, or without
 the kubeconfig the last install wrote. With nothing installed and no `--user`, it refuses: there is
 nothing to update in place. A plain `sudo k3sm install` makes none of these checks and is unchanged.
 
-The app also updates itself and the cluster. It checks for a newer k3sm.app, and it can move the
-cluster to the k3sm release it carries, bound to that release's checksum with `--pin-sha256`.
+The app checks the signed release index for a newer k3sm.app and tells you; a new app version is
+a new download, and the app does not replace itself. It can also move the cluster to the k3sm
+release it carries, bound to that release's checksum with `--pin-sha256`.
 [Upgrade](upgrade.md#updating-from-k3smapp) describes both beside the command-line path, which is
 unchanged, and [Privacy](privacy.md) lists what the check sends.
 

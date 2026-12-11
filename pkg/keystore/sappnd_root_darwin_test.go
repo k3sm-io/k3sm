@@ -30,7 +30,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestSappndMeasuredFacts is U195, root-run: it pins the 2026-11-23 probe
+// TestSappndMeasuredFacts, root-run: it pins the 2026-11-23 probe
 // table the swap rests on (docs/design/keystore.md § "SF_APPEND, as
 // measured"). On an SF_APPEND file root's fchown, fchmod, rename, link,
 // unlink and O_TRUNC open each fail with EPERM; a file handed to the
@@ -49,7 +49,7 @@ import (
 // Only root can set the flag, so it skips unless root.
 func TestSappndMeasuredFacts(t *testing.T) {
 	if !asRoot() {
-		t.Skip("root-run (U195): run as root through hack/acceptance/keystore.sh --root")
+		t.Skip("root-run: run as root through hack/acceptance/keystore.sh --root")
 	}
 	svcUID, svcGID := serviceIDs(t)
 	// The service user must reach the source files for the link probes
@@ -191,7 +191,7 @@ func TestSappndMeasuredFacts(t *testing.T) {
 	}
 
 	// What the clone carries from the source (cloneFileAt's flags, measured
-	// 2026-11-23, U195): from the service user's SF_APPEND file with an
+	// 2026-11-23): from the service user's SF_APPEND file with an
 	// extended attribute and an extended ACL, the clone carries the
 	// extended attribute and not the ACL (no CLONE_ACL: it takes only what
 	// its directory would pass on, and the root-only staging directory has
@@ -372,7 +372,7 @@ func TestSappndMeasuredFacts(t *testing.T) {
 	}
 }
 
-// TestSappndDirectorySwap is U195's second table, root-run: it pins the
+// TestSappndDirectorySwap is the second table, root-run: it pins the
 // 2026-11-23 directory-swap probe (docs/design/keystore.md § "SF_APPEND,
 // as measured"). A live directory, root's 0755, holds the service user's
 // 0600 flagged log; a root-only 0700 staging directory holds a replacement
@@ -389,7 +389,7 @@ func TestSappndMeasuredFacts(t *testing.T) {
 // SF_APPEND, one link.
 func TestSappndDirectorySwap(t *testing.T) {
 	if !asRoot() {
-		t.Skip("root-run (U195): run as root through hack/acceptance/keystore.sh --root")
+		t.Skip("root-run: run as root through hack/acceptance/keystore.sh --root")
 	}
 	svcUID, svcGID := serviceIDs(t)
 	// As in TestSappndMeasuredFacts: the service user must reach the tree,

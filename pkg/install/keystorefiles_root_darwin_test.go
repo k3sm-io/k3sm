@@ -35,7 +35,7 @@ import (
 )
 
 // The root-run half of install's log creation (docs/design/keystore.md §
-// "The swap", install's procedure; row U90): run as root with the real
+// "The swap", install's procedure): run as root with the real
 // file-attribute writer and SF_APPEND set for real; non-root it skips, and
 // the root-run row fails on a SKIP. Every failure names the hook, the
 // operation, the route, the errno got and wanted, and the error install
@@ -98,7 +98,7 @@ func instServiceIDs(t *testing.T) (int, int) {
 func newInstRoot(t *testing.T, existing bool) *instRoot {
 	t.Helper()
 	if os.Geteuid() != 0 {
-		t.Skip("root-run (U90): run as root through hack/acceptance/keystore.sh --root")
+		t.Skip("root-run: run as root through hack/acceptance/keystore.sh --root")
 	}
 	r := &instRoot{t: t, dfd: -1, own: -1, existing: existing, heldLogs: -1, heldDir: -1, heldLog: -1}
 	r.svcUID, r.svcGID = instServiceIDs(t)
@@ -456,7 +456,7 @@ func (r *instRoot) checkDone(what string, err error) {
 }
 
 // TestKeystoreLogCreationRefusesServiceUserAtEveryStep is install's half
-// of U90, root-run: install creates each missing log's directory in
+// of the log-creation gate, root-run: install creates each missing log's directory in
 // keystore-staging/, its log flagged before it is reachable, and places it
 // with RENAME_EXCL. With no log present, and with the floor log present
 // (the service user then holding an O_APPEND descriptor on it and one on

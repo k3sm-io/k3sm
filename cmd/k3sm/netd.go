@@ -306,8 +306,7 @@ type logPolicyEnsurer interface {
 // install stayed gone. A macOS upgrade does exactly that: /var/log came back
 // with /var/log/k3sm root:wheel 0744 and no agent.log, and without
 // /var/log/pods or /var/log/containers. launchd then could not open the _k3sm
-// agent's StandardOutPath as _k3sm and refused to start it, and once that was
-// fixed by hand the agent exited on the missing /var/log/pods. netd is the one
+// agent's StandardOutPath as _k3sm and refused to start it, and with that fixed by hand the agent exited on the missing /var/log/pods. netd is the one
 // k3sm job that runs as root and launchd starts it before the _k3sm jobs, so
 // re-applying here repairs the trees on the next boot with nobody involved.
 //
@@ -735,21 +734,20 @@ func serviceGID() int {
 // stale socket, listens, and sets the socket group + 0660 mode so the _k3sm
 // control plane can connect (the SCM_CREDS uid verifier is the authoritative
 // peer gate on top). It splits into a REFUSAL and an ALIGNMENT, because the two
-// data-root failures netd has actually caused want opposite responses.
+// data-root failures it guards against want opposite responses.
 //
-// REFUSE (2026-09-05): when the data root is declared in /etc/fstab as a mount
-// point but nothing is mounted there, netd creates and chowns NOTHING and
-// returns dataroot.Refusal. Creating <root>/run inside the bare mountpoint
-// hides the real volume; on the day this was found netd made that shadow
-// root-owned, the _k3sm server could not create its work-dir beside it, and the
-// server crash-looped ~500 times. The kinder-looking outcome is the worse one:
+// REFUSE: when the data root is declared in /etc/fstab as a mount point but
+// nothing is mounted there, netd creates and chowns NOTHING and returns
+// dataroot.Refusal. Creating <root>/run inside the bare mountpoint hides the
+// real volume; a root-owned shadow leaves the _k3sm server unable to create its
+// work-dir beside it, so the server crash-loops. The kinder-looking outcome is the worse one:
 // a service-user-owned shadow would have let the control plane build a fresh,
 // empty datastore over a perfectly good one. launchd's KeepAlive re-runs netd,
 // so this refusal repeats — one line per attempt — until the volume is mounted.
 //
 // ALIGN: otherwise netd applies the install ownership table (install.OwnershipOf)
-// to what it finds — see alignStateRoot, alignRootTrees and alignServiceTrees. The data root is root's, root:wheel
-// 0755, so a root an older build left owned by the service user is healed here,
+// to what it finds — see alignStateRoot, alignRootTrees and alignServiceTrees.
+// The data root is root's, root:wheel 0755, so a root an older build left owned by the service user is healed here,
 // at the next netd start, and never re-owned to the service user; the trees the
 // unprivileged daemons write under it are the service user's, and netd creates
 // any that are missing, because under a root-owned root the service user cannot.
@@ -759,10 +757,9 @@ func serviceGID() int {
 // Their contents are never touched.
 //
 // netd runs as root, so it needs no ownership of the run directory to create
-// its socket inside it, and it never takes that directory for root: that was
-// the 2026-09-02 boot-order bug in which install set _k3sm 0700, netd re-owned
-// root:wheel on bootstrap, and the server's dial failed permission-denied in a
-// crash loop. When the service user does not exist yet (a pre-install posture)
+// its socket inside it, and it never takes that directory for root: with install
+// setting it _k3sm 0700, a netd that re-owned it root:wheel on bootstrap would
+// leave the server's dial failing permission-denied in a crash loop. When the service user does not exist yet (a pre-install posture)
 // netd logs and leaves the service-user trees exactly as they are.
 func listenNetd(socket, dataRoot string, gid int, own ownership) (net.Listener, error) {
 	dir := filepath.Dir(socket)
@@ -862,8 +859,8 @@ func missingLevels(own ownership, root, dir string) []string {
 }
 
 // alignTargets is created plus the socket dir when that already existed but has
-// drifted off the service user — the case the 2026-09-02 fix exists for, which
-// a create-time-only alignment would stop healing. Levels that already existed
+// drifted off the service user — the boot-order case above, which a
+// create-time-only alignment would stop healing. Levels that already existed
 // and are already correct are left untouched.
 func alignTargets(own ownership, created []string, dir string, uid int) []string {
 	dir = filepath.Clean(dir)

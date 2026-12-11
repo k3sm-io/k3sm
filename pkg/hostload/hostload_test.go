@@ -144,7 +144,7 @@ func newTestReconciler(t *testing.T, cs *fake.Clientset) (*Reconciler, *fakeCloc
 	return r, c
 }
 
-// TestReconcileTaintsExactlyTheBusyNodes is the B1855 unit gate: a busy node
+// TestReconcileTaintsExactlyTheBusyNodes is the busy-host unit gate: a busy node
 // gains the PreferNoSchedule taint, a calm one loses it, every other taint
 // survives, and a second pass writes nothing.
 func TestReconcileTaintsExactlyTheBusyNodes(t *testing.T) {

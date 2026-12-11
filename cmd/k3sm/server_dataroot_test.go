@@ -37,7 +37,7 @@ func (s strictFS) ReadFile(path string) ([]byte, error) {
 }
 
 // TestServerRefusesShadowedDataRoot pins the control plane's half of the
-// 2026-09-05 fix: it will not create its work-dir inside a data root that is
+// data-root guard: it will not create its work-dir inside a data root that is
 // declared as a mount point but is not mounted.
 func TestServerRefusesShadowedDataRoot(t *testing.T) {
 	const root = "/var/lib/k3sm"

@@ -105,7 +105,7 @@ func TestServerMeshKeyRefusesAnUnusableFile(t *testing.T) {
 }
 
 // TestServerMeshKeyRefIsNotTheAgentRef: a server and a joined worker on ONE Mac
-// (the single-host acceptance posture) both provision into install.MeshKeyDir, so
+// both provision into install.MeshKeyDir, so
 // a shared ref would have each overwrite the other's identity.
 func TestServerMeshKeyRefIsNotTheAgentRef(t *testing.T) {
 	if serverMeshKeyRef == meshKeyRef {

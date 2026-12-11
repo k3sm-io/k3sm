@@ -33,8 +33,8 @@ import (
 // `k3sm agent` backs off for half a minute between terminal start attempts, and
 // `k3sm install` waits one join budget for the node to appear. A failure
 // recorded AFTER the sleep would land after the install had already given up,
-// with nothing to say about why — which is the state the 2026-09-17 install was
-// in when it announced a join that had not happened. So the record is written
+// with nothing to say about why — which is how an install could announce a
+// join that had not happened. So the record is written
 // first, and this test reads it while the backoff is still running.
 func TestAgentTerminalRecordsBeforeItBacksOff(t *testing.T) {
 	dir := t.TempDir()
@@ -94,8 +94,8 @@ func TestAgentTerminalRecordsBeforeItBacksOff(t *testing.T) {
 // TestRunAgentRecordsEveryStartFailure is the structural half: runAgent cannot
 // be called from a unit test (it boots a real node), but the property that
 // matters is that EVERY start failure reaches the record — not only the ones
-// that happen to pass through agentTerminal. The 2026-09-17 fault ("persist
-// node-password: permission denied") was on one of the paths that does not.
+// that happen to pass through agentTerminal. A fault such as "persist
+// node-password: permission denied" is on one of the paths that does not.
 //
 // So the wiring is asserted where it lives: runAgent delegates its body to
 // agentStart and records whatever comes back that has not already been counted.

@@ -122,12 +122,12 @@ func (r *runtimedRuntime) warnXcodeToolchainUngranted(ctx context.Context, pod *
 		msgXcodeToolchainUngranted(r.developerDir))
 }
 
-// xcodebuildCopyTimeout bounds the one codesign run diagnoseXcodebuildCopy makes.
+// xcodebuildCopyTimeout bounds the codesign runs diagnoseXcodebuildCopy makes.
 const xcodebuildCopyTimeout = 10 * time.Second
 
-// xcodebuildCopyProblem returns "" when this node's re-signed xcodebuild copy
-// can serve a pod granted developerDir, and otherwise one sentence saying why
-// it cannot. It is the package's seam onto three host facts (the shadow
+// xcodebuildCopyProblem returns "" when this node's five re-signed Xcode tool
+// copies (xcodeBuildCopies) can serve a pod granted developerDir, and otherwise
+// one sentence saying why they cannot. It is the package's seam onto three host facts (the shadow
 // directory's contents, its manifest, and the live Xcode's code directory
 // hash): production keeps this value, tests replace it, exactly as
 // lookupDeveloperDir is replaced, so no unit test reads the developer's own
@@ -174,7 +174,7 @@ func copyIsTrusted(p string) bool {
 type xcodeCopy struct{ name, source string }
 
 // xcodeBuildCopies are the copies an xcodebuild build needs, in the order the
-// Event names them: xcodebuild itself and xcrun (B1786), and the asset-catalog
+// Event names them: xcodebuild itself and xcrun, and the asset-catalog
 // and Interface Builder compilers actool, ibtool and ibtoold, which are signed
 // with library validation, so they refuse the path-rebase shim and fail their
 // atomic writes without a re-signed copy. Each is the copy `sudo k3sm install`

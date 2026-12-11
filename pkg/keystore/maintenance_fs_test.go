@@ -35,7 +35,8 @@ import (
 // The maintenance verbs' filesystem safety (docs/design/keystore.md § "Root
 // maintenance verbs"), as far as a non-root test reaches: the attribute
 // writer records each call and changes nothing, and the flag source reports
-// SF_APPEND. The root-run halves are cmd/k3sm's U68, U90 and U118.
+// SF_APPEND. The root-run halves are in cmd/k3sm
+// (keysmaint_root_darwin_test.go).
 
 // inoCall is one attribute call and the inode its descriptor held.
 type inoCall struct {
@@ -131,7 +132,7 @@ var maintVerbs = []maintVerb{
 	}},
 }
 
-// TestSwapCallOrder (U118's order): each verb hands the new log to the
+// TestSwapCallOrder: each verb hands the new log to the
 // service user, sets its mode and flags it, in that order, while it is in
 // keystore-staging/, and those are the verb's only calls on a reachable or
 // new file: the old log takes none while reachable (its flag is cleared
@@ -523,7 +524,7 @@ func TestOldLogUnflaggedServiceOwnedRefused(t *testing.T) {
 }
 
 // TestAuditRootRefusesMissingLogInMaintenance: with no user scopes a
-// missing audit log is Phase A and AuditRoot writes nothing; while the
+// missing audit log means no log yet and AuditRoot writes nothing; while the
 // maintenance marker stands it was removed (the swap never leaves it
 // missing), and AuditRoot says so, naming install, instead of skipping the
 // line.

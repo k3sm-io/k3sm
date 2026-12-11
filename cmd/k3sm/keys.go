@@ -51,7 +51,7 @@ const keysUsage = `Usage:
         create the entry at version 1; the value is read from FILE, or from
         stdin with "-" (the default), never from an argument
   sudo k3sm keys list [-o table|json]
-        one line per entry: name, kind, current version, created (UTC),
+        (alias: ls) one line per entry: name, kind, current version, created (UTC),
         fingerprint and status (ok, or corrupt with the reason); exits 1 if
         any entry is corrupt
   sudo k3sm keys show system/<name> [--version N] [--reveal [--yes]]
@@ -90,7 +90,12 @@ const keysUsage = `Usage:
         would drop a deletion since the backup to fit the floor refuses;
         --accept-drops writes it anyway, dropping the oldest deletions,
         printing each one, and exits 4. --dry-run prints the report the
-        merge would make and writes and renames nothing
+        merge would make and writes and renames nothing. --undo is the
+        reverse merge that undoes a restore, run after the floor moves
+        docs/user/keys.md describes: it reads the record the restore's
+        merge left (refusing when there is none) and reports apart the
+        versions that restore retired, which --keep brings back, and the
+        entries deleted since, which stay deleted (--keep of one refuses)
   sudo k3sm keys floor --rebuild
         rebuild the user-scope floor log after a restore, or when it is
         damaged or past its bounds: carry the old floor's tombstones and
@@ -119,8 +124,8 @@ const keysUsage = `Usage:
         the archives off the Mac first, then pass --discard-oldest
 
 Names are scope-qualified: system/<name>, where <name> is 1 to 253 bytes of
-dot-separated labels of lowercase letters, digits and '-'. This build
-supports the system scope only.
+dot-separated labels of lowercase letters, digits and '-'. Entry names take the
+system scope only; a user scope can only be removed (rm-scope) or rebuilt (floor --rebuild).
 
 A value never comes from the command line, where every local user could read
 it with ps. Pipe it in, or keep it in a file only root can read:
@@ -212,7 +217,7 @@ type keysStore interface {
 	MergePending() error
 }
 
-// keysAudit is what a root verb's audit line is made from (U52): the store
+// keysAudit is what a root verb's audit line is made from: the store
 // the verb opened, which a verb refused before it opens none leaves nil,
 // and the entry name it parsed. runKeysWith writes the line once the verb
 // returns.
@@ -1210,7 +1215,7 @@ func keysFloorMerge(ctx context.Context, args []string, env keysEnv) int {
 	v.fs.Var(&keep, "keep", "keep this entry's restored version live (system/<name>; repeatable)")
 	acceptDrops := v.fs.Bool("accept-drops", false, "write a merge that has to drop deletions since the backup to fit the floor, printing each one")
 	dryRun := v.fs.Bool("dry-run", false, "print the report the merge would make; write and rename nothing")
-	undo := v.fs.Bool("undo", false, "the reverse merge of an undo: report the versions the restore retired apart from the entries deleted since")
+	undo := v.fs.Bool("undo", false, "the reverse merge that undoes a restore: report the versions the restore retired (--keep brings them back) apart from the entries deleted since")
 	pos, err := v.parse(args)
 	if err != nil {
 		return keysBadUsage
@@ -1629,7 +1634,7 @@ func keysRewrap(ctx context.Context, args []string, env keysEnv) int {
 	if err != nil {
 		return v.failf(keysRefused, "%v", err)
 	}
-	// U101: while user scopes exist, say before the run and again after it
+	// While user scopes exist, say before the run and again after it
 	// that Rewrap does not re-key them. The closing check is made again once
 	// Rewrap returns, so a .user that appeared during the run is warned of.
 	users, err := s.UserScopesExist(ctx)

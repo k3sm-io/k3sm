@@ -158,7 +158,7 @@ func (s *FileStore) countUnaudited() {
 
 // UnauditedOps is the number of user-scope operations that committed, or
 // may have committed, with no audit line, and that no root audit --rotate
-// has written yet: the count doctor shows (U112). A revocation whose append
+// has written yet: the count doctor shows. A revocation whose append
 // failed after its commit is counted, and so is a rotate, rm or withdraw
 // that panicked under the store lock, whether or not it committed. The
 // count names no uid or entry: for a panic, the socket listener's log line

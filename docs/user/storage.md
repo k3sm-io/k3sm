@@ -179,7 +179,7 @@ you name, and can be repeated:
 
 ```sh
 sudo k3sm share add --namespace build /Volumes/datasets
-k3sm share add --namespace yurei-app /Users/you/Code/app
+k3sm share add --namespace team-app /Users/you/Code/app
 k3sm share add --namespace team-a --namespace 'team-b-*' /Users/you/Code/shared
 ```
 
@@ -189,11 +189,11 @@ namespace.
 
 A pattern admits any namespace anyone can create with that prefix, now or later. Scope a share by a
 pattern only where creating namespaces is controlled by you, the cluster operator, and end the
-prefix at a hyphen (`yurei-*`, not `yurei*`, which would also admit a namespace named `yureish`). In the file a limited share is one line with a `namespaces=` field:
+prefix at a hyphen (`team-*`, not `team*`, which would also admit a namespace named `teamwork`). In the file a limited share is one line with a `namespaces=` field:
 
 ```text
 <mode> <path> [namespaces=<ns>,<ns>,...]
-rw /Users/you/Code/app namespaces=yurei-app
+rw /Users/you/Code/app namespaces=team-app
 ro /Volumes/datasets namespaces=build,team-b-*
 rw /opt/scratch
 ```
@@ -228,12 +228,12 @@ One path may have a line per namespace set, each with its own mode, so a tree ca
 for one namespace and read-only for others:
 
 ```text
-rw /Users/you/Code namespaces=yurei-system
-ro /Users/you/Code namespaces=yurei-*
+rw /Users/you/Code namespaces=team-system
+ro /Users/you/Code namespaces=team-*
 ```
 
-`yurei-system` matches `yurei-*` as well, but the first line names it exactly, so it gets read-write;
-every other `yurei-` namespace matches only the pattern and gets read-only, and its read-write mount
+`team-system` matches `team-*` as well, but the first line names it exactly, so it gets read-write;
+every other `team-` namespace matches only the pattern and gets read-only, and its read-write mount
 is refused.
 
 A share for every namespace keeps admitting every namespace that no narrower line for its path
@@ -247,14 +247,14 @@ line for exactly those namespaces. `k3sm share list` shows each line with its na
 The node admin can also cap the namespaces a delegated user's shares may name:
 
 ```sh
-sudo k3sm share delegate --user you --namespaces 'yurei-*' /Users/you/Code
+sudo k3sm share delegate --user you --namespaces 'team-*' /Users/you/Code
 ```
 
 The delegation line in the root-owned file then reads
-`delegate uid=<uid> user=you modes=<modes> namespaces=yurei-* /Users/you/Code`.
+`delegate uid=<uid> user=you modes=<modes> namespaces=team-* /Users/you/Code`.
 Under a cap, each namespace a user's share names must be within it: a name must equal a capped name
 or start with a capped pattern's prefix, and a pattern must be at least as narrow as a capped
-pattern (`yurei-app-*` is within `yurei-*`, `yu*` is not). A share the user adds with no
+pattern (`team-app-*` is within `team-*`, `te*` is not). A share the user adds with no
 `--namespace` takes the cap. A line outside the cap is not admitted and shows under "not admitted"
 in `k3sm share list`. A delegation with no `--namespaces` lets the user choose any namespaces, or
 none.
@@ -276,34 +276,34 @@ The namespace and the mode are enforced by the Pod's sandbox profile, per Pod. T
 gets the read-write entry, and a read-only line for another namespace relies on the profile, not on
 the permissions, to stay read-only.
 
-#### Per-Project Shares (Yureisha)
+#### Per-Project Shares
 
-Yureisha runs its controller in `yurei-system` and each project in its own namespace,
-`yurei-<project>`. Shared as one read-write line for every namespace, `/Users/you/Code` lets any
-project's Pod write every repository. Instead, keep the code root read-write for `yurei-system`,
+Suppose a platform runs its controller in `team-system` and each project in its own namespace,
+`team-<project>`. Shared as one read-write line for every namespace, `/Users/you/Code` lets any
+project's Pod write every repository. Instead, keep the code root read-write for `team-system`,
 give every project namespace the root read-only, and give each project its own repositories
 read-write:
 
 ```sh
-sudo k3sm share delegate --user you --modes rw,ro,socket --namespaces 'yurei-*' /Users/you/Code   # once
-k3sm share add --namespace yurei-system /Users/you/Code             # replaces the line for every namespace
-k3sm share add --read-only --namespace 'yurei-*' /Users/you/Code
-k3sm share add --namespace yurei-app /Users/you/Code/app
-k3sm share add --namespace yurei-site /Users/you/Code/site
+sudo k3sm share delegate --user you --modes rw,ro,socket --namespaces 'team-*' /Users/you/Code   # once
+k3sm share add --namespace team-system /Users/you/Code             # replaces the line for every namespace
+k3sm share add --read-only --namespace 'team-*' /Users/you/Code
+k3sm share add --namespace team-app /Users/you/Code/app
+k3sm share add --namespace team-site /Users/you/Code/site
 ```
 
 Your list then holds:
 
 ```text
-rw /Users/you/Code namespaces=yurei-system
-ro /Users/you/Code namespaces=yurei-*
-rw /Users/you/Code/app namespaces=yurei-app
-rw /Users/you/Code/site namespaces=yurei-site
+rw /Users/you/Code namespaces=team-system
+ro /Users/you/Code namespaces=team-*
+rw /Users/you/Code/app namespaces=team-app
+rw /Users/you/Code/site namespaces=team-site
 ```
 
-A Pod in `yurei-app` can mount `/Users/you/Code/app` read-write, and `/Users/you/Code` or any other
-repository under it only read-only. A Pod in `yurei-system` can mount the whole tree read-write. A
-Pod in any namespace outside `yurei-*`, such as `default`, can mount none of it. If
+A Pod in `team-app` can mount `/Users/you/Code/app` read-write, and `/Users/you/Code` or any other
+repository under it only read-only. A Pod in `team-system` can mount the whole tree read-write. A
+Pod in any namespace outside `team-*`, such as `default`, can mount none of it. If
 `/Users/you/Code` was added by the node admin rather than under the delegation, make the first two
 lines with `sudo k3sm share add` instead.
 

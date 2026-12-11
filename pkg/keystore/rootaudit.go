@@ -37,8 +37,8 @@ const auditViaRoot = "root"
 // exclusive store lock, as every append does.
 //
 // The line is written only once install has created the audit log: before
-// that the system scope works as in Phase A and AuditRoot writes nothing
-// and returns nil. A log that is missing while user scopes exist, or one
+// that the system scope works without an audit log and AuditRoot writes
+// nothing and returns nil. A log that is missing while user scopes exist, or one
 // the check refuses (flag clear, not the service user's), is an error: the
 // verb has run, and the caller reports that its line was not written. So is
 // a missing log while the maintenance marker stands: the maintenance verbs

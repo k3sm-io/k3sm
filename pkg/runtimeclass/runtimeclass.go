@@ -143,15 +143,15 @@ const managedLabel = "k3sm.io/managed"
 // scheduler subtracts Overhead.PodFixed from node allocatable when admitting a vm
 // pod, so without it the scheduler accounts ZERO micro-VM overhead and oversubscribes
 // the node. It is a deliberately conservative floor to be REFINED by a VZ-boot
-// lab run, NOT a measured exact figure. 256Mi (not 128Mi: 128Mi would be consumed by the
+// measurement, NOT a measured exact figure. 256Mi (not 128Mi: 128Mi would be consumed by the
 // VMM process alone, re-admitting the very oversubscription this fixes; cf. Kata
 // Containers' 160–256Mi defaults).
 //
 // MEMORY-ONLY by design — there is deliberately no PodFixed[cpu]. k3sm CPU is
 // best-effort QoS, not CFS-enforced (see ../provider/translate.go podQOSClass),
 // so a cpu Overhead term would misrepresent a
-// reservation k3sm cannot enforce; a cpu term is additive later only if the lab
-// justifies it.
+// reservation k3sm cannot enforce; a cpu term is additive later only if a
+// measurement justifies it.
 //
 // THREE DISTINCT memory figures must not be conflated (a future maintainer must NOT
 // double-count — the provider must never fold this overhead into the guest RAM):

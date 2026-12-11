@@ -31,12 +31,12 @@ import (
 
 // The tests for MergeFloor, which carries the moved-aside floor's burials
 // into the floor a restore put back (docs/design/keystore.md § "Pointer
-// sequence and floor", gate row U192).
+// sequence and floor").
 
 // mgen is the hex generation numbered i.
 func mgen(i int) string { return fmt.Sprintf("%032x", i) }
 
-// TestFloorMergeSemantics (U192): merge adds every burial the restored
+// TestFloorMergeSemantics: merge adds every burial the restored
 // floor lacks, in the moved-aside floor's order and newer than the restored
 // floor's own; counts the ones already present; buries a generation the
 // restored floor holds live (reported), unless keep names it (reported
@@ -87,7 +87,7 @@ func TestFloorMergeSemantics(t *testing.T) {
 	}
 }
 
-// TestFloorMergeCapsAndPrune (U192): a merge past the per-name cap drops the
+// TestFloorMergeCapsAndPrune: a merge past the per-name cap drops the
 // name's oldest, and a merge past the tombstone budget is pruned oldest
 // first; MergeFloor reports and logs every burial dropped.
 func TestFloorMergeCapsAndPrune(t *testing.T) {
@@ -149,7 +149,7 @@ func TestFloorMergeCapsAndPrune(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRefusesUntrusted (U192): the guard file is parsed by
+// TestFloorMergeRefusesUntrusted: the guard file is parsed by
 // parseFloor and judged as the floor is, so a malformed or symlinked one is
 // refused and the live floor is left as it was.
 func TestFloorMergeRefusesUntrusted(t *testing.T) {
@@ -208,7 +208,7 @@ func readFloorFile(t *testing.T, server string) floor {
 	return fl
 }
 
-// TestFloorMergeBuriesRevokedLive (U192): a generation the moved-aside floor
+// TestFloorMergeBuriesRevokedLive: a generation the moved-aside floor
 // buries and the restored floor holds live (a key revoked since the backup)
 // is buried by the merge, never left live.
 func TestFloorMergeBuriesRevokedLive(t *testing.T) {
@@ -220,7 +220,7 @@ func TestFloorMergeBuriesRevokedLive(t *testing.T) {
 	}
 }
 
-// TestMergeFloorKeep (U192): MergeFloor with a keep set leaves that entry's
+// TestMergeFloorKeep: MergeFloor with a keep set leaves that entry's
 // restored generation live and reports it, buries the others' revoked live
 // generations, and refuses a keep name that is not a valid name.
 func TestMergeFloorKeep(t *testing.T) {
@@ -250,7 +250,7 @@ func TestMergeFloorKeep(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRetiresAsideLive (U192): a live generation in the
+// TestFloorMergeRetiresAsideLive: a live generation in the
 // moved-aside floor that the restored floor does not hold live, under
 // another generation or not at all, is buried (counted as retired). keep
 // spares it only when the restored floor holds no live record of the name:
@@ -297,7 +297,7 @@ func TestFloorMergeRetiresAsideLive(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRefusesUntrustedPlace (U192): the guard file and the data
+// TestFloorMergeRefusesUntrustedPlace: the guard file and the data
 // root holding it are judged as the floor and the data root are: a data
 // root group- or other-writable, a file another uid owns (the floorUID seam
 // stands in for root) and a mode-0666 file are each refused, and the live
@@ -362,7 +362,7 @@ func TestFloorMergeRefusesUntrustedPlace(t *testing.T) {
 	}
 }
 
-// TestMergeFloorRefusesDroppingItsOwnBurials (U192): a merge whose write
+// TestMergeFloorRefusesDroppingItsOwnBurials: a merge whose write
 // would prune a burial it adds itself (a merged or retired generation, or a
 // revoked live one it buries) is refused before anything is written, as
 // errFloorFull, and its input is left in place, so the guard stays.
@@ -397,7 +397,7 @@ func TestMergeFloorRefusesDroppingItsOwnBurials(t *testing.T) {
 	}
 }
 
-// TestFloorMergeKeepRecordsAsideLive (U192): --keep on a name the restored
+// TestFloorMergeKeepRecordsAsideLive: --keep on a name the restored
 // floor does not record writes a live record of the moved-aside generation
 // at its sequence, fenced one past the higher of its sequence and mark, so
 // an older copy of that generation is refused and the copy at the recorded

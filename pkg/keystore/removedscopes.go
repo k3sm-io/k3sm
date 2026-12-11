@@ -50,7 +50,8 @@ const (
 	// every uid; a full record keeps rm-scope working (RemoveScope).
 	maxRemovedScopeKeys = 1024
 	// maxRemovedScopesSize bounds the file: the most keys at the longest
-	// uid, each record about 100 bytes, is about 100 KiB.
+	// uid, each record about 100 bytes, is about 100 KiB, well inside the
+	// 256 KiB bound.
 	maxRemovedScopesSize = 256 << 10
 	// removedScopesVersion is the file's format version.
 	removedScopesVersion = 1

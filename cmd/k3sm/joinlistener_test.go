@@ -160,7 +160,7 @@ func TestJoinSupervisorRebindsAfterTransientFailure(t *testing.T) {
 		// REAL address and lets the REAL net.Listen fail against it, so the
 		// errors.Is unwrap is exercised on the shape darwin actually produces
 		// (*net.OpError → *os.SyscallError → syscall.EADDRINUSE). A future Go or
-		// darwin that wraps it differently reddens here rather than in a lab, where
+		// darwin that wraps it differently reddens here rather than on real hardware, where
 		// it would present as a supervisor that never comes back.
 		held, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

@@ -142,10 +142,10 @@ type ReadForExecReply struct {
 // stays open.
 var ErrRequestRefused = errors.New("keystore socket: request refused")
 
-// reasonDeliverySlice is why deliver, withdraw and deliveries are refused:
-// they arrive with the delivery slice. Until then each answers refused, a
-// stable code, rather than unknown-op.
-const reasonDeliverySlice = "the delivery operations are not served yet"
+// reasonDeliveryNotServed is why deliver, withdraw and deliveries are
+// refused: the socket does not serve them. Each answers refused, a stable
+// code, rather than unknown-op.
+const reasonDeliveryNotServed = "the delivery operations are not served on the socket"
 
 func refusedf(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrRequestRefused}, args...)...)
@@ -327,15 +327,15 @@ func (o ops) readForExec(ctx context.Context, req Request) (Reply, error) {
 	return Reply{Header: ReadForExecReply{Version: v.Version}, Value: val}, nil
 }
 
-// notServed answers op, an operation of the delivery slice, refused, once
-// the store admitted it: the placeholder keeps the limits and the
-// fail-closed rule the operation will have.
+// notServed answers op, a delivery operation the socket does not serve,
+// refused, once the store admitted it, so the operation keeps the socket's
+// limits and fail-closed rule.
 func (o ops) notServed(op string) opFunc {
 	return func(_ context.Context, req Request) (Reply, error) {
 		if err := o.store.Admit(req.Peer, op); err != nil {
 			return Reply{}, err
 		}
-		return Reply{}, fmt.Errorf("%w: %w: %s", ErrRequestRefused, errNotServed, reasonDeliverySlice)
+		return Reply{}, fmt.Errorf("%w: %w: %s", ErrRequestRefused, errNotServed, reasonDeliveryNotServed)
 	}
 }
 

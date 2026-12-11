@@ -28,7 +28,7 @@ import (
 	"testing"
 )
 
-// TestFloorMergeRerunAfterDelete (U192): rm is never refused while a merge
+// TestFloorMergeRerunAfterDelete: rm is never refused while a merge
 // is pending. After a first run whose floor write landed and whose tree move
 // failed, rm of a staged entry succeeds; the rerun accepts the live floor,
 // the written one plus that burial, finishes from the record without
@@ -79,7 +79,7 @@ func TestFloorMergeRerunAfterDelete(t *testing.T) {
 	}
 }
 
-// TestFloorMergeDeleteBeforeFloorWrite (U192): rm after a first run that
+// TestFloorMergeDeleteBeforeFloorWrite: rm after a first run that
 // wrote its record and stopped before the floor write succeeds, and the
 // rerun, finding the floor it read plus that burial, merges and keeps it.
 func TestFloorMergeDeleteBeforeFloorWrite(t *testing.T) {
@@ -114,7 +114,7 @@ func TestFloorMergeDeleteBeforeFloorWrite(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRerunNonMonotone (U192): a live floor that differs from the
+// TestFloorMergeRerunNonMonotone: a live floor that differs from the
 // written one by more than added burials (a burial removed, a sequence
 // lowered, a live record of another generation) fails closed, committed,
 // and nothing is written.

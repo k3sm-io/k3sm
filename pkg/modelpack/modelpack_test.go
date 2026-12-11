@@ -400,8 +400,8 @@ func TestRefusesCaseCollidingPaths(t *testing.T) {
 	}
 }
 
-// TestRefusesCodeFilesBeforeReading pins BR4: a code or pickle file is
-// refused by its name, before any byte of any file is read. The .py here is
+// TestRefusesCodeFilesBeforeReading pins the code-file refusal: a code or
+// pickle file is refused by its name, before any byte of any file is read. The .py here is
 // unreadable, so a build that opened it would fail with a permission error
 // instead of the refusal.
 func TestRefusesCodeFilesBeforeReading(t *testing.T) {

@@ -24,7 +24,7 @@ import (
 	"k3sm.io/k3sm/pkg/keystore"
 )
 
-// TestDoctorWarnsOnLogOvershoot (U84): a log past its hard cap is a
+// TestDoctorWarnsOnLogOvershoot: a log past its hard cap is a
 // keystore-logs WARN naming its overshoot in bytes, with the audit
 // --rotate hint for the audit log and the floor --rebuild hint for the
 // floor; a log at or below the hard cap names no overshoot. The sizes are

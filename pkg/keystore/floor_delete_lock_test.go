@@ -29,9 +29,9 @@ import (
 
 // The tests for Delete burying before the steps the service user controls:
 // keystore/.lock and the judgment of keystore/ (docs/design/keystore.md §
-// "Concurrency", gate row G23).
+// "Concurrency").
 
-// TestDeleteBuriesUnderHeldEntryLock (G23): with keystore/.lock held by
+// TestDeleteBuriesUnderHeldEntryLock: with keystore/.lock held by
 // another descriptor, Delete times out on it, but only after the burial: the
 // error says the entry is already deleted and its tree not removed, the copy
 // is refused, and a retry once the lock is free removes the tree.
@@ -69,7 +69,7 @@ func TestDeleteBuriesUnderHeldEntryLock(t *testing.T) {
 	}
 }
 
-// TestDeleteBuriesUnderReplacedEntryLock (G23): keystore/.lock replaced by a
+// TestDeleteBuriesUnderReplacedEntryLock: keystore/.lock replaced by a
 // directory fails the entry-tree lock, but the burial still lands.
 func TestDeleteBuriesUnderReplacedEntryLock(t *testing.T) {
 	ctx := context.Background()

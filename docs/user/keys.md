@@ -14,7 +14,7 @@ to run them can read any root-readable file.
 The keystore protects values on disk. Each version is sealed with AES-256-GCM under a master key
 that k3sm creates for you, so a copy of the entries alone opens nothing. A file changed or moved
 by hand is refused rather than read as a different value, and an older copy of an entry put back
-over a newer one is refused too (see [Restoring an older keystore/](#restoring-an-older-keystore)).
+over a newer one is refused too (see [Restoring an older keystore](#restoring-an-older-keystore)).
 
 It does not protect a value from root on the Mac, and it does not keep one native Pod from
 another: every native Pod runs as the same service user, `_k3sm`
@@ -23,8 +23,8 @@ wall between workloads.
 
 ## Names
 
-Every name says which scope it belongs to. This build has one scope, `system`, the server's own
-store:
+Every name says which scope it belongs to. The `k3sm keys` verbs work on the `system` scope, the
+server's own store:
 
 ```
 system/signer-key
@@ -37,7 +37,8 @@ name.
 
 - A name without a scope, such as `signer-key`, is refused, and the message shows the
   `system/<name>` form to use. It does not repeat what you typed, in case that was a value.
-- A `user/...` name is refused with "user scopes are not supported by this build".
+- A `user/...` name is refused by these verbs: a user scope is not reached through the root
+  command line (see [User scopes](#user-scopes)). Only `rm-scope` and `floor --rebuild` name one.
 - A `system/` name that breaks the rule above is refused with "the entry name is not valid
   (DNS-1123 subdomain); it is not echoed". An invalid flag value is refused the same way: the
   message names the flag, never the value. That holds for the path flags too (`--in`,
@@ -45,6 +46,22 @@ name.
   such as "open --in: no such file or directory (the path is not echoed)", never the path. An
   error from the keystore itself shows the paths under `--work-dir` as `<work-dir>`,
   `<master-dir>` and `<data-root>`.
+
+## User scopes
+
+A user scope is a separate store for one login user, under the same master key. Its entries are
+named `user/<uid>/<name>`, where `<uid>` is a login uid (501 or above) and never the service
+user's. A user reaches only their own scope, and never `system/` or another user's.
+
+The `k3sm keys` verbs above run as root and refuse a `user/...` name, so they do not read or write
+a user scope. A user reaches theirs through the server's per-user socket,
+`<data root>/keystore-sock/keys.sock`, which launchd creates when `sudo k3sm install` has set it up
+and hands to the server. The server admits a peer by its uid: root, the service user and any Pod
+sandboxed by the node's profile are refused, so a native Pod, which runs as the service user,
+cannot open a user scope. This release ships the server side of that socket; the `k3sm keys`
+verbs do not talk to it. Root maintains the scopes with `rm-scope` and `floor --rebuild`, and
+`k3sm doctor` reports whether the socket is in place (see
+[The keystore user scope row in `k3sm doctor`](#the-keystore-user-scope-row-in-k3sm-doctor)).
 
 ## The Verbs
 
@@ -167,11 +184,12 @@ its `keystore-user-scope` row says only what it can check:
     it is refused the socket (measured). The server logs one warning, `launchd activated no
     socket for this server`, and does not retry.
   - with the entry, launchd has no `keys` socket for this job: its loaded definition has no
-    such entry, or a parent of the socket path is missing (measured with three missing
-    levels); or the server has not started yet or is restarting. It names `run sudo k3sm
-    install (it rewrites and reloads the server's definition); if the data root is on a volume
-    that is not mounted, mount it first`. The server logs one warning, `launchd has no keys
-    socket for this job`, and does not retry until it is restarted.
+    such entry, or a parent of the socket path is missing; or the server has not started yet
+    or is restarting. It names `run sudo k3sm install (it rewrites and reloads the server's
+    definition); if the data root is on a volume that is not mounted, mount it first`. The
+    server logs one warning, ``launchd has no `keys` socket for this job: its loaded definition
+    has no such entry, or a parent of the socket path is missing``, and does not retry until it
+    is restarted.
   The PASS line states path facts only. `doctor` cannot see inside the server, so it cannot
   tell whether the server is serving the socket. A socket stays at the path in two cases where
   nothing serves it: after the job is unloaded (`launchctl bootout` leaves `keys.sock`), and
@@ -446,8 +464,11 @@ second copy of the live master key: delete it once the new rewrap succeeds.
 Otherwise, the earlier rewrap's key file is the one to finish with. `rewrap` keeps this run's `FILE` too;
 it was never used, so delete it once the earlier rewrap is finished.
 
-If `rewrap` refuses because `keystore/.user` exists, this build cannot re-seal what that path
-holds. The message names the path. Nothing was changed.
+If user scopes exist, `rewrap` re-seals each scope's key under the new master key and prints a
+warning. It does not re-key the scope key inside it, so an old master key together with an old
+copy of a user's `scope.key` still opens that user's records, old and new. After a suspected
+exposure of the master key, each user must put their values again, with new credentials from each
+value's issuer.
 
 After a rewrap, backups of the keystore taken before it no longer open (see below), and the
 fingerprints of `opaque` entries change.
@@ -507,7 +528,7 @@ delivered as the stored 32-byte seed or 64-byte key, with no PEM wrapping. The e
     and it is no longer current there. An entry that record still lists as current but whose
     files are missing was not removed with `rm`: it is a restored or rolled-back `keystore/`,
     and its Secret is kept, with a warning naming the entry in the server log (see
-    [Restoring an older keystore/](#restoring-an-older-keystore)). If an earlier `rm` was
+    [Restoring an older keystore](#restoring-an-older-keystore)). If an earlier `rm` was
     interrupted after removing the files, run `rm` again: it records the deletion even with
     the files gone.
   - The restore hold: after the server starts, and after `keystore/` is replaced, nothing is
@@ -569,7 +590,7 @@ after an `rm` of its entry.
 
 ## Backing Up and Restoring
 
-The keystore is not part of `k3sm snapshot save`. It lives in three places:
+The keystore is not part of `k3sm snapshot save`. It lives in four places:
 
 | Path | What it is |
 |---|---|
@@ -617,7 +638,7 @@ network share. The SHA-256 that the last line records stays in root's directory 
 and the restore checks it before it puts the floor back, so a floor damaged since you saved it
 is never used. The SHA-256 catches corruption, not tampering: anyone who could replace the saved
 floor could replace its SHA-256 beside it, which is why the directory must be root's alone. If this Mac is lost, its saved floors are lost with it: restore as in
-"Restoring an older keystore/" below.
+"Restoring an older keystore" below.
 
 To restore a backup, for example after deleting an entry by mistake, you move the live
 `keystore/` and the live `keystore-floor.json` aside rather than deleting or overwriting them, so
@@ -880,7 +901,7 @@ merge removes its files, and `--keep` on it is refused.
 The values come back byte for byte: `show --reveal` prints exactly what it printed before. Restore
 the master key the same way, from its own backup, if it was lost too.
 
-### Restoring an older keystore/
+### Restoring an older keystore
 
 If you restore a backup that is older than the live keystore, for example from before a
 `rotate`, every rotated entry is refused as "older than the recorded floor". That is the check

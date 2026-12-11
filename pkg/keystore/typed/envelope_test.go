@@ -510,7 +510,7 @@ func TestKindUnsupportedNamesAlteration(t *testing.T) {
 	}
 }
 
-// TestFieldTablesSortedByTag is U143's table invariant: each kind's field
+// TestFieldTablesSortedByTag is the table invariant: each kind's field
 // table is strictly increasing by tag, the order Decode walks it in.
 func TestFieldTablesSortedByTag(t *testing.T) {
 	for kind, fs := range fields {

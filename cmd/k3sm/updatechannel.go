@@ -52,8 +52,8 @@ var errChannelUnreadable = errors.New("the update channel could not be read")
 
 // errChannelNotEstablished is a write the server has no resource for, still so when
 // the wait for the CRD ended. It never reads as a set channel. It does not say why:
-// an older server, and this release's whose controller is still retrying the CRD,
-// answer alike, and the controller no longer holds rolls back for it.
+// an older server, and a current one whose controller is still retrying the CRD,
+// answer alike, and the controller holds no rollbacks back for it.
 var errChannelNotEstablished = errors.New("the update channel setting is not established on this server yet")
 
 // channelCRDWait bounds how long a write waits for the UpdatePolicy CRD. The update

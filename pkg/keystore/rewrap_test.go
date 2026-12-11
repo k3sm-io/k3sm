@@ -212,7 +212,7 @@ func failAtCall(n int) func(string) error {
 	}
 }
 
-// TestRewrapChangesEveryNonce is G3's Rewrap half: Rewrap re-seals every
+// TestRewrapChangesEveryNonce is the Rewrap half: Rewrap re-seals every
 // record, version files and pointers alike, under a fresh nonce and the new
 // master, and leaves every value, kind, version and created time unchanged.
 // An Ed25519 fingerprint is a digest of the public key and survives; an opaque
@@ -296,7 +296,7 @@ func TestRewrapChangesEveryNonce(t *testing.T) {
 	checkTreeUnchanged(t, snap, treeSnapshot(t, filepath.Dir(server)))
 }
 
-// TestRewrapCrashAtEveryStep is G12: a crash at each durable step of a
+// TestRewrapCrashAtEveryStep: a crash at each durable step of a
 // Rewrap leaves every record readable by the store's readers (under the old
 // master, or under master.next for a record already moved), and a rerun
 // completes it. A rerun reuses a master.next that agrees with its fingerprint
@@ -428,7 +428,7 @@ func TestRewrapCrashAtEveryStep(t *testing.T) {
 	})
 }
 
-// TestRewrapMasterRenameCompleted is G13: a crash between the two master
+// TestRewrapMasterRenameCompleted: a crash between the two master
 // renames leaves master holding the new key, master.sha256 the old
 // fingerprint and master.next.sha256 the new one. The master passes its trust
 // check, a reader opens every record and writes nothing, and the next verb
@@ -584,8 +584,8 @@ func TestRewrapKeyReuse(t *testing.T) {
 	})
 }
 
-// TestRewrapRefusesDamagedUserScopes replaces U5's refusal (U12 re-wraps
-// scope keys): an empty .user directory no longer stops Rewrap, while a
+// TestRewrapRefusesDamagedUserScopes: since Rewrap re-wraps scope keys, an
+// empty .user directory no longer stops Rewrap, while a
 // .user that is a file or a symlink, which no user scope can be, refuses it
 // with ErrCorrupt, naming the path, and writes nothing.
 func TestRewrapRefusesDamagedUserScopes(t *testing.T) {
@@ -900,7 +900,7 @@ func TestRewrapRecoversReplacedNext(t *testing.T) {
 	}
 }
 
-// TestFinishSwapLeavesUnmatchedFingerprint is G13's other half: a
+// TestFinishSwapLeavesUnmatchedFingerprint is the other half: a
 // master.next.sha256 left with no master.next that the master does not match
 // is no half-done swap. finishSwap declines it, so it is never renamed over
 // master.sha256; a verb that takes the exclusive lock runs on the master as

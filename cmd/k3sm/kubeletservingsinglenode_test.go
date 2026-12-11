@@ -31,10 +31,10 @@ import (
 )
 
 // TestSingleNodeKubeletServingCertChainsToClusterCA is the gate for the single-node
-// kubelet serving cert. A server with no --mesh-ip used to mint nothing, so its
-// in-process node self-signed its :10250 leaf: metrics-server, which verifies each
+// kubelet serving cert. A server with no --mesh-ip that minted nothing would leave its
+// in-process node to self-sign its :10250 leaf: metrics-server, which verifies each
 // kubelet against kube-root-ca.crt (the cluster CA on every topology), could never
-// scrape it. Every server now mints the pair from the cluster CA, as k3s does.
+// scrape it. Every server mints the pair from the cluster CA, as k3s does.
 //
 // The hierarchy is loaded exactly the way serverNodeOptions loads nodeHierarchy
 // (certs.EnsureHierarchy with the server's own role and posture over a work dir the
@@ -176,7 +176,7 @@ func TestSingleNodeKubeletServingCertChainsToClusterCA(t *testing.T) {
 		}
 	})
 
-	// Non-goal of this change: the single-node apiserver still names no
+	// Not in scope here: the single-node apiserver still names no
 	// --kubelet-certificate-authority, and the mesh/enroll machinery stays unarmed.
 	t.Run("single-node provisioning sets no kubelet CA and no mesh hierarchy", func(t *testing.T) {
 		opts := serverOptions{workDir: t.TempDir(), nodeName: nodeName, nodeIP: loopbackNodeIP, apiPort: 6444}

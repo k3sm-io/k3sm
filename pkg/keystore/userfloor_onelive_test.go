@@ -46,7 +46,7 @@ func assertOneLivePerName(t *testing.T, s *FileStore, after string) {
 	}
 }
 
-// U20: no server path leaves a name with two live floor generations (put
+// No server path leaves a name with two live floor generations (put
 // is create-only and user rotate does not exist yet): put, rm, a put after rm, rm of an absent tree, a
 // deliver and a withdraw, and the start step's catch-up across a restart
 // each leave at most one, so a burial's floor share is the one live

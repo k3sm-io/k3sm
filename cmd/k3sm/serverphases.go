@@ -179,10 +179,11 @@ func startHelmController(ctx context.Context, plan serverPlan, restCfg *rest.Con
 	}
 }
 
-// startManifestDir is step 3c': the operator's auto-deploy manifest directory
-// (install.ManifestDir, the k3s server/manifests analog). Unlike 3c it reads from
-// disk, so it is safe only because of three things pkg/addons documents: the
-// directory and every file in it must be root-owned and not group/other-writable
+// startManifestDir starts the operator's auto-deploy manifest directory
+// (install.ManifestDir, the k3s server/manifests analog). Unlike the embedded
+// add-ons (step 3c) it reads from disk, so it is safe only because of three
+// things pkg/addons documents: the directory and every file in it must be
+// root-owned and not group/other-writable
 // (the service user, and so every pod, cannot write it); the applies run as the
 // bounded k3sm-manifests ServiceAccount, never this system:masters client, which
 // is used only to provision that identity and mint its token; and RBAC and
@@ -303,12 +304,12 @@ func startServerRegistry(ctx context.Context, plan serverPlan, restCfg *rest.Con
 		gateAuth:     serverRegistryGateAuth(ctx, opts, restCfg, logger),
 		logger:       logger,
 	})
-	// 3d'. The one-time copy of this node's user images into the registry,
-	// a no-op once its journal is complete. It stops before the registry does.
+	// The image migration: the one-time copy of this node's user images into the
+	// registry, a no-op once its journal is complete. It stops before the registry does.
 	stopRegistry, stopMigration := stop, startImageMigration(ctx, opts, logger)
 	stop = func() { stopMigration(); stopRegistry() }
-	// 3d''. The publication of this server's verified guest boot pair into the
-	// registry, started by the node once it has ensured the pair. Only a
+	// The guest publication puts this server's verified guest boot pair into the
+	// registry; the node starts it once it has ensured the pair. Only a
 	// registry that came up gets it; it stops before the registry does.
 	if puller.LocalHost != "" {
 		publishGuest, stopGuest := startGuestPublication(ctx, opts.workDir, logger)
@@ -360,7 +361,7 @@ var errServerMeshIPNoRange = errors.New("--mesh-ip names no node pod range")
 // serverSelfPodCIDR is the pod /24 a server's --mesh-ip names: the range whose
 // mesh-egress .1 the address is (install.MeshNodePodCIDR, the derivation the
 // install's netd seed and the lo0 alias already use). A LOOPBACK mesh IP is the
-// single-host acceptance posture, which has no range of its own and keeps the
+// single-Mac posture, which has no range of its own and keeps the
 // first-server default.
 func serverSelfPodCIDR(meshIP string) (netip.Prefix, error) {
 	if ip, err := netip.ParseAddr(meshIP); err == nil && ip.IsLoopback() {
@@ -373,7 +374,7 @@ func serverSelfPodCIDR(meshIP string) (netip.Prefix, error) {
 	return cidr, nil
 }
 
-// isServerMeshDataPathRefusal reports whether a step-4b failure means this
+// isServerMeshDataPathRefusal reports whether an enrollServerMesh failure means this
 // server's pod range is not its own: running pods in it would duplicate another
 // node's pod IPs, so the data path must not start. Every other mesh fault keeps
 // its survivable, logged posture.
@@ -529,8 +530,8 @@ func enrollServerMesh(ctx context.Context, plan serverPlan, restCfg *rest.Config
 
 // startJoinSupervisor is step 4d: the worker-join supervisor (mesh-bound; mints
 // node certs + enrolls peers), plus the CA-bundle endpoint in the HA posture. Only
-// when multi-node is enabled (sm.enroller non-nil); the live two-Mac join is the
-// K3SM_LAB gate (step 2a has already ensured the MeshPeer CRD the enroller's write
+// when multi-node is enabled (sm.enroller non-nil); the join across two Macs is
+// covered by the multi-node acceptance run (step 2a has already ensured the MeshPeer CRD the enroller's write
 // lands in, and step 2b has already claimed this server's range through this same
 // enroller).
 //
@@ -631,9 +632,10 @@ func startProvisioner(ctx context.Context, plan serverPlan, cs kubernetes.Interf
 	}
 }
 
-// startServerOperators is steps 4f and 4f' plus the update step: the MLX
-// operator, the interconnect resolver, then the update controller. Its stop
-// drains them in reverse order (the update controller first), before exec.Stop
+// startServerOperators starts the server's operators: the MLX operator, the
+// interconnect resolver, the update controller, then the host cpu taint
+// reconciler. Its stop drains them in reverse order (the host cpu taint
+// reconciler first, then the update controller), before exec.Stop
 // tears the control plane down, exactly as separate defers in runServer would.
 // It also starts the hourly update check for `k3sm status`, which ends with
 // ctx.
@@ -837,8 +839,8 @@ func startMLXOperator(ctx context.Context, plan serverPlan, restCfg *rest.Config
 // written back: it feeds the apiserver's --advertise-address/--bind-address.
 //
 // 4g: darwin-net's L7 ingress (RouteTable + SNI CertStore + class-filtered
-// Watcher + Server) runs IN THIS PROCESS (SERVER-PROCESS-ONLY — multi-node
-// ingress is a named follow-up), fed by the same in-process ADMIN client:
+// Watcher + Server) runs IN THIS PROCESS (server process only: ingress does not
+// run on other nodes), fed by the same in-process ADMIN client:
 // referenced TLS Secrets are fetched by name under it, so key bytes only
 // ever live in the control-plane process and no RBAC is widened.
 // --ingress-http-port/--ingress-https-port select the explicit high-port

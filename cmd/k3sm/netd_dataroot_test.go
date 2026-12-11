@@ -210,7 +210,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-// TestListenNetdGuardsDataRoot pins both halves of the 2026-09-05 fix: netd
+// TestListenNetdGuardsDataRoot pins both halves of netd's data-root guard: netd
 // REFUSES a declared-but-unmounted data root without creating or chowning
 // anything, and otherwise ALIGNS what it finds (or creates) to the install
 // ownership policy.

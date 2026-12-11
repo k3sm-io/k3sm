@@ -183,7 +183,7 @@ var unadvertisablePrefixes = []netip.Prefix{
 //
 // Four rejections, in order of how they were reached: a non-globally-unicast
 // address (loopback, unspecified, link-local, multicast) is not dialable by a
-// peer; this node's own mesh IP is the observed defect; ANY address inside the
+// peer; this node's own mesh IP would make the node dial itself; ANY address inside the
 // cluster mesh CIDR is rejected for the same reason one step more generally (a
 // second utun, or a stale alias, is inside the tunnel a joining peer cannot yet
 // reach); and a special-purpose address (unadvertisablePrefixes) is reachable from
@@ -241,7 +241,7 @@ func firstProxyableIP(ips []net.IP) string {
 // non-loopback, non-tunnel interfaces.
 //
 // It excludes tunnels deliberately: for advertising a wireguard endpoint a utun
-// address is the exact defect this file prevents, because the mesh's own utun
+// address is exactly what this file prevents, because the mesh's own utun
 // carries the address no un-joined peer can route to. Package var so the
 // selection is unit-testable on a host whose interfaces a test cannot change.
 var underlayInterfaceIPs = func() []net.IP {

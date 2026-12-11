@@ -124,9 +124,9 @@ func TestFloorDamageDegradesLiveLines(t *testing.T) {
 	if !errors.Is(err, errFloorDegraded) {
 		t.Fatalf("put over a damaged floor: %v, want errFloorDegraded", err)
 	}
-	for _, want := range []string{"CheckLogBounds", "root maintenance"} {
+	for _, want := range []string{userFloorLogName, "rm and withdraw still run"} {
 		if !bytes.Contains([]byte(err.Error()), []byte(want)) {
-			t.Fatalf("the put's refusal %q does not name %s", err, want)
+			t.Fatalf("the put's refusal %q does not say %q", err, want)
 		}
 	}
 	if got := readLog(t, s, userFloorLogName); !bytes.Equal(got, before) {

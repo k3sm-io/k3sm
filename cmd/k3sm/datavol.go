@@ -342,7 +342,7 @@ func treeBytes(root string) uint64 {
 //
 // It is the ONE primitive that removes a data volume, and it is deliberately
 // hard to reach: --yes is required, pkg/datavol refuses while either daemon is
-// loaded, and it refuses a mount point no k3sm data root could be at. It never
+// loaded (when the record's mount point is the live data root), and it refuses a mount point no k3sm data root could be at. It never
 // touches the .pre-volume copy of a migrated data root — that is the operator's
 // rollback and only the operator deletes it.
 func runDatavolDelete(args []string) error {

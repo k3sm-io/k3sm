@@ -190,13 +190,12 @@ func certIPSANs(t *testing.T, certPEM []byte) []string {
 // consumer of it — the issued certificates, the Node object's InternalIP, the
 // node's own datapath — takes it from that one assignment.
 //
-// Fails before: the join bound the operator's `--node-ip` verbatim into both
-// certificates (server.go's NodeIdentity was built from req.NodeIP) while the
-// enroller assigned the mesh address independently, so a join naming
-// 100.64.9.9 against a node assigned 100.64.1.1 was issued certificates for
-// 100.64.9.9 — an address the node never holds, and one the allocator may have
-// given some other node. An empty --node-ip was refused outright, so an operator
-// had no way to avoid guessing.
+// A join that bound the operator's `--node-ip` verbatim into both certificates
+// (a NodeIdentity built from req.NodeIP) while the enroller assigned the mesh
+// address independently would, for a join naming 100.64.9.9 against a node
+// assigned 100.64.1.1, issue certificates for 100.64.9.9 — an address the node
+// never holds, and one the allocator may have given some other node. So an
+// empty --node-ip is accepted and the assignment is the only source.
 func TestAgentJoinDerivesTheNodeIPFromTheAssignment(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

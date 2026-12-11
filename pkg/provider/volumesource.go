@@ -27,9 +27,10 @@ import (
 )
 
 // ErrVolumeSourceUnsupported is the sentinel for a pod refused because a
-// container mounts a volume whose source this node does not model (hostPath,
-// nfs, csi, a generic ephemeral volume, every other in-tree kind, and any
-// source upstream adds later). errors.Is-able, so a caller can tell "this node
+// container mounts a volume whose source this node does not model (nfs, a
+// generic ephemeral volume, a hostPath on a vm pod, a csi volume of any driver
+// but expose.k3sm.io, every other in-tree kind, and any source upstream adds
+// later). errors.Is-able, so a caller can tell "this node
 // will never run that pod" from a transient create failure.
 var ErrVolumeSourceUnsupported = errors.New("volume source is not supported on this node")
 

@@ -67,7 +67,7 @@ creates the `Update` named `current` that the server's update controller rolls.
   refused before any node is touched.
 - `--signature if-signed` (the default) holds the release to the installed build's signer: a
   Developer ID build accepts only the same team's signature, an ad-hoc build accepts an ad-hoc
-  release. `required` refuses any release without a Developer ID signature. The release's
+  or a team-signed release. `required` refuses any release without a Developer ID signature. The release's
   checksum is verified under either policy.
 
 - `--pin-sha256 <digest>` binds the roll to one darwin/arm64 archive checksum. It needs
@@ -117,12 +117,12 @@ either channel.
   release, the way [Checking for an Update](#checking-for-an-update) describes. It adds no waiting period:
   the newest published final is offered at once.
 - `rc` offers the highest release of any kind, finals and release candidates together, by version
-  precedence and never by publication date. A release candidate is a tag such as `v0.3.0-rc.1`. A final
-  outranks its own candidates, so a cluster on `rc` moves from `v0.3.0-rc.2` to `v0.3.0` when it publishes.
+  precedence and never by publication date. A release candidate is a tag such as `vX.Y.Z-rc.1`. A final
+  outranks its own candidates, so a cluster on `rc` moves from `vX.Y.Z-rc.2` to `vX.Y.Z` when it publishes.
   A candidate is a build to try before the final, and may change or be withdrawn.
 
-These commands are in builds from this tree. No release candidate has been published yet, so on `rc` today
-you are offered the newest stable release.
+While no release candidate is newer than the newest stable release, a cluster on `rc` is offered that
+stable release.
 
 ```sh
 k3sm update channel          # print the cluster's channel
@@ -161,8 +161,8 @@ the failure and when that pair was checked.
 
 Setting the channel back to `stable` moves nothing. A node that runs a candidate, or any release newer than
 the newest stable, reads `ahead`, and nothing is offered in the CLI or the app until a higher final
-publishes. If the cluster is on `v0.3.0-rc.2` and the newest stable is `v0.2.3`, setting `stable` leaves
-every node on `v0.3.0-rc.2`, `ahead`. When `v0.3.0` publishes the row reads `behind` and it is offered. Moving
+publishes. If the cluster is on `vX.Y.Z-rc.2` and the newest stable is the release before `vX.Y.Z`, setting `stable` leaves
+every node on `vX.Y.Z-rc.2`, `ahead`. When `vX.Y.Z` publishes the row reads `behind` and it is offered. Moving
 from a candidate to its final is an ordinary forward update on either channel.
 
 A cluster only moves down when you say so. Nothing offers a lower release, and `k3sm update apply` refuses a
@@ -234,7 +234,7 @@ after it starts and then about once a day (half as often under Low power). A che
 Check for Updates in the app menu or Check Now in Settings > Updates. The check reads one signed
 release index from GitHub. The app verifies the signature and refuses an index older than one it has
 already accepted, so a replayed index is not an offer. A newer release raises a notification, once
-per release while "Notify me when an update is available" is on, and a line in the menu and in Settings > Updates. A release that needs a newer macOS
+per release while "Notify me when an update is available" is on, and shows in Settings > Updates. A release that needs a newer macOS
 than yours is shown and not offered. A development build never checks. Settings > Updates holds
 **Check for app updates automatically**, on by default; with it off, only Check for Updates and
 Check Now send the request. What the request sends is on [Privacy](privacy.md).
@@ -292,7 +292,7 @@ Mac, 10240 on an 8 GB one). When it is below the limit k3sm requests, the instal
 the node's UDP Service flow capacity drops toward its floor. `sudo sysctl -w kern.maxfiles=131072
 kern.maxfilesperproc=131072` raises it until the next reboot.
 
-> **The k3sm app** is a second upgrade channel: a signed, notarized download from k3sm.io. It does not look for a newer version of itself yet: a new version is a new download from the release page.
+> **The k3sm app** is a second upgrade channel: a signed, notarized download from k3sm.io. It checks the signed release index and tells you when a newer app exists; it does not replace itself, so a new app version is a new download from the release page.
 
 ## Multi-Node Rolling Upgrade
 

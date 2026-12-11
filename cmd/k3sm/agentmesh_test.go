@@ -39,7 +39,7 @@ func stubUnderlayIPs(t *testing.T, ips []net.IP) {
 // The property is REACHABILITY BEFORE THE MESH EXISTS. A MeshPeer endpoint is what
 // every other node dials to open the wireguard handshake, and a peer that has not
 // yet completed that handshake has no route into the mesh — so an endpoint inside
-// the mesh is unreachable by definition. The live lab showed exactly that:
+// the mesh is unreachable by definition. A live two-Mac run showed exactly that:
 // a worker enrolled `100.64.1.1:51820`, its own mesh IP, and the server then
 // initiated handshakes into its own tunnel.
 //

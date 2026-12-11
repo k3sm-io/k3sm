@@ -28,7 +28,7 @@ import (
 	"testing"
 )
 
-// TestPendingMergeDeleteMakesRoom (U192): a merge refused because the floor
+// TestPendingMergeDeleteMakesRoom: a merge refused because the floor
 // size binds names keys rm and leaves the guard in place, and rm still runs
 // under it. Each burial rm writes then is a guard-era one, numbered above
 // guardEraSeq, which the merge keeps like the deletions it carries over: a
@@ -107,7 +107,7 @@ func TestPendingMergeDeleteMakesRoom(t *testing.T) {
 	mustCurrent(t, s, fmt.Sprintf("e-%02d", removed), "v")
 }
 
-// TestPendingMergeDeleteBurialSurvivesMerge (U192): an rm run while the
+// TestPendingMergeDeleteBurialSurvivesMerge: an rm run while the
 // merge is pending buries the restored generation, and the merge keeps that
 // burial, so a copy of the deleted entry put back after it is refused.
 func TestPendingMergeDeleteBurialSurvivesMerge(t *testing.T) {
@@ -137,7 +137,7 @@ func TestPendingMergeDeleteBurialSurvivesMerge(t *testing.T) {
 	mustCurrent(t, s, "other", "two")
 }
 
-// TestPendingMergeDeleteKeepsPutRefused (U192): an rm under the guard does
+// TestPendingMergeDeleteKeepsPutRefused: an rm under the guard does
 // not lift it for the other verbs: Put, Rotate and Rewrap still refuse,
 // naming keys floor merge, and the floor moved aside stays where it is.
 func TestPendingMergeDeleteKeepsPutRefused(t *testing.T) {

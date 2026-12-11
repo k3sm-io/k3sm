@@ -181,7 +181,7 @@ func keysIno(t *testing.T, path string) uint64 {
 	return st.Ino
 }
 
-// U91: audit --rotate keeps four archives, .1 the newest; with .4 present
+// audit --rotate keeps four archives, .1 the newest; with .4 present
 // it refuses, changing nothing, unless --discard-oldest, which deletes .4
 // first; the swapped-in directory holds a fresh .1 with the old log's
 // bytes, the older archives carried by hard link as .2 to .4, root's 0600
@@ -237,7 +237,7 @@ func TestAuditRotateKeepsFourArchives(t *testing.T) {
 		}
 	}
 	// read drops the verb's own audit-rotate line, which AuditRoot appends
-	// to the new log once the verb is done (step 7), and the newline each
+	// to the new log once the verb is done, and the newline each
 	// append leads with.
 	read := func(n int) string {
 		t.Helper()

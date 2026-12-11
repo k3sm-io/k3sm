@@ -132,7 +132,7 @@ func (darwinSystem) AdHocSign(path string) error {
 // RelinkRpaths reads path's LC_RPATH load commands with debug/macho and
 // rewrites each @executable_path one with install_name_tool, resolved against
 // sourceDir. Everything this root process trusts is checked on an object no
-// other user can change (B1786 review): path is the root-owned clone and must
+// other user can change: path is the root-owned clone and must
 // be Apple-signed before it is edited, and install_name_tool and the @rpath
 // dylibs it loads are first cloned into a root-only directory, checked as
 // Apple-signed there, and run from there with a minimal environment. A swap of

@@ -29,7 +29,7 @@ import (
 //
 // The property is PERSISTENCE, not secrecy. bootstrap.Join minted a fresh
 // wireguard key on every call and the agent had nothing on disk, so each `k3sm
-// agent` start enrolled a NEW public key: four restarts in one lab session were
+// agent` start enrolled a NEW public key: four restarts in one session were
 // four MeshPeer key rotations, each stranding every peer's programmed key until it
 // re-reconciled. 0600 is asserted alongside it because the file is a private key
 // sitting in a work dir.
@@ -81,7 +81,7 @@ func TestAgentMeshKeyIsMintedOnceAndReused(t *testing.T) {
 }
 
 // TestAgentAndServerMeshKeysDoNotCollide: a server and a joined worker on ONE Mac
-// (the single-host acceptance posture) each persist a key, and both provision into
+// each persist a key, and both provision into
 // install.MeshKeyDir under the same bare ref they use in their work dir. Sharing a
 // ref would have each overwrite the other's identity.
 func TestAgentAndServerMeshKeysDoNotCollide(t *testing.T) {

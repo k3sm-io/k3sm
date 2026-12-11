@@ -52,7 +52,7 @@ func wantCommittedWording(t *testing.T, what string, err error) {
 	}
 }
 
-// TestFloorMergeRerunCommittedWording (U192): a rerun after a committed
+// TestFloorMergeRerunCommittedWording: a rerun after a committed
 // merge (exit 5) finds the floor already written, so a refusal of the staged
 // tree's shape, dry run included, and a failure to move a planted target
 // aside are committed, worded so, never "nothing is written"; a rerun with

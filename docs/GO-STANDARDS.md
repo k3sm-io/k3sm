@@ -54,7 +54,7 @@ Targets **darwin/arm64, macOS 26+**. Go **1.26 or later** (each `go.mod` declare
 ## Testing
 - Table-driven tests with `t.Run` subtests; descriptive case names. Fixtures in `testdata/`
   (golden files where useful).
-- `go test ./...` must pass, and `go test -race ./...` too; the `k3sm` gate runs `-race`. No network or real privilege in unit tests — fake at
+- `go test ./...` must pass, and `go test -race ./...` too; the `apis`, `runtimed`, `darwin-net` and `k3sm` gates run `-race`. No network or real privilege in unit tests — fake at
   seams (interfaces). Integration/e2e tests are build-tagged and live separately.
 - Unit tests are hermetic. A test never times with the wall clock: it uses an injected clock (a
   small `clock` interface at the consumer, per §Interfaces) or `testing/synctest`, whose bubble

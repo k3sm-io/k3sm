@@ -44,7 +44,7 @@ run on hardware, that is an added caveat: nobody has exercised it on real Macs y
 16. [MLX serving](mlx-quickstart.md) walks through serving a model on the Mac's GPU through an
     `/v1/chat/completions` endpoint.
 17. [Models in the cluster registry](models.md) covers `k3sm model push`, `import` and `rm`: a model
-    stored once as an OCI artifact, from a directory or a Hugging Face repository at a pinned commit.
+    stored once as an OCI artifact, from a directory or an `hf://` repository at a pinned commit.
 18. [A Linux server under the vm RuntimeClass](temporal-example.md) runs a durable-execution
     server's `linux/arm64` images in per-Pod micro-VMs and talks to it from a native client.
 19. [Interconnects](interconnects.md) covers a Thunderbolt cable between Macs as an opt-in network
@@ -76,6 +76,6 @@ k3sm is **not** a drop-in replacement for a Linux Kubernetes cluster. Workloads 
 several standard behaviors diverge by design. Read [Limitations](limitations.md) first; it cites the
 canonical conformance registers, so nothing there is rosier than the truth.
 
-MLX / Apple-GPU workloads (the `MLXModel` CRD and the `mlx.k3sm.io/gpu` extended resource) have
+MLX / Apple-GPU workloads (the `MLXModel` CRD and the `k3sm.io/gpu` extended resource; the older `mlx.k3sm.io/gpu` name works until it retires in v0.4) have
 their own page; see [MLX quickstart](mlx-quickstart.md), item 16 above. The rest of these pages
 describe the general workload path.

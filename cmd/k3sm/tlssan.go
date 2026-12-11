@@ -37,7 +37,7 @@ const maxTLSSANs = 32
 // tlsSANUsage is the --tls-san help text, shared by `k3sm server` and
 // `k3sm install` so the two cannot describe the flag differently.
 const tlsSANUsage = "an extra hostname or IP address the apiserver's serving certificate is valid for (repeat the flag, one name each). " +
-	"An IP must be an address this Mac holds (an interface, its mesh IP, or loopback); a hostname is checked for syntax only and is never resolved, " +
+	"Install refuses an IP this Mac does not hold (an interface, its mesh IP, or loopback), and the server warns and issues it anyway; a hostname is checked for syntax only and is never resolved, " +
 	"because a load balancer or public DNS name legitimately points elsewhere. On install, passing it replaces the recorded list and omitting it keeps the list"
 
 // ErrTLSSANInvalid is wrapped by every --tls-san syntax or collision refusal.

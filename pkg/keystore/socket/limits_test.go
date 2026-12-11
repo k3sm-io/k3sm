@@ -69,7 +69,7 @@ func (r *limitRig) storeLinesOf(t *testing.T, uid uint32) []auditEntry {
 	return out
 }
 
-// TestMutationRateLimit (U34): one uid makes at most MutationsPerSecond
+// TestMutationRateLimit: one uid makes at most MutationsPerSecond
 // mutating requests a second, put, rotate (either form), rm and the
 // delivery placeholders deliver and withdraw counted together; past it a
 // request is rate-limited before the store is called and writes no store
@@ -122,7 +122,7 @@ func TestMutationRateLimit(t *testing.T) {
 	// The placeholders spend the limit as the operations they stand for.
 	for range MutationsPerSecond {
 		if code := codeOf(t, a.call(t, hdr(t, OpDeliver, e, nil), nil)); code != CodeRefused {
-			t.Fatalf("deliver in a new second: code %q, want refused (not served yet)", code)
+			t.Fatalf("deliver in a new second: code %q, want refused (not served)", code)
 		}
 	}
 	if code := codeOf(t, a.call(t, hdr(t, OpPut, entryOf(uidA, "d"), nil), []byte("v"))); code != CodeRateLimited {
@@ -132,7 +132,7 @@ func TestMutationRateLimit(t *testing.T) {
 	a.mustReply(t, hdr(t, OpRm, e, nil), nil, nil)
 }
 
-// TestExecReadCapPerUID (U34): one uid makes at most ExecReadsPerMinute
+// TestExecReadCapPerUID: one uid makes at most ExecReadsPerMinute
 // read-for-exec requests a minute, each audited exec-read under its uid;
 // past it a read is rate-limited before the store is called and hands out
 // no value; another uid's reads, and the same uid's list, are not limited
@@ -194,7 +194,7 @@ func TestDeliveriesSharesListLimit(t *testing.T) {
 		a.mustReply(t, hdr(t, OpList, "", nil), nil, nil)
 	}
 	if code := codeOf(t, a.call(t, hdr(t, OpDeliveries, "", nil), nil)); code != CodeRefused {
-		t.Fatalf("deliveries within the limit: code %q, want refused (not served yet)", code)
+		t.Fatalf("deliveries within the limit: code %q, want refused (not served)", code)
 	}
 	for _, op := range []string{OpList, OpDeliveries} {
 		if code := codeOf(t, a.call(t, hdr(t, op, "", nil), nil)); code != CodeRateLimited {

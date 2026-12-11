@@ -122,8 +122,8 @@ func (b *crashBreaker) recordBringUpSlow(component, detail string) (tripped bool
 // timeout that happened while the host was under sustained pressure, sampled
 // now, at the moment of the timeout, and returns the sampled load for the
 // record's Detail whichever way it judged ("" when it did not sample). A
-// pressure read that fails is "not slow": the failure is then counted exactly
-// as it was before the backoff existed.
+// pressure read that fails is "not slow": the failure is then counted as an ordinary
+// failure.
 func (b *crashBreaker) slowUnderPressure(err error) (slow bool, reading string) {
 	if !errors.Is(err, executor.ErrAPIServerHealthTimeout) || b.pressure == nil {
 		return false, ""
@@ -214,11 +214,11 @@ func (b *crashBreaker) write(add func(*executor.CrashRecord, time.Time) bool) (t
 
 // noteBringUpFailure records a failed control-plane bring-up on the breaker,
 // under the component that failed. It is the whole of the daemon's answer to a
-// PERSISTENT bring-up fault: every bring-up failure used to return from
-// executor.Start, exit the daemon 1, and be respawned by the server plist's bare
-// KeepAlive with no throttle and no give-up — so a kine that could not open its
-// database looped forever, and `k3sm install` was satisfied by any resident pid.
-// Counting it here puts it under the same threshold a crash loop already has.
+// PERSISTENT bring-up fault. Without it a bring-up failure would return from
+// executor.Start, exit the daemon 1, and be respawned by the server plist's
+// KeepAlive with no throttle and no give-up — a kine that could not open its
+// database would loop forever. Counting it here puts it under the same threshold
+// a crash loop already has.
 //
 // A failure executor.Start did not classify (a Config validation error, a token
 // it could not mint) is still recorded, under "control-plane": the loop it would

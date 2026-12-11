@@ -41,9 +41,8 @@ import (
 //     assertion class on battery power and it never stops a forced sleep (the
 //     Apple menu's Sleep, a closed lid without an external display), so the
 //     node can still sleep, and the condition says which power source the Mac
-//     is on, so it never claims a protection macOS is not giving. When it does
-//     sleep:
-//   - The node reports it. On the system's will-sleep notice it publishes a
+//     is on, so it never claims a protection macOS is not giving.
+//   - When it does sleep, the node reports it. On the system's will-sleep notice it publishes a
 //     Sleeping=True condition and a SystemSleep Event BEFORE acknowledging the
 //     notice, so the NotReady that follows carries a reason on the Node. On
 //     wake it publishes Sleeping=False and a SystemWake Event naming how long

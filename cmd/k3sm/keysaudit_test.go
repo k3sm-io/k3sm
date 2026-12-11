@@ -42,7 +42,7 @@ func (r keysAuditRecorder) AuditRoot(ctx context.Context, op, name, result strin
 	return r.keysStore.AuditRoot(ctx, op, name, result)
 }
 
-// U52: every root verb that exists (put, list, show, rotate, rm, rewrap,
+// Every root verb that exists (put, list, show, rotate, rm, rewrap,
 // deliver, undeliver; adopt in TestAdoptWritesAuditLine; floor merge in
 // TestFloorMergeWritesAuditLine; floor --rebuild, rm-scope and audit
 // --rotate in keysmaint_test.go) asks for exactly one audit line, via root, naming its
@@ -95,7 +95,7 @@ func TestEveryRootVerbWritesAuditLine(t *testing.T) {
 
 // TestRealPrimitivesUnreachable proves TestMain's stubs are in place for
 // the seams that exist today: each, called without a fake, panics naming
-// its primitive (U60, in part).
+// its primitive (in part).
 func TestRealPrimitivesUnreachable(t *testing.T) {
 	for _, tt := range []struct {
 		primitive string
@@ -136,7 +136,7 @@ func (panickingFileAttrs) Fchflags(int, int) error {
 	panic("a unit test reached fchflags: inject a fake file-attribute writer")
 }
 
-// U52 for the floor verb's merge form: floor merge and its dry run each ask
+// The root audit line for the floor verb's merge form: floor merge and its dry run each ask
 // for one audit line, the dry run under its own op since it writes nothing,
 // and a usage refusal, before the store opens, asks for none.
 func TestFloorMergeWritesAuditLine(t *testing.T) {
@@ -174,7 +174,7 @@ func TestFloorMergeWritesAuditLine(t *testing.T) {
 	}
 }
 
-// U52 for adopt, and for a change made whose later step failed
+// The root audit line for adopt, and for a change made whose later step failed
 // (keystore.ErrCommitted, exit 4): adopt asks for one audit line under its
 // own op, refused when there is nothing to adopt; put, rotate and adopt
 // that commit and then fail a step are each audited committed.

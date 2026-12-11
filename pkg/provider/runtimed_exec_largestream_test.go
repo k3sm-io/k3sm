@@ -251,7 +251,7 @@ func runLargeExec(t *testing.T, r *runtimedRuntime, stdin io.Reader, stdout io.W
 	}
 }
 
-// TestExecLargeStream is the B1860 gate: a 200 MiB pseudo-random tar crosses
+// TestExecLargeStream is the large-stream exec gate: a 200 MiB pseudo-random tar crosses
 // `kubectl exec` byte-identical (sha256 and length) in through stdin and back out
 // through stdout, tail at stream close included, and the exec exits 0. A short read
 // in either direction fails it.

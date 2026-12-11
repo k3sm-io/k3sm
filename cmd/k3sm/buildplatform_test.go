@@ -220,7 +220,7 @@ func TestBuildPlatformRouting(t *testing.T) {
 	})
 
 	t.Run("the darwin-on-the-engine refusal survives", func(t *testing.T) {
-		// #307's named refusal: a Dockerfile the engine must build cannot be
+		// A Dockerfile the engine must build cannot be
 		// asked for a darwin target, because the engine produces Linux images.
 		_, err := engineBuildPlatform(buildOptions{platforms: []string{oci.DefaultPlatform}, platformSet: true})
 		if err == nil {
@@ -232,10 +232,9 @@ func TestBuildPlatformRouting(t *testing.T) {
 // TestSelectStoreImage pins WHICH image of a multi-platform build the node's
 // store records.
 //
-// The choice is the image the summary tells the user to run, which is only true
-// for an image a Pod on this node can run — so it is the platform this node's
-// Linux guests run, and a build that produced none is refused rather than
-// recorded under a name that would not start.
+// The choice is the image this node's cache holds and its Pods can run — so it
+// is the platform this node's Linux guests run, and a build that produced none
+// is refused rather than recorded under a name that would not start.
 func TestSelectStoreImage(t *testing.T) {
 	t.Run("picks the platform this node runs", func(t *testing.T) {
 		idx := multiPlatformIndex(t, "linux/amd64", "linux/arm64")
@@ -376,7 +375,8 @@ func TestMultiPlatformFormat(t *testing.T) {
 
 // multiPlatformIndex builds a synthetic OCI index holding one random image per
 // named platform. Synthetic on purpose: the delivery rules under test are about
-// the INDEX, and a real multi-platform build needs the engine (owed live tier).
+// the INDEX, and a real multi-platform build needs the engine, so it is
+// exercised only against a live cluster.
 func multiPlatformIndex(t *testing.T, platforms ...string) ggcrv1.ImageIndex {
 	t.Helper()
 	idx := ggcrv1.ImageIndex(empty.Index)

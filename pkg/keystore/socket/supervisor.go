@@ -87,12 +87,12 @@ const (
 	// OffSocketParentMissing is ENOENT (<launch.h>: no socket of that name
 	// owned by the caller): launchd's loaded definition of the job has no
 	// such entry, or a parent of the socket path is missing at the job's
-	// activation call (measured with three missing levels). Install
+	// activation call (measured with up to three missing levels). Install
 	// rewrites and reloads the definition; a data root on a volume that is
 	// not mounted is mounted first (not measured; a default-layout data
 	// root that is not mounted is refused earlier, by the shadowed-work-dir
 	// check).
-	OffSocketParentMissing OffReason = "launchd has no `keys` socket for this job: its loaded definition has no such entry, or a parent of the socket path is missing (measured with three missing levels)"
+	OffSocketParentMissing OffReason = "launchd has no `keys` socket for this job: its loaded definition has no such entry, or a parent of the socket path is missing"
 	// OffAlreadyActivated is EALREADY, <launch.h>'s documented answer to a
 	// second activation in one process (not measured: the process-wide
 	// holder never asks twice).
@@ -636,9 +636,9 @@ func guard[T any](f func() (T, error)) (v T, err error) {
 	return f()
 }
 
-// Remedy is the command the server log and doctor name for r, or "" when
-// no command puts it right: only a missing, wrong or unflagged installed
-// file names `sudo k3sm install`.
+// Remedy is the remedy the server log and doctor name for r, or "" for a
+// reason with none: a missing, wrong or unflagged installed file, each
+// terminal activation reason and each Pod-profile reason name theirs.
 func (r OffReason) Remedy() string {
 	switch r {
 	case OffInstall:

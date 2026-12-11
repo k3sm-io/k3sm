@@ -47,7 +47,7 @@ import (
 func TestInterconnectIndicesAndPeersUseTheSlotDerivation(t *testing.T) {
 	list := func(context.Context) ([]netv1.MeshPeerSpec, error) {
 		return []netv1.MeshPeerSpec{
-			{NodeName: "studio", PodCIDR: "100.64.0.0/24"},
+			{NodeName: "summit", PodCIDR: "100.64.0.0/24"},
 			{NodeName: "book", PodCIDR: "100.64.1.0/24"},
 			{NodeName: "far", PodCIDR: "100.64.31.0/24"},
 			{NodeName: "garbage", PodCIDR: "not-a-cidr"},
@@ -58,7 +58,7 @@ func TestInterconnectIndicesAndPeersUseTheSlotDerivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]int{"studio": 0, "book": 1, "far": 31}; !reflect.DeepEqual(idx, want) {
+	if want := map[string]int{"summit": 0, "book": 1, "far": 31}; !reflect.DeepEqual(idx, want) {
 		t.Errorf("indices = %v, want %v", idx, want)
 	}
 	set, err := meshPeerIndexSet(list)(context.Background())
@@ -76,7 +76,7 @@ func TestInterconnectIndicesAndPeersUseTheSlotDerivation(t *testing.T) {
 	for n, a := range peers {
 		got[n] = a.String()
 	}
-	if want := map[string]string{"studio": "169.254.0.1", "book": "169.254.0.9"}; !reflect.DeepEqual(got, want) {
+	if want := map[string]string{"summit": "169.254.0.1", "book": "169.254.0.9"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("slot-0 peers = %v, want %v (index 31 has no address)", got, want)
 	}
 }
@@ -85,14 +85,14 @@ func TestInterconnectIndicesAndPeersUseTheSlotDerivation(t *testing.T) {
 // at their path and render in the Prometheus text format.
 func TestInterconnectMetricsRoute(t *testing.T) {
 	m := interconnect.NewMetrics()
-	m.SetMembers(map[string]bool{"studio": true})
+	m.SetMembers(map[string]bool{"summit": true})
 	routes := interconnectRoutes(m)
 	if len(routes) != 1 || routes[0].Pattern != interconnect.MetricsPath {
 		t.Fatalf("routes = %+v, want one at %s", routes, interconnect.MetricsPath)
 	}
 	rec := httptest.NewRecorder()
 	routes[0].Handler.ServeHTTP(rec, httptest.NewRequest("GET", interconnect.MetricsPath, nil))
-	if body := rec.Body.String(); !strings.Contains(body, `k3sm_interconnect_member_up{node="studio"} 1`) ||
+	if body := rec.Body.String(); !strings.Contains(body, `k3sm_interconnect_member_up{node="summit"} 1`) ||
 		!strings.Contains(body, "k3sm_interconnect_attached_pods 0") {
 		t.Errorf("metrics body = %q", body)
 	}

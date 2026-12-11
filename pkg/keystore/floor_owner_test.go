@@ -39,7 +39,7 @@ var (
 // follows through import names and type aliases.
 const keystoreImportPath = "k3sm.io/k3sm/pkg/keystore"
 
-// TestFloorOwnerUnsetOutsideTests is G6's guard on the floor's owner: no
+// TestFloorOwnerUnsetOutsideTests is the guard on the floor's owner: no
 // file of the module but a _test.go file sets Config.FloorUID or FloorGID,
 // in a keyed or unkeyed composite literal, an assignment, a range clause,
 // an increment or by taking its address; and nothing but New in store.go

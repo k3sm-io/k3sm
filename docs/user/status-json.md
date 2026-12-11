@@ -192,7 +192,7 @@ four.
   "summary": "1/1 nodes ready",
   "rows": [ { "name": "install", "state": "ok", "severity": "ok", "detail": "..." } ],
   "next": [ "k3sm kubectl get pods -A" ],
-  "version": { "version": "v0.2.0", "commit": "...", "dirty": false, "date": "...", "goVersion": "go1.26.1", "platform": "darwin/arm64", "kubeVersion": "v1.37.1", "kineVersion": "v0.17.2", "modules": [ { "path": "k3sm.io/k3sm", "sha": "..." } ] },
+  "version": { "version": "v0.3.0", "commit": "...", "dirty": false, "date": "...", "goVersion": "go1.26.1", "platform": "darwin/arm64", "kubeVersion": "v1.37.3", "kineVersion": "v0.17.2", "modules": [ { "path": "k3sm.io/k3sm", "sha": "..." } ] },
   "host": "26.1",
   "timestamp": "2026-10-01T09:30:00Z"
 }
@@ -415,7 +415,7 @@ The row's `state` is:
   [Upgrade](upgrade.md#managed-update)): the server reads the `Update` every 30 seconds and records
   it beside the check, so a roll started from any Mac shows here. `detail` names the target release,
   the update's phase and the node being updated with its step, for example `updating the cluster to
-  k3sm v0.2.0: Rolling, node laptop Installing`. `wide.target` is the release, `wide.phase` the
+  k3sm v0.3.0: Rolling, node laptop Installing`. `wide.target` is the release, `wide.phase` the
   update's phase (`Pending` before the first node starts), `wide.node` and `wide.node-phase` the node
   being updated and its step (omitted before the first node starts), and `wide.observed` when the
   server last read the update. `wide.latest` is the latest release the last check found, when it
@@ -518,8 +518,8 @@ the `node` row reads:
 
 ```json
 "workers": [
-  { "name": "node-a", "role": "server", "version": "v1.37.1+k3sm.0.2.0" },
-  { "name": "node-b", "role": "agent", "version": "v1.37.1+k3sm.0.1.7" }
+  { "name": "node-a", "role": "server", "version": "v1.37.3+k3sm.0.3.0" },
+  { "name": "node-b", "role": "agent", "version": "v1.37.1+k3sm.0.2.3" }
 ]
 ```
 
@@ -697,7 +697,7 @@ and how do I fix it". Its exit code is the verdict, exactly as `k3sm status`'s i
   "summary": "dns: the resolver at 10.43.0.10 did not answer over UDP in 3 s",
   "node": "my-mac",
   "alerts": [ { "name": "dns", "state": "down", "severity": "warn", "detail": "the resolver at 10.43.0.10 did not answer over UDP in 3 s", "remedy": "...", "alert": { "cause": "..." } } ],
-  "version": { "version": "v0.2.0", "kubeVersion": "v1.37.1" },
+  "version": { "version": "v0.3.0", "kubeVersion": "v1.37.3" },
   "timestamp": "2026-10-01T09:30:00Z"
 }
 ```

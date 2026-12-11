@@ -66,7 +66,7 @@ func checkEntryGone(t *testing.T, server, name string) {
 	}
 }
 
-// U13, U109: revocation is unconditional. A withdraw and an rm go ahead
+// Revocation is unconditional. A withdraw and an rm go ahead
 // while the GeneratedUID lookup times out, and while a Rewrap is half done
 // (master.next present), where a put stays refused.
 func TestRevocationIsUnconditional(t *testing.T) {

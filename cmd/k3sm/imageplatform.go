@@ -75,7 +75,8 @@ func platformText(p *runtimev1.Platform) string {
 // are accepted, because an operator reading a Pod spec and an operator reading
 // this command's help have both spellings in front of them and neither is wrong.
 // The empty policy stays UNSPECIFIED, which is the legacy pull-through behaviour
-// in both skew directions — not a fourth policy this side invents.
+// whether the CLI or the daemon is the older side — not a fourth policy this
+// side invents.
 func parsePullPolicy(spec string) (runtimev1.ImagePullPolicy, error) {
 	switch normalizePolicy(spec) {
 	case "":

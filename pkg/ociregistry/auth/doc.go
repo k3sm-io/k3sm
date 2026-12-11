@@ -52,8 +52,7 @@ limitations under the License.
 //     guess from an empty bucket cannot be told from a hit. Requests without
 //     credentials do not draw on the bucket.
 //
-// The bucket replaces the registry's earlier one-second failure delay without
-// holding a goroutine per failed attempt. A source is the request's
+// The bucket holds no goroutine per failed attempt. A source is the request's
 // RemoteAddr, host and port, which is the TCP connection the request came on:
 // a forwarded-for header is never trusted. Every caller of the registry is on
 // loopback (the local CLI, the node's runtime, native pods and the push gate),
@@ -68,7 +67,7 @@ limitations under the License.
 // and need not be, because the secrets carry 256 bits.
 //
 // A bucket ends with its connection. NewServer builds the registry server
-// with Authorize and ConnClosed both set, and the http.Server's ConnState
+// with Authorize, ConnClosed and Principal set, and the http.Server's ConnState
 // calls ConnClosed when a connection closes or is hijacked. A bucket that
 // outlived its connection would wait for a later client the kernel gives the
 // same ephemeral port, which would then be answered 429 on a valid secret.
@@ -84,7 +83,7 @@ limitations under the License.
 // most MaxConns, and one connection makes at most the burst of failures, then
 // one per Refill. The rate of guesses is not bounded: a client that closes
 // and reconnects gets a fresh bucket on every connection, as it would with a
-// new port before this change. The defence against guessing is the 256-bit
+// new port. The defence against guessing is the 256-bit
 // secret, not the bucket or the cap.
 //
 // Limits, all fail-closed: one Authorization header of at most

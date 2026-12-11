@@ -94,13 +94,13 @@ const (
 	// or any source the translation does not model), so the pod is refused BEFORE
 	// the CreatePod RPC (preflightProjectedSources).
 	//
-	// No upstream analogue, for the FailedEmptyDirMedium reason: a kubelet that
-	// cannot serve a projected source is not a state upstream models.
+	// No upstream analogue, as for FailedEmptyDirMedium: a kubelet that cannot
+	// serve a projected source is not a state upstream models.
 	reasonFailedProjectedSource = "FailedProjectedSource"
 	// reasonFailedVolumeSource is recorded when a container mounts a volume
-	// whose source the translation does not model (hostPath, nfs, csi, a
-	// generic ephemeral volume, ...), so the pod is refused BEFORE the CreatePod
-	// RPC (toVolume). No upstream analogue, for the FailedEmptyDirMedium reason.
+	// whose source the translation does not model (nfs, a generic ephemeral
+	// volume, a hostPath on a vm pod, ...), so the pod is refused BEFORE the
+	// CreatePod RPC (toVolume). No upstream analogue, as for FailedEmptyDirMedium.
 	reasonFailedVolumeSource = "FailedVolumeSource"
 	// reasonArtifactPullRefused is recorded when a mounted image volume's reference
 	// does not name the cluster registry, or this node maps none, so the pod is

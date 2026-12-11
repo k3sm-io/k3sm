@@ -25,7 +25,7 @@ import (
 	"testing"
 )
 
-// TestRecordedFlushScopeIsValidated is the B1492 gate: the Service range read
+// TestRecordedFlushScopeIsValidated is the flush-scope gate: the Service range read
 // back from the installed netd plist (or, on uninstall with no plist, from the
 // configuration) bounds a root `ifconfig lo0 -alias` sweep, so a value no
 // working Service range could have (too wide, IPv6, over loopback or the mesh)

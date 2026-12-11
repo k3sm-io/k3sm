@@ -27,26 +27,25 @@ import (
 	"k3sm.io/k3sm/pkg/executor"
 )
 
-// The two longest stages of a stopping `k3sm server`, and why they now overlap.
+// The two longest stages of a stopping `k3sm server`, and why they overlap.
 //
 // A daemon on its way out runs the embedded runtime's close (every vm host
 // helper, on runtimed's own 35s+2s bound — deferred by startNode) and the
 // control-plane stop (kine, the apiserver, the scheduler and the
-// controller-manager, on executor.StopBound — deferred by runServer). They sat on
-// opposite sides of the startNode/runServer boundary, so they ran strictly
-// serially and launchd's single ExitTimeOut had to cover their SUM — the daemon
-// spent 67 seconds of a 90-second budget doing two things that have nothing to say
-// to each other. They touch disjoint resources: vm host helper processes on one
-// side, the control-plane child processes on the other.
+// controller-manager, on executor.StopBound — deferred by runServer). They sit on
+// opposite sides of the startNode/runServer boundary; run one after the other,
+// launchd's single ExitTimeOut would have to cover their SUM, for two things that
+// have nothing to say to each other. They touch disjoint resources: vm host helper
+// processes on one side, the control-plane child processes on the other.
 //
 // The one thing they DO share is the mounted data root — it is the server plist's
 // WorkingDirectory and both stages hold it open — and neither stage unmounts it,
 // so overlapping them cannot race over it; the unmount is an operator step that
-// happens after the daemon is out (see hack/acceptance/B253.sh's lab tier).
+// happens after the daemon is out (see hack/acceptance/B253.sh's on-hardware tier).
 //
-// The seam is additive, and deliberately so: nothing about the runtime close moves
-// or is reordered (its LIFO position relative to the control socket is
-// load-bearing — see startNode). startNode simply fires an optional hook at the
+// Nothing about the runtime close moves or is reordered (its LIFO position
+// relative to the control socket is load-bearing — see startNode). startNode
+// simply fires an optional hook at the
 // very START of its teardown, before the close; `k3sm server` is the only caller
 // that sets one, and its hook launches the control-plane stop so the stop is
 // already draining while the runtime closes. runServer's own defer then
@@ -139,12 +138,12 @@ func newControlPlaneStopper(base context.Context, stop func(context.Context) err
 // or bound elapses, whichever is sooner. It must be called before the node's
 // teardown can fire begin, which is why runServer calls it during bring-up.
 //
-// `k3sm server` hands it the ingest registry's teardown. That teardown used to
-// be one of runServer's own defers, so it ran only after the node's whole
-// teardown (the runtime close, every node-side drain) had returned, last of the
-// stages a stopping daemon runs; a teardown that overran launchd's ExitTimeOut
-// was SIGKILLed before it ran, and the registry child, in its own process
-// group, outlived the daemon holding its port. On this lane it runs while the
+// `k3sm server` hands it the ingest registry's teardown. Run as one of runServer's own
+// defers, it would run only after the node's whole teardown (the runtime close,
+// every node-side drain) had returned, last of the stages a stopping daemon runs;
+// a teardown that overran launchd's ExitTimeOut would be SIGKILLed before it
+// ran, and the registry child, in its own process group, would outlive the
+// daemon holding its port. On this lane it runs while the
 // node closes its runtime, in the first seconds of the exit. It also runs while
 // the apiserver is still up, which its two best-effort retractions need.
 func (s *controlPlaneStopper) precede(first func(), bound time.Duration) {

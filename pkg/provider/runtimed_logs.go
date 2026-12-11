@@ -185,8 +185,8 @@ func (r *runtimedRuntime) containerLogPath(ctx context.Context, id, namespace, p
 func (r *runtimedRuntime) containerStatus(ctx context.Context, id, namespace, podName, containerName string) (cs *runtimev1.ContainerStatus, forgotten bool, err error) {
 	// A pod refused at admission never started a container, so the kubelet's
 	// answer is validateContainerLogStatus's for a container with no status
-	// (pkg/kubelet/kubelet_pods.go, v1.36.2), and the runtime, which never heard
-	// of the pod, is not asked.
+	// (pkg/kubelet/kubelet_pods.go, read at v1.36.2 and unchanged in behavior at
+	// v1.37.1), and the runtime, which never heard of the pod, is not asked.
 	if t := r.trackByID(id); t != nil && t.rejected {
 		return nil, false, fmt.Errorf("container %q in pod %q is not available", containerName, podName)
 	}

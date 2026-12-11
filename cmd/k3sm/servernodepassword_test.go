@@ -81,15 +81,15 @@ func shrinkSelfBindRetry(t *testing.T) {
 // TestSingleServerNodePasswordBindingSurvivesRestart is the gate for keeping
 // node-password bindings across a single-server restart.
 //
-// A single server used to keep the bindings in memory, so a restart forgot every
-// one of them and any join-token holder could claim an existing worker's name
-// until that worker rejoined. The store is now built by serverNodePasswordStore
+// Bindings kept in memory would be forgotten by a restart, and any join-token
+// holder could then claim an existing worker's name until that worker rejoined.
+// The store is built by serverNodePasswordStore
 // on every server and lives in the datastore; a second store built the same way
 // over the same datastore is what a restart is.
 //
 // The fake clientset stands in for the datastore. The real-kine leg (a binding
 // written, the server restarted with `launchctl kickstart`, the binding still
-// enforced) is a lab run: cmd/k3sm has no real-kine harness.
+// enforced) is an on-hardware run: cmd/k3sm has no real-kine harness.
 //
 // Fails before the fix: serverNodePasswordStore does not exist, and the single
 // server's in-memory store comes back empty.

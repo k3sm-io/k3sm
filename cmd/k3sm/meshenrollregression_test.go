@@ -41,13 +41,11 @@ import (
 	"k3sm.io/k3sm/pkg/bootstrap"
 )
 
-// This file is the MESH-REGRESSION leg: the proof that adopting the MeshPeer CRD
-// into bring-up's applied set did not perturb the mesh/enroll path it sits in front
-// of. Both tests here are GREEN BEFORE AND AFTER the adoption by design — they are
-// regression pins, not red-before evidence.
+// This file pins that applying the MeshPeer CRD at bring-up leaves the mesh/enroll
+// path it sits in front of unchanged. Both tests are regression pins.
 //
 // What they prove, on one machine:
-//   - the schema k3sm now applies ACCEPTS exactly the object the enroller writes
+//   - the schema k3sm applies ACCEPTS exactly the object the enroller writes
 //     (every spec key is a declared property, so structural pruning drops nothing,
 //     and every required key is populated);
 //   - the enroller's own behaviour — index assignment, the create, and the rejoin
@@ -55,11 +53,12 @@ import (
 //
 // What they do NOT prove: that a live API server admits the write. A fake REST
 // backend has no CRD, no structural pruning and no validation, so "the write lands"
-// against a real apiserver is the integration leg of hack/acceptance/B224.sh, and
-// the cross-node join remains the two-Mac K3SM_LAB slice.
+// against a real apiserver is covered by the integration run of
+// hack/acceptance/B224.sh, and the cross-node join by the acceptance run across two
+// Macs.
 
 // TestMeshPeerCRDSchemaAcceptsTheEnrollWrite pins the contract between the manifest
-// bring-up now applies and the object the enroller POSTs.
+// bring-up applies and the object the enroller POSTs.
 //
 // The CRD declares no x-kubernetes-preserve-unknown-fields, so a spec key the schema
 // does not list is PRUNED by the API server — silently, with the write still

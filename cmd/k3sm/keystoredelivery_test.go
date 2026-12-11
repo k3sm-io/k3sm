@@ -34,7 +34,7 @@ import (
 
 // TestKeysDeliveryServerFlag: `k3sm server --allow-plaintext-secrets-delivery`
 // is registered, off by default, and sets the option the reconciler is built
-// from (G18).
+// from.
 func TestKeysDeliveryServerFlag(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
@@ -59,7 +59,7 @@ func TestKeysDeliveryServerFlag(t *testing.T) {
 // TestKeysDeliveryServerConfig: the server builds the reconciler over the
 // declaration in the data root, with the encryption verdict and the override
 // it was given, opening the store as itself or, run as root, as the service
-// user (G18).
+// user.
 func TestKeysDeliveryServerConfig(t *testing.T) {
 	cs := fake.NewClientset()
 	ids := func(euid int, service error) keystoreDeliveryIDs {
@@ -97,7 +97,7 @@ func TestKeysDeliveryServerConfig(t *testing.T) {
 // TestKeysDeliveryServerGate: the server's plan refuses delivery when this
 // start passes the apiserver no encryption provider configuration, and
 // allows it when it passes one or the override is set, through the same
-// mapping startKeystoreDelivery uses (G18).
+// mapping startKeystoreDelivery uses.
 func TestKeysDeliveryServerGate(t *testing.T) {
 	ids := keystoreDeliveryIDs{
 		euid:    func() int { return 501 },
@@ -132,7 +132,7 @@ func TestKeysDeliveryServerGate(t *testing.T) {
 // TestKeysEnvDefaultsBindRoot: the production keys environment judges the
 // declaration with the root check and hands a new one to root, by behaviour:
 // a file the test user owns is refused, and the chown either makes the file
-// root's (run as root) or fails (G19).
+// root's (run as root) or fails.
 func TestKeysEnvDefaultsBindRoot(t *testing.T) {
 	env := defaultKeysEnv(io.Discard, io.Discard)
 	path := filepath.Join(t.TempDir(), "f")

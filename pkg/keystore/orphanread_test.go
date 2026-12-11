@@ -44,7 +44,7 @@ func plantOrphan(t *testing.T, s *FileStore, server, name string) {
 	sealVersion(t, s, server, name, 2, kind, pt)
 }
 
-// TestReadsReportOrphanEveryKind is review round 4, item 3: every read of
+// TestReadsReportOrphanEveryKind: every read of
 // a token, ssh, opaque or ed25519 entry reports an authenticated sealed
 // version above the pointer as ErrOrphanVersion, as oauth reads do.
 func TestReadsReportOrphanEveryKind(t *testing.T) {

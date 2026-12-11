@@ -133,7 +133,7 @@ func stageRecipe(t *testing.T, s *FileStore, server string, asideSeq uint64) str
 	return late
 }
 
-// TestFloorMergeRefusesExistingTarget (U192): with the restored tree staged,
+// TestFloorMergeRefusesExistingTarget: with the restored tree staged,
 // anything at the store's Dir no longer refuses the merge: the merge renames
 // it aside into the root-only pre-restore.d as planted-<unix>, out of the
 // service user's reach, reports it, and goes on. A pointer the service user
@@ -200,7 +200,7 @@ func TestFloorMergeRefusesExistingTarget(t *testing.T) {
 	}
 }
 
-// TestFloorMergeFencesAboveAsidePointer (U192): a moved-aside floor that
+// TestFloorMergeFencesAboveAsidePointer: a moved-aside floor that
 // lagged its own entry's pointer by more than one (floor at seq 2, pointer
 // at 4) is fenced above that authenticated pointer, read from the
 // moved-aside tree in pre-restore.d, so the seq-4 copy put back after the
@@ -223,7 +223,7 @@ func TestFloorMergeFencesAboveAsidePointer(t *testing.T) {
 	}
 }
 
-// TestFloorMergeMovesStagedTree (U192): the merge writes the floor, hands
+// TestFloorMergeMovesStagedTree: the merge writes the floor, hands
 // the staged tree to the service user through descriptors, and moves it to
 // the store's Dir; a failed move after the floor write is committed, the
 // tree left staged and the guard in place, and a rerun moves it and renames
@@ -276,7 +276,7 @@ func TestFloorMergeMovesStagedTree(t *testing.T) {
 	mustCurrent(t, s, "k", "v1")
 }
 
-// TestFloorMergeNeedsStagedTree (U192): a merge that would change the floor
+// TestFloorMergeNeedsStagedTree: a merge that would change the floor
 // with no tree staged in pre-restore.d refuses, nothing written.
 func TestFloorMergeNeedsStagedTree(t *testing.T) {
 	ctx := context.Background()
@@ -298,7 +298,7 @@ func TestFloorMergeNeedsStagedTree(t *testing.T) {
 	}
 }
 
-// TestFloorMergeRemovesGuardBuriedStaged (U192): an rm under the guard
+// TestFloorMergeRemovesGuardBuriedStaged: an rm under the guard
 // buries the restored entry while its files are staged in
 // pre-restore.d/restored, out of rm's reach; the merge removes that entry's
 // staged directory before it moves the tree into place, so no second rm is
@@ -327,7 +327,7 @@ func TestFloorMergeRemovesGuardBuriedStaged(t *testing.T) {
 	}
 }
 
-// TestFloorMergeAsideUnverified (U192): a moved-aside pointer that does not
+// TestFloorMergeAsideUnverified: a moved-aside pointer that does not
 // authenticate, or a master that does not load for the moved-aside tree, is
 // reported (AsideUnverified), dry run and merge alike: the fence is then one
 // past the moved-aside floor's record, not past a pointer.
@@ -368,7 +368,7 @@ func TestFloorMergeAsideUnverified(t *testing.T) {
 	}
 }
 
-// TestFloorMergeSyncsStagedTree (U192): the merge fsyncs every file and
+// TestFloorMergeSyncsStagedTree: the merge fsyncs every file and
 // directory of the staged tree before it renames the tree into place, so a
 // crash after the rename leaves no truncated key file.
 func TestFloorMergeSyncsStagedTree(t *testing.T) {

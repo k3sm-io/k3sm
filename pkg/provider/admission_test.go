@@ -290,7 +290,7 @@ func TestPodBandDerivation(t *testing.T) {
 	}
 
 	// The classifier cannot derive batch for an unmarked pod, whatever its QoS,
-	// priority or other annotations (ruling (f)).
+	// priority or other annotations: the batch band is opt-in only.
 	t.Run("an unmarked pod is never batch", func(t *testing.T) {
 		qos := map[string]func() *corev1.Pod{
 			"BestEffort": func() *corev1.Pod { return evPod("p", nil, "", "") },

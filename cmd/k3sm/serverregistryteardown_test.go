@@ -27,11 +27,11 @@ import (
 // TestRunServerStopsTheRegistryBeforeTheRuntimeClose is the wiring gate for the
 // ingest registry's early teardown, read off runServer's trace.
 //
-// The registry's teardown used to be one of runServer's own defers, so it ran
+// Were the registry's teardown one of runServer's own defers, it would run
 // only after startNode returned, behind the node's whole teardown (the runtime
-// close first). A teardown that overran launchd's ExitTimeOut was SIGKILLed
-// before it ran, and the registry child, in its own process group, kept serving
-// under launchd. It now runs on the control-plane stop's lane, which the node
+// close first). A teardown that overran launchd's ExitTimeOut would be SIGKILLed
+// before it ran, and the registry child, in its own process group, would keep
+// serving under launchd. It runs instead on the control-plane stop's lane, which the node
 // fires at the start of its teardown, before its runtime close returns. That
 // needs three things of runServer, each pinned here:
 //

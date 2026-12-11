@@ -42,7 +42,7 @@ func corruptAt(step string) func(string) error {
 	}
 }
 
-// TestCommitPointReported is U151: once a write's pointer rename has
+// TestCommitPointReported: once a write's pointer rename has
 // succeeded, every later failure (the directory fsync, the floor line, the
 // oauth prune) returns the committed Version, and for GenerateSSH the
 // public key, with an error that matches ErrCommitted and never ErrCorrupt,
@@ -116,7 +116,7 @@ func TestCommitPointReported(t *testing.T) {
 	}
 }
 
-// TestFloorLagNeverDeletesCommittedVersion is U151's floor-lag case: a
+// TestFloorLagNeverDeletesCommittedVersion is the floor-lag case: a
 // rotation whose floor write failed (ErrCommitted) leaves the floor one
 // behind its pointer; an older pointer copied back in that window passes the
 // floor check, and the next rotation must refuse, as ErrCorrupt, rather than

@@ -50,7 +50,7 @@ const (
 	defeatSeeked = "seeked\n"
 )
 
-// TestAppendOnlyDefeatListAsServiceUser (U50) runs the defeat list
+// TestAppendOnlyDefeatListAsServiceUser runs the defeat list
 // (docs/design/keystore.md § "The user-scope floor") as the service user
 // against each flagged log: the parent, root, makes the log the service
 // user's at 0600 with SF_APPEND set, in a root-owned 0755 directory and in a

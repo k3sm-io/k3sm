@@ -48,7 +48,7 @@ func (r *bridgeRig) padAuditPastCap(t *testing.T, size int64) {
 	}
 }
 
-// Past the audit log's hard cap (U67, the socket's half), a put and a
+// Past the audit log's hard cap (the socket's half), a put and a
 // read are log-full while rm and rotate, the revocation class, still run
 // on their uid's socket margin; one uid's spent margin refuses its own
 // revocations only, never another uid's. The grant's refusal line cannot

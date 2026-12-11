@@ -51,10 +51,10 @@ func (r *recordingStore) record(_ context.Context, ref name.Tag, b built) error 
 
 // TestBuildSinkMatrix pins the terminal state of a build.
 //
-// The node's image store is the DEFAULT and is written in every successful
-// build; --output ADDITIONALLY writes the portable artifact. This is the whole
-// docker-parity contract — `k3sm build -t app:dev .` is followed by naming
-// app:dev in a Pod, with nothing in between.
+// The cluster registry (reached through the storeRecorder seam) is the DEFAULT
+// and is written in every successful build; --output ADDITIONALLY writes the
+// portable artifact. This is the whole docker-parity contract — `k3sm build -t
+// app:dev .` is followed by naming app:dev in a Pod, with nothing in between.
 func TestBuildSinkMatrix(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -110,7 +110,7 @@ func TestBuildSinkMatrix(t *testing.T) {
 	}
 
 	t.Run("a store failure fails the build", func(t *testing.T) {
-		// The store is the terminal state, so a build that could not record is
+		// The cluster registry is the terminal state, so a build that could not record is
 		// not a build that succeeded — exiting 0 here would leave the operator
 		// naming a tag no Pod can resolve.
 		ctxDir := writeCtx(t, "FROM scratch\nCOPY app /app")
@@ -151,7 +151,7 @@ func TestBuildSinkMatrix(t *testing.T) {
 }
 
 // TestBuildTagRequiredWithoutOutput pins that --tag stays required with or
-// without --output: it names the store entry every build creates, and the error
+// without --output: it names the cluster-registry entry every build records, and the error
 // register is unchanged.
 func TestBuildTagRequiredWithoutOutput(t *testing.T) {
 	t.Run("no tag and no output", func(t *testing.T) {

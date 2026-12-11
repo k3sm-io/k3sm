@@ -22,7 +22,7 @@ import (
 )
 
 // userStaleError is a user-scope pointer below the user-scope floor
-// (docs/design/keystore.md § "The user-scope floor"): Phase A's floor
+// (docs/design/keystore.md § "The user-scope floor"): the system floor's
 // message with its last sentence replaced, since keystore-floor.json is the
 // system floor and holds no user entry. It matches ErrCorrupt.
 type userStaleError struct {

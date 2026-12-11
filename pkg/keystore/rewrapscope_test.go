@@ -97,12 +97,12 @@ func checkUserScopeReads(t *testing.T, u *UserScope) {
 	}
 }
 
-// U12: master Rewrap re-wraps every scope.key under the new W, keeping K_u
+// Master Rewrap re-wraps every scope.key under the new W, keeping K_u
 // and the bound generation, and leaves every other user record
 // byte-identical. A crash at each durable step leaves the user scope
 // readable (its scope.key under the old W, or under master.next's by the
-// reader's rule), and a rerun completes it, as G12 does for the system
-// records. A user put stays refused while master.next exists.
+// reader's rule), and a rerun completes it, as it does for the system
+// records (TestRewrapCrashAtEveryStep). A user put stays refused while master.next exists.
 func TestRewrapRewrapsScopeKeysResumable(t *testing.T) {
 	ctx := context.Background()
 	var steps []string
@@ -165,7 +165,7 @@ func TestRewrapRewrapsScopeKeysResumable(t *testing.T) {
 			checkUserScopeReads(t, u)
 			checkTreeUnchanged(t, before, userRecords(t, server))
 			// Revocation goes ahead at every step, the scope.key moved
-			// under master.next before the swap included (U13, U109).
+			// under master.next before the swap included.
 			if err := u.withdrawDelivery(ctx, testDelivery(1).uid); err != nil {
 				t.Fatalf("withdraw after a crash at %s: %v", step, err)
 			}

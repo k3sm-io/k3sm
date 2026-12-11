@@ -4,7 +4,7 @@ What k3sm.app sends when it checks for an update, and what that still tells the 
 
 ## The App's Update Check
 
-A release build of k3sm.app checks for a newer app with one request: a `GET` of
+A release build of k3sm.app on the default channel checks for a newer app with one request: a `GET` of
 
 ```
 https://github.com/k3sm-io/k3sm/releases/latest/download/k3sm_release-index.p7m
@@ -13,6 +13,8 @@ https://github.com/k3sm-io/k3sm/releases/latest/download/k3sm_release-index.p7m
 The request carries:
 
 - the fixed user agent `k3sm-app`, which names no version;
+- on the `rc` channel, a URL that names the release candidate's tag, and when that URL answers
+  404, a second `GET` of the fixed URL above;
 - no query string, no cookie and no credential;
 - no header the app sets other than the user agent.
 
@@ -23,7 +25,9 @@ Every redirected request is rebuilt with the same fixed user agent, and a redire
 stops the check. The redirect target carries a signed query that belongs to GitHub, not to k3sm.
 
 The app sends no installation identifier, no account name, no list of workloads or nodes, and no
-version of k3sm or of the app.
+version of k3sm or of the app. The one exception is the `rc` channel: the candidate's URL names the
+tag of the candidate the app is asking about, so GitHub can see that this Mac follows release
+candidates.
 
 ## What It Still Reveals
 

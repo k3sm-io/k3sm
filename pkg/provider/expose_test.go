@@ -180,7 +180,7 @@ func TestCreatePodExpose(t *testing.T) {
 		t.Parallel()
 		rec := record.NewFakeRecorder(16)
 		f, r, root := newRT(rec, loadGrants)
-		pod := exposePod("apps", "yureid-0", exposeVolume("sockets", nil), true)
+		pod := exposePod("apps", "agentd-0", exposeVolume("sockets", nil), true)
 		if err := r.CreatePod(context.Background(), pod); err != nil {
 			t.Fatalf("CreatePod = %v, want the granted exposure to reach the runtime", err)
 		}
@@ -191,7 +191,7 @@ func TestCreatePodExpose(t *testing.T) {
 			t.Fatalf("runtime got %v, want expose{miko, uid 501, read}", x)
 		}
 		events := strings.Join(pendingEvents(rec.Events), "|")
-		dir := filepath.Join(root, "expose", "apps", "yureid-0", "sockets")
+		dir := filepath.Join(root, "expose", "apps", "agentd-0", "sockets")
 		for _, want := range []string{corev1.EventTypeNormal + " " + reasonExposureGranted, "miko", "read", dir} {
 			if !strings.Contains(events, want) {
 				t.Errorf("events %q lack %q", events, want)
@@ -216,7 +216,7 @@ func TestCreatePodExpose(t *testing.T) {
 			t.Parallel()
 			rec := record.NewFakeRecorder(16)
 			f, r, _ := newRT(rec, tc.load)
-			err := r.CreatePod(context.Background(), exposePod(tc.ns, "yureid-0", tc.vol, true))
+			err := r.CreatePod(context.Background(), exposePod(tc.ns, "agentd-0", tc.vol, true))
 			if !errors.Is(err, ErrVolumeSourceUnsupported) {
 				t.Fatalf("CreatePod = %v, want ErrVolumeSourceUnsupported", err)
 			}

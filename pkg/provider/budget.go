@@ -36,8 +36,9 @@ import (
 // stamped by the pressure monitor, so the status loop and any later reader
 // derive the same budget from the same stored sample.
 //
-// The ladder is ADVISORY. Nothing here evicts, refuses a pod or taints a node.
-// The evict-hard rung of every signal is today's compiled tier-2 trip, derived
+// The ladder is ADVISORY. Nothing in this file evicts, refuses a pod or taints
+// a node; one reader acts on it: admission (admission.go) refuses a batch-band
+// pod while the level is critical or above. The evict-hard rung of every signal is today's compiled tier-2 trip, derived
 // from the same constants the eviction manager uses, so the published hard
 // value cannot drift from the trip that actually acts. The node level reads
 // `evicting` whenever memoryPressured is true, because then tier 2 is acting.
@@ -83,7 +84,7 @@ const memorySwapWindow = 60 * time.Second
 const memEvictionReserveBytes = memAvailableHardEvictionBytes
 
 // The memory.available evict-soft grace and the compressor evict-soft grace, in
-// seconds (R4).
+// seconds.
 const (
 	memAvailableEvictSoftGraceSeconds int64 = 90
 	compressorEvictSoftGraceSeconds   int64 = 60
@@ -169,8 +170,8 @@ func halfGapReleases(l *signalLadder) {
 	}
 }
 
-// defaultLadder is the host-scaled default ladder (R4 as amended by the P0
-// results) for a host with memCapacity bytes of memory and a process ceiling
+// defaultLadder is the host-scaled default ladder (its rungs tuned against
+// measured host pressure) for a host with memCapacity bytes of memory and a process ceiling
 // of pidMax. Every evict-hard value comes from the compiled tier-2 constants.
 func defaultLadder(memCapacity, pidMax int64) budgetLadder {
 	const mi = int64(1) << 20

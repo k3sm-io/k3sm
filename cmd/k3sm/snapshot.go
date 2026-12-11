@@ -47,6 +47,7 @@ import (
 const snapshotUsage = `Usage: k3sm snapshot save    [--out <path>] [--compress] [--work-dir <dir>]
        k3sm snapshot restore <snapshot> [--work-dir <dir>]
                              [--node-name <name>] [--etcd-peer-ip <ip>] [--etcd-peer-port <port>]
+                             [--apiserver-port <port>] [--datastore-port <port>]
        k3sm snapshot ls      [-o text|json] [--node-name <name>] [--work-dir <dir>]
        k3sm snapshot delete  <name>... [--work-dir <dir>]
        k3sm snapshot prune   [--snapshot-retention <n>] [--dry-run] [--node-name <name>] [--work-dir <dir>]
@@ -83,6 +84,10 @@ Flags:
   --etcd-peer-ip <ip>     restore, etcd: this server's etcd peer address
   --etcd-peer-port <port> restore, etcd: this server's etcd peer port
                           (all three default to the installed server's own flags)
+  --apiserver-port <port> restore: the apiserver port the running-server check
+                          probes (default 6444)
+  --datastore-port <port> restore: the kine port (the etcd client port on an etcd
+                          server) the running-server check probes (default 2379)
   -o text|json            ls: output format (default text)
   --snapshot-retention <n> prune: how many scheduled snapshots to keep (default %d)
   --dry-run               prune: print what would be removed and remove nothing
@@ -99,7 +104,7 @@ snapshot's data, and moves the old etcd data dir aside; every other server then
 re-joins as a fresh member with its etcd data dir wiped.
 
 PersistentVolume data is NOT in a snapshot: it lives in local-path directories on each
-node and is backed up separately. See docs/user/backup-restore.md.
+node and is backed up separately. See the backup and restore page of the k3sm docs.
 `
 
 // runSnapshot dispatches the `k3sm snapshot` subcommands.
@@ -241,7 +246,7 @@ Taken online from this server's etcd member and verified. It holds every Secret 
 plaintext: keep it 0600 and copy it OFF this node. Restore it with (server stopped):
   k3sm snapshot restore <the file>
 
-PersistentVolume data is NOT in this snapshot — see docs/user/storage.md.
+PersistentVolume data is NOT in this snapshot — see the backup and restore page of the k3sm docs.
 `)
 }
 
@@ -513,7 +518,7 @@ volume as the cluster it protects, which does not survive losing that volume.
 Restore it with (control plane stopped):
   k3sm snapshot restore %s
 
-PersistentVolume data is NOT in this snapshot — see docs/user/storage.md.
+PersistentVolume data is NOT in this snapshot — see the backup and restore page of the k3sm docs.
 `, res.Path)
 }
 

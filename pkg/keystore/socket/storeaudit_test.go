@@ -258,7 +258,7 @@ func TestNewStoreAuditorRefusesNil(t *testing.T) {
 	}
 }
 
-// TestAppendReopensOnInodeMismatch is U99: with no marker ever written, an
+// TestAppendReopensOnInodeMismatch: with no marker ever written, an
 // audit --rotate and a floor --rebuild each swap a log under the server,
 // and the next append compares its descriptors with the canonical names,
 // reopens both and recounts the budget from the new audit file, so every
@@ -327,7 +327,7 @@ func TestAppendReopensOnInodeMismatch(t *testing.T) {
 	}
 }
 
-// TestMaintenanceReopensLogsAndResetsShares is U22's socket half: once the
+// TestMaintenanceReopensLogsAndResetsShares is the socket half: once the
 // marker is gone the server takes the store lock exclusively, reopens both
 // append descriptors and recounts from the new files before it reports
 // the marker clear, so the counts reset; while the lock is held elsewhere
