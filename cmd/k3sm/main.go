@@ -47,7 +47,9 @@ Commands ("server", "agent", "node", "netd", "install", "uninstall", "stop", "st
   network     LAN access for this node's NodePort, LoadBalancer and ingress
               listeners (network lan on|off|status; on/off run as root via sudo)
   share       the host paths native pods may mount with a hostPath volume
-              (share add|remove|list; add/remove run as root via sudo)
+              (share add|remove|list|delegate|undelegate; add/remove run as root
+              via sudo, or as a user root delegated a prefix to; delegate/undelegate
+              run as root via sudo)
   expose      the host accounts native pods may publish a volume to
               (expose allow|revoke|list; allow/revoke run as root via sudo)
   datavol     the APFS volume the data root lives on (datavol mount|status|delete)

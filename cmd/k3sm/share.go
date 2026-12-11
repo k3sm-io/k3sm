@@ -64,10 +64,10 @@ share, a hostPath volume is refused (FailedHostShare on the pod).
 
 Which pods. With no --namespace a share admits pods in every namespace. Each
 --namespace <ns> limits it to pods in that namespace; <ns> is a namespace name
-or a prefix pattern ending in one '*' (yurei-p-* is every namespace starting
-yurei-p-). A pod in any other namespace is refused (FailedHostShare naming its
+or a prefix pattern ending in one '*' (team-p-* is every namespace starting
+team-p-). A pod in any other namespace is refused (FailedHostShare naming its
 namespace). A path may have one line per namespace set, with its own mode:
-rw for yurei-system and ro for yurei-* is two lines. Adding a path again
+rw for team-system and ro for team-* is two lines. Adding a path again
 replaces its line for the same namespaces; a line for every namespace and a
 namespaced line replace each other, so to narrow a share add it again with
 the namespaces it keeps. Where several lines admit a pod, the more specific
@@ -237,7 +237,7 @@ func runShareWith(args []string, env shareEnv) int {
 		fs.BoolVar(&f.readOnly, "read-only", false, "share the directory read-only")
 		fs.BoolVar(&f.socket, "socket", false, "share one Unix socket")
 		fs.BoolVar(&f.noACL, "no-acl", false, "leave file permissions alone")
-		fs.Func("namespace", "admit pods in this namespace or prefix pattern (yurei-p-*) only; repeat for more", func(v string) error {
+		fs.Func("namespace", "admit pods in this namespace or prefix pattern (team-p-*) only; repeat for more", func(v string) error {
 			f.namespaces = append(f.namespaces, v)
 			return nil
 		})
