@@ -83,7 +83,7 @@
 #     project's CI posture, not a claim about what runners could do.
 #
 # ---------------------------------------------------------------------------
-# SAFETY PROPERTIES (each is asserted by hack/acceptance/B149.sh):
+# SAFETY PROPERTIES (each is asserted by hack/acceptance/lab-vm-harness.sh):
 #
 #   * Every guest this harness creates is named k3sm-lab-<tag>-<pid>-<epoch>-<rand>.
 #     `destroy` and `prune` REFUSE any name lacking that prefix. There is no undo
@@ -194,7 +194,7 @@ base_present() {
 # as an option however it was meant, and -oProxyCommand=<cmd> is executed BY THE
 # LOCAL SHELL, ON THIS HOST, before any guest is contacted. That is a second path
 # from the harness to a real machine — exactly what guest_exec exists to prevent
-# and what hack/acceptance/B149.sh certifies does not exist. Two independent controls now stand in
+# and what hack/acceptance/lab-vm-harness.sh certifies does not exist. Two independent controls now stand in
 # the way: this charset check (no leading '-', no shell metacharacters), and
 # guest_exec's use of `-l <user> <host>`, which puts the account in an option
 # VALUE position where it can never be re-read as a flag.
@@ -634,7 +634,7 @@ cmd_doctor() {
 # in front of them is broken. Refusal cases run in a subshell, since `die` exits.
 #
 # The SOURCE-TEXT safety canaries (no checkpoint vocabulary; no escalation outside
-# guest_exec) deliberately live in hack/acceptance/B149.sh instead of here: they
+# guest_exec) deliberately live in hack/acceptance/lab-vm-harness.sh instead of here: they
 # have to grep for literals that this file must not otherwise contain, and a copy
 # of them here would be a copy of those literals.
 self_test() {

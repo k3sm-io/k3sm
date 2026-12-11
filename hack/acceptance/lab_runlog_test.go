@@ -92,7 +92,7 @@ var sourcesRunlogRE = regexp.MustCompile(`(?m)^\s*(\.|source)\s+\S*lib/runlog\.s
 // runlogAllowlist names the lab scripts that still define their own copies, each
 // with the reason.
 var runlogAllowlist = map[string]string{
-	"hack/lab/B46.sh": "its header differs (mode leg-<n>, an evidence_dir line, a fixed provisional result); adopting the library changes its log, a separate change",
+	"hack/lab/memory-pressure-lab.sh": "its header differs (mode leg-<n>, an evidence_dir line, a fixed provisional result); adopting the library changes its log, a separate change",
 }
 
 // TestLabRunLogHeaderHelpersAreShared is the shared-library gate. It renders a run-log

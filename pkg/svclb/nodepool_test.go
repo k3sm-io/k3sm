@@ -276,7 +276,7 @@ func poolService(name string, port int32, labels map[string]string) *corev1.Serv
 // own Node and is denied on another's, and the Virtual Kubelet status heartbeat
 // leaves the annotation intact) needs a real apiserver with the Node authorizer
 // and NodeRestriction. That proof is the subtest of the same name in
-// e2e/b416_test.go (build tag e2e), run by hack/lab/b416.sh's integration tier;
+// e2e/servicelb_multinode_test.go (build tag e2e), run by hack/lab/servicelb-multinode-pools.sh's integration tier;
 // the "own-node report write" subtest here pins that the hoster's write is
 // exactly the request that proof authorizes.
 func TestNodePoolSelection(t *testing.T) {

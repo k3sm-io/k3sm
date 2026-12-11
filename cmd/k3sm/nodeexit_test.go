@@ -86,7 +86,7 @@ var errRunLoop = errors.New("virtual kubelet run loop failed")
 // comes down later, when startNode returns to its defers. That the defers in
 // production are REGISTERED in the order LIFO needs is the one fact this test
 // mirrors rather than executes — startNode needs a live apiserver — and
-// hack/acceptance/B253.sh pins it structurally, in the source.
+// hack/acceptance/node-exit.sh pins it structurally, in the source.
 func TestNodeExitClosesTheEmbeddedRuntime(t *testing.T) {
 	cases := []struct {
 		name    string

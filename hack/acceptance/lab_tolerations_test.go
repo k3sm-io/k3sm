@@ -181,7 +181,7 @@ func TestLabHarnessTolerateKeys(t *testing.T) {
 	// Each adopting script prints the pod manifests it would apply under
 	// K3SM_LAB_PRINT_MANIFESTS=1 and exits before any kubectl or ssh. K3SM_LAB=1
 	// is set so a script that lost its print mode stops at its lab preflight (a
-	// missing variable, the kubectl/ssh stand-ins) instead of booting b416's
+	// missing variable, the kubectl/ssh stand-ins) instead of booting the servicelb-multinode-pools
 	// integration-tier server; K3SM_WORKDIR keeps any such run inside a temp dir.
 	const keyA, keyB = "estate.example.com/off", "example.com/lab-hold"
 	scripts := []struct {
@@ -189,8 +189,8 @@ func TestLabHarnessTolerateKeys(t *testing.T) {
 		pods     int    // tolerations lines the script renders (one per pod site)
 		provider string // the provider entry, in the script's own effect spelling
 	}{
-		{"hack/lab/b416.sh", 1, "{key: k3sm.io/provider, operator: Exists}"},
-		{"hack/lab/B46.sh", 2, "{key: k3sm.io/provider, operator: Exists, effect: NoSchedule}"},
+		{"hack/lab/servicelb-multinode-pools.sh", 1, "{key: k3sm.io/provider, operator: Exists}"},
+		{"hack/lab/memory-pressure-lab.sh", 2, "{key: k3sm.io/provider, operator: Exists, effect: NoSchedule}"},
 		{"hack/lab/m11.sh", 5, "{key: k3sm.io/provider, operator: Exists, effect: NoSchedule}"},
 		{"hack/lab/m17-interconnect.sh", 2, "{key: k3sm.io/provider, operator: Exists, effect: NoSchedule}"},
 	}
@@ -242,13 +242,13 @@ var sourcesTolerationsRE = regexp.MustCompile(`(?m)^\s*(\.|source)\s+\S*lib/tole
 // labTolerationAllowlist names the scripts that still hard-code the provider
 // toleration, each with the reason it has not adopted the helper yet.
 var labTolerationAllowlist = map[string]string{
-	"hack/acceptance/B124.sh": "acceptance gate with flow-YAML tolerations; adoption is a separate change",
-	"hack/acceptance/B234.sh": "acceptance gate with flow-YAML tolerations; adoption is a separate change",
-	"hack/acceptance/B243.sh": "acceptance gate with flow-YAML tolerations; adoption is a separate change",
-	"hack/acceptance/B264.sh": "acceptance gate with flow-YAML tolerations; adoption is a separate change",
-	"hack/acceptance/B29.sh":  "acceptance gate with flow-YAML tolerations; adoption is a separate change",
-	"hack/acceptance/B282.sh": "block-YAML heredoc tolerations; the helper renders a flow sequence",
-	"hack/acceptance/B299.sh": "builds its pod as JSON; adopting lab_tolerations_json is a separate change",
+	"hack/acceptance/pod-survival-daemon-restart.sh": "acceptance gate with flow-YAML tolerations; adoption is a separate change",
+	"hack/acceptance/projected-volume-refresh.sh":    "acceptance gate with flow-YAML tolerations; adoption is a separate change",
+	"hack/acceptance/resolver-floor.sh":              "acceptance gate with flow-YAML tolerations; adoption is a separate change",
+	"hack/acceptance/xcode-toolchain.sh":             "acceptance gate with flow-YAML tolerations; adoption is a separate change",
+	"hack/acceptance/kubectl-debug.sh":               "acceptance gate with flow-YAML tolerations; adoption is a separate change",
+	"hack/acceptance/cri-logs.sh":                    "block-YAML heredoc tolerations; the helper renders a flow sequence",
+	"hack/acceptance/mss-measurement.sh":             "builds its pod as JSON; adopting lab_tolerations_json is a separate change",
 }
 
 // TestLabTolerationsUseHelper is the static guard: a lab or acceptance script that

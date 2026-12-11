@@ -139,7 +139,7 @@ const webhookProbeImage = "docker.io/library/python:3.12-alpine@sha256:b64631e04
 // test a DELIVERY test: an unreachable failurePolicy: Fail webhook also rejects the
 // create, but with the apiserver's own "failed calling webhook" text, which does
 // not contain this string.
-const webhookRefusalSentinel = "b286: refused by the vm-backed webhook"
+const webhookRefusalSentinel = "vm-webhook-refusal: refused by the vm-backed webhook"
 
 // webhookProbeAnswer is the only spec.answer the handler admits.
 const webhookProbeAnswer = 42
@@ -151,7 +151,7 @@ const webhookContainerPort int32 = 8443
 // can carry a namespaceSelector for it — a second containment ring around the
 // unique API group, so a failurePolicy: Fail webhook can never see an object
 // outside this test's own namespace.
-const webhookRunLabel = "e2e.k3sm.io/b286-run"
+const webhookRunLabel = "e2e.k3sm.io/vm-webhook-refusal-run"
 
 // webhookServerPy is the whole backend: a stdlib-only HTTPS server that answers
 // three paths — GET anything (the test's own reachability probe), POST /validate
@@ -168,11 +168,11 @@ import os
 import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SENTINEL = os.environ["B286_SENTINEL"]
-ANSWER = int(os.environ["B286_ANSWER"])
-PORT = int(os.environ["B286_PORT"])
-CERT = os.environ["B286_CERT"]
-KEY = os.environ["B286_KEY"]
+SENTINEL = os.environ["K3SM_VM_WEBHOOK_REFUSAL_SENTINEL"]
+ANSWER = int(os.environ["K3SM_VM_WEBHOOK_REFUSAL_ANSWER"])
+PORT = int(os.environ["K3SM_VM_WEBHOOK_REFUSAL_PORT"])
+CERT = os.environ["K3SM_VM_WEBHOOK_REFUSAL_CERT"]
+KEY = os.environ["K3SM_VM_WEBHOOK_REFUSAL_KEY"]
 PREFIX = "converted:"
 
 
@@ -357,7 +357,7 @@ func startWebhookBackend(t *testing.T, c *Cluster) *webhookBackend {
 	suffix := runSuffix(t)
 	b := &webhookBackend{
 		suffix: suffix,
-		ns:     "b286-" + suffix,
+		ns:     "vm-webhook-refusal-" + suffix,
 		svc:    "webhook-" + suffix,
 		group:  "webhookprobe-" + suffix + ".k3sm.io",
 	}
@@ -473,7 +473,7 @@ func mintWebhookServingPair(t *testing.T, b *webhookBackend) (certPEM, keyPEM []
 	now := time.Now()
 	tmpl := x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "b286-webhook"},
+		Subject:      pkix.Name{CommonName: "vm-webhook-refusal-webhook"},
 		// Backdated a few minutes for clock skew between this process, the
 		// apiserver and the guest; the lifetime itself is 24h, which outlives any
 		// run of this suite by a wide margin and expires long before a leaked
@@ -535,11 +535,11 @@ func webhookPod(b *webhookBackend) *corev1.Pod {
 				Image:   webhookImage(),
 				Command: []string{"python3", "/srv/webhook.py"},
 				Env: []corev1.EnvVar{
-					{Name: "B286_SENTINEL", Value: webhookRefusalSentinel},
-					{Name: "B286_ANSWER", Value: fmt.Sprintf("%d", webhookProbeAnswer)},
-					{Name: "B286_PORT", Value: fmt.Sprintf("%d", webhookContainerPort)},
-					{Name: "B286_CERT", Value: "/tls/" + corev1.TLSCertKey},
-					{Name: "B286_KEY", Value: "/tls/" + corev1.TLSPrivateKeyKey},
+					{Name: "K3SM_VM_WEBHOOK_REFUSAL_SENTINEL", Value: webhookRefusalSentinel},
+					{Name: "K3SM_VM_WEBHOOK_REFUSAL_ANSWER", Value: fmt.Sprintf("%d", webhookProbeAnswer)},
+					{Name: "K3SM_VM_WEBHOOK_REFUSAL_PORT", Value: fmt.Sprintf("%d", webhookContainerPort)},
+					{Name: "K3SM_VM_WEBHOOK_REFUSAL_CERT", Value: "/tls/" + corev1.TLSCertKey},
+					{Name: "K3SM_VM_WEBHOOK_REFUSAL_KEY", Value: "/tls/" + corev1.TLSPrivateKeyKey},
 				},
 				Ports: []corev1.ContainerPort{{Name: "https", ContainerPort: webhookContainerPort}},
 				VolumeMounts: []corev1.VolumeMount{
@@ -692,7 +692,7 @@ func TestAdmissionWebhookDeliveryThroughProxy(t *testing.T) {
 	b := startWebhookBackend(t, c)
 	createCRD(t, apiextensionsClient(t, c), probeCRD(b))
 
-	vwcName := "b286-probe-" + b.suffix
+	vwcName := "vm-webhook-refusal-probe-" + b.suffix
 	vwcs := c.Client.AdmissionregistrationV1().ValidatingWebhookConfigurations()
 	cleanupClusterScoped(t, "ValidatingWebhookConfiguration", vwcName,
 		func(ctx context.Context, o metav1.DeleteOptions) error { return vwcs.Delete(ctx, vwcName, o) },

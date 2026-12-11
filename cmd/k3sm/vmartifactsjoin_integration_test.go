@@ -81,8 +81,8 @@ import (
 // every other test's so a stale object from another run is never mistaken for
 // this run's.
 const (
-	joinTestServerNode = "k3sm-b108-server"
-	joinTestAgentNode  = "k3sm-b108-agent"
+	joinTestServerNode = "k3sm-guest-boot-artifacts-server"
+	joinTestAgentNode  = "k3sm-guest-boot-artifacts-agent"
 	// joinTestKubeletPort moves the SERVER's node off the default, leaving :10250
 	// for the joined agent (which cannot be renumbered).
 	joinTestKubeletPort = "10251"

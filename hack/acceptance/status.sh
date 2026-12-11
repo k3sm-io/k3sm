@@ -263,7 +263,7 @@ else
 		# — its cwd IS the data root, which is the server plist's WorkingDirectory.
 		#
 		# It is a RUNG, not a note. The node now stops its embedded runtime on the
-		# way out (and hack/acceptance/B253.sh is that fix's own gate), so an
+		# way out (and hack/acceptance/node-exit.sh is that fix's own gate), so an
 		# orphan here is the bug having returned, and a gate that cannot go red on
 		# it protects nothing. The kill stays: the reproduction below still needs
 		# the volume, and leaving the lab host unable to unmount would be a worse
@@ -283,7 +283,7 @@ else
 			sleep 2; waited=$((waited + 2))
 		done
 		if [ -n "$orphans" ]; then
-			ladder no "s.D0  [destructive] k3sm-vmhost outlived io.k3sm.server by ${TEARDOWN_DEADLINE}s (pids: $orphans) — terminated so the volume can unmount; see hack/acceptance/B253.sh"
+			ladder no "s.D0  [destructive] k3sm-vmhost outlived io.k3sm.server by ${TEARDOWN_DEADLINE}s (pids: $orphans) — terminated so the volume can unmount; see hack/acceptance/node-exit.sh"
 			for pid in $orphans; do sudo kill "$pid" 2>/dev/null || true; done
 			sleep 3
 			for pid in $orphans; do sudo kill -9 "$pid" 2>/dev/null || true; done

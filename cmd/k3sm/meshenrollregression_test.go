@@ -54,7 +54,7 @@ import (
 // What they do NOT prove: that a live API server admits the write. A fake REST
 // backend has no CRD, no structural pruning and no validation, so "the write lands"
 // against a real apiserver is covered by the integration run of
-// hack/acceptance/B224.sh, and the cross-node join by the acceptance run across two
+// hack/acceptance/meshpeer-crd.sh, and the cross-node join by the acceptance run across two
 // Macs.
 
 // TestMeshPeerCRDSchemaAcceptsTheEnrollWrite pins the contract between the manifest
