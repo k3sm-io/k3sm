@@ -278,7 +278,7 @@ func TestEngineArgsPinEmbeddingModel(t *testing.T) {
 }
 
 // shardSurface is the option set the sharded render owns, measured against the
-// k3sm_shard entrypoint and the mlx_lm.server (mlx-lm 0.32.0) it runs. --model
+// k3sm_shard entrypoint and the mlx_lm.server (mlx-lm 0.32.2) it runs. --model
 // is mlx_lm.server's own; --served-model-name is taken by the entrypoint, which
 // removes it before mlx_lm.server parses its argv (mlx_lm.server has no such
 // option, and its strict parse_args would exit the rank on it). --host, --port

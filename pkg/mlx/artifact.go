@@ -51,9 +51,11 @@ var (
 	// claim).
 	ErrArtifactConflict = errors.New("spec.artifact is exclusive with a Hub-only field")
 	// ErrArtifactVariantUnsupported is returned for a non-empty
-	// spec.artifact.variant. Selecting an index entry is not implemented, and
-	// ignoring the field would serve whatever the reference happens to name.
-	ErrArtifactVariantUnsupported = errors.New("spec.artifact.variant is not supported yet")
+	// spec.artifact.variant. An index entry is selected by spec.quantization
+	// (the operator's resolver matches it against each entry's
+	// io.k3sm.model.variant annotation), not by this field, and ignoring the
+	// field would serve whatever the reference happens to name.
+	ErrArtifactVariantUnsupported = errors.New("spec.artifact.variant is not supported; select the variant with spec.quantization")
 )
 
 const (
