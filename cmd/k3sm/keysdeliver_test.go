@@ -165,7 +165,7 @@ func TestKeysDeliverRefusals(t *testing.T) {
 		{"bad secret name", 0, []string{"deliver", "system/api-token", "--namespace", "p", "--secret", "SECRET_VALUE"}, keysBadUsage, "secretName is not a valid"},
 		{"bad data key", 0, []string{"deliver", "system/api-token", "--namespace", "p", "--data-key", "SECRET/VALUE"}, keysBadUsage, "dataKey is not a valid"},
 		{"missing entry", 0, []string{"deliver", "system/absent", "--namespace", "p"}, keysRefused, "deliver only an existing entry"},
-		{"user scope", 0, []string{"deliver", "user/x", "--namespace", "p"}, keysRefused, "user scopes are not supported"},
+		{"user scope", 0, []string{"deliver", "user/x", "--namespace", "p"}, keysRefused, "user scopes are not reached through this root command"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

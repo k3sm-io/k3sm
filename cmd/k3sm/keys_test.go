@@ -1435,7 +1435,7 @@ func TestKeysRefusals(t *testing.T) {
 		{name: "output value not echoed", args: []string{"list", "-o", "Hunter2"}, want: 2, say: "-o", never: "Hunter2"},
 		{name: "flag package value not echoed", args: []string{"show", "system/a", "--version", "Hunter2"}, want: 2, say: "--version", never: "Hunter2"},
 		{name: "unknown flag not echoed", args: []string{"show", "system/a", "--Hunter2"}, want: 2, say: "not defined", never: "Hunter2"},
-		{name: "user scope", args: []string{"show", "user/501/signer"}, want: 1, say: "user scopes are not supported by this build"},
+		{name: "user scope", args: []string{"show", "user/501/signer"}, want: 1, say: "user scopes are not reached through this root command"},
 		{name: "unknown scope", args: []string{"show", "team/signer"}, want: 2, say: "system/<name>"},
 		{name: "empty system name", args: []string{"show", "system/"}, want: 2, say: "system/<name>"},
 		{name: "argv value on put", args: []string{"put", "system/a", "hunter2-secret"}, want: 2, say: "--in", never: "hunter2-secret"},
