@@ -14,7 +14,7 @@
 #
 #   CI TIER (always runs, GOARCH=arm64 CGO_ENABLED=1 pinned) — the unit-provable
 #   half: the loopback-bind refusal (a non-loopback bind is an ERROR, at both the
-#   constructor and the config render), the config's anonymous-read /
+#   constructor and the listener the server binds), the server's anonymous-read /
 #   authenticated-write access control, the credential contract `k3sm image push`
 #   reads, the per-node cluster Service and its hand-written EndpointSlice
 #   (mesh-else-gateway endpoint choice, and the loopback refusal that keeps the
@@ -105,13 +105,17 @@ run_test() {
 
 # ---- registry.1 — the loopback-bind refusal (the security posture) ---------
 # Pull is anonymous and push is plain HTTP, so the whole posture rests on nothing
-# off-host reaching the listener. Both the constructor and the config render must
-# refuse a non-loopback address; either one alone would be defeated by the other.
+# off-host reaching the listener. Both the constructor and the listener the
+# server binds must refuse a non-loopback address; either one alone would be
+# defeated by the other.
 run_test "registry.1a" 9 TestNewBindDiscipline ./pkg/registrysvc/
-run_test "registry.1b" 5 TestRenderConfigRefusesNonLoopback ./pkg/registrysvc/
+run_test "registry.1b" 5 TestValidateForServingRefusesNonLoopback ./pkg/registrysvc/
 
-# ---- registry.2 — the rendered config's access control ---------------------
-run_test "registry.2" 3 TestRenderConfigShape ./pkg/registrysvc/
+# ---- registry.2 — the server's access control ------------------------------
+# Anonymous read, push-user everything, gate-user everything but delete: the
+# matrix over every endpoint and principal (registry-auth-access.sh pins the
+# same floor of 80 subtests).
+run_test "registry.2" 80 TestAccessControl ./pkg/ociregistry/auth/
 
 # ---- registry.3 — the credential contract `k3sm image push` reads ----------
 run_test "registry.3a" 4 TestWriteCredential ./pkg/registrysvc/
