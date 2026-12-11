@@ -122,8 +122,16 @@
 # with origin/main). KEYSTORE_SKIP_G22=1 marks G22 PENDING instead of running
 # hack/ci.sh, for a run inside a sandbox that cannot run it.
 #
+# No argument is the release gate's hermetic keystore check: the --check rows,
+# except that G22 prints SKIP, uncounted, instead of running hack/ci.sh. The
+# gate's tier (a) runs hack/ci.sh itself, and running it again here took most
+# of a half-hour bare run. --check still runs G22.
+#
+# Whenever the exit status is 3 because rows are pending (any mode but
+# --listed), the summary is preceded by a LAB-PENDING line, which is how the
+# release gate tells an owed row from a failure.
+#
 # Usage: hack/acceptance/keystore.sh [--check]|--<unit mode> [--lab]|--lab|--listed|--root
-# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
@@ -184,8 +192,9 @@ usage() {
 	echo "       $0 --<unit mode> --lab   (a unit mode's rows, then only its rig legs)" >&2
 	exit 2
 }
-# No argument is a --check run: the hermetic unit tier.
-[ $# -eq 0 ] && set -- --check
+# No argument is the release gate's run: --check without G22 (see above).
+bare=0
+if [ $# -eq 0 ]; then bare=1; set -- --check; fi
 [ $# -ge 1 ] && [ $# -le 2 ] || usage
 mode=""
 for m in $MODES; do
@@ -1514,7 +1523,9 @@ judge_g1() {
 }
 # hack/ci.sh does not run this script, so G22 cannot recurse into it.
 judge_g22() {
-	if [ "${KEYSTORE_SKIP_G22:-}" = 1 ]; then
+	if [ "$bare" = 1 ]; then
+		row G22 SKIP "hack/ci.sh is green (not run: a bare run is the release gate's keystore check, and the gate's tier (a) runs hack/ci.sh; --check runs it; not counted)"
+	elif [ "${KEYSTORE_SKIP_G22:-}" = 1 ]; then
 		pending_row G22 "hack/ci.sh is green (not run: KEYSTORE_SKIP_G22=1)"
 	elif hack/ci.sh >/dev/null 2>&1; then
 		pass G22 "hack/ci.sh is green"
@@ -1597,6 +1608,7 @@ if [ "$failed" -gt 0 ]; then
 elif [ "$pending" -gt 0 ]; then
 	final=3
 	msg="keystore: PENDING ($pending pending, none failed)"
+	echo "keystore: LAB-PENDING: $pending row(s) pending, none failed; a pending row is owed, never a pass"
 else
 	msg="keystore: PASS"
 fi
