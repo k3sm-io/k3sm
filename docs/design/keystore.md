@@ -1831,34 +1831,30 @@ Amended by the user scope's append-only files: the matched set also includes `ke
 
 ## User scope
 
-Status: design, not built. Phase A stores and delivers keys the machine owns, with `sudo` for
-every act. The user scope lets a person on the Mac store and renew their own credential
-without `sudo`, deliver it only into namespaces they may write, and keep it from other people
-on the Mac. It layers on a finished Phase A and never reshapes a Phase A record: the scope is
-already in every record's associated data and key labels ("Scope"), so nothing here needs a
-record-format bump.
+Status: the server side ships in v0.3.0: the user-scope store, quotas, scope-key Rewrap, the
+delivery record, the append-only floor and audit logs, the socket listener and its `put`,
+`rotate`, `list`, `rm` and `read-for-exec` operations, and the root maintenance verbs.
+**Design, not in v0.3.0:** the non-root CLI client and `k3sm keys exec`, deliveries over the
+socket (`deliver`, `withdraw` and `deliveries` are answered `refused`), and the
+`KeyDelivery` reconciler; the `KeyDelivery` API exists in `apis` with no consumer.
 
-The work lands as a series of changes, each named below by what it adds: the user-scope
-store; user-scope quotas, scope-key Rewrap and the delivery record; the append-only files;
-the socket listener; the socket operations; the non-root CLI and `exec`; KeyDelivery
-authoring; the KeyDelivery reconciler (authority, then lifecycle); and the user docs. Two
-leaves come from other repos: runtimed's sandbox change (the Pod denies) and the
-`KeyDelivery` API in `apis`. The sandbox change merges before the append-only files change
-creates any keystore file, and the API is tagged before KeyDelivery authoring opens. The
-user-scope store depends on the entry grammar package, `apis/keystore/entry`, so that package is
-tagged first, and the user-scope store's change bumps k3sm's requirement on `k3sm.io/apis` to
-that tag and says so.
+The system store stores and delivers keys the machine owns, with `sudo` for every act. The
+user scope lets a person on the Mac store and renew their own credential without `sudo`,
+deliver it only into namespaces they may write, and keep it from other people on the Mac. It
+layers on the system store and never reshapes a system record: the scope is already in every
+record's associated data and key labels ("Scope"), so nothing here needs a record-format
+bump. Runtimed's sandbox (the Pod denies) and the `KeyDelivery` API in `apis` are the parts
+it takes from other repos; the user-scope store uses the entry grammar package,
+`apis/keystore/entry`.
 
-Facts only a spike on the lab rig can settle are marked `[K0 leg N: pending]` where they
-apply; "Facts from the rig spike" lists them. A marker is replaced by a dated amendment to
-this document that quotes the measured result.
+Where a fact was measured on macOS rather than assumed, the text says "measured".
 
-### Decisions the maintainer ruled
+### Decisions
 
-- **One real login user on the rig.** The rig acceptance runs as the operator's own login
-  user, the only real login user on the rig; no second account is created. Cross-user refusal,
-  one real user refused another user's entries, is shown by unit tests with a fake
-  peer-credential source, not on the rig.
+- **One real login user in acceptance.** The end-to-end acceptance runs as the operator's own
+  login user, the only real login user on the test Mac; no second account is created.
+  Cross-user refusal, one real user refused another user's entries, is shown by unit tests
+  with a fake peer-credential source.
 - **No system grants.** There is no grant of a system entry to a non-root user, for delivery
   or for exec: no `keys grant` or `keys revoke` verb, no grants file, no grant check. System
   entries are delivered and read by root only.
@@ -1868,29 +1864,31 @@ this document that quotes the measured result.
   ServiceAccount is not built in this release. When it is, it is built through a new
   Pod-reachable endpoint with its own design, since a Pod cannot reach the socket. Nothing
   here opens, reserves or stubs that endpoint.
-- **A thread and a milestone.** The keystore is tracked as its own end-to-end thread, whose
-  outcome is "a person stores a credential without sudo, and the keystore delivers it only as
-  a Secret in namespaces they may write". It claims nothing about Pods on one node reading each
-  other's Secrets, which the user scope does not isolate ("Threat model for the user scope"). The end-to-end rig gate (the legs under "Rig legs") is its tracer and the only proof of that
-  outcome; every other change supports it. The work is milestone M20.
+- **One outcome.** The user scope's outcome is "a person stores a credential without sudo,
+  and the keystore delivers it only as a Secret in namespaces they may write". It claims
+  nothing about Pods on one node reading each other's Secrets, which the user scope does not
+  isolate ("Threat model for the user scope"). The end-to-end acceptance run ("Rig legs") is
+  the proof of that outcome.
 
 ### Scope strings and names
 
 The scope strings are `system` and `user/<uid>`, with `<uid>` the decimal macOS uid as
 "Scope" defines it. The API takes scope-qualified names only:
 
-- `system/<name>` and `user/<uid>/<name>`, where `<name>` keeps Phase A's entry-name rule.
+- `system/<name>` and `user/<uid>/<name>`, where `<name>` keeps the system store's entry-name rule.
   There is no bare name, no search order and no shadowing.
 - Every qualified name in the store, the audit log, `KeyDelivery.spec.entry` and the API is
   `user/<uid>/<name>`. The short name is display-only: the CLI shows it, and the audit line
   carries it beside the uid.
-- As input only, the CLI also accepts `user/<shortname>/<name>`. It resolves the short name
+- **Design, not in v0.3.0** (the non-root CLI): as input only, the CLI also accepts
+  `user/<shortname>/<name>`. It resolves the short name
   through the uid resolver (`getpwnam`) and prints the result (`resolved user/alice to
   user/501`), so a script sees what it bound to.
 - A non-root caller may name only its own uid's entries. A `system/…` name or any other
   `user/<other>/…` name answers `ErrNotFound`, worded identically to an absent entry, so the
   answer is no oracle for another user's names. System entry names are not hidden this way:
-  Phase A's two data-root files name them (an accepted residual, "Threat model for the user scope").
+  the system store's two data-root files name them (an accepted residual, "Threat model for
+  the user scope").
 - **A uid is decimal**, with no leading zero, from 1 to 4294967295. `user/0` is invalid: root
   has no user scope. An all-digit second segment is always a uid, never a short name, even
   when an account of that name exists, so `user/1000/x` names uid 1000 on every input path.
@@ -1952,18 +1950,19 @@ least:
 
 ### On-disk layout
 
-Phase A's paths are unchanged. Added:
+The system store's paths are unchanged. Added:
 
 ```
 /var/lib/k3sm/                          data root, root:wheel 0755
-  keystore-floor.json                   Phase A: root 0644, system floor; now Pod-denied
-  keystore-delivery.json                Phase A: root 0644, root-declared deliveries; now Pod-denied
+  keystore-floor.json                   system store: root 0644, system floor; Pod-denied
+  keystore-delivery.json                system store: root 0644, root-declared deliveries; Pod-denied
   keystore-logs/                        NEW: root 0755, the logs' directory
     floor/                              NEW: root 0755, the floor log's own directory
       keystore-user-floor.log           NEW: the user-scope floor, append-only
     audit/                              NEW: root 0755, the audit log's own directory
       keystore-audit.log                NEW: the audit log, append-only
-      keystore-audit.log.1 … .4         NEW: the previous audit logs after `audit --rotate`, `.1` the newest; root 0600 unflagged
+      archives/                         NEW: root 0700, unflagged, no ACL: the audit archives
+        keystore-audit.log.1 … .4       NEW: the previous audit logs after `audit --rotate`, `.1` the newest; root 0600 unflagged
   keystore-lock                         NEW: root 0600, the floor lock only root can open
   keystore-removed-scopes.json          NEW: root 0644, written by `rm-scope`, parsed strictly; Pod-denied
   keystore-maintenance                  NEW: root 0644, the marker, present only while a maintenance verb runs
@@ -1973,10 +1972,10 @@ Phase A's paths are unchanged. Added:
   keystore-sock/                        NEW: root:wheel 0755, made by install, the socket's directory, Pod-denied
     keys.sock                           NEW: srw-rw-rw-, root's, created by launchd from the server plist; access is decided by peer credentials
   server/                               already Pod-denied
-    cred/keystore-master/master …       Phase A, unchanged
-    keystore/                           Phase A: 0700, service user
-      .lock                             Phase A: the one store lock, also taken by user-scope operations
-      <name>/ generation v1 … current   Phase A: system entries, unchanged
+    cred/keystore-master/master …       system store, unchanged
+    keystore/                           system store: 0700, service user
+      .lock                             system store: the one store lock, also taken by user-scope operations
+      <name>/ generation v1 … current   system store: system entries, unchanged
       .user/                            NEW: 0700, service user (the reserved name)
         <uid>/                          NEW: 0700, service user, one per user who has stored anything
           scope.key                     0600, service user; sealed record, kind 0xFE: the user's scope key, wrapped
@@ -1989,7 +1988,7 @@ A user's entries live under `.user/<uid>/entries/<name>/`, apart from the scope'
 `scope.key` and `deliveries`. Both are valid entry names (`scope.key` is a dotted name), so with
 entries beside them a user who stored an entry named `deliveries` or `scope.key` would collide
 with the scope's record; under `entries/` they are ordinary names. The modes of
-`.user/<uid>/`, `scope.key` and `deliveries` are checked by U132.
+`.user/<uid>/`, `scope.key` and `deliveries` are checked on open.
 `keystore-removed-scopes.json` is root-owned 0644, refused if group- or other-writable or not
 root's, and parsed strictly: an unknown field, a duplicate uid or trailing data refuses it,
 and a refused file counts as no listing for the finalizer, while every open of a scope
@@ -1997,7 +1996,7 @@ key refuses until it reads ("A removed scope stays removed").
 
 The owner and mode of the two logs depend on the floor variant ("The user-scope floor"): with
 the append-only flag they are the service user's, mode 0600, flagged `sappnd`; with the floor
-helper they are root's, mode 0600. K0 picks; dated amendment. Each log is judged on its open descriptor, and so is the data
+helper they would be root's, mode 0600. The flag variant is the one built. Each log is judged on its open descriptor, and so is the data
 root holding it: a log whose `st_flags` carry any bit beside `SF_APPEND` (`uchg`, `uappnd`,
 `schg`), or either one with a non-empty extended ACL, is refused as untrusted, since an ACL can
 grant what the mode does not show and an owner who set a user flag could clear it. The ACL is
@@ -2006,33 +2005,28 @@ caller that can stat the file may ask: `x/sys/unix` wraps no `acl_get_fd`, and `
 `com.apple.system.Security` is `EPERM` for every caller but root, so the service user could not
 use it.
 
-`.user` is a dot name, so a Phase A build's `List` skips it, and every build before the
-scope-key Rewrap refuses Rewrap while it exists. The run directory is not reused for the
+`.user` is a dot name, so a system store build without the user scope skips it in `List`, and
+every build before the scope-key Rewrap refuses Rewrap while it exists. The run directory is not reused for the
 socket: it is 0700 (`RunDirMode`), so a login user cannot reach a socket there, and the mesh
 key directory already holds the name `keys`, hence `keystore-sock`.
 
 **The socket's directory is root's, so the service uid cannot bind there.** `sudo k3sm install`
 creates `keystore-sock/` root:wheel 0755. The socket in it is a launchd `Sockets` socket of the
-server's own job: `ServerPlist` (`pkg/install/plist.go:218`) gains a `Sockets` dictionary with
+server's own job: `ServerPlist` (`pkg/install/plist.go`) carries a `Sockets` dictionary with
 one listener, `SockPathName` `/var/lib/k3sm/keystore-sock/keys.sock` and `SockPathMode` 0666,
-rendered by `renderPlist` (`pkg/install/plist.go:609`) from a new field of `launchdPlist`
-(`pkg/install/plist.go:573`). launchd records the socket at the job's bootstrap and binds it at
-the path, as root, when the job takes it with `launch_activate_socket` (K7a amendment
-2026-11-23); the server confirms `FD_CLOEXEC` on the descriptor and passes it to no child (Open
-requirement 3, U120). No service-uid process can create, unlink or
+rendered by `renderPlist` from the `Sockets` field of `launchdPlist` (both in
+`pkg/install/plist.go`). launchd records the socket at the job's bootstrap and binds it at
+the path, as root, when the job takes it with `launch_activate_socket` (measured); the server
+confirms `FD_CLOEXEC` on the descriptor and passes it to no child. No service-uid process can create, unlink or
 replace a name in a root-owned 0755 directory, so no service-uid process, the server's
 children and a Pod's processes included, can bind `keys.sock`, whether or not the server is
-running. That launchd activates a `Sockets` socket for a job with `UserName` set,
-and that the server, as the service user, receives it, was a K7a measurement; the fallback,
-had it failed, was deny plus pin: install makes `keystore-sock/` the service user's, 0755, the
-server binds `keys.sock` itself, and the bind is kept from Pods by the Seatbelt deny and from
-other service-uid code by the client's server pin ("The client pins the server"). **The K7a
-amendment of 2026-11-23 records that the activated form ships**: launchd activated the socket
+running. **The activated form is measured**: launchd activated the socket
 for a `UserName` job, root:daemon 0666 in the root 0755 directory; the job got one descriptor,
 `FD_CLOEXEC` already set; no process tried but the job, a Pod's included, obtained the
 listener, since launchd answered each with `ESRCH` (measured on macOS 27.2.1 only: a bonus
-barrier, not a guarantee, Open requirement 5); and the client-side peer reads as launchd
-(`LOCAL_PEERCRED` uid 0) while the audit token names the accepting server, which the client check of Open requirement 4 accepts.
+barrier, not a guarantee); and the client-side peer reads as launchd (`LOCAL_PEERCRED` uid 0)
+while the audit token names the accepting server, which the client check ("The client pins
+the server") accepts.
 A server launchd did not start, or whose plist has no `Sockets` key, gets `ESRCH` (both
 measured); one for which launchd has no `keys` socket, because its loaded definition has no
 such entry or a parent of the socket path is missing at the activation call (measured with
@@ -2120,14 +2114,14 @@ server reaches this step.
 
 | key | made by | stored | derived or wrapped by | used for |
 |---|---|---|---|---|
-| master `M` | the first root `put` (Phase A) | `cred/keystore-master/master` | none | HMAC only, under fixed labels |
+| master `M` | the first root `put` (system store) | `cred/keystore-master/master` | none | HMAC only, under fixed labels |
 | system seal and fingerprint keys | derived | nowhere | `HMAC(M, label ‖ 0x00 ‖ "system")` | system records |
 | scope-wrap key `W` | derived | nowhere | `HMAC(M, "k3sm-keystore-scope-wrap-v1")` | sealing each `scope.key` |
 | scope key `K_u` | the first mutating operation on that user's scope (never a read), 32 bytes from `crypto/rand` | `.user/<uid>/scope.key`, a kind-0xFE record sealed under `W` | none | HMAC only |
 | user seal and fingerprint keys | derived | nowhere | `HMAC(K_u, label ‖ 0x00 ‖ "user/<uid>")` | that user's records and their opaque fingerprints |
 | delivery-record key | derived | nowhere | `HMAC(K_u, "k3sm-keystore-deliveries-v1" ‖ 0x00 ‖ "user/<uid>")` | the `deliveries` record |
 
-The `scope.key` record uses the Phase A encoding with AAD scope `user/<uid>`, name `scope`,
+The `scope.key` record uses the system store's encoding with AAD scope `user/<uid>`, name `scope`,
 version equal to the key epoch (1), and **generation equal to the account's 16-byte
 GeneratedUID**.
 
@@ -2143,45 +2137,44 @@ record at the previous sequence plus 1; the empty record the mint writes is sequ
   floor"). A crash between the two leaves the floor one behind, which is accepted.
 - *Read.* A reader refuses a record whose sequence is below the floor's for its generation,
   with the user-scope floor message, wrapping `ErrCorrupt`. So a copied-back older record,
-  which could still list a withdrawn UID as recorded, is refused, and the reconciler reads the
-  refusal as `Indeterminate`.
+  which could still list a withdrawn UID as recorded, is refused (the planned `KeyDelivery`
+  reconciler reads the refusal as `Indeterminate`).
 
 - **The GeneratedUID binding** closes a recycled uid. Before trusting `scope.key`, the store
   reads the uid's live GeneratedUID with `mbr_uid_to_uuid` and refuses with
   `ErrScopeOwnerChanged` when it differs from the record's generation. A deleted account whose
   uid is reused opens nothing of the old account's. Root removes such a scope with `sudo k3sm
-  keys rm-scope user/<uid> --yes`, which revokes the scope's deliveries before it removes
-  anything ("`rm-scope` revokes first").
+  keys rm-scope user/<uid> --yes`, which refuses while the scope's delivery record names a
+  delivery ("`rm-scope` revokes first").
 - **A synthesized GeneratedUID is no answer.** For a uid with no directory record the
   membership API can return a compatibility UUID it makes up from the uid: the fixed prefix
   `FFFFEEEE-DDDD-CCCC-BBBB-AAAA` followed by the uid in hex. The lookup recognises that
   prefix and answers `ErrScopeOwnerUnknown`, never a GeneratedUID: a directory service that is
   slow or not yet up at boot must not read as a changed owner. The store never binds a
   synthesized value either: a mutating operation that would mint `K_u` refuses with
-  `ErrScopeOwnerUnknown` instead. This is measured, not assumed: on the rig, for uid 48213,
+  `ErrScopeOwnerUnknown` instead. This is measured, not assumed: on macOS, for uid 48213,
   which has no record, the lookup returned `FFFFEEEE-DDDD-CCCC-BBBB-AAAA0000BC55` with status 0,
   a synthesized value and not an error, and uid 0 got the same form
-  (`FFFFEEEE-DDDD-CCCC-BBBB-AAAA00000000`) (the K0 spike's evidence of
-  2026-11-21, `leg3b-unresolved-uid.txt`). So
-  the prefix rule is required: without it, a uid whose record is gone would read as a real,
+  (`FFFFEEEE-DDDD-CCCC-BBBB-AAAA00000000`). So the prefix rule is required: without it, a uid whose record is gone would read as a real,
   changed owner.
 - **`ErrScopeOwnerChanged` is answered only on a real answer.** It is answered only when the
   lookup returns a real, non-synthesized GeneratedUID that differs from the bound one. It is
-  not a deleting outcome in this release: until K7a measures GeneratedUID stability across
-  Migration Assistant, a macOS upgrade and a directory rebind, the reconciler reads it as
-  `Indeterminate` and `doctor` names the scope. Only a dated amendment
-  can put it on the allow-list, and then it deletes only on two consecutive sweeps ("Every
+  not a deleting outcome: GeneratedUID stability across Migration Assistant, a macOS upgrade
+  and a directory rebind is not measured, so `doctor` names the scope, and the planned
+  `KeyDelivery` reconciler reads it as `Indeterminate`. Only a measurement of that stability
+  can make it a deleting outcome, and then it deletes only on two consecutive sweeps ("Every
   deleting outcome counts only twice in a row"), like every other.
 - **The lookup has a deadline.** It goes through the GeneratedUID-lookup seam with a deadline
   of 250 ms, the one value every caller uses (the store, the socket, the reconciler and the
   root verbs); a timeout or an error fails closed with `ErrScopeOwnerUnknown`, and nothing in
   that scope opens. That the GeneratedUID is stable across a server restart, and how long the
-  cold lookup takes, which sets the deadline, is measured (K0 amendment 2026-11-21: about
-  1.4 ms cold, 2.8 ms worst of 20, so 250 ms has wide margin).
+  cold lookup takes, which sets the deadline, is measured (about 1.4 ms cold, 2.8 ms worst of
+  20, so 250 ms has wide margin).
   `mbr_uid_to_uuid` joins k3sm's SPI symbol canary.
 - **A missing scope is not an absent entry.** When `.user/<uid>/` or its `scope.key` is
-  missing, the store answers the new sentinel `ErrScopeAbsent`, which is not definitive: the
-  reconciler reads it as `Indeterminate`, never as a deletion. A scope that a
+  missing, the store answers the sentinel `ErrScopeAbsent`, which is not definitive: a reader
+  (the planned `KeyDelivery` reconciler included) takes it as `Indeterminate`, never as a
+  deletion. A scope that a
   restore left out, a volume not yet mounted or a directory moved aside therefore deletes no
   Secret.
 - **An incomplete scope is not an empty one.** Inside a scope whose `scope.key` opens, a
@@ -2209,15 +2202,12 @@ record at the previous sequence plus 1; the empty record the mint writes is sequ
   without the master opens nothing, and neither does a copy of one user's records with its
   `scope.key`.
 
-**Rewrap of scope keys.** The change that adds quotas and the delivery record extends
-Rewrap's two-phase procedure with one class of record: each `scope.key`, re-sealed under the
-new `W`. User records stay sealed under their `K_u`, byte for byte unchanged, and the run is
-resumable at every step as G12 requires. Before that change, Rewrap refused with
-`ErrScopeUnsupported` while a `.user` directory existed, which is what keeps a rollback
-to an earlier build from orphaning user scopes. No user scope existed outside the package
-before that change: the user scope was reachable only from inside `pkg/keystore`, a gate a
-test enforces (`TestUserScopeIsUnexported`), so no build ever shipped a scope without its
-`deliveries` record, and none needs a migration.
+**Rewrap of scope keys.** Rewrap's two-phase procedure has one more class of record: each
+`scope.key`, re-sealed under the new `W`. User records stay sealed under their `K_u`, byte
+for byte unchanged, and the run is resumable at every step. Earlier builds refused Rewrap
+with `ErrScopeUnsupported` while a `.user` directory existed, which is what keeps a rollback
+to one from orphaning user scopes. No released build has a user scope without its
+`deliveries` record, so none needs a migration.
 
 **One damaged scope blocks Rewrap.** Rewrap refuses, writing nothing, while any scope's
 `scope.key` does not open, a scope directory or `.user` is not one the store trusts, a
@@ -2234,10 +2224,9 @@ time when it plans the scope, and its commit and that last check refuse (`ErrCor
 that scope with `rm-scope` and nothing more recovers only a user who never delivered (its
 owner loses its values and re-puts them): for one who did, the user-scope floor records the
 `deliveries` record past its first sequence, and the owner's next put refuses to mint a fresh
-scope over it. For that user `rm-scope` refuses while the record names a delivery, until the
-KeyDelivery reconciler (lifecycle) builds its revocation ("`rm-scope` revokes first"). The
-recovery is `sudo k3sm keys rm-scope user/<uid> --yes`, then `floor --rebuild`, which drops
-every key of the removed scope ("Rebuild drops a removed scope's keys", U194), the
+scope over it. For that user `rm-scope` refuses while the record names a delivery ("`rm-scope` revokes
+first"); revoking first is planned with the `KeyDelivery` reconciler. The recovery is `sudo k3sm keys rm-scope user/<uid> --yes`, then `floor --rebuild`, which drops
+every key of the removed scope ("Rebuild drops a removed scope's keys"), the
 `deliveries` line among them, so the owner's next put mints a fresh scope; the scope's
 delivered Secrets stay until root deletes them. Rewrap's refusal is correct either way and
 stays.
@@ -2253,12 +2242,17 @@ that each user re-puts their values, with new credentials from each value's issu
 
 ### Quotas
 
+**Design, not in v0.3.0:** the parts of this section about `deliver`, `withdraw` and the
+reconciler. The store implements `deliver` and `withdraw` on the `deliveries` record, but the
+socket answers both `refused`, and the `KeyDelivery` reconciler that deletes delivered Secrets
+and prunes tombstones is not built.
+
 Each user scope holds at most 256 entries, 16 MiB of sealed records and 64 live entries in its
 `deliveries` record. Over the first two, `put` and `rotate` answer `ErrQuota`; over the third,
 `deliver` does; `rm` and `withdraw` still work. The byte budget counts every file in every
 entry directory, each entry's `generation` file included, and the `deliveries` record. `rm`
 makes room; a `withdraw` does not, since its tombstone counts until its Secret is gone, when the
-reconciler's pruning (a later change) reclaims it. The `quota` error says so and never claims a
+reconciler's pruning reclaims it (design, not in v0.3.0). The `quota` error says so and never claims a
 withdrawal frees room.
 
 **The quota is judged without a walk under the lock.** The server keeps, per scope and in
@@ -2416,15 +2410,14 @@ store refuses to read or write a sealed record over 1,056 KiB.
   (a `scope.key` or record it rewrote, a directory it replaced). The store cannot rule out the
   service uid, so the remedy is the reconciler's: it treats a withdrawal that is refused or
   errors as "delete the delivered Secret anyway", so the value leaves the cluster whatever the
-  record says. That rule is owed by the reconciler change, not this one.
+  record says (design, not in v0.3.0).
   *Residual (withdrawal ignores ownership).* A withdrawal does no GeneratedUID lookup, by
   design, so when a uid is reused its new holder can withdraw the former owner's deliveries.
   That costs availability (a delivered Secret is deleted), never access: a withdrawal only
   adds a tombstone, and opens and returns no value.
-  *Residual (no lines in this build).* Until the real append-only floor and audit log land,
-  `New` installs ones that refuse every call, and a revocation commits regardless: its tombstone
-  or removal stands, and it is reported (`errCommitted`) with no audit line and no floor line
-  written for it.
+  *Residual (no audit line).* When the audit log cannot take a revocation's line, the
+  revocation commits regardless: its tombstone or removal stands, and the server counts it as
+  `unaudited` in `.preframe-dropped` ("The audit log").
 - *A tombstone is pruned once its target is no longer its Secret.* The reconciler removes a
   withdrawn entry when its recorded target is not this UID's owned Secret, gone or held by a
   Secret that fails the ownership test for this UID, on two observations at least 60 s apart
@@ -2432,21 +2425,21 @@ store refuses to read or write a sealed record over 1,056 KiB.
  ; a failed Get keeps it. A
   tombstone is what lets the orphan sweep and `rm-scope` still find a withdrawn delivery's
   Secret. The delivery bound is what bounds the
-reconciler's revocation allowance of each uid ("The user-scope floor", per-uid fairness). Phase A's unbounded retention stays
-for the system scope.
+reconciler's revocation allowance of each uid ("The user-scope floor", per-uid fairness). The
+system store's unbounded retention stays for the system scope.
 
 ### The user-scope floor
 
-Phase A's floor is root-owned and written only by root verbs ("Pointer sequence and floor").
+The system floor is root-owned and written only by root verbs ("Pointer sequence and floor").
 User-scope writes run in the server process as the service user, which cannot write a
 root-owned file, and a floor in the service user's tree would reopen the copied-back pointer
-residual the maintainer did not accept. So the user-scope floor is an append-only log the
+residual this design refuses. So the user-scope floor is an append-only log the
 service user can only add to.
 
 - **Lines.** The log holds `(scope, name, generation, seq)` lines. A reader takes, per
   `(scope, name)`, the highest `seq` among the lines whose generation matches the entry's, so
   the floor can only rise. A copied-back older `current` is refused with the user-scope floor
-  message, wrapping `ErrCorrupt`: Phase A's text with its last sentence replaced, so that for a
+  message, wrapping `ErrCorrupt`: the system floor's text with its last sentence replaced, so that for a
   deliberate restore it names `sudo k3sm keys floor --rebuild`, never removing
   `keystore-floor.json`, which is the system floor and holds no user entry.
   A line is `<scope> <name> <generation> <seq> <crc>` and a newline: a `user/<uid>` scope, an
