@@ -590,9 +590,9 @@ func pathByte(c byte) bool {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("._-~+@", c) >= 0
 }
 
-// errUserScope refuses a user/... name: the grammar exists, this build does
-// not serve it.
-var errUserScope = errors.New("user scopes are not supported by this build: use a system/<name> entry")
+// errUserScope refuses a user/... name: the grammar exists, this root
+// command does not serve it.
+var errUserScope = errors.New("user scopes are not reached through this root command: use a system/<name> entry (a user reaches theirs through the per-user socket)")
 
 // errBadEntryName refuses a system/<name> whose name is not the store's
 // grammar (keystore.CheckName), without echoing it.

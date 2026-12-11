@@ -107,7 +107,7 @@ declare -a GAP_PATTERNS=(
 	"dns"
 	"udp"
 	"experimental"
-	"watch-staleness|watch staleness|b28"
+	"watch-staleness|watch staleness"
 )
 if [ -f "$LIM" ]; then
 	for i in "${!GAP_PATTERNS[@]}"; do

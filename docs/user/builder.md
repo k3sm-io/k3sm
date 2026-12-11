@@ -148,7 +148,7 @@ of it.
 k3sm builder status     # engine state and, when ready, its buildx dial endpoint
 k3sm builder up         # start it now, rather than on the first build that needs it
 k3sm builder down       # stop it, keeping the build cache
-k3sm builder delete     # stop it and remove the build cache — a full reset
+k3sm builder delete     # stop it and remove the build cache: a full reset
 ```
 
 These commands, and `k3sm build prune` below, need no `sudo`. They reach the

@@ -8,11 +8,11 @@
 
 ## Roles
 
-- **Contributor** — anyone who submits a contribution (code, docs, issues,
+- **Contributor**: anyone who submits a contribution (code, docs, issues,
   reviews). No prior status required beyond the [DCO](DCO) sign-off.
-- **Reviewer** — a contributor with a track record who reviews PRs in an area.
+- **Reviewer**: a contributor with a track record who reviews PRs in an area.
   Reviews are advisory until a maintainer approves.
-- **Maintainer** — holds merge rights and release responsibility, listed in
+- **Maintainer**: holds merge rights and release responsibility, listed in
   [MAINTAINERS.md](MAINTAINERS.md). Maintainers are added by the existing
   maintainers based on sustained, high-quality contribution.
 

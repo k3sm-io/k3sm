@@ -988,7 +988,7 @@ phases:
         note: "HUMAN SESSION, K3SM_LAB=1, two-Mac lab. Follow the client-cert change's own runbook line: UPGRADE AGENTS FIRST (an old agent keeps :10250 open until its daemon kickstarts; a new agent against a not-yet-upgraded server refuses to start, which is the safe direction). Also re-assert the M14.2 destination scoping against REAL cross-Mac traffic — the same-node acceptance leg cannot exercise the actual wireguard egress path, and this defect class is precisely what has blocked M3-lab historically."
         deliverables:
           - id: M14.3-d1
-            done: false  # 2026-09-17 ledger reconciliation — PART discharged. Merged: PR k3sm#192 and the M14.0/M14.1 PRs (k3sm#275, #228-#232), with the security-engineer sign-offs recorded on the cert-class items. Recorded: k3sm/pkg/provider::TestKubeletEndpointRequiresClientCert green on a dev boot on 2026-09-01 (run id b176-devslice-local-2026-09-01.log), and the recorded expectation held — logs/exec could not work until the serving-cert fix landed. NOT done: hack/acceptance/kubelet-serving-cert.sh has not been run on the test hardware and the two-Mac half of the client-cert slice has not been run, so d1 stays false.
+            done: false  # 2026-09-17 ledger reconciliation — PART discharged. Merged: PR k3sm#192 and the M14.0/M14.1 PRs (k3sm#275, #228-#232), with the security-engineer sign-offs recorded on the cert-class items. Recorded: k3sm/pkg/provider::TestKubeletEndpointRequiresClientCert green on a dev boot on 2026-09-01 (the local dev-slice evidence log of 2026-09-01), and the recorded expectation held — logs/exec could not work until the serving-cert fix landed. NOT done: hack/acceptance/kubelet-serving-cert.sh has not been run on the test hardware and the two-Mac half of the client-cert slice has not been run, so d1 stays false.
             desc: "run hack/acceptance/kubelet-serving-cert.sh live on the test hardware; run k3sm/pkg/provider::TestKubeletEndpointRequiresClientCert live across a dev boot AND a two-Mac join; record the security-engineer sign-offs; merge PR k3sm#192 and the M14.0/M14.1 PRs. Recorded expectation: the client-cert slice CANNOT show working logs/exec until the serving-cert fix lands — the handshake fails on the SERVING-cert direction before the client-identity predicate is exercised — so that gap is expected, not a new failure."
         acceptance:
           - id: M14.3-a1
@@ -1878,56 +1878,56 @@ Kubelet node, and the `pkg/provider` HostProcess runtime executes a `kubectl`-ap
 process — zero Linux. Code: `cmd/k3sm/{main,node}.go`, `pkg/provider/hostprocess.go`.
 
 ## M1 — k3sm server + images + Services + DNS (single node) ✅
-Landed 2026-06-25 (PR #1). As-built (correcting the original "in-process embed" design): M1.1 ships a
+Landed 2026-06-25 (PR #1). As-built (correcting the original "in-process embed" design): M1 ships a
 **child-process `Supervised` executor** (`pkg/executor`) — apiserver + scheduler + KCM + kine as supervised
 child processes, prebuilt darwin/arm64 binaries + cgo-built kine, ad-hoc-signed, kine→SQLite WAL, scoped KCM
 `--controllers`. The from-source in-process `Embedded` path is a deferred stub (`ErrEmbeddedNotImplemented`).
-M1.2 provisions the `os=darwin` ValidatingAdmissionPolicy + the provider taint + kubelet-serving TLS. M1.3 wires
+The first M1 slice provisions the `os=darwin` ValidatingAdmissionPolicy + the provider taint + kubelet-serving TLS. The next wires
 the runtimed image runtime behind a consumer-side `Runtime` interface (`--runtime` selects hostprocess|runtimed).
-M1.4 hosts darwin-net's Service proxy + CoreDNS config via `pkg/netserve`. Note: `ConsistentListFromCache` is
+M1 hosts darwin-net's Service proxy + CoreDNS config via `pkg/netserve`. Note: `ConsistentListFromCache` is
 GA-locked `true` on the pinned k8s v1.36.2; the lo0/DNS data-path leg is root-gated (asserted by
 `hack/acceptance/m1.sh` on a capable host). Gate: `hack/acceptance/m1.sh`.
 
 ## M2 — Isolation, resources & pod-spec fidelity 🟡
 The runtime-independent pod surface a real workload needs, on top of
-the runtimed daemon split + isolation + resources work. **All k3sm sub-phases M2.0–M2.6 are done** (proven by
+the runtimed daemon split + isolation + resources work. **All k3sm M2 sub-phases are done** (proven by
 named unit tests at the seam, `-race` clean); only the cross-repo e2e gate `hack/acceptance/m2.sh`
 (single-node confinement/OOMKill/pod-to-pod/in-pod-kubectl/exec, needs root on a Mac) remains for the
 milestone. Sub-phases:
-- ✅ **M2.0** — kubectl ergonomics: `k3sm kubectl` passthrough + `k3sm kubeconfig` print/`--write` merge into
+- ✅ **M2** — kubectl ergonomics: `k3sm kubectl` passthrough + `k3sm kubeconfig` print/`--write` merge into
   `~/.kube/config` (atomic + backup; refuses insecure-skip off loopback, embeds a CA via
   `--certificate-authority`). *Implemented + unit-tested on this branch; lands with it.*
-- ✅ **M2.1** — provider translates volumes/mounts (configMap/secret/emptyDir/downwardAPI/projected-SA-token),
-  downward-API env + `envFrom`, `securityContext`, `terminationGracePeriodSeconds` (apis:M2.1) + the paired
+- ✅ **M2** — provider translates volumes/mounts (configMap/secret/emptyDir/downwardAPI/projected-SA-token),
+  downward-API env + `envFrom`, `securityContext`, `terminationGracePeriodSeconds` (apis:M2) + the paired
   `ContainerStatus` (lossless mirror). Env is resolved provider-side into literal values (runtimed reads only
   `EnvVar.value`); ConfigMap/Secret/SA-token + imagePullSecret data flow through the apiserver-backed
   `mount.Resolver`/`CredentialResolver` runtimed seams.
-- ✅ **M2.2** — provider-served liveness/readiness/startup probes → conditions + endpoints + restart. `pkg/provider`
+- ✅ **M2** — provider-served liveness/readiness/startup probes → conditions + endpoints + restart. `pkg/provider`
   runs a goroutine per (container, probe) bounded by the pod ctx, applies k8s threshold counting +
   startup-gates-liveness, overlays committed readiness onto the `Ready`/`ContainersReady` conditions (a NotReady
   pod drops from the EndpointSlice) and adds the liveness-driven restart count. Handlers: httpGet/tcpSocket/exec
   (named ports resolve via the `ports` table; dial host = bound pod IP). The provider owns the restart
   decision + count; the literal per-container re-exec rides the runtime `RestartContainer` RPC — the `restartFunc`
-  seam, nil here, is wired at **M2.6**. Proven by `TestM2_{ReadinessGatesEndpoints,LivenessRestarts,StartupGatesLiveness,ProbeHandlers,ProbeThresholds}`.
-- ✅ **M2.3** — runtimed `proc_pid_rusage` (`ri_phys_footprint`) → Summary API (`kubectl top`) via the optional
+  seam, nil here, is wired at **M2**. Proven by `TestM2_{ReadinessGatesEndpoints,LivenessRestarts,StartupGatesLiveness,ProbeHandlers,ProbeThresholds}`.
+- ✅ **M2** — runtimed `proc_pid_rusage` (`ri_phys_footprint`) → Summary API (`kubectl top`) via the optional
   `StatsSource` capability; memory limit rides the `k3sm.io/memory-limit-bytes` PodBox annotation (interim seam,
-  superseded by the typed `PodBox.memory_limit_bytes` at **M2.6**); `terminationGracePeriodSeconds` →
+  superseded by the typed `PodBox.memory_limit_bytes` at **M2**); `terminationGracePeriodSeconds` →
   `DeletePodRequest.grace_period_seconds` (k8s 30s default applied when unset); `OOMKilled` surfaces verbatim.
   CPU = best-effort QoS, NOT CFS millicores.
-- ✅ **M2.4** — in-cluster API access: the shared `kubeResolver` mints the projected SA token for the pod's
+- ✅ **M2** — in-cluster API access: the shared `kubeResolver` mints the projected SA token for the pod's
   **own** `spec.serviceAccountName` (was always `default`), bound per-CreatePod via the request context the
   provider threads to `mount.Materialize` in-process — no runtimed/apis seam change. The apiserver serving CA
   (`kube-root-ca.crt`) + namespace land at `/var/run/secrets/kubernetes.io/serviceaccount`; `kubernetes.default.svc`
   is reachable because `--advertise-address` defaults to loopback single-node (the in-process proxy reaches it;
-  M3.3 rewrites per-node for a routable NodeIP). Authz under RBAC at M4; in-pod DNS needs the exec-shim. Proven by
+  M3 rewrites per-node for a routable NodeIP). Authz under RBAC at M4; in-pod DNS needs the exec-shim. Proven by
   `TestM2_InPodKubectl`.
-- ✅ **M2.5** — provider `RunInContainer`/`AttachToContainer`/`PortForward` (NotFound in M1) wired to the existing
+- ✅ **M2** — provider `RunInContainer`/`AttachToContainer`/`PortForward` (NotFound in M1) wired to the existing
   `runtime/v1` Exec/Attach/PortForward bidi RPCs behind a `StreamingRuntime` capability; `runtimed_exec.go` bridges
   the VK `AttachIO` (+ port-forward byte stream) to an in-process `streamPipe` (mirroring `watchStream`/`logSink`),
   mapping a non-zero exec exit to a `CodeExitError`. Frozen apis contract — no apis change. (runtimed's server verbs
   still return Unimplemented — runtimed:M2 — which the provider surfaces, not panics.) Proven by
   `TestM2_Exec`/`TestM2_Attach`/`TestM2_PortForward`.
-- ✅ **M2.6** — consume the **apis:M2.2 typed contract** (the k3sm half of the swap): `translate.go` sets the typed
+- ✅ **M2** — consume the **apis:M2 typed contract** (the k3sm half of the swap): `translate.go` sets the typed
   `PodBox.memory_limit_bytes` + `qos_class` (`computePodQOS` reproduces the kubelet Guaranteed/Burstable/BestEffort
   classification → the apis `QOSClass` enum; the `k3sm.io/memory-limit-bytes` annotation stays as a transitional
   fallback); the probe runner's `restartFunc` seam is wired to `runtimedRuntime.restartContainer` → the
@@ -1937,7 +1937,7 @@ milestone. Sub-phases:
   — no apis/runtimed change. Proven by `TestTypedMemoryLimitWritten`/`TestProbeRestartInvokesRPC`/`TestStatsSummaryFromListPodStats`.
 
 ## M3 — Multi-node, mesh, NodePort & persistent storage 🟡
-- ✅ **M3.0** — multi-node **worker** bootstrap + trust (the security Wave-0 core). `pkg/certs` stands up a real
+- ✅ **M3** — multi-node **worker** bootstrap + trust (the security Wave-0 core). `pkg/certs` stands up a real
   two-CA PKI — a **cluster CA** (the pinned serving anchor + kubelet-serving issuer) and a **signing CA**
   (system:node client-cert issuer) — with `VerifyPinnedChain` doing CA-hash-pinned join **without**
   `insecure-skip-tls-verify`. `pkg/bootstrap`: `k3sm token create` mints `K10<sha256(cluster-CA)>::<user>:<secret>`
@@ -1956,14 +1956,14 @@ milestone. Sub-phases:
   `TestApiserverFlagsMeshBindAnonOff` (`-race` clean). The live two-Mac join (+ MeshPeer CRD install, mesh utun
   bring-up, the apiserver secure-cutover boot) is the **K3SM_LAB** e2e leg. (HA server-join + the identical-CA
   bundle are **M6**.)
-- ⬜ **M3.1** — wire darwin-net's NodePort (`*:nodePort`, TCP) — no apis change (NodePort already in `net/v1`).
-- ⬜ **M3.2** — APFS local-path provisioner (PVC→PV via runtimed:M3, same-volume, decoupled lifecycle) +
+- ⬜ **M3** — wire darwin-net's NodePort (`*:nodePort`, TCP) — no apis change (NodePort already in `net/v1`).
+- ⬜ **M3** — APFS local-path provisioner (PVC→PV via runtimed:M3, same-volume, decoupled lifecycle) +
   StatefulSet (stable storage+name; network identity needs per-pod IPs).
-- ⬜ **M3.3** — per-node CoreDNS bound to the DNS VIP + node-local `kubernetes` endpoint so infra VIPs aren't
-  blackholed over the mesh (with darwin-net:M3.3).
+- ⬜ **M3** — per-node CoreDNS bound to the DNS VIP + node-local `kubernetes` endpoint so infra VIPs aren't
+  blackholed over the mesh (with darwin-net:M3).
 Exit (§9 M3): two Macs, one cluster, cross-node pod-to-pod + ClusterIP + a NodePort + a persistent StatefulSet.
 
-**Follow-on (backlog, not an M3 deliverable): multi-node ServiceLB with node pools.** `pkg/svclb` is split
+**Follow-on (planned follow-up, not an M3 deliverable): multi-node ServiceLB with node pools.** `pkg/svclb` is split
 into a server-side **decider** (admin client: selects hosts by the `svclb.k3sm.io/enablelb` /
 `svclb.k3sm.io/lbpool` / `lbpool.svclb.k3sm.io/<pool>` labels, stamps `svclb.k3sm.io/hosts` on the Service,
 and writes the whole replaced `status.loadBalancer.ingress`) and a per-node **hoster** in every node process
@@ -1976,18 +1976,18 @@ report-channel authorization against a real apiserver is `e2e/TestNodePoolSelect
 `hack/lab/servicelb-multinode-pools.sh`); the two-Mac test leg is the `K3SM_LAB=1` tier of the same script, owed.
 
 ## M4 — Install/launchd, packaging, Homebrew, hardening 🟡
-- 🪦 **M4.0** — **DESCOPED 2026-07 → k3sm:M7.1** (release-engineering pipeline). The single-server packaging/launchd/
+- 🪦 **M4** — **DESCOPED 2026-07 → k3sm:M7** (release-engineering pipeline). The single-server packaging/launchd/
   install + codesign/notarize/`.pkg` + goreleaser → `k3sm-io/homebrew-tap` + admin-kubeconfig-to-`~/.kube/config`
-  deliverable **and its reboot-survival acceptance transferred verbatim** to M7.1 (which carries `phases_ref: k3sm M4.0`);
+  deliverable **and its reboot-survival acceptance transferred verbatim** to M7 (which carries `phases_ref: k3sm M4`);
   **no M4-scope work remains**. The retired "app-bundle-wrapped" **shape is NOT carried over** (retired by the DESIGN
-  §5c/§8 app-bundle-retirement amendment — M7.1 is authoritative: raw-utun/pf, no app bundle, two signed artifacts
-  `k3sm` + `k3sm-netd`). `M4.0-a1` stays `met:false` and flips **only** via the M7.1 `phases_ref` write-through when
+  §5c/§8 app-bundle-retirement amendment — M7 is authoritative: raw-utun/pf, no app bundle, two signed artifacts
+  `k3sm` + `k3sm-netd`). `M4` stays `met:false` and flips **only** via the M7 `phases_ref` write-through when
   `hack/lab/m7.sh` greens in the M7 tail — so M4 does not falsely flip `done`. (NodeNetwork no-op recording convention.)
-- 🟡 **M4.1** — RBAC enforcement (**hard cut**), CODE-COMPLETE + unit-proven. The apiserver default authorizer flips
+- 🟡 **M4** — RBAC enforcement (**hard cut**), CODE-COMPLETE + unit-proven. The apiserver default authorizer flips
   `AlwaysAllow → Node,RBAC` + the additive `NodeRestriction` admission plugin (`pkg/executor`); the flip is a **pure
   authorizer switch** because the provisioners keep the static admin token (`system:masters`, RBAC-exempt) and
   the scheduler + KCM carry their **own per-component client certs** (`system:kube-scheduler` /
-  `system:kube-controller-manager`, #14) that the apiserver's bootstrap RBAC binds — the M4.1 **component-identity
+  `system:kube-controller-manager`, #14) that the apiserver's bootstrap RBAC binds — the M4 **component-identity
   divergence**, since narrowed to the post-bring-up admin client with the server-side controllers on it, `kubectl`,
   and the healthz probe: the server's in-process VK node now runs as `system:node:<name>` under the Node authorizer
   (this narrows the node client, not the server process, which still holds the admin kubeconfig and the signing CA).
@@ -1999,25 +1999,25 @@ report-channel authorization against a real apiserver is `e2e/TestNodePoolSelect
   **permanent** (`NodeRestriction` never covers the `net.k3sm.io/MeshPeer` CRD). Proven by `TestRBACNodeDatapathClusterRole`/
   `TestRBACInPodReaderBinding`/`TestRBACProvisionIdempotent`/`TestRBACProvisionFailClosed` + `TestApiserverArgsNodeRBAC`
   (`-race` clean). The **live authz flip** is the build-tagged `e2e/TestM4_RBACEnforced` (integration tier, dev Mac) —
-  **M4.1-a1 stays `met:false`, integration-pending** (does not run in unit CI).
-- 🟡 **M4.2** — the synthetic conformance gate, **authored + compile-verified + gate-wired** (live integration
+  **M4 stays `met:false`, integration-pending** (does not run in unit CI).
+- 🟡 **M4** — the synthetic conformance gate, **authored + compile-verified + gate-wired** (live integration
   green owed). Per-criterion `TestM2_*`/`TestM3_*` funcs live in `e2e/` (`//go:build e2e`), invoked by
   `m<n>.sh` via the shared **non-vacuous guard** `hack/lib/conformance.sh` (enumerates the required criterion
   set; a missing/failed/**skipped** required criterion is RED — closing the old `-run` guard's partial-coverage +
   all-skip false-greens). The M3 gate is **split**: single-node `hack/acceptance/m3.sh` (integration, CI:
   NodePort + PVC-persist) vs two-Mac `hack/lab/m3.sh` (cross-node mesh/DNS, `K3SM_LAB=1`); `m4.sh` gives
-  `TestM4_RBACEnforced` a CI home; `phases.json` gains `M3-lab`/`M4-lab` rows. **M4.2-a1 `met:false`
+  `TestM4_RBACEnforced` a CI home; `phases.json` gains `M3-lab`/`M4-lab` rows. **M4 `met:false`
   (integration-pending** — the M2/M3 integration legs need a dev Mac + root).
 
 ## M5 — vm RuntimeClass (committed) ✅
 Promoted from a stretch goal to a committed milestone to run a reference workload's **Linux-only** Postgres/pgvector
 (the HYBRID decision — native arm64 for everything else). `runtimeClassName: vm` dispatches to runtimed:M5's
-Virtualization.framework Linux micro-VM via the apis:M5.1 `runtime.k3sm.io` handler-config (mapping the value
+Virtualization.framework Linux micro-VM via the apis:M5 `runtime.k3sm.io` handler-config (mapping the value
 to the existing `SANDBOX_BACKEND_VM`; the upstream `node.k8s.io/RuntimeClass` is consumed, not forked). Linux
 guest images are digest-pinned (codesign/notarization is meaningless inside the VM); networking is vmnet/bridged
 with a guest-side resolver (darwin-net:M5). Confirm the `com.apple.security.virtualization` entitlement against
 DESIGN §5c.
-- ✅ **M5.1-d1 (verifiable foundation, code-complete + unit-proven)** — the **provider RuntimeClass→backend
+- ✅ **M5 (verifiable foundation, code-complete + unit-proven)** — the **provider RuntimeClass→backend
   dispatch**: `pkg/provider/translate.go` `toPodBox` reads `spec.runtimeClassName`, resolves it via the apis
   `runtimev1.DefaultHandlerConfig().Backend(handler)`, and stamps `SandboxProfile.Backend` — `vm` →
   `SANDBOX_BACKEND_VM` (+ `VmVcpus`/`VmMemoryBytes` guest sizing from the pod's cpu/memory, limit-else-request,
@@ -2034,13 +2034,13 @@ DESIGN §5c.
   Proven by `TestToPodBoxVMRuntimeClass`/`TestToPodBoxDefaultBackendUnspecified`/
   `TestToPodBoxUnknownRuntimeClassFailsClosed` + `TestVMRuntimeClassNodeSelector`/
   `TestVMRuntimeClassProvisionIdempotent` + `TestNodeVirtualizationLabel` (`-race` clean).
-- ✅ **M5.1-d2 (lab remainder — needs a VZ Mac + the entitlement)** — the **live** VM dispatch: provider →
+- ✅ **M5 (lab remainder — needs a VZ Mac + the entitlement)** — the **live** VM dispatch: provider →
   darwin-net `podnet.Network.SetupGuest` → thread the `GuestNetwork` (guest IP/gateway/NAT-subnet/DNS-VIP) to
   runtimed's VZ backend → boot the Linux guest. darwin-net flagged **no transport for `GuestNetwork`** to
   runtimed yet — the clean fix is a runtimed consumer-side `supervisor.GuestNetwork` seam (no apis change).
   Plus the foreign-user VAP **exemption** for `runtimeClassName: vm` (deferred — observable only once the VM
   boots), the guest `resolv.conf` injection (pinned static/immutable), Rosetta-for-amd64, and the
-  separate-binary virtualization-entitlement signing (M4.0 packaging).
+  separate-binary virtualization-entitlement signing (M4 packaging).
 Exit (§9 M5): a Linux image runs under `runtimeClassName: vm`, Service/DNS-reachable, beside native pods.
 **DELIVERED 2026-09-01** — proven by `hack/lab/m11.sh` on a single entitled VZ Mac (M11 absorbed the M5 lab
 remainder); `hack/lab/m5.sh` graduated into the M11 lab gate per the M4-lab precedent (re-point + skeleton
@@ -2049,7 +2049,7 @@ flip + old-script delete in one change).
 ## M6 — HA: multi-server control plane (last phase) 🟡
 Moved here from M4 so HA is the **final** milestone (single-server is sufficient through M5; HA is the last,
 most complex ops capability). Two sub-phases:
-- 🟡 **M6.0** — kine→**Postgres** multi-writer datastore + HA **leader-election**, **CODE-COMPLETE + unit-proven**
+- 🟡 **M6** — kine→**Postgres** multi-writer datastore + HA **leader-election**, **CODE-COMPLETE + unit-proven**
   (live 2-server + soak are lab). **Strategy: phased (named exception: kine/SQLite datastore migration)** — but HA is
   **Postgres-from-init** (greenfield): the single-node kine→SQLite default is **byte-unchanged**, so there is **no
   live SQLite→Postgres data conversion** (an operator kine dump/restore is the only path; in-place conversion is out
@@ -2067,9 +2067,9 @@ most complex ops capability). Two sub-phases:
   `TestLeaderElectHAvsSingleNode`. The live two-server-on-Postgres write-A-read-B, the single-active-leader, the
   kill-A→serve-via-B failover, and the **kine#577 watch-staleness soak** (the production-trust gate) are
   `hack/lab/m6.sh` + `e2e/TestM6_*` (`K3SM_LAB=1`, 2 servers + Postgres).
-- 🟡 **M6.1** — HA **server-join** + the **AES-256-GCM identical-CA bundle** (DESIGN §5c), **CODE-COMPLETE +
+- 🟡 **M6** — HA **server-join** + the **AES-256-GCM identical-CA bundle** (DESIGN §5c), **CODE-COMPLETE +
   unit-proven** (the live 2-Mac + Postgres join/failover is lab). **Strategy: phased (named exception: kine/SQLite
-  datastore migration)** — same exception family as M6.0 (HA). Mimics k3s's datastore-bootstrap-key model.
+  datastore migration)** — same exception family as M6 (HA). Mimics k3s's datastore-bootstrap-key model.
   **Crypto core:** `certs.Hierarchy.Marshal/Unmarshal` serialize the four CA PEMs; `bootstrap.SealBundle/OpenBundle`
   AES-256-GCM-seal the opaque bytes (the seal stays in `bootstrap`, not `certs` — the `bootstrap→certs` edge would
   cycle). The key is **PBKDF2-HMAC-SHA256** (pinned 600k iters + a `crypto/rand` 128-bit salt) over a
@@ -2089,86 +2089,86 @@ most complex ops capability). Two sub-phases:
   NonceUniquePerSeal,TamperedAADRejected}`, `TestServerTokenDistinctFromWorker`, `TestCABundleEndpointRejectsWorkerIdentity`,
   `TestServerJoin{ImportsBundleBeforeEnsureHierarchy,FailsClosedOnAbsentBundle}`, `TestNodePasswordSharedAcrossServersInHA`,
   `TestApiserverLBPicksHealthy`, `TestAdminKubeconfigUsesClientCert` (`-race` clean). Exit: 2 servers on shared Postgres;
-  a second Mac joins reconstructing identical CAs; kill one → the cluster keeps serving (**lab** — `e2e/TestM6_SecondServerJoinsReconstructsCAs` + `hack/lab/m6.sh`, **M6.1-a1 `met:false`**).
+  a second Mac joins reconstructing identical CAs; kill one → the cluster keeps serving (**lab** — `e2e/TestM6_SecondServerJoinsReconstructsCAs` + `hack/lab/m6.sh`, **M6 `met:false`**).
 
 ## M7 — Release engineering for the public open-source launch ⬜
-Ledger stub. `k3sm` is **M7-primary** (all six sub-phases); `apis`/`runtimed`/`darwin-net` carry small M7 entries (their `ci.yml`
+Placeholder entry. `k3sm` is **M7-primary** (all six sub-phases); `apis`/`runtimed`/`darwin-net` carry small M7 entries (their `ci.yml`
 + `K3SM_CI_REQUIRE` `SkipUnless` conversions). **Strategy: hard cut** (release infra is additive) — the one
 watchpoint is the **kine single-pin** (both pins → one modern ≥0.16.x, `CGO_ENABLED=0` pure-Go sqlite), a hard cut
 only after datastore-compat is verified, else it escapes to the named kine/SQLite datastore-migration exception.
-- ⬜ **M7.0** — validation-debt burn-down (human-at-hardware: m2/m3/m4.sh + `hack/lab/m3.sh` two-Mac + the
-  dev-mac churn soak `hack/acceptance/m7/soak.sh` against the M7.1 kine pin). On completion M4 flips `done` on
+- ⬜ **M7** — validation-debt burn-down (human-at-hardware: m2/m3/m4.sh + `hack/lab/m3.sh` two-Mac + the
+  dev-mac churn soak `hack/acceptance/m7/soak.sh` against the M7 kine pin). On completion M4 flips `done` on
   validation runs alone; the M6 lab gate ships documented **EXPERIMENTAL** (the M5 remainder was absorbed by M11, which shipped de-EXPERIMENTAL at v0.1).
-- ⬜ **M7.1** — release-engineering pipeline (**absorbs M4.0**, `phases_ref: k3sm M4.0`): `setup.go` verify-then-use
+- ⬜ **M7** — release-engineering pipeline (**absorbs M4**, `phases_ref: k3sm M4`): `setup.go` verify-then-use
   (build cp binaries from pinned k/k, ship under `libexec/` → root-owned `/Library/k3sm/bin` via a named `pkg/install`
   payload copy; fail-fast on a missing bundle); the kine single-pin + nocgo dep-lint; goreleaser + the two signed
   artifacts (`k3sm` `io.k3sm.server` entitlement trio / `k3sm-netd` `io.k3sm.netd` none); the tag-triggered release
   workflow (four sibling repos at one tag, four SHAs); SemVer `v0.x.y`. App-bundle retirement is a named DESIGN
   §5c/§8 + privilege-model edit.
-- ⬜ **M7.2** — GitHub Actions CI: thin per-repo `ci.yml` wrapping `hack/ci.sh`; a nightly sudo-integration run under
+- ⬜ **M7** — GitHub Actions CI: thin per-repo `ci.yml` wrapping `hack/ci.sh`; a nightly sudo-integration run under
   `K3SM_CI_REQUIRE` (self-skips turn red); self-hosted trigger allowlist; trufflehog + DCO required checks; the
   spicanary soft-fail deleted (canary failure fatal).
-- ⬜ **M7.3** — user docs (`docs/user/` page manifest + `limitations.md` citing UPSTREAM-ALIGNMENT/privilege-model;
+- ⬜ **M7** — user docs (`docs/user/` page manifest + `limitations.md` citing UPSTREAM-ALIGNMENT/privilege-model;
   `mlx-quickstart.md` authored here but gated by `m8.sh`); README refresh across all repos.
-- ⬜ **M7.4** — website (Hugo on `k3sm-io.github.io`; stealth vanity dirs move byte-identical; docs single-sourced
+- ⬜ **M7** — website (Hugo on `k3sm-io.github.io`; stealth vanity dirs move byte-identical; docs single-sourced
   from k3sm at the latest tag; `/land` never touches the site repo).
-- ⬜ **M7.5** — public-flip hygiene & security scrub (full-history secret sweep × 6, rotate-not-scrub; MAINTAINERS/
+- ⬜ **M7** — public-flip hygiene & security scrub (full-history secret sweep × 6, rotate-not-scrub; MAINTAINERS/
   SECURITY go real; `repo-settings.sh`; NOTICE verification).
 Gate machinery: `hack/acceptance/m7.sh` is the single umbrella gate execing `hack/acceptance/m7/{ci,docs,hygiene}.sh`
 (a directory **outside** the `m[0-9]*.sh` orphan glob); manual:false skeletons exit non-zero unconditionally; the
 `M4-lab` row **re-points to `hack/lab/m7.sh`** (`hack/lab/m4.sh` deleted and tombstoned). Launch itself is **M9**.
 
 ## M8 — MLX: native Apple-Silicon ML serving ✅
-Ledger stub. **Launch-blocking** (launch
+Placeholder entry. **Launch-blocking** (launch
 WITH MLX v1; `m8.sh` joins the launch-gate set — the public flip is M9). **Strategy: hard cut** (a NEW CRD group
 `mlx.k3sm.io/v1alpha1` + reserved-band proto fields default-false). k3sm owns:
-- ✅ **M8.0** — the five spikes **S1–S5** (`hack/spike/m8/`), **owner k3sm** (ratified 2026-08-29 — resolves
-  the three-owner split and darwin-net's `k3sm:M8.0` edge), **agent-run on the lab Mac** (Apple M1-family, 64 GiB,
-  `apple-gpu`), each spike committing a findings file as its evidence. **Entry-independent** — M8.1 does not wait on
+- ✅ **M8** — the five spikes **S1–S5** (`hack/spike/m8/`), **owner k3sm** (ratified 2026-08-29 — resolves
+  the three-owner split and darwin-net's `k3sm:M8` edge), **agent-run on the lab Mac** (Apple M1-family, 64 GiB,
+  `apple-gpu`), each spike committing a findings file as its evidence. **Entry-independent** — M8 does not wait on
   it; S1's two exit criteria (tokens under default-deny; HF weight download through the production datapath) are the
-  **M8 go/no-go**, halting downstream. Standing lab guardrails bind every session (see the ledger note).
-- ✅ **M8.3** — node extended resource + translate + Warn VAP: `configureNode` advertises `mlx.k3sm.io/gpu: 1` +
+  **M8 go/no-go**, halting downstream. Standing lab guardrails bind every session (see the placeholder note).
+- ✅ **M8** — node extended resource + translate + Warn VAP: `configureNode` advertises `mlx.k3sm.io/gpu: 1` +
   labels **fail-closed** off runtimed GPUFacts (VZ-paravirtual discriminated); `translate.go` reads the GPU request
   from **limits** → `AllowGpu` and the egress annotation → `AllowInternetEgress`; a Warn VAP surfaces a hand-set
   egress annotation (single-trust-domain posture).
-- ✅ **M8.4** — the `mlx-serve` runtime image (`hack/images/mlx-serve/`, uv-built `--require-hashes`,
+- ✅ **M8** — the `mlx-serve` runtime image (`hack/images/mlx-serve/`, uv-built `--require-hashes`,
   python-build-standalone + the S5-winner engine; `python3` Mach-O entrypoint; digest-pinned GHCR publish; weights
   never in-image). **Build path decided 2026-08-29** — no new build tool: host-staged uv tree on the build Mac →
   `k3sm build --format oci` (COPY-only, `FROM scratch`) → push via the narrow `k3sm image push` slice. The
   GHCR publish workflow stays a **human-gated, M9-adjacent** deliverable (dormant-workflow-classified); pre-M9
   publishes run from the lab Mac with the digest recorded.
-- ✅ **M8.5** — the `pkg/mlx` in-binary operator (MLXModel → StatefulSet + headless + ClusterIP Services, ownerRefs,
+- ✅ **M8** — the `pkg/mlx` in-binary operator (MLXModel → StatefulSet + headless + ClusterIP Services, ownerRefs,
   `whenDeleted:Delete`, readiness-only probes, fixed guardrail stanzas, conditions-first status, SSA CRD ensure via a
   neutral `pkg/crdensure`, pre-render validation vs GPUFacts).
-- ✅ **M8.6** — the `hack/acceptance/m8.sh` gate (`requires [dev-mac, apple-gpu, network]`; **no M8-lab row** — a GPU
+- ✅ **M8** — the `hack/acceptance/m8.sh` gate (`requires [dev-mac, apple-gpu, network]`; **no M8-lab row** — a GPU
   dev-mac covers it): pinned small model → Ready → OpenAI completion via ClusterIP → GC-clean per the deletion
-  contract; **authors + gates** `mlx-quickstart.md` and `examples/mlxmodel.yaml` (re-homed 2026-08-29 from M7.2/M7.3).
-Prerequisite (runtimed M11.2-d7 — the OCI-layer unpacker, re-homed 2026-07-11 from M8.2-d0 with the
+  contract; **authors + gates** `mlx-quickstart.md` and `examples/mlxmodel.yaml` (re-homed 2026-08-29 from M7).
+Prerequisite (runtimed M11 — the OCI-layer unpacker, re-homed 2026-07-11 from M8 with the
 Linux-layer re-sequencing): the whole M8 product path is blocked on it; the MLX runtimed slice consumes it
-via its **d7-only** depends edge (narrowed 2026-08-29 from the whole M11.2 wave — d1–d5 need only d7's output). k3sm's M8.3
-consumes GPUFacts once M8.2 lands (a separate item ships the plumbing against a stubbed fact source first).
+via its **d7-only** depends edge (narrowed 2026-08-29 from the whole M11 wave — d1–d5 need only d7's output). k3sm's M8
+consumes GPUFacts once M8 lands (a separate item ships the plumbing against a stubbed fact source first).
 
 ## M10 — Kubernetes conformance hardening ⬜
-Ledger stub. **Conformance HARDENING, not a certification:** k3sm **cannot** pass
+Placeholder entry. **Conformance HARDENING, not a certification:** k3sm **cannot** pass
 Sonobuoy `[Conformance]` (it assumes Linux containers/cgroups/CNI/netns); M10 raises honest fidelity where the
 Darwin substrate allows and documents every ceiling. **Corrected framing:** admission plugins are **already on**
 (`supervised.go` additively adds `NodeRestriction` on top of upstream's default-on set), so the real P0 is audit
 logging + the PSA cluster-default level + memory-only default objects, **not** "enable plugins"; per-pod IP is
 **achievable-as-wiring** (the `NodeNetwork{}` no-op seam today, both paths report `podIP≈nodeIP`), not a platform
-ceiling. **Strategy: hard cut** for the docs/ledger encoding; each runtime sub-phase carries its own anchor.
-Every sub-phase is driven by the release/build process. Pull-forward M10.0/M10.1 (interleave with M7/M8, v0.1.1);
-M10.2/M10.3/M10.4 are the post-launch **v0.2** headline.
-- ✅ **M10.0** — apiserver conformance config (**hard cut (binary) + a PSA-enforce cutover**): audit logging
+ceiling. **Strategy: hard cut** for the docs and phase-table encoding; each runtime sub-phase carries its own anchor.
+Every sub-phase is driven by the release/build process. Pull-forward M10 slices (interleave with M7/M8, v0.1.1);
+The remaining M10 slices are the post-launch **v0.2** headline.
+- ✅ **M10** — apiserver conformance config (**hard cut (binary) + a PSA-enforce cutover**): audit logging
   (a shipped policy at `level: Metadata`, `secrets`/`configmaps` pinned to Metadata/None as an ordered first-match
   rule → no Secret cleartext at rest; the gate asserts the LEVEL; 0600 + Seatbelt-denied + off the datastore
   volume); PSA **baseline-warn first → enforce after a clean pre-flight scan** (argv-reversible cutover;
   conformance-surface + defense-in-depth, NOT the privilege boundary — the foreign-uid VAP + Seatbelt stay that,
 ); a **memory-only** default LimitRange (memory IS enforced via the rusage sampler→OOMKill; no rejecting
   ResourceQuota); the config files written idempotently in `provision()` **before** bring-up, apiVersion
-  pinned to v1.36.2; verify webhook **delivery** through the proxy. Proof = the M10.0 §-gate
+  pinned to v1.36.2; verify webhook **delivery** through the proxy. Proof = the M10 §-gate
   enforcement e2e (privileged pod → 403 + audit-event at the asserted level + a negative control; boot smoke-test),
   CI-integration-tier — the argv unit test is a supplementary build check.
-- ⬜ **M10.1** — per-pod IP + DNS/StatefulSet identity (**phased — VK provider ↔ runtimed gRPC contract**):
+- ⬜ **M10** — per-pod IP + DNS/StatefulSet identity (**phased — VK provider ↔ runtimed gRPC contract**):
   replace `supervisor.NodeNetwork{}` with a **named-seam adapter** over `darwin-net/pkg/podnet.Network`, bridging
   the two `PodNetwork` interfaces (`string` ↔ `netip.Addr`), so `translate.go` reads back a distinct `/32`;
   darwin-net stays the sole node-`/24` allocator; **converge on the runtimed path** (the HostProcess `os/exec`
@@ -2176,23 +2176,23 @@ M10.2/M10.3/M10.4 are the post-launch **v0.2** headline.
   runtimed** (HostProcess → a rootless-dev opt-in — the default-runtime-flip decision this sub-phase settles).
   Resolver record synthesis for per-pod-A / headless / SRV / PTR (split gate: server-side is CI-provable, in-pod
   SRV/PTR is a follow-on integration gate). Re-verdict + close the matching ceiling row in the same change. Causal link:
-per-pod `/32` removes the last L4 chokepoint → M10.4 can then only hint. The resolver-record item is done (the by-hand
+per-pod `/32` removes the last L4 chokepoint → M10 can then only hint. The resolver-record item is done (the by-hand
   unblock happened and it shipped; this read `blocked` until 2026-07-31).
-- ⬜ **M10.2** — workload-execution fidelity (**phased — apis proto change (consumer-first)** for the sidecar
+- ⬜ **M10** — workload-execution fidelity (**phased — apis proto change (consumer-first)** for the sidecar
   field): native sidecars need a **`PodBox`/`Container` proto field** (the proto has no `restart_policy`
   field, `translate.go:507` drops it) — **apis-first / orchestrate**, never a `k3sm.io/*` annotation; live
   restartPolicy + CrashLoopBackOff wires the existing restart-policy logic; Job/CronJob fidelity depends on the Job work; DaemonSet is
   **toleration-injection ONLY** (never the `os=darwin` nodeSelector — "controller conformant / scheduling
   divergent").
-- ⬜ **M10.3** — Ingress + IngressClass + klipper-lite LoadBalancer (**hard cut**, additive `darwin-net/pkg/ingress`):
+- ⬜ **M10** — Ingress + IngressClass + klipper-lite LoadBalancer (**hard cut**, additive `darwin-net/pkg/ingress`):
   an in-process userspace L7 reverse-proxy in its OWN package (reject a bundled Traefik), host/path routing +
   TLS-from-Secret fronting ClusterIP VIPs via the netd fd-passing seam; **specific-node bind** (netd rejects
   `*:80`); TLS keys **in-process-memory-only**, the IngressClass controller's Secret grant scoped to the
   referenced `tls[].secretName`; `status.loadBalancer.ingress` = node IP. Gate
   `hack/acceptance/m10-ingress.sh`. Post-launch v0.2 headline.
-- ⬜ **M10.4** — NetworkPolicy (L4 subset) + honest-limit doc (**hard cut**, additive): a userspace-proxy dst-VIP
+- ⬜ **M10** — NetworkPolicy (L4 subset) + honest-limit doc (**hard cut**, additive): a userspace-proxy dst-VIP
   allow/deny subset documented as **policy hint, not tenant isolation** (pod-to-pod over pod IPs bypasses the
-  proxy; shared uid → isolation routes to `vm`); draws the M10.1→M10.4 causal link.
+  proxy; shared uid → isolation routes to `vm`); draws the DNS-to-NetworkPolicy causal link in M10.
 Gate machinery: `hack/acceptance/m10.sh` (manual:false integration **skeleton**, always-red `# K3SM-SKELETON`
 until real — its eventual non-skeleton form is a **composite** execing the M10 criteria) + `hack/lab/m10.sh`
 (manual:true lab **skeleton**, the cross-node per-pod-IP / in-pod SRV/PTR slice). New conformance criteria are
@@ -2202,15 +2202,15 @@ required `M2_CRITERIA`/`M4_CRITERIA` sets **only in the PR that lands them green
 planned+B#`, pin v1.36.2) + a new `docs/conformance-profile.md`. 
 
 ## Next
-M3.0 (the multi-node bootstrap + trust core) is **done** (named unit tests, `-race` clean). Remaining M3:
-**M3.1** wire darwin-net's NodePort, **M3.2** the local-path provisioner + StatefulSet, **M3.3** the per-node
+M3 (the multi-node bootstrap + trust core) is **done** (named unit tests, `-race` clean). Remaining M3:
+wire darwin-net's NodePort, the local-path provisioner + StatefulSet, and the per-node
 CoreDNS + node-local `kubernetes` endpoint rewrite. The
 live two-Mac join is the `K3SM_LAB` e2e leg (it also needs the MeshPeer CRD installed in the apiserver). M2's
-only remaining item is the root e2e gate `hack/acceptance/m2.sh` (needs root on a Mac). **M4.1** (RBAC
+only remaining item is the root e2e gate `hack/acceptance/m2.sh` (needs root on a Mac). **M4** (RBAC
 enforcement) is now **code-complete + unit-proven** (`pkg/rbac` + the `Node,RBAC`+`NodeRestriction` apiserver
 default); its sole remaining item is the live authz flip — the integration-tier `e2e/TestM4_RBACEnforced` on a
-dev Mac (**M4.1-a1 `met:false`, integration-pending**). M4 still owes **M4.0** (packaging/launchd) and **M4.2**
-(the conformance gate green in CI). **HA is M6 (last phase): M6.0 (kine→Postgres + leader-election) and M6.1 (HA
+dev Mac (**M4 `met:false`, integration-pending**). M4 still owes packaging/launchd and
+the conformance gate green in CI. **HA is M6 (last phase): kine→Postgres + leader-election and HA
 server-join + the AES-256-GCM identical-CA bundle) are both code-complete + unit-proven; the live 2-Mac + Postgres
 write-A-read-B, single-active-leader, watch-staleness soak, second-server-join (identical CAs), and kill-A→serve-via-B
 failover are the `hack/lab/m6.sh` / `e2e/TestM6_*` lab legs (`K3SM_LAB=1`, never auto-greened).**
@@ -2219,13 +2219,13 @@ failover are the `hack/lab/m6.sh` / `e2e/TestM6_*` lab legs (`K3SM_LAB=1`, never
 The M11 design is authoritative (encoded 2026-07-10; done 2026-09-01). M11 **de-EXPERIMENTALs the
 `vm` RuntimeClass** — flipped early at v0.1 (its) for `linux/arm64`, single-node;
 the published performance figures, `linux/amd64`, and the remaining ceilings are the v0.3 event.
-**Hard cut.** The flip was **structurally lab-gated** (the full `hack/lab/m11.sh` ledger green on an
+**Hard cut.** The flip was **structurally lab-gated** (the full `hack/lab/m11.sh` ladder green on an
 entitled VZ Mac against the release artifact + the threat-terms sign-off) — never
 unit-green-only.
 
-### M11.4 — capability labels + image-platform annotation + guest-network wiring + admission/docs ⬜
-**Cross-repo dep:** `apis:M11.1` + `runtimed:M11.2` + `darwin-net:M11.3`.
-**Deliverables** — frontmatter `M11.4-d1…d5`: d1 `k3sm.io/rosetta{,-linux}` labels (the runtimed-conditions pattern,
+### M11 — capability labels + image-platform annotation + guest-network wiring + admission/docs ⬜
+**Cross-repo dep:** `apis:M11` + `runtimed:M11` + `darwin-net:M11` (one slice each).
+**Deliverables** — frontmatter `M11…d5`: d1 `k3sm.io/rosetta{,-linux}` labels (the runtimed-conditions pattern,
 delete-on-loss with its **own named k3sm test**); d2 arch truthfulness via an injected
 seam, both-legs table (the k3sm binary stays darwin/arm64 — Rosetta support is pod payloads, never an
 Intel binary); d3 `k3sm.io/image-platform` → per-container stamp, pre-pull fail-closed for
@@ -2237,10 +2237,10 @@ proto field); d5 admission + docs (os=darwin incantation; the fsGroup VAP exempt
 Guest hostPath stays fail-closed pending human-gated guest-hostPath work — reference-workload acceptance is
 **PVC-backed PGDATA**.
 
-### M11.5 — gate ⬜
+### M11 — gate ⬜
 `hack/lab/m11.sh` + `hack/acceptance/m11.sh` + the phases.json two-row shape (`M11`
 integration-skeleton + `M11-lab` manual, requires vz+signing) land with M11's **first wave** (kept
-out of the docs-only roadmap encoding). Lab legs per the M11 design §M11.5 — incl. the
+out of the docs-only roadmap encoding). Lab legs per the M11 design §M11 — incl. the
 Service-consumed guest leg and the amd64 fail-closed leg; measured per-VM footprint files the
 overhead reconcile. `hack/lab/m5.sh` graduates per the M4-lab precedent (re-point + skeleton flip +
 old-script delete + tombstone in one change).
@@ -2263,10 +2263,10 @@ warm prefixes and the router steers a repeated prefix to the pod that already ha
 sequence's KV cache shared between two processes mid-request is prefill/decode disaggregation,
 which is NIXL-bound, Linux-only, and **out of M16** with only its seam named.
 
-### M16.0 — spikes S0–S4 ⬜
-Agent-run over ssh, `method: integration`, **never a lab session**: the `phases.json` `M16.0` row
+### M16 — spikes S0–S4 ⬜
+Agent-run over ssh, `method: integration`, **never a lab session**: the `phases.json` `M16` row
 is `manual: false` with `hack/spike/m16/run.sh` as its gate, so the spikes *are* the acceptance and
-`findings-s0.md`…`findings-s4.md` are the write-back. **S0** proves the k3sm preconditions with no
+`findings-s0.md`…`findings-s4.md` are the written record. **S0** proves the k3sm preconditions with no
 framework in the picture: both webhook paths (validating **and** CRD conversion) through a
 `clientConfig.service` ref onto a `runtimeClassName: vm` backend; two `vllm-mlx` engines as host
 processes under a sustained 1 200-token load with percentiles; and the `vm`-guest → native-pod-IP
@@ -2278,7 +2278,7 @@ recorded Rust/maturin toolchain and an infrastructure-free `--discovery-backend 
 end. Every halt is binding and **every halt's substitution is pre-decided**, so no rung needs a
 human to continue.
 
-### M16.2 — node capacity + the conformance proofs ⬜
+### M16 — node capacity + the conformance proofs ⬜
 The leaves k3sm owes whether or not the fleet ships: both webhook-delivery tests with the
 two register rows flipped together (proving one dispatch path proves nothing about the other's
 failure surface), the `emptyDir{medium: Memory}` verdict on the native path, the
@@ -2287,7 +2287,7 @@ ceiling with a cumulative fit check, and the operator RBAC grant pinned as a gol
 `pkg/mlxfleet` gives the upstream GVK strings one home, and `k3sm status` gains a fleet row that
 prints the capacity `N` and the per-slot memory floor. the kine-port deny is `runtimed`'s.
 
-### M16.3 — the `mlx-worker` image ⬜
+### M16 — the `mlx-worker` image ⬜
 `hack/images/lib/pybuild.sh` is factored out of `mlx-serve` **first**, because two copies of the
 staging logic drift and the lockfiles are what must not: `TestMLXImagesEnginePinLockstep` pins both
 images to one `vllm-mlx` version. The upstream runtime wheel is **built on darwin** from the pinned
@@ -2296,7 +2296,7 @@ sha256 to the recorded one **before** staging. That hash is a **reproducibility 
 independent provenance** — no published darwin wheel exists to pin against — and the user doc says
 so. The publish is the operator's, and its digest is what the example and the gate consume.
 
-### M16.4 — example, docs, and the pin register ⬜
+### M16 — example, docs, and the pin register ⬜
 `examples/mlx-fleet/` carries digest-pinned mirror images, explicit memory requests on the
 control-plane `vm` Pods (the system-reserved carve-out is scheduling-only; jetsam picks the largest
 RSS, not the most important process), and `mlx.k3sm.io/gpu` in requests **and** limits with memory
@@ -2308,11 +2308,11 @@ called launch-critical, and never shipped, finally lands in `limitations.md` and
 `mlx-quickstart.md`. The upstream framework is **named once as a compatibility fact, never as the
 feature**.
 
-### M16.5 — gate ⬜
+### M16 — gate ⬜
 `hack/acceptance/m16.sh` ships in this encoding as an honest always-red skeleton (`manual: false`,
 `skeleton: true`, the `# K3SM-SKELETON` sentinel pinned by `TestNonManualSkeletonsAlwaysRed`) and
-M16.5 replaces it with the real ten-rung ladder, flipping `skeleton` to `false` in the same change
-— the M11.5 / M15.3 precedent. The ladder runs from preflight and mirror-digest resolution through
+M16 replaces it with the real ten-rung ladder, flipping `skeleton` to `false` in the same change
+— the M11 / M15 precedent. The ladder runs from preflight and mirror-digest resolution through
 the chart install, the live RBAC re-assertion, conversion, the worker's guardrails, discovery,
 `/v1/models`, a completion **inside a placeholder budget with per-hop timing**, the conformance
 kit, the warm-prefix routing rung, deletion with zero `Terminating` objects, and a `kickstart`
@@ -2327,7 +2327,7 @@ feature was neither: it shipped through three ordinary reviewed PRs with no mile
 no plan document of its own, and it is written up here, after the fact, only so `docs/PHASES.md`
 stops being silent about ~2,600 LOC of shipped, tested product code. It is deliberately **not** a
 numbered `M<n>` (M0–M16 are all claimed, and there is no plan to justify minting `M17`), **not** a
-`phases:` YAML entry, and it is **not** folded into M7.1's deliverable list — M7.1 is the release
+`phases:` YAML entry, and it is **not** folded into M7's deliverable list — M7 is the release
 packaging phase and predates this feature; it never scoped it.
 
 **Shape.** `sudo k3sm install --data-volume[=SIZE]` puts the k3sm data root (`/var/lib/k3sm`) on a
@@ -2426,7 +2426,7 @@ is safe; the server goes first for the feature, `io.k3sm.netd` first on each nod
 releases host state first (`tunnelOnly: true` per port, then `k3sm link reset`), then revert and
 reinstall.
 
-Two rulings are recorded in the ledger run log at encode time. **Pairing window**: physical
+Two rulings are recorded in the run log at encode time. **Pairing window**: physical
 presence on a Thunderbolt hardware port while the operator's window (`sudo k3sm pair --for 10m`)
 is open is the server-side credential; the joiner is armed for a bounded window and may pin the
 cluster with `--cluster <pin>`, and without the pin it trusts the first open-pairing server it
@@ -2442,7 +2442,7 @@ recorded-only until one exists. `human_gate` is none throughout (no external tru
 key, no RBAC widening); the pairing work is `tier: integration` and carries the cert/secret
 merge-precondition (the named gate green on the test hardware and a recorded `security-engineer` sign-off).
 
-### M17.0 — spike S1–S5 ⬜
+### M17 — spike S1–S5 ⬜
 A privileged script file run under `sudo` on each Mac with a **restore-on-exit trap** (bridge
 membership, aliases and routes put back, the LAN route never touched, the test hardware left on `main` with
 both nodes Ready), in the M16 spike shape: exit contract 0 PASS / 1 FAIL / 2 RECORDED, `--plan`
@@ -2457,7 +2457,7 @@ golden value the pairing trust table depends on. **S4** sleep, unplug and replug
 pod IPs under the shim, against the single-Mac figure. S6 (Thunderbolt 5 / RDMA) is the `M17-rdma`
 row, not this one, so `run.sh` can exit 0 on the test hardware. Every halt's substitution is pre-decided.
 
-### M17.3 — networking, pairing and operability ⬜
+### M17 — networking, pairing and operability ⬜
 The `DirectLink` writer (`linkrefresh.go`, write-on-change, so kine sees no idle churn) and
 `POST /v1-k3sm/directlink` with the node-cert identity check; the server resolver `pkg/linkgraph`
 (the Lease-aware `up` rule, `domainUUID` uniqueness refused on collision, GC on deregister,
@@ -2474,7 +2474,7 @@ the `doctor` and `status` rows, `docs/user/direct-links.md` with its cross-links
 `hack/lab/m17.sh` ladder, which replaces the skeleton and flips `skeleton` to `false` in the same
 change.
 
-### M17.4 — sharded `MLXModel` ⬜
+### M17 — sharded `MLXModel` ⬜
 `spec.distributed` leaves reserved: placement over a consumer-defined `Topology` seam (`jaccl` needs
 an RDMA clique, `ring` prefers a cable cycle, failure is `ShardsPlaced=False` with a named reason and
 never a single-node fallback), N operator-owned rank Pods with gang semantics, `hostname` /
@@ -2487,7 +2487,7 @@ operator, so a cluster never accepts `ranks: 2` and serves single-node. The real
 `hack/acceptance/m17.sh` composite replaces its skeleton; the `jaccl` leg compiles and is gated
 behind `M17-rdma`.
 
-### M17.5 — site, registers, EXPERIMENTAL ⬜
+### M17 — site, registers, EXPERIMENTAL ⬜
 The direct-links page lands after the lab ladder is green, with measured Thunderbolt 4 figures that
 name the Mac models and macOS build and no RDMA figure k3sm did not measure. The register rows were
 written by the encode; this sub-phase re-reads them against what shipped. Direct links stay
@@ -2511,32 +2511,32 @@ signal for every restart and upgrade.
 worker updates any time, a server with joined workers only after every worker is at or above the
 payload version. Stop and start are hard cuts.
 
-### M18.0 — foundations ✅
+### M18 — foundations ✅
 The versioned status contract, the macOS app repo and its cross-repo wiring, and the app skeleton.
 
-### M18.1 — lifecycle CLI ⬜
+### M18 — lifecycle CLI ⬜
 `k3sm stop`, `start` and `restart`, one shared teardown with uninstall, the lifecycle transitions,
 the `stoppedBy` status field and the user page on stopping and starting.
 
-### M18.2 — signed payload ⬜
+### M18 — signed payload ⬜
 Boot verifies signatures instead of re-signing, the payload manifest, prebuilt kine and etcd, the
 control-plane binaries built from pinned source, and the attended release scripts.
 
-### M18.3 — the macOS app ⬜
+### M18 — the macOS app ⬜
 The status item, the menu, the window and the login item (out of tree).
 
-### M18.4 — install side ⬜
+### M18 — install side ⬜
 `install --from-staging`, the staging path and lock, the token-file join.
 
-### M18.5 — lifecycle helper and local-only switching ⬜
+### M18 — lifecycle helper and local-only switching ⬜
 Password-free stop and start for the app through a root-owned helper with a strict caller policy,
 and switching to local-only network access on untrusted Wi-Fi as best-effort hygiene.
 
-### M18.6 — distribution ⬜
+### M18 — distribution ⬜
 The first signed and notarized release of both channels, the cask, and the closed-source note.
 
-### M18.7: the app updates itself and owns the version set ⬜
-The M18.7 design is authoritative (encoded 2026-10-18). The app checks that it is the latest
+### M18: the app updates itself and owns the version set ⬜
+The M18 design is authoritative (encoded 2026-10-18). The app checks that it is the latest
 release against an index signed with the project's Developer ID and a secure timestamp, downloads
 the new disk image, verifies it, swaps itself in one step and relaunches; a failed launch rolls back.
 Each app release carries the k3sm release it was built with. After an update the app asks before
@@ -2568,12 +2568,12 @@ is green.
 **Phased (named exception: multi-node launchd rolling restart)**: only cross-node skew between a
 server that provisions the class and an older worker. The runtime is in-process with the provider.
 
-### M19.3 — the wasm class, label, packaging, user doc and gates ⬜
+### M19 — the wasm class, label, packaging, user doc and gates ⬜
 The class list refactor and the `wasm` class, the `k3sm.io/wasm` node label and capability, the
 translate-time refusals, `k3sm-wasmhost` in the release set, the user page and example, and the
 real `M19` and `M19-lab` gates replacing the skeletons.
 
-### M19.4 — site and graduation bar ⬜
+### M19 — site and graduation bar ⬜
 The what-runs fourth path and the compare page after M19-lab is green, the de-EXPERIMENTAL bar, and
 the DESIGN.md paragraph for the fourth execution path.
 
@@ -2596,36 +2596,36 @@ more evict earlier than before.
 **Hard cut.** Every piece is additive or a single-node change, and mixed-version nodes tolerate
 each other in every order. It ships as the last item of the next release after v0.1.7.
 
-### M21.0 spike and calibration ⬜
+### M21 spike and calibration ⬜
 Thresholds, notification under the sandbox, annotation cost and the compressor fill rate,
 measured on two Macs.
 
-### M21.1 the producer and the pressure condition fixes ⬜
+### M21 the producer and the pressure condition fixes ⬜
 The swap arm split, the threshold ladder, `SoftPressure`, the persisted history, the status block
 and the Summary API slots.
 
-### M21.2 to M21.3 the NodeBudget channel ⬜
+### M21 the NodeBudget channel ⬜
 The node annotation, the server relay, the additive admit-stop taint and the reader role.
 
-### M21.6 the native budget page ⬜
+### M21 the native budget page ⬜
 The page writer and the opt-in read, and a page a local account can read.
 
-### M21.7 the C++ SDK ⬜
+### M21 the C++ SDK ⬜
 The reader, the writer half for C++ producers, the notifier, the C shim, the quality bar and Linux builds, tagged v1.0.0.
 
-### M21.10 vm memory limits and OOM status ⬜
+### M21 vm memory limits and OOM status ⬜
 Real limits inside vm guests and `OOMKilled` when they are hit.
 
-### M21.12 admission and the two kill tiers ⬜
+### M21 admission and the two kill tiers ⬜
 The characterization test first, then bands, admission, the tier-2 changes and tier 1.
 
-### M21.13 docs and graduation ⬜
+### M21 docs and graduation ⬜
 The user page, the design and privilege-model paragraphs and the release notes.
 
-### M21.14 the Swift SDK ⬜
+### M21 the Swift SDK ⬜
 Planned with the C++ SDK: the reader, the notifier, Codable status types and the quality bar, tagged
 v1.0.0 in the same cut.
 
-### M21.15 the app reads the node budget ⬜
+### M21 the app reads the node budget ⬜
 This Mac's budget in the status item and window, the cluster's budgets on the Nodes and Alerts tabs,
 and no cluster update offered while a node is evicting.

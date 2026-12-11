@@ -6,9 +6,9 @@ modules.
 Targets **darwin/arm64, macOS 26+**. Go **1.26 or later** (each `go.mod` declares `go 1.26.0`).
 
 ## Formatting & imports
-- `gofmt` (tabs) is non-negotiable — `gofmt -l` must be empty. `goimports` for import grouping.
+- `gofmt` (tabs) is non-negotiable: `gofmt -l` must be empty. `goimports` for import grouping.
 - Group imports in three blocks: stdlib, third-party, `k3sm.io/*`. One blank line between groups.
-- No dead code, no commented-out blocks. Delete it — git remembers.
+- No dead code, no commented-out blocks. Delete it; git remembers.
 
 ## Naming
 - `MixedCaps` / `mixedCaps`, never `snake_case`. Acronyms keep case: `podID`, `HTTPServer`, `vmnetIP`.
@@ -34,7 +34,7 @@ Targets **darwin/arm64, macOS 26+**. Go **1.26 or later** (each `go.mod` declare
   private packages. A `doc.go` carries the package comment for non-trivial packages.
 - **No import cycles.** Shared contracts (gRPC protos, cross-repo Go types, CRD types) live in
   **`k3sm.io/apis`**, which depends on nothing in this org. If you need a shared type, add it to
-  `apis` — don't duplicate it or reach sideways.
+  `apis`; don't duplicate it or reach sideways.
 
 ## Interfaces & types
 - Define interfaces at the **consumer**, not the producer. Keep them small (1–3 methods).
@@ -54,7 +54,7 @@ Targets **darwin/arm64, macOS 26+**. Go **1.26 or later** (each `go.mod` declare
 ## Testing
 - Table-driven tests with `t.Run` subtests; descriptive case names. Fixtures in `testdata/`
   (golden files where useful).
-- `go test ./...` must pass, and `go test -race ./...` too; the `apis`, `runtimed`, `darwin-net` and `k3sm` gates run `-race`. No network or real privilege in unit tests — fake at
+- `go test ./...` must pass, and `go test -race ./...` too; the `apis`, `runtimed`, `darwin-net` and `k3sm` gates run `-race`. No network or real privilege in unit tests; fake at
   seams (interfaces). Integration/e2e tests are build-tagged and live separately.
 - Unit tests are hermetic. A test never times with the wall clock: it uses an injected clock (a
   small `clock` interface at the consumer, per §Interfaces) or `testing/synctest`, whose bubble
@@ -95,14 +95,14 @@ Targets **darwin/arm64, macOS 26+**. Go **1.26 or later** (each `go.mod` declare
 - Document any **private/deprecated SPI** use (sandbox/`libsandbox`, `memorystatus`, `clonefile`) at
   the call site, and keep it behind the swappable abstraction + a CI symbol-canary (see DESIGN.md).
 - **CGO posture per repo** (set `CGO_ENABLED` accordingly in build/test):
-  - `apis`, `darwin-net` — pure Go (`CGO_ENABLED=0`) for now.
-  - `k3sm` — **`CGO_ENABLED=1`** (imports runtimed's cgo-backed capability probes; a CGO=0
+  - `apis`, `darwin-net`: pure Go (`CGO_ENABLED=0`) for now.
+  - `k3sm`: **`CGO_ENABLED=1`** (imports runtimed's cgo-backed capability probes; a CGO=0
     build compiles but reports those capabilities unavailable). kine is **not** embedded: the
     executor runs it as a pinned **child process**, built on demand out-of-module
     (`go install …/kine@pin`, built `CGO_ENABLED=0` against kine's pure-Go
     `modernc.org/sqlite` backend); `mattn/go-sqlite3` is not a
     dependency of any `k3sm.io` module and no longer ships in the kine child either.
-  - `runtimed` — **`CGO_ENABLED=1`** (darwin syscall shims).
+  - `runtimed`: **`CGO_ENABLED=1`** (darwin syscall shims).
 
 ## Project conventions
 - Vanity import paths are `k3sm.io/<repo>` (hosted at `github.com/k3sm-io/<repo>`).
@@ -150,5 +150,5 @@ Don't push unless asked.
 **Message format.** Commit subjects and PR titles follow **Conventional Commits**; PR bodies follow
 a fixed section order. The subject grammar, the closed `type` set, the scope vocabulary (your scope
 is the package directory you changed), the breaking-change marking, and the PR-body template are
-defined once in **`CONTRIBUTING.md` § Commit messages and pull requests** — this file cites, it does
+defined once in **`CONTRIBUTING.md` § Commit messages and pull requests**. This file cites, it does
 not restate. The format is **additive**: the sign-off above is still required on every commit.

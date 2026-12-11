@@ -23,7 +23,7 @@
 # Exit non-zero iff (a) online, (b) or (c) gives the wrong verdict, or setup fails.
 #
 # Usage:  hack/acceptance/root-updater-security-probe.sh
-#   K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE  evidence dir (default: the nearest k3sm-io.scratch above the
+#   K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE  evidence dir (default: the nearest scratch directory above the
 #                  repo, root-updater-security-probe-evidence-<local date>)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -39,7 +39,7 @@ BINS=(k3sm k3sm-execshim k3sm-vmhost libk3sm_getaddrinfo_shim.dylib libk3sm_path
 BASE_REQ='anchor apple generic and certificate leaf[subject.OU] = "'"$TEAM"'" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 FOREIGN_REQ="${BASE_REQ/$TEAM/$FOREIGN_TEAM}"
 
-# The scratch root is the nearest ancestor's k3sm-io.scratch sibling (a primary
+# The scratch root is the nearest ancestor's scratch-directory sibling (a primary
 # checkout and a lane sit at different depths).
 scratch_root() {
 	local d="$K3SM_ROOT"
@@ -50,7 +50,7 @@ scratch_root() {
 	return 1
 }
 if [ -z "${K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE:-}" ]; then
-	SCR="$(scratch_root)" || { echo "FAIL: no k3sm-io.scratch above $K3SM_ROOT; set K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE"; exit 1; }
+	SCR="$(scratch_root)" || { echo "FAIL: no scratch directory above $K3SM_ROOT; set K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE"; exit 1; }
 	K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE="$SCR/root-updater-security-probe-evidence-$(date +%Y-%m-%d)"
 fi
 E="$K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE"

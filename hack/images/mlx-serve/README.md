@@ -1,4 +1,4 @@
-# mlx-serve — the k3sm MLX serving image
+# mlx-serve: the k3sm MLX serving image
 
 `ghcr.io/k3sm-io/mlx-serve` is the runtime image behind `MLXModel`: an
 OpenAI-compatible MLX inference server that runs as a native Darwin process on
@@ -6,7 +6,7 @@ Apple silicon.
 
 The image is `FROM scratch` and COPY-only. It holds a
 [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
-CPython dist plus the serving engine's wheel closure, and nothing else — no
+CPython dist plus the serving engine's wheel closure, and nothing else: no
 shell, no package manager, and **no model weights**. Weights are a volume
 concern: `HF_HOME` points at `/models`, which the operator mounts.
 
@@ -15,14 +15,14 @@ concern: `HF_HOME` points at `/models`, which the operator mounts.
 | engine | `vllm-mlx==0.5.0` (Apache-2.0), pinned in `requirements.in`; `mlx-lm==0.32.2` in `requirements.lock` |
 | interpreter | CPython 3.12.15, python-build-standalone, macos-aarch64 |
 | entrypoint | `/bin/python3.12 -m k3sm_serve serve --continuous-batching --host 0.0.0.0 --port 8000` (the engine's own CLI, run in-process with the context guard below) |
-| args | the model — a repo id or a path under `/models` — supplied by the pod |
+| args | the model, a repo id or a path under `/models`, supplied by the pod |
 | port | 8000; readiness at `GET /health`, which reports `model_loaded` |
 | platform | `darwin/arm64` only |
 
 `--continuous-batching` is part of the image, not a tuning knob. At the engine's
 defaults it serves one request at a time and answers **HTTP 503** to every other
 concurrent client, while `/health` stays green and a readiness probe stays
-green — so nothing else catches it. Measurements:
+green: so nothing else catches it. Measurements:
 [`hack/spike/m8/findings-s5.md`](../../spike/m8/findings-s5.md).
 
 ## Context length
@@ -167,7 +167,7 @@ model never reports that it is serving.
 |---|---|
 | `build.sh` | stages the tree with uv and packages it with `k3sm build` |
 | `stage-job.sh` | runs the stage step as a native Job on the cluster |
-| `requirements.in` | the engine pin — the only direct requirement |
+| `requirements.in` | the engine pin: the only direct requirement |
 | `requirements.lock` | the resolved closure, one hash per artifact; do not hand-edit |
 | `walk-verify.sh` | asserts every Mach-O in the payload is validly signed |
 | `k3sm_serve.py` | the single-node entrypoint: the engine's CLI plus the context guard (above) |
@@ -377,7 +377,7 @@ given. Expect roughly 1.3 GB unpacked and a couple of minutes on a cold cache.
 
 What the script does, on either path, and why each step is there:
 
-1. **Refuses a lockfile that is not fully pinned** — every requirement must be an
+1. **Refuses a lockfile that is not fully pinned**: every requirement must be an
    exact `==` with at least one hash, and no direct (`git+`) URL, which cannot
    carry a hash at all. Checked before the network is touched.
 2. **Installs the pinned interpreter and asserts the artifact URL.** The uv
@@ -397,7 +397,7 @@ What the script does, on either path, and why each step is there:
 5. **Installs the closure with `--require-hashes`.**
 6. **Precompiles bytecode** (`unchecked-hash`, with in-image source paths).
    Without it every pod writes its own `__pycache__` into its copy-on-write
-   clone of the rootfs — breaking sharing for exactly the model-architecture
+   clone of the rootfs: breaking sharing for exactly the model-architecture
    modules the lockfile could not know would be imported. It runs serially:
    a parallel `compileall` needs a POSIX semaphore, which a pod's sandbox
    refuses. The build then fails if more than five modules have no `.pyc`, on
@@ -422,7 +422,7 @@ each one **per architecture**. Exit 1 on any invalid signature.
 Per-architecture matters: universal wheels ship a valid arm64 slice and an
 unsigned x86_64 slice, and a whole-file `codesign -v` calls those "not signed at
 all". The foreign slice never executes on a darwin/arm64 pod, so verifying it
-would fail a perfectly good file — and re-signing it would break the
+would fail a perfectly good file: and re-signing it would break the
 copy-on-write sharing the runtime depends on. Evidence:
 [`hack/spike/m8/findings-s2.md`](../../spike/m8/findings-s2.md).
 
@@ -435,8 +435,8 @@ K3SM_REGISTRY_TOKEN=<ghcr-token> \
   k3sm image push ~/.cache/k3sm/mlx-serve/oci ghcr.io/k3sm-io/mlx-serve:0.5.0-k3sm.5
 ```
 
-The credential is read from the environment or the docker config chain — never
-from argv — and is not stored. `push` prints the digest and the pin:
+The credential is read from the environment or the docker config chain, never
+from argv, and is not stored. `push` prints the digest and the pin:
 
 ```
 pushed ghcr.io/k3sm-io/mlx-serve:0.5.0-k3sm.5
@@ -488,7 +488,7 @@ rung compares against the real pin, in seconds. Any other argument exits 2.
 
 ## Regenerating the lockfile
 
-Change `requirements.in`, then regenerate in the same commit — on a Mac,
+Change `requirements.in`, then regenerate in the same commit: on a Mac,
 **natively**:
 
 ```sh
@@ -516,7 +516,7 @@ version, the interpreter the closure was resolved against, and the upload
 cutoff) and update its generated-on and cutoff lines.
 
 Do **not** pass `--python-platform macos`: it defaults to macOS 13.0, for which
-no `mlx` wheel exists — mlx ships `macosx_14_0_arm64` and newer — so the
+no `mlx` wheel exists, mlx ships `macosx_14_0_arm64` and newer, so the
 lockfile comes out unsatisfiable.
 
 Then re-run `selftest.sh`, rebuild, and re-run `walk-verify.sh`: a new closure
@@ -525,8 +525,8 @@ of the payload, not of the recipe.
 
 ## Bumping the interpreter
 
-Edit `PY_KEY` **and** `PY_URL` in `build.sh` together — the URL is what actually
-pins the build — then `--restage`, rebuild, and regenerate the lockfile against
+Edit `PY_KEY` **and** `PY_URL` in `build.sh` together, the URL is what actually
+pins the build, then `--restage`, rebuild, and regenerate the lockfile against
 the new interpreter.
 
 ## Limits

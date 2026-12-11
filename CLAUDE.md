@@ -39,7 +39,7 @@ kubectl apply -f examples/hello-native.yaml
   and services run in k3sm pods; a tool the gate needs runs in a pod image pinned to an exact version and
   checksum. When a gate names a missing tool, it gives the pinned command to run in the pod, not on the host.
 - **No CI on GitHub: no GitHub Actions workflows, ever, in any project, and Actions stays disabled; all gates
-  run locally in k3sm pods**, through Yureisha CI (the `yureisha/ci` commit status) or this repo's own gate
+  run locally in k3sm pods**, through this repo's own gate
   script, `hack/ci.sh`. No file may exist under `.github/workflows/`, commented out or not. `hack/ci.sh`
   checks the DCO sign-off on every commit a branch adds.
 
