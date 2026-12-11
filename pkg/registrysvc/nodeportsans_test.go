@@ -74,8 +74,8 @@ func TestNodePortServingSANs(t *testing.T) {
 		{name: "nothing known", wantDNS: nil, wantIPs: nil},
 		{
 			name: "a .local hostname and a mesh InternalIP", hostname: "Studio-Mac.local.",
-			node:    node(corev1.NodeAddress{Type: corev1.NodeInternalIP, Address: "100.64.0.1"}, corev1.NodeAddress{Type: corev1.NodeHostName, Address: "k3sm-studio-mac"}),
-			wantDNS: []string{"studio-mac.local", "studio-mac"}, wantIPs: []string{"100.64.0.1"},
+			node:    node(corev1.NodeAddress{Type: corev1.NodeInternalIP, Address: "100.64.0.1"}, corev1.NodeAddress{Type: corev1.NodeHostName, Address: "k3sm-mac-a"}),
+			wantDNS: []string{"mac-a.local", "mac-a"}, wantIPs: []string{"100.64.0.1"},
 		},
 		{
 			name: "a plain hostname adds no .local name", hostname: "build-host",
@@ -116,15 +116,15 @@ func TestNodePortServingSANs(t *testing.T) {
 	}
 
 	t.Run("composed after the in-cluster set, each once", func(t *testing.T) {
-		ext := NodePortSANs{DNS: []string{"studio-mac", "registry-k3sm"}, IPs: []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("172.16.5.10")}}
+		ext := NodePortSANs{DNS: []string{"mac-a", "registry-k3sm"}, IPs: []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("172.16.5.10")}}
 		dnsNames, ips := RelayServingSANs("", "10.43.0.20", "100.64.0.1", "", ext)
-		if want := append(FlatServiceDNSNames(""), "studio-mac"); !slices.Equal(dnsNames, want) {
+		if want := append(FlatServiceDNSNames(""), "mac-a"); !slices.Equal(dnsNames, want) {
 			t.Errorf("DNS SANs = %v, want %v", dnsNames, want)
 		}
 		if got, want := ipStrings(ips), []string{"10.43.0.20", "100.64.0.1", "172.16.5.10"}; !slices.Equal(got, want) {
 			t.Errorf("IP SANs = %v, want %v", got, want)
 		}
-		if !ext.Equal(NodePortSANs{DNS: []string{"studio-mac", "registry-k3sm"}, IPs: ext.IPs}) || ext.Equal(NodePortSANs{}) {
+		if !ext.Equal(NodePortSANs{DNS: []string{"mac-a", "registry-k3sm"}, IPs: ext.IPs}) || ext.Equal(NodePortSANs{}) {
 			t.Error("NodePortSANs.Equal does not compare the sets")
 		}
 	})
@@ -183,7 +183,7 @@ func TestRelayVerifiesAtTheNodePortAddress(t *testing.T) {
 	}
 	node := &corev1.Node{Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
 		{Type: corev1.NodeInternalIP, Address: internalIP},
-		{Type: corev1.NodeHostName, Address: "k3sm-studio"},
+		{Type: corev1.NodeHostName, Address: "k3sm-mac-a"},
 	}}}
 
 	start := func(t *testing.T, ext NodePortSANs) *memListener {
@@ -246,8 +246,8 @@ func TestRelayVerifiesAtTheNodePortAddress(t *testing.T) {
 	}
 
 	t.Run("with the NodePort SANs", func(t *testing.T) {
-		front := start(t, NodePortServingSANs(node, "studio.local"))
-		for _, host := range []string{internalIP, "studio.local", "studio"} {
+		front := start(t, NodePortServingSANs(node, "mac-a.local"))
+		for _, host := range []string{internalIP, "mac-a.local", "mac-a"} {
 			if err := get(t, front, host); err != nil {
 				t.Errorf("GET via %s:%s trusting only the cluster CA: %v", host, nodePort, err)
 			}
@@ -256,7 +256,7 @@ func TestRelayVerifiesAtTheNodePortAddress(t *testing.T) {
 
 	t.Run("the flag-off set does not verify there", func(t *testing.T) {
 		front := start(t, NodePortSANs{})
-		for _, host := range []string{internalIP, "studio.local"} {
+		for _, host := range []string{internalIP, "mac-a.local"} {
 			err := get(t, front, host)
 			var hostErr x509.HostnameError
 			if !errors.As(err, &hostErr) {

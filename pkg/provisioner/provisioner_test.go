@@ -81,7 +81,7 @@ func TestProvisionerCreatesPVForBoundPVC(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("selected node creates a pinned Retain PV named from the PVC UID", func(t *testing.T) {
-		pvc := boundPVC("demo", "postgres-data", "uid-1234", "studio-1")
+		pvc := boundPVC("demo", "postgres-data", "uid-1234", "node-1")
 		cs := fake.NewSimpleClientset(pvc)
 		c := New(cs, testClass(), nil)
 
@@ -112,8 +112,8 @@ func TestProvisionerCreatesPVForBoundPVC(t *testing.T) {
 		}
 		me := aff.Required.NodeSelectorTerms[0].MatchExpressions
 		if len(me) != 1 || me[0].Key != storagev1.TopologyKeyHostname ||
-			me[0].Operator != corev1.NodeSelectorOpIn || len(me[0].Values) != 1 || me[0].Values[0] != "studio-1" {
-			t.Errorf("nodeAffinity match = %+v, want %s In [studio-1]", me, storagev1.TopologyKeyHostname)
+			me[0].Operator != corev1.NodeSelectorOpIn || len(me[0].Values) != 1 || me[0].Values[0] != "node-1" {
+			t.Errorf("nodeAffinity match = %+v, want %s In [node-1]", me, storagev1.TopologyKeyHostname)
 		}
 		// Capacity echoes the request (best-effort; not enforced vs free space).
 		if got := pv.Spec.Capacity[corev1.ResourceStorage]; got.Cmp(resource.MustParse("1Gi")) != 0 {
@@ -140,7 +140,7 @@ func TestProvisionerCreatesPVForBoundPVC(t *testing.T) {
 	})
 
 	t.Run("foreign storage class is ignored", func(t *testing.T) {
-		pvc := boundPVC("demo", "ebs-data", "uid-9999", "studio-1")
+		pvc := boundPVC("demo", "ebs-data", "uid-9999", "node-1")
 		other := "fast-ssd"
 		pvc.Spec.StorageClassName = &other
 		cs := fake.NewSimpleClientset(pvc)
@@ -170,7 +170,7 @@ func TestProvisionerCreatesPVForBoundPVC(t *testing.T) {
 // derived from the immutable PVC UID, so the replay's Create is AlreadyExists.
 func TestProvisionerIdempotentReplay(t *testing.T) {
 	ctx := context.Background()
-	pvc := boundPVC("demo", "postgres-data", "uid-1234", "studio-1")
+	pvc := boundPVC("demo", "postgres-data", "uid-1234", "node-1")
 	cs := fake.NewSimpleClientset(pvc)
 	c := New(cs, testClass(), nil)
 

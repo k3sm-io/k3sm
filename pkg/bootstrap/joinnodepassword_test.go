@@ -282,7 +282,7 @@ func TestValidateNodeNameMatchesTheNodePasswordSecret(t *testing.T) {
 		ok   bool
 	}{
 		{"worker-1", true},
-		{"k3sm-studio.local", true},
+		{"k3sm-node.local", true},
 		{strings.Repeat("a", bootstrap.MaxNodeNameLength), true},
 		{strings.Repeat("a", bootstrap.MaxNodeNameLength+1), false},
 		{"Worker-1", false},

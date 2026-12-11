@@ -222,17 +222,17 @@ func TestUpdateRowNamesChannelAndKeepsStableDetail(t *testing.T) {
 		}
 
 		// So the Node still carries the whole of the old pair.
-		node := workerNode("studio", "v1.37.1+k3sm.0.3.0-rc.2")
+		node := workerNode("server-1", "v1.37.1+k3sm.0.3.0-rc.2")
 		node.Labels = map[string]string{controlPlaneNodeLabel: ""}
 		node.Annotations = pair
 		rec, server, ok := PublishedUpdateRecord([]corev1.Node{node})
-		if !ok || server != "studio" || rec.Channel != rc || rec.Latest != "v0.3.0-rc.2" {
+		if !ok || server != "server-1" || rec.Channel != rc || rec.Latest != "v0.3.0-rc.2" {
 			t.Fatalf("PublishedUpdateRecord = %+v, %q, %v", rec, server, ok)
 		}
 		k := healthyKube()
 		k.nodes = []corev1.Node{node}
 		r := channelWorkerRow(t, k)
-		if r.Wide["channel"] != "rc" || r.Wide["latest"] != "v0.3.0-rc.2" || r.Wide["record"] != "node/studio" {
+		if r.Wide["channel"] != "rc" || r.Wide["latest"] != "v0.3.0-rc.2" || r.Wide["record"] != "node/server-1" {
 			t.Errorf("the worker's row split the pair: %+v", r)
 		}
 		if !strings.HasSuffix(r.Detail, "; channel rc") {
@@ -250,7 +250,7 @@ func TestUpdateRowNamesChannelAndKeepsStableDetail(t *testing.T) {
 	t.Run("a failed listing names when the pair was checked", func(t *testing.T) {
 		wd := "/var/lib/k3sm/server"
 		checked := now.Add(-2 * time.Hour)
-		live := []corev1.Node{channelServer("studio", "v0.3.0-rc.1", "rc", checked), workerNode("my-mac", "v1.37.1+k3sm.0.3.0-rc.1")}
+		live := []corev1.Node{channelServer("server-1", "v0.3.0-rc.1", "rc", checked), workerNode("my-mac", "v1.37.1+k3sm.0.3.0-rc.1")}
 		row := func(t *testing.T, rec UpdateRecord, nodes []corev1.Node, liveOK bool) Row {
 			t.Helper()
 			raw, err := json.Marshal(rec)
@@ -285,7 +285,7 @@ func TestUpdateRowNamesChannelAndKeepsStableDetail(t *testing.T) {
 
 	t.Run("a pair with no channel reads stable", func(t *testing.T) {
 		k := healthyKube()
-		k.nodes = []corev1.Node{channelServer("studio", "v0.2.0", "", fresh)}
+		k.nodes = []corev1.Node{channelServer("server-1", "v0.2.0", "", fresh)}
 		r := channelWorkerRow(t, k)
 		if r.Wide["channel"] != "stable" || r.Wide["latest"] != "v0.2.0" {
 			t.Errorf("row = %+v", r)
@@ -304,9 +304,9 @@ func TestUpdateRowNamesChannelAndKeepsStableDetail(t *testing.T) {
 		// is the node list: one read, the pair the row names is from it.
 		lists := 0
 		k := healthyKube()
-		k.nodes = []corev1.Node{channelServer("studio", "v0.3.0-rc.2", "rc", fresh), workerNode("my-mac", "v1.37.1+k3sm.0.3.0-rc.1")}
+		k.nodes = []corev1.Node{channelServer("server-1", "v0.3.0-rc.2", "rc", fresh), workerNode("my-mac", "v1.37.1+k3sm.0.3.0-rc.1")}
 		r := channelWorkerRow(t, countingNodes{fakeKube: k, lists: &lists})
-		if r.Wide["channel"] != "rc" || r.Wide["latest"] != "v0.3.0-rc.2" || r.Wide["record"] != "node/studio" || r.State != StateBehind {
+		if r.Wide["channel"] != "rc" || r.Wide["latest"] != "v0.3.0-rc.2" || r.Wide["record"] != "node/server-1" || r.State != StateBehind {
 			t.Errorf("row = %+v", r)
 		}
 		if !strings.HasPrefix(r.Detail, "k3sm v0.3.0-rc.2 is available; behind: my-mac") || !strings.HasSuffix(r.Detail, "; channel rc") {
@@ -325,8 +325,8 @@ func TestUpdateRowNamesChannelAndKeepsStableDetail(t *testing.T) {
 			updatesv1alpha1.AnnotationReleaseChannel: "rc",
 		}
 		k := healthyKube()
-		k.nodes = []corev1.Node{channelServer("studio", "v0.2.0", "stable", fresh), forged}
-		if r := channelWorkerRow(t, k); r.Wide["channel"] != "stable" || r.Wide["latest"] != "v0.2.0" || r.Wide["record"] != "node/studio" {
+		k.nodes = []corev1.Node{channelServer("server-1", "v0.2.0", "stable", fresh), forged}
+		if r := channelWorkerRow(t, k); r.Wide["channel"] != "stable" || r.Wide["latest"] != "v0.2.0" || r.Wide["record"] != "node/server-1" {
 			t.Errorf("row = %+v", r)
 		}
 	})
