@@ -163,7 +163,8 @@ func TestKeystoreWorkerCreatesNoStoreDir(t *testing.T) {
 	}
 }
 
-// TestDoctorStoreDirRow: doctor's user-scope row on a fresh install, before
+// TestDoctorStoreDirRow: doctor's user-scope probe (the row of a release
+// that serves the socket) on a fresh install, before
 // the server has started, is off for the store directory and says the
 // server creates it at start; once the server's step has created it the
 // same checks pass. Doctor's own step creates nothing.
@@ -176,7 +177,7 @@ func TestDoctorStoreDirRow(t *testing.T) {
 	row := func() checkResult {
 		e := healthyDoctorEnv()
 		e.keystoreUserScope = userScopeChecks(func(p *socket.Preconditions) { p.StoreDir = doctorStoreDir(store) })
-		return checkKeystoreUserScope(e)
+		return probeKeystoreUserScope(e)
 	}
 	r := row()
 	if r.status != statusWarn || !strings.HasPrefix(r.detail, "keystore user scope: off ("+string(socket.OffStoreDir)+")") ||

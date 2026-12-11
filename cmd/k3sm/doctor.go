@@ -159,6 +159,10 @@ type doctorEnv struct {
 	// An error is a service user that cannot be resolved. A nil seam leaves
 	// the row unprobed.
 	keystoreUserScope func() (doctorUserScope, error)
+	// serverPlistHasKeystoreSocket reports whether the installed server
+	// plist carries the keystore's Sockets entry (installedPlistHasSockets),
+	// which this release does not render. A nil seam reads no plist.
+	serverPlistHasKeystoreSocket func() (bool, error)
 	// keystoreLossyRuns reads the lossy-run record
 	// (keystore.FileStore.LossyMaintenanceRuns): the committed maintenance
 	// runs that dropped lines or keys, oldest first. A nil seam leaves the
@@ -315,7 +319,33 @@ func noKeystoreSocket(name string, scope doctorUserScope, serr error) checkResul
 // lists when more than one is registered.
 const doctorServersShown = 8
 
-// checkKeystoreUserScope is the user scope's row. Doctor is its own process
+// keystoreUserScopeUnserved is the user-scope row's detail on a server:
+// this release does not serve the user scope's socket, and root maintains
+// the scopes.
+const keystoreUserScopeUnserved = "keystore user scope: not served in this release (no per-user socket); root maintains user scopes with `sudo k3sm keys rm-scope` and `sudo k3sm keys floor --rebuild`"
+
+// checkKeystoreUserScope is the user scope's row. This release does not
+// serve the user scope's socket, so on a server it says so and runs no
+// start checks (probeKeystoreUserScope is the row a release that serves it
+// runs). A server plist that still carries the keystore's Sockets entry,
+// written by an earlier build, is a WARN naming `sudo k3sm install`, which
+// rewrites the plist without it and re-bootstraps the job. A worker runs
+// no listener.
+func checkKeystoreUserScope(env doctorEnv) checkResult {
+	const name = "keystore-user-scope"
+	if role, installed := env.nodeRole(); installed && role == install.RoleAgent {
+		return checkResult{name: name, status: statusSkip, detail: "a worker runs no keystore listener"}
+	}
+	if env.serverPlistHasKeystoreSocket != nil {
+		if has, err := env.serverPlistHasKeystoreSocket(); err == nil && has {
+			return checkResult{name: name, status: statusWarn, detail: keystoreUserScopeUnserved + "; the installed server plist still has a keystore Sockets entry from an earlier build", remedy: "sudo k3sm install   # it rewrites the server plist without the entry and re-bootstraps the job"}
+		}
+	}
+	return checkResult{name: name, status: statusSkip, detail: keystoreUserScopeUnserved}
+}
+
+// probeKeystoreUserScope is the user scope's row in a release that serves
+// its socket. Doctor is its own process
 // and cannot read the server's supervisor, so it re-runs the same start
 // checks through the same evaluator (socket.Preconditions.Check), judging
 // the logs read-only where the server reopens them. When every check passes
@@ -329,7 +359,9 @@ const doctorServersShown = 8
 // WARN, since the system scope is unaffected. A server count this user may
 // not read is a WARN naming sudo that does not call the scope off. A worker
 // runs no listener.
-func checkKeystoreUserScope(env doctorEnv) checkResult {
+//
+//lint:ignore U1000 checkKeystoreUserScope runs it again in a release that serves the user socket; until then the tests hold it.
+func probeKeystoreUserScope(env doctorEnv) checkResult {
 	const name = "keystore-user-scope"
 	if role, installed := env.nodeRole(); installed && role == install.RoleAgent {
 		return checkResult{name: name, status: statusSkip, detail: "a worker runs no keystore listener"}
@@ -1194,6 +1226,7 @@ func realDoctorEnv(workDir string) doctorEnv {
 		keystoreUserScope: func() (doctorUserScope, error) {
 			return doctorKeystoreUserScope(workDir)
 		},
+		serverPlistHasKeystoreSocket: installedPlistHasSockets,
 		keystoreLossyRuns: func(ctx context.Context) ([]keystore.MaintenanceRun, error) {
 			return keystore.New(keystoreLayout(workDir)).LossyMaintenanceRuns(ctx)
 		},

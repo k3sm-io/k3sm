@@ -517,7 +517,64 @@ func userScope(mut func(*doctorUserScope)) func() (doctorUserScope, error) {
 	}
 }
 
-// TestDoctorKeystoreUserScopeRow checks the user scope's row re-runs the
+// TestDoctorKeystoreUserScopeUnserved checks the user scope's row of this
+// release, which does not serve the socket: on a server it says so and names
+// root's maintenance verbs, running no start checks; a server plist that
+// still carries the Sockets entry is a WARN naming install; a worker is
+// skipped.
+func TestDoctorKeystoreUserScopeUnserved(t *testing.T) {
+	t.Parallel()
+	probed := func(t *testing.T) func() (doctorUserScope, error) {
+		return func() (doctorUserScope, error) {
+			t.Error("the row ran the user scope's start checks")
+			return doctorUserScope{}, nil
+		}
+	}
+	for _, tt := range []struct {
+		name   string
+		plist  func() (bool, error)
+		status doctorStatus
+		remedy string
+		extra  string
+	}{
+		{name: "no plist seam", status: statusSkip},
+		{name: "plist without the entry", plist: func() (bool, error) { return false, nil }, status: statusSkip},
+		{name: "plist unreadable", plist: func() (bool, error) { return false, errors.New("boom") }, status: statusSkip},
+		{name: "plist with the entry", plist: func() (bool, error) { return true, nil }, status: statusWarn,
+			remedy: "sudo k3sm install   # it rewrites the server plist without the entry and re-bootstraps the job",
+			extra:  "; the installed server plist still has a keystore Sockets entry from an earlier build"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := healthyDoctorEnv()
+			e.keystoreUserScope = probed(t)
+			e.serverPlistHasKeystoreSocket = tt.plist
+			r := checkKeystoreUserScope(e)
+			if r.name != "keystore-user-scope" || r.status != tt.status || r.remedy != tt.remedy {
+				t.Fatalf("row = %+v, want %v with remedy %q", r, tt.status, tt.remedy)
+			}
+			want := "keystore user scope: not served in this release (no per-user socket); root maintains user scopes with `sudo k3sm keys rm-scope` and `sudo k3sm keys floor --rebuild`" + tt.extra
+			if r.detail != want {
+				t.Errorf("detail = %q, want %q", r.detail, want)
+			}
+		})
+	}
+	t.Run("a worker is skipped", func(t *testing.T) {
+		t.Parallel()
+		e := agentEnv()
+		e.keystoreUserScope = probed(t)
+		e.serverPlistHasKeystoreSocket = func() (bool, error) {
+			t.Error("a worker read the server plist")
+			return true, nil
+		}
+		if r := checkKeystoreUserScope(e); r.status != statusSkip || r.detail != "a worker runs no keystore listener" {
+			t.Fatalf("row = %+v, want SKIP", r)
+		}
+	})
+}
+
+// TestDoctorKeystoreUserScopeRow checks the user scope's probe (the row of a
+// release that serves the socket) re-runs the
 // server's start checks and says why it is off with the supervisor's reason
 // for each, naming `sudo k3sm install` only for the installed files: two
 // servers registered, a rootless or uninstalled server, a data root mounted
@@ -595,7 +652,7 @@ func TestDoctorKeystoreUserScopeRow(t *testing.T) {
 			t.Parallel()
 			e := healthyDoctorEnv()
 			e.keystoreUserScope = tt.seam
-			r := checkKeystoreUserScope(e)
+			r := probeKeystoreUserScope(e)
 			if r.name != "keystore-user-scope" || r.status != tt.status {
 				t.Fatalf("row = %+v, want %v", r, tt.status)
 			}
@@ -624,13 +681,13 @@ func TestDoctorKeystoreUserScopeRow(t *testing.T) {
 			t.Error("a worker ran the user scope's checks")
 			return doctorUserScope{}, nil
 		}
-		if r := checkKeystoreUserScope(e); r.status != statusSkip {
+		if r := probeKeystoreUserScope(e); r.status != statusSkip {
 			t.Fatalf("row = %+v, want SKIP", r)
 		}
 	})
 	t.Run("an unprobed row is skipped", func(t *testing.T) {
 		t.Parallel()
-		if r := checkKeystoreUserScope(healthyDoctorEnv()); r.status != statusSkip {
+		if r := probeKeystoreUserScope(healthyDoctorEnv()); r.status != statusSkip {
 			t.Fatalf("row = %+v, want SKIP", r)
 		}
 	})

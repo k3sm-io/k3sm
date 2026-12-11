@@ -293,11 +293,13 @@ var keystoreSockGID = 0
 // data root's group BSD mkdir would hand it, or keeps the one there; and
 // judges it as the server's start check does (keystore.JudgeSocketDir:
 // rootUID's, in keystoreSockGID, at 0755, with no flag and no ACL), with
-// the same refusal text. launchd creates keys.sock in it when the server
-// activates its socket; no service-uid process can create, unlink or
-// replace a name there (docs/design/keystore.md § "The socket's directory
-// is root's"). A directory that is anything else is refused and kept as
-// found: an existing keystore-sock/ is never chowned or chmodded.
+// the same refusal text. In a release that serves the user socket launchd
+// creates keys.sock in it; this release does not, and the directory stays
+// empty, which is harmless: it is root's 0755, so no service-uid process
+// can create, unlink or replace a name there (docs/design/keystore.md §
+// "The socket's directory is root's"). A directory that is anything else
+// is refused and kept as found: an existing keystore-sock/ is never
+// chowned or chmodded.
 func ensureKeystoreSockDir(dfd, rootUID int) error {
 	name := keystorepaths.SockDir
 	created := true

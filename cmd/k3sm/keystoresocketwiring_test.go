@@ -30,15 +30,14 @@ import (
 
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/keystore/socket"
+	"k3sm.io/runtimed/pkg/keystorepaths"
 )
 
-// TestRunServerStartsKeystoreSocket pins the startup call: runServer defers
-// the keystore-socket teardown step over startKeystoreSocket with the
-// runtime's posture (serverPodPostureSource) and the activated listener source
-// (keystoreSocketListener), after the
-// keystore-delivery step, so LIFO stops the listener first and both before
-// the control plane.
-func TestRunServerStartsKeystoreSocket(t *testing.T) {
+// TestRunServerDoesNotServeKeystoreSocket pins that this release does not
+// serve the keystore's user socket: nothing in server.go calls
+// startKeystoreSocket, and runServer defers no keystore-socket step, while
+// keystore delivery still starts.
+func TestRunServerDoesNotServeKeystoreSocket(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "server.go", nil, 0)
 	if err != nil {
@@ -53,8 +52,15 @@ func TestRunServerStartsKeystoreSocket(t *testing.T) {
 	if run == nil {
 		t.Fatal("no runServer in server.go")
 	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "startKeystoreSocket" {
+				t.Errorf("server.go calls startKeystoreSocket at %s", fset.Position(c.Pos()))
+			}
+		}
+		return true
+	})
 	var steps []string
-	var socketCall *ast.CallExpr
 	ast.Inspect(run.Body, func(n ast.Node) bool {
 		ds, ok := n.(*ast.DeferStmt)
 		if !ok {
@@ -63,39 +69,23 @@ func TestRunServerStartsKeystoreSocket(t *testing.T) {
 		if id, ok := ds.Call.Fun.(*ast.Ident); !ok || id.Name != "timedTeardownStep" || len(ds.Call.Args) != 3 {
 			return true
 		}
-		lit, ok := ds.Call.Args[1].(*ast.BasicLit)
-		if !ok {
-			return true
-		}
-		name, _ := strconv.Unquote(lit.Value)
-		steps = append(steps, name)
-		if name == "keystore-socket" {
-			socketCall, _ = ds.Call.Args[2].(*ast.CallExpr)
+		if lit, ok := ds.Call.Args[1].(*ast.BasicLit); ok {
+			name, _ := strconv.Unquote(lit.Value)
+			steps = append(steps, name)
 		}
 		return true
 	})
-	if socketCall == nil {
-		t.Fatalf("runServer defers no keystore-socket step; steps %q", steps)
-	}
-	if id, ok := socketCall.Fun.(*ast.Ident); !ok || id.Name != "startKeystoreSocket" || len(socketCall.Args) != 6 {
-		t.Fatal("the keystore-socket step is not startKeystoreSocket(...)")
-	}
-	if c, ok := socketCall.Args[2].(*ast.CallExpr); !ok || c.Fun.(*ast.Ident).Name != "serverPodPostureSource" {
-		t.Fatal("startKeystoreSocket's posture is not serverPodPostureSource(), the one the node's runtime renders from")
-	}
-	if c, ok := socketCall.Args[4].(*ast.CallExpr); !ok || c.Fun.(*ast.Ident).Name != "keystoreSocketListener" {
-		t.Fatal("startKeystoreSocket's listener is not keystoreSocketListener()")
-	}
-	idx := func(s string) int {
-		for i, v := range steps {
-			if v == s {
-				return i
-			}
+	var delivery bool
+	for _, s := range steps {
+		switch s {
+		case "keystore-socket":
+			t.Errorf("runServer defers a keystore-socket step; steps %q", steps)
+		case "keystore-delivery":
+			delivery = true
 		}
-		return -1
 	}
-	if d, k := idx("keystore-delivery"), idx("keystore-socket"); d < 0 || k < d {
-		t.Fatalf("keystore-socket (%d) is not deferred after keystore-delivery (%d)", k, d)
+	if !delivery {
+		t.Errorf("runServer defers no keystore-delivery step; steps %q", steps)
 	}
 }
 
@@ -115,13 +105,16 @@ func TestKeystoreSocketListenerOffOutsideLaunchd(t *testing.T) {
 }
 
 // The path the server requires of launchd's descriptor is the one the
-// server plist's Sockets entry names.
-func TestKeystoreSocketPathIsThePlists(t *testing.T) {
-	cfg := install.Config{}
-	plist := string(install.ServerPlist(cfg))
+// dormant Sockets entry names (install's keystoreSocketsEntry, from
+// keystorepaths.SocketPath of the data root); the server plist of this
+// release names no socket at all.
+func TestKeystoreSocketPathIsTheEntrys(t *testing.T) {
 	want := keystoreSocketPath("/var/lib/k3sm/server")
-	if want != "/var/lib/k3sm/keystore-sock/keys.sock" || !strings.Contains(plist, "<string>"+want+"</string>") {
-		t.Fatalf("the server requires %s; the plist names it: %v", want, strings.Contains(plist, want))
+	if want != "/var/lib/k3sm/keystore-sock/keys.sock" || want != keystorepaths.SocketPath(install.DefaultDataRoot) {
+		t.Fatalf("the server requires %s, want the entry's %s", want, keystorepaths.SocketPath(install.DefaultDataRoot))
+	}
+	if plist := string(install.ServerPlist(install.Config{})); strings.Contains(plist, want) {
+		t.Fatalf("the server plist names %s; this release serves no keystore socket", want)
 	}
 }
 

@@ -35,16 +35,12 @@ registry, and the control plane runs Kubernetes v1.37.3.
   an immutable Secret the server created. While secrets encryption is off,
   delivery is refused unless the server is started with `--allow-plaintext-secrets-delivery`. See
   [Keys](docs/user/keys.md#delivering-an-entry-as-a-secret).
-- A server now keeps a keystore scope for each login account, `user/<uid>`, beside `system`, and
-  serves it on a Unix socket, `<data root>/keystore-sock/keys.sock`, that launchd creates and any
-  account can connect to without `sudo`. The socket takes put, rotate, list, rm and read-for-exec
-  for the caller's own uid only, from login uids (501 and up), at rate limits per uid, and
-  refuses every request when its audit log cannot be written. A Pod cannot connect to the socket,
-  and a Pod's `launch_activate_socket` gets nothing. No `k3sm` command speaks to the socket yet.
-  `sudo k3sm install` creates the socket directory and the append-only floor and audit logs under
-  `keystore-logs/`, and `k3sm doctor` has a `keystore user scope` row that says why the scope is off
-  and what clears it. `sudo k3sm keys floor --rebuild`, `keys audit --rotate` and
-  `keys rm-scope user/<uid>` maintain them. See [Keys](docs/user/keys.md).
+- The keystore now has a scope for each login account, `user/<uid>`, beside `system`,
+  encrypted under the same master key. This release does not serve the per-user socket, so no
+  account can reach its scope yet, and `k3sm doctor`'s `keystore user scope` row says so.
+  `sudo k3sm install` creates the append-only floor and audit logs under `keystore-logs/`, and
+  `sudo k3sm keys floor --rebuild`, `keys audit --rotate` and `keys rm-scope user/<uid>` maintain
+  them. See [Keys](docs/user/keys.md).
 - `sudo k3sm keys rm` leaves a deletion record in a root-owned floor, so an old copy of the entry put
   back in `server/keystore` is refused instead of opening, and it deletes the Secrets the server
   delivered for the entry on its next sweep. `sudo k3sm keys floor merge` restores an older
@@ -286,8 +282,8 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
   volume. `k3sm model push --variant <value>` records each quantization as an entry in one OCI image
   index under the tag. See [Models](docs/user/models.md).
 - The keystore's record format has three typed credential kinds beside `opaque` and `ed25519`: a
-  token, an SSH key and an OAuth pair. No `k3sm keys` verb or socket operation creates or reads one
-  yet: `keys put --kind` takes `opaque` or `ed25519`, and the socket stores `opaque` only. Storing,
+  token, an SSH key and an OAuth pair. No `k3sm keys` verb creates or reads one yet:
+  `keys put --kind` takes `opaque` or `ed25519`. Storing,
   delivering and refreshing typed credentials are planned; see
   [the keystore design](docs/design/keystore.md#typed-credentials).
 
