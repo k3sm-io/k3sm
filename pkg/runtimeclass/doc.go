@@ -107,8 +107,8 @@ limitations under the License.
 //     sandbox.VMSpec.Network. runtimed's sandbox.VMBackend.CreateVM boots the Linux
 //     guest on a node whose VZ probe passes, through the per-pod k3sm-vmhost helper
 //     the release signs with the virtualization entitlement. Off darwin, CreateVM
-//     refuses
-//     (ErrVMBootNotImplemented), and SelectBackend fails a vm pod closed before it.
+//     refuses (ErrVMBootNotImplemented), and SelectBackend fails a vm pod closed
+//     before it.
 //   - status.podIP for a vm pod publishes the allocated podCIDR /32 — the
 //     PUBLISHED identity of the two-address model. It is deliberately live on no
 //     interface: the guest's DHCP lease is the LIVE TRANSPORT address, carried by

@@ -117,7 +117,7 @@ func countUpdates(cs *fake.Clientset, n *int) {
 // fresh-create path and the upgrade/reconcile path — the latter being the case that a
 // create-tolerate-AlreadyExists Provision leaves INERT, since the "vm" RuntimeClass
 // persists in kine across restarts. The memory floor is asserted with Quantity.Cmp
-// (>= vmMemoryOverhead, never exact equality: the value is lab-refined) and is
+// (>= vmMemoryOverhead, never exact equality: the value is refined by measurement) and is
 // MEMORY-ONLY (no PodFixed[cpu]: k3sm CPU is best-effort QoS, not a CFS reservation).
 func TestVMRuntimeClassOverhead(t *testing.T) {
 	ctx := context.Background()
