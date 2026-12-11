@@ -51,7 +51,7 @@ const keysUsage = `Usage:
         create the entry at version 1; the value is read from FILE, or from
         stdin with "-" (the default), never from an argument
   sudo k3sm keys list [-o table|json]
-        one line per entry: name, kind, current version, created (UTC),
+        (alias: ls) one line per entry: name, kind, current version, created (UTC),
         fingerprint and status (ok, or corrupt with the reason); exits 1 if
         any entry is corrupt
   sudo k3sm keys show system/<name> [--version N] [--reveal [--yes]]
@@ -124,8 +124,8 @@ const keysUsage = `Usage:
         the archives off the Mac first, then pass --discard-oldest
 
 Names are scope-qualified: system/<name>, where <name> is 1 to 253 bytes of
-dot-separated labels of lowercase letters, digits and '-'. This build
-supports the system scope only.
+dot-separated labels of lowercase letters, digits and '-'. Entry names take the
+system scope only; a user scope can only be removed (rm-scope) or rebuilt (floor --rebuild).
 
 A value never comes from the command line, where every local user could read
 it with ps. Pipe it in, or keep it in a file only root can read:

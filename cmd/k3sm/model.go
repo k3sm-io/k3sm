@@ -179,7 +179,7 @@ func parseModelArgs(args []string, errOut io.Writer) (modelOptions, error) {
 		fs.StringVar(&o.output, "o", "", "json, for a versioned document instead of the table")
 		fs.StringVar(&o.output, "output", "", "alias for -o")
 	}
-	fs.DurationVar(&o.timeout, "timeout", defaultTimeout, "overall deadline; push has none by default, and abandons a request only when it moves no byte for "+requestIdleTimeout.String())
+	fs.DurationVar(&o.timeout, "timeout", defaultTimeout, "overall deadline; push and import have none by default, and abandon a request only when it moves no byte for "+requestIdleTimeout.String())
 	if o.verb == "push" {
 		fs.StringVar(&o.variant, "variant", "", "record the model in an OCI image index at the tag under this variant (4bit, 8bit, bf16...)")
 	}

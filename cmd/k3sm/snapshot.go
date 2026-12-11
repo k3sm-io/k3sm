@@ -104,7 +104,7 @@ snapshot's data, and moves the old etcd data dir aside; every other server then
 re-joins as a fresh member with its etcd data dir wiped.
 
 PersistentVolume data is NOT in a snapshot: it lives in local-path directories on each
-node and is backed up separately. See docs/user/backup-restore.md.
+node and is backed up separately. See the backup and restore page of the k3sm docs.
 `
 
 // runSnapshot dispatches the `k3sm snapshot` subcommands.
@@ -246,7 +246,7 @@ Taken online from this server's etcd member and verified. It holds every Secret 
 plaintext: keep it 0600 and copy it OFF this node. Restore it with (server stopped):
   k3sm snapshot restore <the file>
 
-PersistentVolume data is NOT in this snapshot — see docs/user/storage.md.
+PersistentVolume data is NOT in this snapshot — see the backup and restore page of the k3sm docs.
 `)
 }
 
@@ -518,7 +518,7 @@ volume as the cluster it protects, which does not survive losing that volume.
 Restore it with (control plane stopped):
   k3sm snapshot restore %s
 
-PersistentVolume data is NOT in this snapshot — see docs/user/storage.md.
+PersistentVolume data is NOT in this snapshot — see the backup and restore page of the k3sm docs.
 `, res.Path)
 }
 

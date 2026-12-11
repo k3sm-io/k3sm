@@ -882,7 +882,8 @@ Flags:
 
 Exit codes:
   0  every check passes (or is deliberately skipped)
-  1  at least one check FAILED — the code ` + "`k3sm doctor`" + ` has always returned for this
+  1  at least one check FAILED (the code ` + "`k3sm doctor`" + ` returns for this), or the
+     report could not be written
   2  usage — a bad flag
   4  WARN only: nothing is broken, something is off. This is ` + "`k3sm status`" + `'s
      "degraded" code, because it is the same verdict about the same machine
@@ -890,8 +891,8 @@ Exit codes:
 
 // Doctor's own exit code for a failed check.
 //
-// It is 1, and deliberately NOT status.VerdictDegraded's 4: `k3sm doctor` has
-// returned 1 for a failed check since it shipped, the release instructions tell
+// It is 1, and deliberately NOT status.VerdictDegraded's 4: `k3sm doctor` returns
+// 1 for a failed check, the release instructions tell
 // an operator to run it and read that, and a preflight FAIL is not the same
 // event as a degraded cluster. Every OTHER doctor code comes from
 // status.Verdict.ExitCode, so a WARN-only run reports 4 exactly as `k3sm

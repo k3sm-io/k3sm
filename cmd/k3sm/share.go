@@ -75,8 +75,8 @@ path decides; on one path, the line naming the namespace most specifically (an
 exact name, then the longer pattern, then every namespace); and rw only
 between lines equally specific. A pattern admits any namespace anyone can
 create with that prefix: end it at a hyphen, and use one only where you
-control namespace creation. Each node reads its own list; a release older than
---namespace shares nothing from a file that uses it.
+control namespace creation. Each node reads its own list; a node running a k3sm
+that predates --namespace shares nothing from a file that uses it.
 
 Who may add a share. Root, with sudo, anywhere the rules below allow; the list
 is ` + hostshare.DefaultFile + `, owned by root and writable by root alone. Or a
