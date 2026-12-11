@@ -22,10 +22,22 @@
 #
 # Exit non-zero iff (a) online, (b) or (c) gives the wrong verdict, or setup fails.
 #
-# Usage:  hack/acceptance/root-updater-security-probe.sh
+# Lab-only. Leg (a) judges the installed k3sm as Developer ID signed, so the
+# probe means something only on a signed install, which is built and installed
+# attended at the final release step, not on the rig that runs the heavy release
+# gate (an ad-hoc dev build fails leg (a) by construction). With K3SM_LAB unset
+# it prints LAB-PENDING naming the signed-install leg and exits 3, never a pass;
+# with K3SM_LAB=1 it runs every leg as below.
+#
+# Usage:  K3SM_LAB=1 hack/acceptance/root-updater-security-probe.sh
 #   K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE  evidence dir (default: the nearest scratch directory above the
 #                  repo, root-updater-security-probe-evidence-<local date>)
 set -euo pipefail
+[ $# -eq 0 ] || { echo "usage: K3SM_LAB=1 $0" >&2; exit 2; }
+if [ "${K3SM_LAB:-}" != 1 ]; then
+	echo "root-updater-security-probe: LAB-PENDING: not a pass (the signed-install leg (a) needs K3SM_LAB=1 on a Developer ID signed install; it runs attended at the final release step)"
+	exit 3
+fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 TAG=v0.2.3
