@@ -56,7 +56,7 @@ Commands ("server", "agent", "node", "netd", "install", "uninstall", "stop", "st
   build       build an image from a Dockerfile (COPY-only natively; RUN via the build engine)
   builder     manage the in-cluster buildkitd engine (builder up|down|delete|status|buildx)
   image       ingest, publish and reclaim this node's images (image load|import|push|pull|tag|untag|inspect|save|prune|ls|df|migrate)
-  model       store models in the cluster registry as ModelPack OCI artifacts (model push|import|rm)
+  model       store models in the cluster registry as ModelPack OCI artifacts (model push|import|ls|rm)
   registry    mint the cluster registry's push token for any OCI tool, through your kubeconfig (registry token|login)
   kubectl     run the bundled kubectl against this cluster (KUBECONFIG preset)
   kubeconfig  print the admin kubeconfig, or --write/merge it into ~/.kube/config
@@ -67,7 +67,8 @@ Commands ("server", "agent", "node", "netd", "install", "uninstall", "stop", "st
               (--report writes a redacted bug-report bundle)
   snapshot    back up, restore, list and prune datastore snapshots (snapshot save|restore|ls|delete|prune)
   secrets-encrypt  report secrets encryption at rest (secrets-encrypt status)
-  keys        keep key material encrypted at rest on this server (keys put|list|show|rotate|rm|rewrap; run as root via sudo)
+  keys        keep key material encrypted at rest on this server (keys put|list|show|rotate|rm|adopt|rewrap|floor|deliver|undeliver|rm-scope|audit;
+              run as root via sudo)
   interconnect     arm or disarm the Thunderbolt cable as an opt-in network (interconnect enable|disable)
   version     print version (--short: the release version alone)
 
