@@ -93,4 +93,4 @@ ladder "$(run "$runtimed" ./pkg/image/ TestStoreBytesByClass)" "$GATE.5  runtime
 echo "----------------------------------------"
 echo "$GATE: $PASS passed, $FAIL failed, $PENDING pending"
 [ "$FAIL" = 0 ] || exit 1
-[ "$PENDING" = 0 ] || { echo "$GATE: PENDING: not a pass" >&2; exit 3; }
+[ "$PENDING" = 0 ] || { echo "$GATE: LAB-PENDING: not a pass ($PENDING listed test(s) not in the tree yet)" >&2; exit 3; }
