@@ -19,8 +19,8 @@ Virtualization.framework.
 > resolver serves on both a server and a worker.
 >
 > It ships **`linux/arm64` only** (`linux/amd64` needs in-guest translation
-> and is held for a later release); its acceptance script
-> (`hack/acceptance/m11.sh`) runs against the release build. Cross-node access works only for TCP to a `vm` Pod's pod IP,
+> and is held for a later release); its acceptance check
+> runs against the release build. Cross-node access works only for TCP to a `vm` Pod's pod IP,
 > through a relay on its node; everything else on this path was measured on a single node (see
 > [Limitations](limitations.md#vm-pods-services-and-direct-pod-ips)).
 
