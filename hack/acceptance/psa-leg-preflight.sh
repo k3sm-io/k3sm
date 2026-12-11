@@ -54,7 +54,13 @@ echo "==> k3sm SIT psa leg acceptance (SIT T2 preflights its work dir and resets
 body() { sed -n '/^run_psa_enforce_leg() {/,/^}/p' "$RUN" | awk '{ printf "%d\037%s\n", NR, $0 }'; }
 # first_ln <ERE> prints the first body line number whose text matches <ERE>.
 # The pattern reaches awk via ENVIRON, not -v, which would eat the \$ escapes.
-first_ln() { body | RE="$1" awk -F'\037' '$2 ~ ENVIRON["RE"] { print $1; exit }'; }
+# The body is captured first: awk exits at the first match, and a writer still
+# piping into it fails on the closed pipe under pipefail.
+first_ln() {
+	local b
+	b="$(body)"
+	RE="$1" awk -F'\037' '$2 ~ ENVIRON["RE"] { print $1; exit }' <<<"$b"
+}
 
 # ---- psa-leg-preflight.0 — parse + presence ---------------------------------------------
 b0=ok
