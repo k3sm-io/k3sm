@@ -264,8 +264,8 @@ counters() {
 	shift 2
 	for i in "$@"; do on "$side" "netstat -I $i -b" >"$RUNG_DIR/$side-$tag-$i.txt" 2>&1; done
 }
-retrans() { on "$1" "netstat -s -p tcp" 2>/dev/null | awk '/data packets .*retransmitted/{print $1; exit}'; }
-mtu_of() { on "$1" "ifconfig $2" 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="mtu"){print $(i+1); exit}}'; }
+retrans() { on "$1" "netstat -s -p tcp" 2>/dev/null | awk '/data packets .*retransmitted/ && !f {print $1; f=1}'; }
+mtu_of() { on "$1" "ifconfig $2" 2>/dev/null | awk '!f {for(i=1;i<NF;i++) if($i=="mtu"){print $(i+1); f=1; break}}'; }
 # record_link_context <side> — MTU of bridge0 and the Thunderbolt member.
 record_link_context() { rec "$1 Mac MTU: bridge0 $(mtu_of "$1" bridge0), $(side_var "$1" TB) $(mtu_of "$1" "$(side_var "$1" TB)")"; }
 
@@ -833,7 +833,7 @@ EOF
 }
 
 # measure_rtt <label> <dst> — RECORDED RTT, five pings, average.
-measure_rtt() { on_local "ping -c 5 -q $2" 2>/dev/null | awk -F/ '/round-trip/{print $5; exit}'; }
+measure_rtt() { on_local "ping -c 5 -q $2" 2>/dev/null | awk -F/ '/round-trip/ && !f {print $5; f=1}'; }
 
 # A bridge member's Ibytes reads 0 on both Macs, whatever arrives, so the receiver's
 # member counter holds only the ACKs it sent and can never reach the payload. The
@@ -907,7 +907,7 @@ mesh_flow() {
 assert_r4_mesh_traffic() {
 	local pip cip out rc=0 icd wip
 	pip="$(pod_ip ic-l-peer)"
-	MESH_UTUN="$(on_local "route -n get $peer_MESH" | awk '$1=="interface:"{print $2; exit}')"
+	MESH_UTUN="$(on_local "route -n get $peer_MESH" | awk '$1=="interface:" && !f {print $2; f=1}')"
 	mesh_flow pod "$pip" 5401
 	kc apply -f - >/dev/null <<EOF
 apiVersion: v1
@@ -1199,8 +1199,8 @@ cluster()
 PY
 
 # t_after <line> <kind> <value> — the first timestamp after poll.log line <line>.
-t_after() { tail -n +"$(($1 + 1))" "$RUNG_DIR/poll.log" | awk -v k="$2" -v v="$3" '$2==k && (v=="" || $3==v){print $1; exit}'; }
-t_change_after() { tail -n +"$(($1 + 1))" "$RUNG_DIR/poll.log" | awk -v k="$2" '$2==k{print $1; exit}'; }
+t_after() { tail -n +"$(($1 + 1))" "$RUNG_DIR/poll.log" | awk -v k="$2" -v v="$3" '$2==k && (v=="" || $3==v) && !f {print $1; f=1}'; }
+t_change_after() { tail -n +"$(($1 + 1))" "$RUNG_DIR/poll.log" | awk -v k="$2" '$2==k && !f {print $1; f=1}'; }
 poll_lines() { wc -l <"$RUNG_DIR/poll.log" | tr -d ' '; }
 prompt() { printf '\n>>> %s\n' "$*" >/dev/tty; }
 # wait_poll <seconds> <line> <kind> [value] — wait for a poll event after a line.
@@ -3013,7 +3013,7 @@ echo BRIDGE=present
 tbdevs="$(networksetup -listallhardwareports 2>/dev/null | awk '/^Hardware Port:/{tb=($0 ~ /Thunderbolt/ && $0 !~ /Bridge/)} /^Device:/{if(tb) print $2; tb=0}')"
 macs="$(awk '$1=="ether"{print $2; exit}' <<<"$br")" tba=""
 for m in $(printf '%s\n' "$br" | awk '$1=="member:"{print $2}'); do
-  macs="$macs $(ifconfig "$m" 2>/dev/null | awk '$1=="ether"{print $2; exit}')"
+  macs="$macs $(ifconfig "$m" 2>/dev/null | awk '$1=="ether" && !f {print $2; f=1}')"
   grep -qx "$m" <<<"$tbdevs" && grep -q 'status: active' <<<"$(ifconfig "$m")" && tba="$tba $m"
 done
 echo "TB_ACTIVE=$(echo $tba)"
@@ -3059,7 +3059,7 @@ for side in local peer; do
 	echo "      [$side] $(netd_probe_detail "$side" "$BASE_DIR/netd-hello-$side.json")"
 done
 # Node names: by mesh address unless named.
-mesh_node() { kc get meshpeers.net.k3sm.io -o jsonpath='{range .items[*]}{.metadata.name} {.spec.meshIP}{"\n"}{end}' 2>/dev/null | awk -v ip="$1" '$2==ip{print $1; exit}'; }
+mesh_node() { kc get meshpeers.net.k3sm.io -o jsonpath='{range .items[*]}{.metadata.name} {.spec.meshIP}{"\n"}{end}' 2>/dev/null | awk -v ip="$1" '$2==ip && !f {print $1; f=1}'; }
 local_NODE="${K3SM_M17_LOCAL_NODE:-$(mesh_node "$local_MESH")}"
 peer_NODE="${K3SM_M17_PEER_NODE:-$(mesh_node "$peer_MESH")}"
 [ -n "$local_NODE" ] && [ -n "$peer_NODE" ] && [ "$local_NODE" != "$peer_NODE" ] ||
@@ -3084,8 +3084,8 @@ for side in local peer; do
 	on "$side" "netstat -I $(side_var "$side" LAN) -b" >/dev/null 2>&1
 	on "$side" "route -n get default" >"$BASE_DIR/$side-base-default.txt" 2>&1
 done
-PEER_UTUN="$(on_peer "route -n get $local_MESH" | awk '$1=="interface:"{print $2; exit}')"
-MESH_UTUN="$(on_local "route -n get $peer_MESH" | awk '$1=="interface:"{print $2; exit}')"
+PEER_UTUN="$(on_peer "route -n get $local_MESH" | awk '$1=="interface:" && !f {print $2; f=1}')"
+MESH_UTUN="$(on_local "route -n get $peer_MESH" | awk '$1=="interface:" && !f {print $2; f=1}')"
 # The last preflight step and the only one that writes: nothing has probed red by now.
 FIXTURES_MADE=1 # set here, not in the subshell: a lost reply after the mkdir must still reach the trap, and the name is this run's own
 why="$(fixtures_stage)" || probe_miss tools preflight "the r4 fixtures: $why"

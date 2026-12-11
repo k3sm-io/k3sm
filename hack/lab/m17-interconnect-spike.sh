@@ -320,7 +320,7 @@ members="$(printf '%s\n' "$br" | awk '$1=="member:"{print $2}')"
 tbdevs="$(networksetup -listallhardwareports 2>/dev/null | awk '/^Hardware Port:/{tb=($0 ~ /Thunderbolt/ && $0 !~ /Bridge/)} /^Device:/{if(tb) print $2; tb=0}')"
 tbm="" tba="" macs=""
 for m in $members; do
-  macs="$macs $(ifconfig "$m" 2>/dev/null | awk '$1=="ether"{print $2; exit}')"
+  macs="$macs $(ifconfig "$m" 2>/dev/null | awk '$1=="ether" && !f {print $2; f=1}')"
   if grep -qx "$m" <<<"$tbdevs"; then
     tbm="$tbm $m"
     grep -q 'status: active' <<<"$(ifconfig "$m")" && tba="$tba $m"
@@ -482,7 +482,7 @@ check_tcp() {
 		return
 	fi
 	if [ -n "$want_lsof" ]; then
-		name="$(on "$ls" "lsof -nP -iTCP:$port -sTCP:LISTEN" 2>/dev/null | awk 'NR>1{print $9; exit}')"
+		name="$(on "$ls" "lsof -nP -iTCP:$port -sTCP:LISTEN" 2>/dev/null | awk 'NR>1 && !f {print $9; f=1}')"
 		if [ "$name" = "$la:$port" ]; then
 			ok "form $FORM tcp $label: the listener's local address (lsof) is the pod address $la:$port"
 		else
@@ -689,7 +689,7 @@ L_MTU="$(kv "$LI" BRIDGE_MTU)" P_MTU="$(kv "$PI" BRIDGE_MTU)"
 PEER_MESH="${K3SM_INTERCONNECT_PEER_MESH_IP:-$(kv "$PI" MESH_ADDR)}"
 PEER_SELF="$(kv "$PI" SELF_ADDR)"
 
-retrans() { on "$1" "netstat -s -p tcp" 2>/dev/null | awk '/data packets .*retransmitted/{print $1; exit}'; }
+retrans() { on "$1" "netstat -s -p tcp" 2>/dev/null | awk '/data packets .*retransmitted/ && !f {print $1; f=1}'; }
 
 bps() {
 	python3 -c 'import json,sys
@@ -734,7 +734,7 @@ measure_path() {
 	done
 	vals=""
 	for _ in $(seq 1 "$RUNS"); do
-		v="$(on_local "ping -c 5 -q $sflag $dst" 2>/dev/null | awk -F/ '/round-trip/{print $5; exit}')"
+		v="$(on_local "ping -c 5 -q $sflag $dst" 2>/dev/null | awk -F/ '/round-trip/ && !f {print $5; f=1}')"
 		[ -n "$v" ] && vals="$vals $v"
 	done
 	if [ -n "$vals" ]; then

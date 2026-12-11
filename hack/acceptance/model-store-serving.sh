@@ -488,7 +488,7 @@ while :; do
 	[ -d "$work" ] || { echo "MISSED stopped: the scratch dir is gone"; exit 0; }
 	sleep "$poll"
 done
-pid0="$(launchctl print "system/$label" | awk "/^[[:space:]]*pid = /{print \$3; exit}")"
+pid0="$(launchctl print "system/$label" | awk "/^[[:space:]]*pid = / && !f {print \$3; f = 1}")"
 ino0="$(stat -f %i "$p")"
 echo "BEFORE $s $ino0 ${pid0:-none}"
 launchctl kickstart -k "system/$label"
