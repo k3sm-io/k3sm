@@ -3,8 +3,8 @@
 # GitHub Actions workflow, and that each repo's own gate carries its CGO posture.
 #
 # There is no CI on GitHub: no GitHub Actions workflows, ever, and Actions stays
-# disabled; every gate runs locally in k3sm pods, through Yureisha CI (the yureisha/ci
-# commit status) or the repo's own hack/ci.sh. This gate once asserted the content of a
+# disabled; every gate runs locally in k3sm pods, through the repo's own gate
+# (hack/ci.sh). This gate once asserted the content of a
 # per-repo ci.yml; those files are deleted, so it now proves their absence:
 #
 #   * no file exists under <repo>/.github/workflows/ in apis, runtimed, darwin-net or
