@@ -150,7 +150,7 @@ func TestMigrateFailsSafe(t *testing.T) {
 		rec := stagedVolume(f, root)
 		sys := mutatingSys{Fake: f, t: t, after: func(t *testing.T, dst string) {
 			// What a real mounted APFS volume carries at its root. .Trashes
-			// is mode 0000 even for root, which is how the lab run failed:
+			// is mode 0000 even for root, which is how a hardware run failed:
 			// the walk could not open it at all.
 			trashes := filepath.Join(dst, ".Trashes")
 			if err := os.Mkdir(trashes, 0o755); err != nil {
