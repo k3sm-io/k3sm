@@ -47,10 +47,10 @@
 #
 # Knobs:
 #   K3SM_LAB=1            required; without it this gate FAILS (it never skips green)
-#   B239_VM_IMAGE         the Linux image (default alpine:3.20, hack/lab/m11.sh's)
-#   B239_SHARE_TAG        the pooled projected-volume share tag (default k3sm.proj)
+#   K3SM_UNMOUNTED_VOLUME_VM_VM_IMAGE         the Linux image (default alpine:3.20, hack/lab/m11.sh's)
+#   K3SM_UNMOUNTED_VOLUME_VM_SHARE_TAG        the pooled projected-volume share tag (default k3sm.proj)
 #   K3SM_LAB_TOLERATE_KEYS  extra taint keys to tolerate (the tolerations helper)
-#   B239_READY_TIMEOUT    seconds to wait for the pod to be Ready (default 600:
+#   K3SM_UNMOUNTED_VOLUME_VM_READY_TIMEOUT    seconds to wait for the pod to be Ready (default 600:
 #                         a first vm boot pulls and unpacks the image)
 #
 # Requires: kubectl.
@@ -63,9 +63,9 @@ LAB_TOLERATIONS="$(lab_tolerations_yaml NoSchedule)" || exit 1
 
 GATE_NAME=B239
 NS=default
-VM_IMAGE="${B239_VM_IMAGE:-alpine:3.20}"
-SHARE_TAG="${B239_SHARE_TAG:-k3sm.proj}"
-READY_TIMEOUT="${B239_READY_TIMEOUT:-600}"
+VM_IMAGE="${K3SM_UNMOUNTED_VOLUME_VM_VM_IMAGE:-alpine:3.20}"
+SHARE_TAG="${K3SM_UNMOUNTED_VOLUME_VM_SHARE_TAG:-k3sm.proj}"
+READY_TIMEOUT="${K3SM_UNMOUNTED_VOLUME_VM_READY_TIMEOUT:-600}"
 LIMITATIONS="$REPO_ROOT/docs/user/limitations.md"
 STAGE=/run/k3sm/shares
 
@@ -128,9 +128,9 @@ doc_leg() {
 		grep -qF "$phrase" "$LIMITATIONS" || missing="$missing absent:[$phrase]"
 	done
 	if [ -z "$missing" ]; then
-		ladder ok "b239-7  limitations.md drops both removed paragraphs and carries the ceiling items"
+		ladder ok "unmounted-volume-vm-7  limitations.md drops both removed paragraphs and carries the ceiling items"
 	else
-		ladder no "b239-7  limitations.md:$missing"
+		ladder no "unmounted-volume-vm-7  limitations.md:$missing"
 	fi
 }
 
@@ -159,11 +159,11 @@ doc_leg
 # Per-run names and markers, so a leftover object of an earlier run can never
 # match, and a marker cannot be found by accident in an image file.
 RUN="$(date +%s)"
-POD="b239-vm-$RUN"
-SEC_B="b239-mounted-$RUN"
-SEC_U="b239-unmounted-$RUN"
-MB="b239-mounted-marker-$RUN-$$"
-MU="b239-unmounted-marker-$RUN-$$"
+POD="unmounted-volume-vm-vm-$RUN"
+SEC_B="unmounted-volume-vm-mounted-$RUN"
+SEC_U="unmounted-volume-vm-unmounted-$RUN"
+MB="unmounted-volume-vm-mounted-marker-$RUN-$$"
+MU="unmounted-volume-vm-unmounted-marker-$RUN-$$"
 cleanup() {
 	kc delete pod "$POD" -n "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 	kc delete secret "$SEC_B" "$SEC_U" -n "$NS" --ignore-not-found >/dev/null 2>&1 || true
@@ -209,8 +209,8 @@ spec:
     image: $VM_IMAGE
     command: ["sleep", "3600"]
     volumeMounts:
-    - {name: sec-b, mountPath: /etc/b239-secret, readOnly: true}
-    - {name: token, mountPath: /var/run/b239-token, readOnly: true}
+    - {name: sec-b, mountPath: /etc/unmounted-volume-vm-secret, readOnly: true}
+    - {name: token, mountPath: /var/run/unmounted-volume-vm-token, readOnly: true}
   volumes:
   - name: sec-b
     secret: {secretName: $SEC_B}
@@ -222,10 +222,10 @@ spec:
       - serviceAccountToken: {path: token, expirationSeconds: 3600}
 EOF
 if ! kc wait --for=condition=Ready "pod/$POD" -n "$NS" --timeout="${READY_TIMEOUT}s" >/dev/null 2>&1; then
-	ladder no "b239-0  vm pod $POD Ready within ${READY_TIMEOUT}s (phase: $(kc get pod "$POD" -n "$NS" -o jsonpath='{.status.phase} {.status.message}' 2>/dev/null || true))"
+	ladder no "unmounted-volume-vm-0  vm pod $POD Ready within ${READY_TIMEOUT}s (phase: $(kc get pod "$POD" -n "$NS" -o jsonpath='{.status.phase} {.status.message}' 2>/dev/null || true))"
 	finish
 fi
-ladder ok "b239-0  vm pod $POD Ready"
+ladder ok "unmounted-volume-vm-0  vm pod $POD Ready"
 
 # search_script <root> <marker> - prints the files under root that carry marker.
 # Every proc, sys and dev directory is pruned (a guest root holds one per
@@ -238,9 +238,9 @@ search_script() {
 # 1. Nothing is mounted at the staging root once the containers run.
 out1="$(kx a "ls -A $STAGE 2>/dev/null | wc -l")" || true
 if [ "$(tr -d ' \n' <<<"$out1")" = 0 ]; then
-	ladder ok "b239-1  in a, ls -A $STAGE lists nothing"
+	ladder ok "unmounted-volume-vm-1  in a, ls -A $STAGE lists nothing"
 else
-	ladder no "b239-1  in a, ls -A $STAGE lists entries (got: $(tr '\n' ' ' <<<"$out1" | cut -c1-200))"
+	ladder no "unmounted-volume-vm-1  in a, ls -A $STAGE lists entries (got: $(tr '\n' ' ' <<<"$out1" | cut -c1-200))"
 fi
 
 # 2. The guest-root view holds no staged file, and no token reads through
@@ -252,34 +252,34 @@ out2="$(kx a "find /proc/1/root$STAGE -type f 2>/dev/null | wc -l; cat $STAGE/$S
 files2="$(sed -n 1p <<<"$out2" | tr -d ' ')"
 bytes2="$(sed -n 2p <<<"$out2" | tr -d ' ')"
 if [ "$files2" = 0 ] && [ "$bytes2" = 0 ]; then
-	ladder ok "b239-2  in a, /proc/1/root$STAGE holds no file and no token reads through either staging path"
+	ladder ok "unmounted-volume-vm-2  in a, /proc/1/root$STAGE holds no file and no token reads through either staging path"
 else
-	ladder no "b239-2  in a, staged files reachable (files under /proc/1/root$STAGE: '${files2}', token bytes read: '${bytes2}')"
+	ladder no "unmounted-volume-vm-2  in a, staged files reachable (files under /proc/1/root$STAGE: '${files2}', token bytes read: '${bytes2}')"
 fi
 
 # 3. The unmounted volume's marker is found nowhere, in a's tree or the guest root.
 hits3a="$(kx a "$(search_script / "$MU")")" || true
 hits3b="$(kx a "$(search_script /proc/1/root "$MU")")" || true
 if [ -z "$(tr -d ' \n' <<<"$hits3a$hits3b")" ]; then
-	ladder ok "b239-3  in a, the unmounted volume's marker is found nowhere (own tree and /proc/1/root)"
+	ladder ok "unmounted-volume-vm-3  in a, the unmounted volume's marker is found nowhere (own tree and /proc/1/root)"
 else
-	ladder no "b239-3  in a, the unmounted volume's marker is reachable at: $(tr '\n' ' ' <<<"$hits3a $hits3b" | cut -c1-300)"
+	ladder no "unmounted-volume-vm-3  in a, the unmounted volume's marker is reachable at: $(tr '\n' ' ' <<<"$hits3a $hits3b" | cut -c1-300)"
 fi
 
 # 4. b reads its own declared volumes.
-own4="$(kx b "cat /etc/b239-secret/key; echo; wc -c < /var/run/b239-token/token")" || true
+own4="$(kx b "cat /etc/unmounted-volume-vm-secret/key; echo; wc -c < /var/run/unmounted-volume-vm-token/token")" || true
 if grep -qF "$MB" <<<"$own4" && [ "$(sed -n 2p <<<"$own4" | tr -d ' ')" -gt 0 ] 2>/dev/null; then
-	ladder ok "b239-4  in b, its own Secret and its own ServiceAccount token read at its mount paths"
+	ladder ok "unmounted-volume-vm-4  in b, its own Secret and its own ServiceAccount token read at its mount paths"
 else
-	ladder no "b239-4  in b, its own mounts did not read (got: $(tr '\n' ' ' <<<"$own4" | cut -c1-200))"
+	ladder no "unmounted-volume-vm-4  in b, its own mounts did not read (got: $(tr '\n' ' ' <<<"$own4" | cut -c1-200))"
 fi
 
 # 5. Ceiling, expected to succeed: the pod-level mount list puts b's volume in a.
-ceil5="$(kx a "cat /etc/b239-secret/key 2>/dev/null")" || true
+ceil5="$(kx a "cat /etc/unmounted-volume-vm-secret/key 2>/dev/null")" || true
 if grep -qF "$MB" <<<"$ceil5"; then
-	ladder ok "b239-5  ceiling holds as documented: a reads b's Secret at b's mount path"
+	ladder ok "unmounted-volume-vm-5  ceiling holds as documented: a reads b's Secret at b's mount path"
 else
-	ladder no "b239-5  ceiling changed: a cannot read b's Secret at b's mount path; update limitations.md and this leg together"
+	ladder no "unmounted-volume-vm-5  ceiling changed: a cannot read b's Secret at b's mount path; update limitations.md and this leg together"
 fi
 
 # 6. Ceiling, expected to succeed: uid 0 mounts the still-attached device and
@@ -289,17 +289,17 @@ fi
 ceil6="$(kx a "d=\$(mktemp -d) && mount -t virtiofs $SHARE_TAG \"\$d\" && { h=\$($(search_script "\$d" "$MU")); t=\$(wc -c < \"\$d/token/token\" 2>/dev/null || echo 0); umount \"\$d\"; echo \"UNMOUNTED-TOKEN=\$t\"; [ -n \"\$h\" ] && echo UNMOUNTED-FOUND; }; true")" || true
 tok6="$(sed -n 's/^UNMOUNTED-TOKEN=//p' <<<"$ceil6" | tr -d ' ')"
 if [ "${tok6:-0}" -gt 0 ] 2>/dev/null && ! grep -qx "UNMOUNTED-FOUND" <<<"$ceil6"; then
-	ladder ok "b239-6  ceiling holds as documented: uid 0 in a mounts the $SHARE_TAG device and reads the mounted token at <tag>/token/token, and the unmounted volume is not on it"
+	ladder ok "unmounted-volume-vm-6  ceiling holds as documented: uid 0 in a mounts the $SHARE_TAG device and reads the mounted token at <tag>/token/token, and the unmounted volume is not on it"
 else
-	ladder no "b239-6  ceiling changed: (got: $(tr '\n' ' ' <<<"$ceil6" | cut -c1-200)); update limitations.md and this leg together"
+	ladder no "unmounted-volume-vm-6  ceiling changed: (got: $(tr '\n' ' ' <<<"$ceil6" | cut -c1-200)); update limitations.md and this leg together"
 fi
 
 # 8. Self-check: the leg-3 search finds a marker that is present.
 self8="$(kx b "h=\$($(search_script / "$MB")); [ -n \"\$h\" ] && echo UNMOUNTED-FOUND")" || true
 if grep -qx "UNMOUNTED-FOUND" <<<"$self8"; then
-	ladder ok "b239-8  self-check: the leg-3 search finds b's marker in b's tree, so it is not vacuous"
+	ladder ok "unmounted-volume-vm-8  self-check: the leg-3 search finds b's marker in b's tree, so it is not vacuous"
 else
-	ladder no "b239-8  self-check: the leg-3 search found nothing in b, so leg 3 proves nothing"
+	ladder no "unmounted-volume-vm-8  self-check: the leg-3 search found nothing in b, so leg 3 proves nothing"
 fi
 
 finish

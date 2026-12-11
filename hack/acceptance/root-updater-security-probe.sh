@@ -23,7 +23,7 @@
 # Exit non-zero iff (a) online, (b) or (c) gives the wrong verdict, or setup fails.
 #
 # Usage:  hack/acceptance/root-updater-security-probe.sh
-#   B995_EVIDENCE  evidence dir (default: the nearest k3sm-io.scratch above the
+#   K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE  evidence dir (default: the nearest k3sm-io.scratch above the
 #                  repo, B995-evidence-<local date>)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -49,11 +49,11 @@ scratch_root() {
 	done
 	return 1
 }
-if [ -z "${B995_EVIDENCE:-}" ]; then
-	SCR="$(scratch_root)" || { echo "FAIL: no k3sm-io.scratch above $K3SM_ROOT; set B995_EVIDENCE"; exit 1; }
-	B995_EVIDENCE="$SCR/B995-evidence-$(date +%Y-%m-%d)"
+if [ -z "${K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE:-}" ]; then
+	SCR="$(scratch_root)" || { echo "FAIL: no k3sm-io.scratch above $K3SM_ROOT; set K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE"; exit 1; }
+	K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE="$SCR/B995-evidence-$(date +%Y-%m-%d)"
 fi
-E="$B995_EVIDENCE"
+E="$K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE"
 mkdir -p "$E"
 DL="$E/dl"; WORK="$E/work"; MNT="$E/mnt"
 LOG="$E/run-$(date -u +%Y%m%dT%H%M%SZ).log"

@@ -11,21 +11,21 @@
 # path a running pod captured stays valid across a flip.
 #
 # --check runs:
-#   b1002.1  no unlisted install-root path consumer in the non-test Go of
+#   install-root-layout.1  no unlisted install-root path consumer in the non-test Go of
 #            runtimed, darwin-net and k3sm: every hit of the scan is claimed by
 #            one entry of testdata/install-root-layout/literal-paths.allow (with a reason),
 #            every entry claims exactly the number of hits it lists, and every
 #            hack/ shell file naming the root matches an exclude line; a
 #            self-check plants each defect and requires the verdict to red
-#   b1002.2  each Seatbelt allowance resolves the versioned path: runtimed's
+#   install-root-layout.2  each Seatbelt allowance resolves the versioned path: runtimed's
 #            TestShadowAllowFollowsVersionedDir, and k3sm's
 #            TestPodPathsResolveIntoTheVersionDir (the shadow dir and the DYLD
 #            shims the node hands runtimed are the resolved versions/<v>/ paths)
-#   b1002.3  the vm helper peer identity check accepts the helper flat, through
+#   install-root-layout.3  the vm helper peer identity check accepts the helper flat, through
 #            current and under versions/<v>/, and refuses a path outside
 #            versions/ or another name (TestVerifyVMHelperFollowsVersionedLayout,
 #            TestVersionedBinary)
-#   b1002.4  a running pod's shim paths, captured at pod start, name the version
+#   install-root-layout.4  a running pod's shim paths, captured at pod start, name the version
 #            directory and stay valid across a flip while that version is
 #            retained as previous (TestPodShimPathSurvivesAFlip)
 #
@@ -69,12 +69,12 @@ runtest() {
 	echo ok
 }
 
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/b1002.XXXXXX")"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/install-root-layout.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 echo "==> install-root path consumers follow the versioned layout"
 
-# ---- b1002.1: the scan ------------------------------------------------------
+# ---- install-root-layout.1: the scan ------------------------------------------------------
 b1=ok
 [ -f "$ALLOW" ] || { echo "    missing $ALLOW" >&2; b1=no; }
 RUNTIMED_DIR="$(go list -m -f '{{.Dir}}' k3sm.io/runtimed 2>/dev/null || true)"
@@ -132,7 +132,7 @@ scan_repo() {
 		grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | sed "s|^|$repo:|" >> "$out" || true
 }
 
-# check_hits <hits> <allowlist> <shell-files>: the b1002.1 verdict over a hits
+# check_hits <hits> <allowlist> <shell-files>: the install-root-layout.1 verdict over a hits
 # file, an allowlist and the list of hack/ shell files naming the root. Prints
 # each finding and the summary; returns 1 on any finding.
 #
@@ -222,7 +222,7 @@ check_hits() {
 }
 
 # self_check: the scan and the verdict red on each planted defect and pass on a
-# clean plant, so a green b1002.1 means the checks are live.
+# clean plant, so a green install-root-layout.1 means the checks are live.
 self_check() {
 	local plant="$tmp/plant" sc=ok name
 	mkdir -p "$plant/k3sm/pkg/x"
@@ -294,9 +294,9 @@ if [ "$b1" = ok ]; then
 	check_hits "$tmp/hits" "$ALLOW" "$tmp/shells" || b1=no
 	[ "$(self_check)" = ok ] || { echo "    the scan's self-check failed (a planted case gave the wrong verdict)" >&2; b1=no; }
 fi
-ladder "$b1" "b1002.1  no unlisted install-root path consumer in runtimed, darwin-net, k3sm"
+ladder "$b1" "install-root-layout.1  no unlisted install-root path consumer in runtimed, darwin-net, k3sm"
 
-# ---- b1002.2: Seatbelt allowances resolve the versioned path -----------------
+# ---- install-root-layout.2: Seatbelt allowances resolve the versioned path -----------------
 b2=ok
 if [ -z "$RUNTIMED_DIR" ] || ! grep -qs 'func TestShadowAllowFollowsVersionedDir(' "$RUNTIMED_DIR"/pkg/sandbox/*_test.go; then
 	echo "    runtimed's TestShadowAllowFollowsVersionedDir is absent from ${RUNTIMED_DIR:-<runtimed>}/pkg/sandbox" >&2
@@ -305,16 +305,16 @@ else
 	[ "$(runtest k3sm.io/runtimed/pkg/sandbox TestShadowAllowFollowsVersionedDir)" = ok ] || b2=no
 fi
 [ "$(runtest ./cmd/k3sm/ TestPodPathsResolveIntoTheVersionDir)" = ok ] || b2=no
-ladder "$b2" "b1002.2  each Seatbelt allowance resolves the versioned path"
+ladder "$b2" "install-root-layout.2  each Seatbelt allowance resolves the versioned path"
 
-# ---- b1002.3: peer identity -------------------------------------------------
+# ---- install-root-layout.3: peer identity -------------------------------------------------
 b3=ok
 [ "$(runtest ./pkg/install/ TestVerifyVMHelperFollowsVersionedLayout)" = ok ] || b3=no
 [ "$(runtest ./pkg/updater/layout/ TestVersionedBinary)" = ok ] || b3=no
-ladder "$b3" "b1002.3  vm helper identity: accepted flat, through current, under versions/; refused elsewhere"
+ladder "$b3" "install-root-layout.3  vm helper identity: accepted flat, through current, under versions/; refused elsewhere"
 
-# ---- b1002.4: a running pod's mapped shim survives a flip --------------------
-ladder "$(runtest ./pkg/install/ TestPodShimPathSurvivesAFlip)" "b1002.4  a running pod's captured shim paths name the version dir and survive a flip"
+# ---- install-root-layout.4: a running pod's mapped shim survives a flip --------------------
+ladder "$(runtest ./pkg/install/ TestPodShimPathSurvivesAFlip)" "install-root-layout.4  a running pod's captured shim paths name the version dir and survive a flip"
 
 echo "----------------------------------------"
 echo "install-root path consumers: $PASS passed, $FAIL failed"

@@ -5,16 +5,16 @@
 # every pod process pcontrol-KILL, so macOS's out-of-swap kill picks a pod before
 # the control plane).
 #
-#   b46.0  this gate and the lab gate parse; the sibling runtimed checkout exists.
-#   b46.1  TestEvictionRanksBestEffortFirst            (k3sm pkg/provider)
-#   b46.2  TestEvictionKillsVictimAndSetsEvictedReason  (k3sm pkg/provider)
-#   b46.3  TestPressureMonitorSharesMemoryPressurePredicate (k3sm pkg/provider)
-#   b46.4  TestComputeNodeConditionsCompressorHeadroom  (k3sm pkg/provider)
-#   b46.5  TestPodSpawnMarkedPcontrolKill               (runtimed pkg/supervisor)
-#   b46.6  TestResourceSymbolsResolve + TestResourceSymbolsWantList
+#   memory-pressure.0  this gate and the lab gate parse; the sibling runtimed checkout exists.
+#   memory-pressure.1  TestEvictionRanksBestEffortFirst            (k3sm pkg/provider)
+#   memory-pressure.2  TestEvictionKillsVictimAndSetsEvictedReason  (k3sm pkg/provider)
+#   memory-pressure.3  TestPressureMonitorSharesMemoryPressurePredicate (k3sm pkg/provider)
+#   memory-pressure.4  TestComputeNodeConditionsCompressorHeadroom  (k3sm pkg/provider)
+#   memory-pressure.5  TestPodSpawnMarkedPcontrolKill               (runtimed pkg/supervisor)
+#   memory-pressure.6  TestResourceSymbolsResolve + TestResourceSymbolsWantList
 #                                                       (runtimed internal/spicanary)
-#   b46.7  the lab gate's own --self-test (unset K3SM_LAB exits 3, never 0)
-#   b46.lab  hack/lab/memory-pressure-lab.sh, whose exit code this gate propagates: 3 when
+#   memory-pressure.7  the lab gate's own --self-test (unset K3SM_LAB exits 3, never 0)
+#   memory-pressure.lab  hack/lab/memory-pressure-lab.sh, whose exit code this gate propagates: 3 when
 #          K3SM_LAB is unset (LAB-PENDING, not a pass), 2 on a refused
 #          precondition, 1 on a failed assertion, 0 only after both real legs.
 #
@@ -51,7 +51,7 @@ b0=ok
 bash -n "$SELF" || b0=no
 [ -f "$LAB" ] && bash -n "$LAB" || b0=no
 [ -d "$RUNTIMED_ROOT/pkg/supervisor" ] || b0=no
-ladder "$b0" "b46.0  gate + lab gate parse; sibling runtimed checkout present"
+ladder "$b0" "memory-pressure.0  gate + lab gate parse; sibling runtimed checkout present"
 if [ "$b0" != ok ]; then
 	echo "memory pressure: $PASS passed, $FAIL failed" >&2
 	exit 1
@@ -69,19 +69,19 @@ run_test() {
 	fi
 }
 
-run_test b46.1 TestEvictionRanksBestEffortFirst ./pkg/provider/ "$K3SM_ROOT"
-run_test b46.2 TestEvictionKillsVictimAndSetsEvictedReason ./pkg/provider/ "$K3SM_ROOT"
-run_test b46.3 TestPressureMonitorSharesMemoryPressurePredicate ./pkg/provider/ "$K3SM_ROOT"
-run_test b46.4 TestComputeNodeConditionsCompressorHeadroom ./pkg/provider/ "$K3SM_ROOT"
-run_test b46.5 TestPodSpawnMarkedPcontrolKill ./pkg/supervisor/ "$RUNTIMED_ROOT"
-run_test b46.6 TestResourceSymbolsResolve ./internal/spicanary/ "$RUNTIMED_ROOT"
-run_test b46.6 TestResourceSymbolsWantList ./internal/spicanary/ "$RUNTIMED_ROOT"
+run_test memory-pressure.1 TestEvictionRanksBestEffortFirst ./pkg/provider/ "$K3SM_ROOT"
+run_test memory-pressure.2 TestEvictionKillsVictimAndSetsEvictedReason ./pkg/provider/ "$K3SM_ROOT"
+run_test memory-pressure.3 TestPressureMonitorSharesMemoryPressurePredicate ./pkg/provider/ "$K3SM_ROOT"
+run_test memory-pressure.4 TestComputeNodeConditionsCompressorHeadroom ./pkg/provider/ "$K3SM_ROOT"
+run_test memory-pressure.5 TestPodSpawnMarkedPcontrolKill ./pkg/supervisor/ "$RUNTIMED_ROOT"
+run_test memory-pressure.6 TestResourceSymbolsResolve ./internal/spicanary/ "$RUNTIMED_ROOT"
+run_test memory-pressure.6 TestResourceSymbolsWantList ./internal/spicanary/ "$RUNTIMED_ROOT"
 
 if out="$(bash "$LAB" --self-test 2>&1)"; then
-	ladder ok "b46.7  lab gate self-test (unset K3SM_LAB exits 3)"
+	ladder ok "memory-pressure.7  lab gate self-test (unset K3SM_LAB exits 3)"
 else
 	printf '%s\n' "$out"
-	ladder no "b46.7  lab gate self-test"
+	ladder no "memory-pressure.7  lab gate self-test"
 fi
 
 echo "----------------------------------------"

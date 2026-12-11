@@ -61,11 +61,11 @@ kc() { kubectl "$@"; }
 kc get --raw /healthz >/dev/null || { echo "cluster at \$KUBECONFIG is not serving" >&2; exit 1; }
 
 RUN="$(date +%s)"
-POD="b234-pod-$RUN"
-CM_CFG="b234-cfg-$RUN"
-CM_IMM="b234-imm-$RUN"
-CM_GONE="b234-gone-$RUN"
-SECRET="b234-sec-$RUN"
+POD="projected-volume-refresh-pod-$RUN"
+CM_CFG="projected-volume-refresh-cfg-$RUN"
+CM_IMM="projected-volume-refresh-imm-$RUN"
+CM_GONE="projected-volume-refresh-gone-$RUN"
+SECRET="projected-volume-refresh-sec-$RUN"
 cleanup() {
 	kc delete pod "$POD" -n "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 	for cm in "$CM_CFG" "$CM_IMM" "$CM_GONE"; do
@@ -105,13 +105,13 @@ kc create secret generic "$SECRET" -n "$NS" --from-literal=key=v1 >/dev/null
 READER="$(cat <<'EOF'
       while :; do
         c=; s=; e=; i=; g=; t=; d=no
-        read -r c < /b234/cfg/key
-        read -r s < /b234/sub/key
-        read -r e < /b234/sec/key
-        read -r i < /b234/imm/key
-        read -r g < /b234/gone/key
-        read -r t < /b234/tok/token
-        [ -L /b234/cfg/..data ] && d=yes
+        read -r c < /projected-volume-refresh/cfg/key
+        read -r s < /projected-volume-refresh/sub/key
+        read -r e < /projected-volume-refresh/sec/key
+        read -r i < /projected-volume-refresh/imm/key
+        read -r g < /projected-volume-refresh/gone/key
+        read -r t < /projected-volume-refresh/tok/token
+        [ -L /projected-volume-refresh/cfg/..data ] && d=yes
         p=${t#*.}; p=${p%%.*}
         echo "refresh cfg=$c sub=$s sec=$e imm=$i gone=$g data=$d tok=$p"
         sleep 5
@@ -135,12 +135,12 @@ spec:
     - |
 $READER
     volumeMounts:
-    - {name: cfg, mountPath: /b234/cfg}
-    - {name: cfg, mountPath: /b234/sub/key, subPath: key}
-    - {name: sec, mountPath: /b234/sec}
-    - {name: imm, mountPath: /b234/imm}
-    - {name: gone, mountPath: /b234/gone}
-    - {name: tok, mountPath: /b234/tok}
+    - {name: cfg, mountPath: /projected-volume-refresh/cfg}
+    - {name: cfg, mountPath: /projected-volume-refresh/sub/key, subPath: key}
+    - {name: sec, mountPath: /projected-volume-refresh/sec}
+    - {name: imm, mountPath: /projected-volume-refresh/imm}
+    - {name: gone, mountPath: /projected-volume-refresh/gone}
+    - {name: tok, mountPath: /projected-volume-refresh/tok}
   volumes:
   - {name: cfg, configMap: {name: $CM_CFG}}
   - {name: sec, secret: {secretName: $SECRET}}
@@ -182,17 +182,17 @@ done
 # 1. The atomic-writer layout, and every initial value.
 if [ "$ready" = yes ] && [ "$(field data "$first")" = yes ] \
 	&& [ "$(field cfg "$first")/$(field sub "$first")/$(field sec "$first")/$(field imm "$first")/$(field gone "$first")" = "v1/v1/v1/v1/v1" ]; then
-	ladder ok "b234-1  configMap mount has a ..data symlink and every mount reads v1"
+	ladder ok "projected-volume-refresh-1  configMap mount has a ..data symlink and every mount reads v1"
 else
-	ladder no "b234-1  configMap mount has a ..data symlink and every mount reads v1 (ready=$ready, line: ${first:-none})"
+	ladder no "projected-volume-refresh-1  configMap mount has a ..data symlink and every mount reads v1 (ready=$ready, line: ${first:-none})"
 fi
 exp0="$(jwt_exp "$(field tok "$first")")"
 
 # 2. The premise of leg 7: an immutable ConfigMap cannot be edited in place.
 if ! kc patch configmap "$CM_IMM" -n "$NS" --type merge -p '{"data":{"key":"v2"}}' >/dev/null 2>&1; then
-	ladder ok "b234-2  the apiserver rejects an edit of an immutable ConfigMap"
+	ladder ok "projected-volume-refresh-2  the apiserver rejects an edit of an immutable ConfigMap"
 else
-	ladder no "b234-2  the apiserver rejects an edit of an immutable ConfigMap (the patch was accepted)"
+	ladder no "projected-volume-refresh-2  the apiserver rejects an edit of an immutable ConfigMap (the patch was accepted)"
 fi
 
 # The edits, all at once.
@@ -204,15 +204,15 @@ kc delete configmap "$CM_GONE" -n "$NS" --wait=true >/dev/null
 
 # 3 and 4. The edited values arrive within 120 s.
 if wait_for 120 cfg v2; then
-	ladder ok "b234-3  an edited ConfigMap value reaches the pod within 120 s"
+	ladder ok "projected-volume-refresh-3  an edited ConfigMap value reaches the pod within 120 s"
 else
-	ladder no "b234-3  an edited ConfigMap value reaches the pod within 120 s (line: $(line))"
+	ladder no "projected-volume-refresh-3  an edited ConfigMap value reaches the pod within 120 s (line: $(line))"
 fi
 cfg_seen="$(date +%s)"
 if wait_for 60 sec v2; then
-	ladder ok "b234-4  an updated Secret value reaches the pod"
+	ladder ok "projected-volume-refresh-4  an updated Secret value reaches the pod"
 else
-	ladder no "b234-4  an updated Secret value reaches the pod (line: $(line))"
+	ladder no "projected-volume-refresh-4  an updated Secret value reaches the pod (line: $(line))"
 fi
 
 # 5. The deleted ConfigMap: a Warning Event on THIS pod, and the old file stays.
@@ -225,14 +225,14 @@ for _ in $(seq 1 40); do
 	sleep 3
 done
 if grep -q '"gone"' <<<"$ev"; then
-	ladder ok "b234-5a a ConfigMap deleted underneath the pod raises a ProjectedVolumeRefreshFailed Warning"
+	ladder ok "projected-volume-refresh-5a a ConfigMap deleted underneath the pod raises a ProjectedVolumeRefreshFailed Warning"
 else
-	ladder no "b234-5a a ConfigMap deleted underneath the pod raises a ProjectedVolumeRefreshFailed Warning (events: '${ev:-none}')"
+	ladder no "projected-volume-refresh-5a a ConfigMap deleted underneath the pod raises a ProjectedVolumeRefreshFailed Warning (events: '${ev:-none}')"
 fi
 if [ "$(field gone "$(line)")" = v1 ]; then
-	ladder ok "b234-5b the deleted ConfigMap's mounted file keeps its old value"
+	ladder ok "projected-volume-refresh-5b the deleted ConfigMap's mounted file keeps its old value"
 else
-	ladder no "b234-5b the deleted ConfigMap's mounted file keeps its old value (line: $(line))"
+	ladder no "projected-volume-refresh-5b the deleted ConfigMap's mounted file keeps its old value (line: $(line))"
 fi
 
 # 6 and 7. One full refresh after leg 3 saw the new value, the subPath key and
@@ -241,14 +241,14 @@ settle=$(( cfg_seen + 75 - $(date +%s) ))
 [ "$settle" -gt 0 ] && sleep "$settle"
 last="$(line)"
 if [ "$(field sub "$last")" = v1 ] && [ "$(field cfg "$last")" = v2 ]; then
-	ladder ok "b234-6  a subPath-mounted key is never refreshed (sub=v1 while cfg=v2)"
+	ladder ok "projected-volume-refresh-6  a subPath-mounted key is never refreshed (sub=v1 while cfg=v2)"
 else
-	ladder no "b234-6  a subPath-mounted key is never refreshed (line: $last)"
+	ladder no "projected-volume-refresh-6  a subPath-mounted key is never refreshed (line: $last)"
 fi
 if [ "$(field imm "$last")" = v1 ]; then
-	ladder ok "b234-7  an immutable ConfigMap is not re-read (recreated as v2, pod still reads v1)"
+	ladder ok "projected-volume-refresh-7  an immutable ConfigMap is not re-read (recreated as v2, pod still reads v1)"
 else
-	ladder no "b234-7  an immutable ConfigMap is not re-read (line: $last)"
+	ladder no "projected-volume-refresh-7  an immutable ConfigMap is not re-read (line: $last)"
 fi
 
 # 8. The token is re-minted before the old one expires.
@@ -261,9 +261,9 @@ if [ -n "$exp0" ]; then
 	done
 fi
 if [ -n "$exp0" ] && [ -n "$exp1" ] && [ "$exp1" -gt "$exp0" ]; then
-	ladder ok "b234-8  the projected SA token is re-minted before it expires (exp $exp0 -> $exp1)"
+	ladder ok "projected-volume-refresh-8  the projected SA token is re-minted before it expires (exp $exp0 -> $exp1)"
 else
-	ladder no "b234-8  the projected SA token is re-minted before it expires (exp before '${exp0:-?}', after '${exp1:-?}')"
+	ladder no "projected-volume-refresh-8  the projected SA token is re-minted before it expires (exp before '${exp0:-?}', after '${exp1:-?}')"
 fi
 
 finish

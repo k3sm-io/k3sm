@@ -9,7 +9,7 @@
 #
 #   api     `k3sm kubectl get --raw /readyz` answers "ok" (the admin kubeconfig's
 #           server: the node's own endpoint on a server, the mesh server on a
-#           worker; B668_API_SERVER overrides it)
+#           worker; K3SM_UPDATE_DOWNTIME_API_SERVER overrides it)
 #   status  `k3sm status -o json` exits 0 with verdict "running"
 #   daemon  the same report's node-daemon row (server or agent) reads "running"
 #   netd    the root helper's socket accepts a connection
@@ -39,9 +39,9 @@
 #
 # Environment (sample only):
 #   K3SM_LAB=1         required to sample
-#   B668_K3SM          the k3sm binary (default /Library/k3sm/k3sm)
-#   B668_API_SERVER    an apiserver URL passed as kubectl --server
-#   B668_NETD_SOCKET   the root helper's socket (default /var/lib/k3sm/run/netd.sock)
+#   K3SM_UPDATE_DOWNTIME_K3SM          the k3sm binary (default /Library/k3sm/k3sm)
+#   K3SM_UPDATE_DOWNTIME_API_SERVER    an apiserver URL passed as kubectl --server
+#   K3SM_UPDATE_DOWNTIME_NETD_SOCKET   the root helper's socket (default /var/lib/k3sm/run/netd.sock)
 #
 # Exit: 0 pass (or the command finished); 1 a failed assertion or a sampler
 # failure; 2 usage, or K3SM_LAB unset for sample (not a pass).
@@ -95,9 +95,9 @@ def failure(rc, err):
 class Live:
     def __init__(self, role, node):
         self.role, self.node = role, node
-        self.k3sm = os.environ.get("B668_K3SM", "/Library/k3sm/k3sm")
-        self.sock = os.environ.get("B668_NETD_SOCKET", "/var/lib/k3sm/run/netd.sock")
-        srv = os.environ.get("B668_API_SERVER", "")
+        self.k3sm = os.environ.get("K3SM_UPDATE_DOWNTIME_K3SM", "/Library/k3sm/k3sm")
+        self.sock = os.environ.get("K3SM_UPDATE_DOWNTIME_NETD_SOCKET", "/var/lib/k3sm/run/netd.sock")
+        srv = os.environ.get("K3SM_UPDATE_DOWNTIME_API_SERVER", "")
         self.server = ["--server", srv] if srv else []
 
     def kubectl(self, *args):
@@ -150,7 +150,7 @@ class Live:
 
 
 class Fake:
-    """A timeline instead of a cluster: B668_FAKE_TIMELINE is
+    """A timeline instead of a cluster: K3SM_UPDATE_DOWNTIME_FAKE_TIMELINE is
     probe=a-b[+c-d],... in seconds from the sampler's start; a probe is down
     while the elapsed time is in [a, b)."""
 
@@ -188,7 +188,7 @@ def sample(argv):
     path = os.path.join(out, "samples-%s.csv" % node)
     stopfile = os.path.join(out, "STOP")
     start = time.monotonic()
-    spec = os.environ.get("B668_FAKE_TIMELINE")
+    spec = os.environ.get("K3SM_UPDATE_DOWNTIME_FAKE_TIMELINE")
     src = Fake(spec, start) if spec is not None else Live(role, node)
     stop = threading.Event()
     lock = threading.Lock()
@@ -392,35 +392,35 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS + 1)); else echo
 
 self_test() {
 	local work rc
-	work="$(mktemp -d "${TMPDIR:-/tmp}/b668.XXXXXX")"
+	work="$(mktemp -d "${TMPDIR:-/tmp}/update-downtime.XXXXXX")"
 	# shellcheck disable=SC2064 # expand $work now
 	trap "rm -rf '$work'" EXIT
 	echo "==> k3sm update downtime self-test (the unavailability-window measurer)"
 
 	if bash -n "$SELF" && command -v python3 >/dev/null 2>&1 && py check; then
-		ladder ok "b668.0  the script parses and its python program compiles"
+		ladder ok "update-downtime.0  the script parses and its python program compiles"
 	else
-		ladder no "b668.0  the script parses and its python program compiles"
+		ladder no "update-downtime.0  the script parses and its python program compiles"
 		return 1
 	fi
 
-	# b668.1-4: each fixed timeline's windows equal its .want, line for line.
+	# update-downtime.1-4: each fixed timeline's windows equal its .want, line for line.
 	local n=1 fx name
 	for name in server-roll worker-roll reinstall no-outage; do
 		fx="$TESTDATA/$name.csv"
 		if [ ! -f "$fx" ] || [ ! -f "$TESTDATA/$name.want" ]; then
-			ladder no "b668.$n  fixture $name.csv and $name.want present"
+			ladder no "update-downtime.$n  fixture $name.csv and $name.want present"
 		elif py summarize --format windows "$fx" >"$work/$name.got" 2>&1 &&
 			diff -u "$TESTDATA/$name.want" "$work/$name.got" >"$work/$name.diff"; then
-			ladder ok "b668.$n  $name: $(grep -c ' start=' "$work/$name.got" || true) window(s), equal to its .want"
+			ladder ok "update-downtime.$n  $name: $(grep -c ' start=' "$work/$name.got" || true) window(s), equal to its .want"
 		else
 			sed 's/^/        /' "$work/$name.diff" "$work/$name.got" | sed -n 1,40p || true
-			ladder no "b668.$n  $name: windows differ from $name.want"
+			ladder no "update-downtime.$n  $name: windows differ from $name.want"
 		fi
 		n=$((n + 1))
 	done
 
-	# b668.5: the fixtures are not vacuous. The roll and reinstall wants hold
+	# update-downtime.5: the fixtures are not vacuous. The roll and reinstall wants hold
 	# windows and the five node-side phases; no-outage holds none; one flipped
 	# sample changes the answer.
 	local nv=ok
@@ -437,19 +437,19 @@ self_test() {
 	if py summarize --format windows "$work/flipped.csv" >"$work/flipped.got" 2>&1 &&
 		! diff -q "$TESTDATA/no-outage.want" "$work/flipped.got" >/dev/null &&
 		grep -q ' start=.* down_samples=1 ' "$work/flipped.got"; then :; else nv=no; fi
-	ladder "$nv" "b668.5  fixtures are non-vacuous; one flipped sample opens a one-sample window"
+	ladder "$nv" "update-downtime.5  fixtures are non-vacuous; one flipped sample opens a one-sample window"
 
-	# b668.6: a malformed trace is refused, not summarized.
+	# update-downtime.6: a malformed trace is refused, not summarized.
 	printf 't,role\n1,server\n' >"$work/bad.csv"
 	rc=0
 	py summarize "$work/bad.csv" >/dev/null 2>&1 || rc=$?
-	if [ "$rc" -eq 1 ]; then ladder ok "b668.6  a CSV with the wrong header is refused (exit 1)"; else ladder no "b668.6  wrong header exit $rc, want 1"; fi
+	if [ "$rc" -eq 1 ]; then ladder ok "update-downtime.6  a CSV with the wrong header is refused (exit 1)"; else ladder no "update-downtime.6  wrong header exit $rc, want 1"; fi
 
-	# b668.7: the sampler itself, driven by a fake timeline over 3.5 s at the
+	# update-downtime.7: the sampler itself, driven by a fake timeline over 3.5 s at the
 	# real 250 ms cadence. Each probe must show exactly one window whose length
 	# is the timeline's within two cadences.
 	rc=0
-	B668_FAKE_TIMELINE="api=0.8-2.0,status=0.6-2.4,daemon=0.6-2.4,netd=0.5-1.0,node=1.0-2.8" \
+	K3SM_UPDATE_DOWNTIME_FAKE_TIMELINE="api=0.8-2.0,status=0.6-2.4,daemon=0.6-2.4,netd=0.5-1.0,node=1.0-2.8" \
 		py sample --role server --node fake-server --out "$work/live" --duration 3.5 >"$work/sample.log" 2>&1 || rc=$?
 	if [ "$rc" -eq 0 ] && py summarize --format windows "$work/live/samples-fake-server.csv" >"$work/live.got" 2>&1 &&
 		[ -s "$work/live/summary-fake-server.txt" ] &&
@@ -464,10 +464,10 @@ self_test() {
 				seen[probe]++
 			}
 			END { for (k in w) if (seen[k] != 1) bad = 1; exit bad }' "$work/live.got"; then
-		ladder ok "b668.7  the sampler over a fake timeline: one window per probe, each within 0.5s"
+		ladder ok "update-downtime.7  the sampler over a fake timeline: one window per probe, each within 0.5s"
 	else
 		sed 's/^/        /' "$work/sample.log" "$work/live.got" 2>/dev/null | sed -n 1,20p || true
-		ladder no "b668.7  the sampler over a fake timeline (exit $rc)"
+		ladder no "update-downtime.7  the sampler over a fake timeline (exit $rc)"
 	fi
 
 	echo "----------------------------------------"
@@ -481,7 +481,7 @@ case "${1:-}" in
 	# Bare invocation (the release gate's CI tier): the self-test is the CI
 	# tier; the sampling tier needs a rig node, so it is announced as owed.
 	self_test || exit 1
-	echo "LAB-PENDING  b668.L  sample and summarize need K3SM_LAB=1 on a rig node (see --help)"
+	echo "LAB-PENDING  update-downtime.L  sample and summarize need K3SM_LAB=1 on a rig node (see --help)"
 	exit 3
 	;;
 sample)

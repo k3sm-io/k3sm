@@ -39,12 +39,12 @@
 # Knobs:
 #   K3SM_LAB=1           required; with it unset the gate reports LAB-PENDING
 #                        and exits 3, which is not a pass and never 0
-#   B29_VM_IMAGE         leg 4's Linux image (default alpine:3.20, hack/lab/m11.sh's)
-#   B29_DEBUG_PROFILE    kubectl debug --profile (default general, kubectl's own;
+#   K3SM_KUBECTL_DEBUG_VM_IMAGE         leg 4's Linux image (default alpine:3.20, hack/lab/m11.sh's)
+#   K3SM_KUBECTL_DEBUG_DEBUG_PROFILE    kubectl debug --profile (default general, kubectl's own;
 #                        use restricted on a cluster started with
 #                        --psa-enforce-baseline, which rejects general's SYS_PTRACE)
-#   B29_SETTLE           leg 4's settle period in seconds (default 20)
-#   B29_READY_TIMEOUT    seconds to wait for a pod to be Ready (default 600: a
+#   K3SM_KUBECTL_DEBUG_SETTLE           leg 4's settle period in seconds (default 20)
+#   K3SM_KUBECTL_DEBUG_READY_TIMEOUT    seconds to wait for a pod to be Ready (default 600: a
 #                        first vm boot pulls and unpacks the image)
 #
 # Requires: kubectl (with `debug --custom`), python3.
@@ -54,9 +54,9 @@ REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 
 GATE_NAME=B29
 NS=default
-VM_IMAGE="${B29_VM_IMAGE:-alpine:3.20}"
-PROFILE="${B29_DEBUG_PROFILE:-general}"
-READY_TIMEOUT="${B29_READY_TIMEOUT:-600}"
+VM_IMAGE="${K3SM_KUBECTL_DEBUG_VM_IMAGE:-alpine:3.20}"
+PROFILE="${K3SM_KUBECTL_DEBUG_DEBUG_PROFILE:-general}"
+READY_TIMEOUT="${K3SM_KUBECTL_DEBUG_READY_TIMEOUT:-600}"
 FOREIGN_UID=4242
 
 # The texts the node and the admission policy produce. They are the provider's
@@ -125,8 +125,8 @@ echo "==> $GATE_NAME acceptance (node $NODE_NAME, vm image $VM_IMAGE, debug prof
 
 # Per-run names, so a leftover pod or Event of an earlier run can never match.
 RUN="$(date +%s)"
-POD_NATIVE="b29-native-$RUN"
-POD_VM="b29-vm-$RUN"
+POD_NATIVE="kubectl-debug-native-$RUN"
+POD_VM="kubectl-debug-vm-$RUN"
 SCRATCH="$(mktemp -d)"
 cleanup() {
 	for p in "$POD_NATIVE" "$POD_VM"; do
@@ -197,7 +197,7 @@ $(pin)
     command: ["/bin/sleep", "3600"]
 EOF
 if ! kc wait --for=condition=Ready "pod/$POD_NATIVE" -n "$NS" --timeout="${READY_TIMEOUT}s" >/dev/null 2>&1; then
-	ladder no "b29-0  native pod $POD_NATIVE Ready within ${READY_TIMEOUT}s"
+	ladder no "kubectl-debug-0  native pod $POD_NATIVE Ready within ${READY_TIMEOUT}s"
 	finish
 fi
 
@@ -206,13 +206,13 @@ fi
 #    returns once it is added), the leg waits for it to terminate, and the
 #    output is read through `kubectl logs -c`, the path a user takes.
 out1="$(bounded 60 kubectl debug "$POD_NATIVE" -n "$NS" --image=native --profile="$PROFILE" \
-	--container=dbg1 -- /bin/sh -c 'echo b29-debug-ok' 2>&1)" && rc1=0 || rc1=$?
+	--container=dbg1 -- /bin/sh -c 'echo kubectl-debug-debug-ok' 2>&1)" && rc1=0 || rc1=$?
 exit1="$(wait_field 60 0 "$POD_NATIVE" dbg1 state.terminated.exitCode || true)"
 logs1="$(bounded 30 kubectl logs "$POD_NATIVE" -n "$NS" -c dbg1 2>&1)" || true
-if [ "$rc1" -eq 0 ] && [ "$exit1" = 0 ] && grep -q "b29-debug-ok" <<<"$logs1"; then
-	ladder ok "b29-1  kubectl debug --image=native ran: dbg1 terminated exit 0, kubectl logs -c dbg1 carries the marker"
+if [ "$rc1" -eq 0 ] && [ "$exit1" = 0 ] && grep -q "kubectl-debug-debug-ok" <<<"$logs1"; then
+	ladder ok "kubectl-debug-1  kubectl debug --image=native ran: dbg1 terminated exit 0, kubectl logs -c dbg1 carries the marker"
 else
-	ladder no "b29-1  kubectl debug --image=native ran (kubectl rc=$rc1, dbg1 exit='${exit1}', debug output: $(tr '\n' ' ' <<<"$out1" | cut -c1-200), logs: $(tr '\n' ' ' <<<"$logs1" | cut -c1-200))"
+	ladder no "kubectl-debug-1  kubectl debug --image=native ran (kubectl rc=$rc1, dbg1 exit='${exit1}', debug output: $(tr '\n' ' ' <<<"$out1" | cut -c1-200), logs: $(tr '\n' ' ' <<<"$logs1" | cut -c1-200))"
 fi
 
 # 2. --target is refused on the node, and the kubectl user sees why. kubectl
@@ -233,9 +233,9 @@ else
 	done
 fi
 if [ -n "$surface" ] && [ "$reason2" = CreateContainerConfigError ]; then
-	ladder ok "b29-2  --target refused with the stated message (seen on: $surface), dbg2 Waiting CreateContainerConfigError"
+	ladder ok "kubectl-debug-2  --target refused with the stated message (seen on: $surface), dbg2 Waiting CreateContainerConfigError"
 else
-	ladder no "b29-2  --target refused with the stated message (surface='${surface:-none}', dbg2 reason='$reason2', kubectl: $(tr '\n' ' ' <<<"$out2" | cut -c1-300))"
+	ladder no "kubectl-debug-2  --target refused with the stated message (surface='${surface:-none}', dbg2 reason='$reason2', kubectl: $(tr '\n' ' ' <<<"$out2" | cut -c1-300))"
 fi
 
 # 3. A foreign runAsUser on the ephemeral container is denied at admission.
@@ -244,9 +244,9 @@ out3="$(bounded 60 kubectl debug "$POD_NATIVE" -n "$NS" --image=native --profile
 	--custom="$SCRATCH/foreign.json" --container=dbg3 -- /bin/true 2>&1)" && rc3=0 || rc3=$?
 added3="$(kc get pod "$POD_NATIVE" -n "$NS" -o jsonpath='{.spec.ephemeralContainers[?(@.name=="dbg3")].name}' 2>/dev/null || true)"
 if [ "$rc3" -ne 0 ] && grep -qF "$VAP_PREFIX" <<<"$out3" && [ -z "$added3" ]; then
-	ladder ok "b29-3  ephemeral runAsUser $FOREIGN_UID denied at admission, dbg3 never added"
+	ladder ok "kubectl-debug-3  ephemeral runAsUser $FOREIGN_UID denied at admission, dbg3 never added"
 else
-	ladder no "b29-3  ephemeral runAsUser $FOREIGN_UID denied at admission (kubectl rc=$rc3, added='${added3}', output: $(tr '\n' ' ' <<<"$out3" | cut -c1-300))"
+	ladder no "kubectl-debug-3  ephemeral runAsUser $FOREIGN_UID denied at admission (kubectl rc=$rc3, added='${added3}', output: $(tr '\n' ' ' <<<"$out3" | cut -c1-300))"
 fi
 
 # 4. A vm pod cannot start an ephemeral container; it says so and keeps running.
@@ -268,7 +268,7 @@ if kc wait --for=condition=Ready "pod/$POD_VM" -n "$NS" --timeout="${READY_TIMEO
 	msg4="$(wait_field 90 "$VM_MSG" "$POD_VM" dbg4 state.waiting.message || true)"
 	# Settle, then re-read: a refusal handed back to virtual-kubelet as an error
 	# lands the pod ProviderFailed some seconds AFTER the status first shows.
-	sleep "${B29_SETTLE:-20}"
+	sleep "${K3SM_KUBECTL_DEBUG_SETTLE:-20}"
 	phase4="$(jp "$POD_VM" '{.status.phase}')"
 	reason4="$(jp "$POD_VM" '{.status.reason}')"
 	ev4=no
@@ -277,28 +277,28 @@ if kc wait --for=condition=Ready "pod/$POD_VM" -n "$NS" --timeout="${READY_TIMEO
 		sleep 1
 	done
 	if [ "$msg4" = "$VM_MSG" ] && [ "$phase4" = Running ] && [ "$reason4" != ProviderFailed ] && [ "$ev4" = yes ]; then
-		ladder ok "b29-4  vm pod: dbg4 Waiting '$VM_MSG' with its Warning Event, pod still Running (not ProviderFailed) after the settle"
+		ladder ok "kubectl-debug-4  vm pod: dbg4 Waiting '$VM_MSG' with its Warning Event, pod still Running (not ProviderFailed) after the settle"
 	else
-		ladder no "b29-4  vm pod: dbg4 Waiting '$VM_MSG' with its Warning Event, pod still Running after the settle (message='$msg4', phase='$phase4', reason='$reason4', event=$ev4)"
+		ladder no "kubectl-debug-4  vm pod: dbg4 Waiting '$VM_MSG' with its Warning Event, pod still Running after the settle (message='$msg4', phase='$phase4', reason='$reason4', event=$ev4)"
 	fi
 else
-	ladder no "b29-4  vm pod $POD_VM Ready within ${READY_TIMEOUT}s (image $VM_IMAGE)"
+	ladder no "kubectl-debug-4  vm pod $POD_VM Ready within ${READY_TIMEOUT}s (image $VM_IMAGE)"
 fi
 
 # 5. Re-arm: the leg-2 probe pointed at an ephemeral container that was never
 #    created must MISS, and the ladder must record that as FAIL and keep going.
 #    A probe that matched anything would make legs 1, 2 and 4 vacuous.
 probe="$(PASS=0; FAIL=0
-	if got="$(wait_field 3 CreateContainerConfigError "$POD_NATIVE" "b29-never-created-$RUN" state.waiting.reason)"; then
-		ladder ok "b29-5 probe (read '$got')"
+	if got="$(wait_field 3 CreateContainerConfigError "$POD_NATIVE" "kubectl-debug-never-created-$RUN" state.waiting.reason)"; then
+		ladder ok "kubectl-debug-5 probe (read '$got')"
 	else
-		ladder no "b29-5 probe"
+		ladder no "kubectl-debug-5 probe"
 	fi
 	echo "continued FAIL=$FAIL")"
-if grep -q "^FAIL  b29-5 probe" <<<"$probe" && grep -q "continued FAIL=1" <<<"$probe"; then
-	ladder ok "b29-5  self-check: the leg-2 probe misses a never-created container and the ladder records FAIL without exiting"
+if grep -q "^FAIL  kubectl-debug-5 probe" <<<"$probe" && grep -q "continued FAIL=1" <<<"$probe"; then
+	ladder ok "kubectl-debug-5  self-check: the leg-2 probe misses a never-created container and the ladder records FAIL without exiting"
 else
-	ladder no "b29-5  self-check: the leg-2 probe misses a never-created container and the ladder records FAIL without exiting (got: $(tr '\n' ' ' <<<"$probe"))"
+	ladder no "kubectl-debug-5  self-check: the leg-2 probe misses a never-created container and the ladder records FAIL without exiting (got: $(tr '\n' ' ' <<<"$probe"))"
 fi
 
 finish

@@ -103,9 +103,9 @@ def _inline_image_urls(messages: List[Dict[str, Any]]) -> None:
 
 
 def main():
-    with open(os.environ["B1072_MARK"], "w") as f:
+    with open(os.environ["K3SM_SHARDED_RANK_ENTRYPOINT_MARK"], "w") as f:
         f.write("main ran\n")
-    mode = os.environ["B1072_MODE"]
+    mode = os.environ["K3SM_SHARDED_RANK_ENTRYPOINT_MODE"]
     if mode == "return":
         return 3
     if mode == "exit":
@@ -123,7 +123,7 @@ rank() {
 	env -i PATH="$PATH" PYTHONPATH="$WORK/lib" PYTHONDONTWRITEBYTECODE=1 \
 		MLX_RANK=0 MLX_WORLD_SIZE=1 K3SM_MLX_BACKEND=ring K3SM_MLX_PARALLELISM=tensor \
 		K3SM_MLX_RANKS=m-rank-0.m-headless.ns.svc K3SM_MLX_PORT=29500 K3SM_MLX_SERVE_PORT=8000 \
-		K3SM_POD_IP=127.0.0.1 TMPDIR="$WORK/podvol" B1072_MODE="$mode" B1072_MARK="$WORK/mark" \
+		K3SM_POD_IP=127.0.0.1 TMPDIR="$WORK/podvol" K3SM_SHARDED_RANK_ENTRYPOINT_MODE="$mode" K3SM_SHARDED_RANK_ENTRYPOINT_MARK="$WORK/mark" \
 		python3 -m k3sm_shard --model /snap "$@" 2>"$WORK/err"
 	got=$?
 	set -e

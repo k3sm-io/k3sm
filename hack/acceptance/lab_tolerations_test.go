@@ -181,7 +181,7 @@ func TestLabHarnessTolerateKeys(t *testing.T) {
 	// Each adopting script prints the pod manifests it would apply under
 	// K3SM_LAB_PRINT_MANIFESTS=1 and exits before any kubectl or ssh. K3SM_LAB=1
 	// is set so a script that lost its print mode stops at its lab preflight (a
-	// missing variable, the kubectl/ssh stand-ins) instead of booting b416's
+	// missing variable, the kubectl/ssh stand-ins) instead of booting the servicelb-multinode-pools
 	// integration-tier server; K3SM_WORKDIR keeps any such run inside a temp dir.
 	const keyA, keyB = "estate.example.com/off", "example.com/lab-hold"
 	scripts := []struct {

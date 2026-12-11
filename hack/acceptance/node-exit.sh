@@ -69,7 +69,7 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 
 echo "==> k3sm node exit acceptance (the node closes its embedded runtime inside its ExitTimeOut)"
 
-# ---- b253.0 — the gate parses and its sources exist -------------------------
+# ---- node-exit.0 — the gate parses and its sources exist -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$NODE_GO" ] || b0=no
@@ -77,7 +77,7 @@ b0=ok
 [ -f "$PROVIDER_GO" ] || b0=no
 [ -f "$ATTACH_GO" ] || b0=no
 [ -f "$PLIST_GO" ] || b0=no
-ladder "$b0" "b253.0  gate parses (bash -n) + cmd/k3sm/node.go, its exit test, pkg/provider/runtimed{,_attach}.go and pkg/install/plist.go present"
+ladder "$b0" "node-exit.0  gate parses (bash -n) + cmd/k3sm/node.go, its exit test, pkg/provider/runtimed{,_attach}.go and pkg/install/plist.go present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "node exit: the gate or its wiring source is missing/unparseable — nothing else can run" >&2
@@ -85,7 +85,7 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b253.1 — the WIRING, read straight out of the source ------------------
+# ---- node-exit.1 — the WIRING, read straight out of the source ------------------
 # The teardown exists AND startNode is what defers it. A closure nobody wires is
 # the bug with a unit test attached. The closure is named closeRuntime and
 # folded into stopRuntime (which first stops the eviction loop that acts through
@@ -95,7 +95,7 @@ grep -qF 'closeRuntime := stopEmbeddedRuntime(prov, slog.Default())' "$NODE_GO" 
 grep -qE '^[[:space:]]*closeRuntime\(\)$' <<<"$(sed -n '/^[[:space:]]*stopRuntime := func() {$/,/^[[:space:]]*}$/p' "$NODE_GO")" || w=no
 grep -qE '^\s*defer stopRuntime\(\)$' "$NODE_GO" || w=no
 grep -qF 'return awaitNodeExit(ctx, errc, stopRuntime)' "$NODE_GO" || w=no
-ladder "$w" "b253.1  startNode builds the embedded-runtime teardown, defers it, and runs it on both exit paths"
+ladder "$w" "node-exit.1  startNode builds the embedded-runtime teardown, defers it, and runs it on both exit paths"
 
 # LIFO: the LATER defer runs FIRST, so the runtime's close is registered AFTER
 # the control socket's teardown, and the budget table orders the stages that way.
@@ -103,14 +103,14 @@ o=ok
 sock_line="$(grep -nE '^\s*defer stopControlSocket\(\)$' "$NODE_GO" | sed -n 1p | cut -d: -f1)"
 rt_line="$(grep -nE '^\s*defer stopRuntime\(\)$' "$NODE_GO" | sed -n 1p | cut -d: -f1)"
 if [ -z "$sock_line" ] || [ -z "$rt_line" ] || [ "$sock_line" -ge "$rt_line" ]; then o=no; fi
-ladder "$o" "b253.1  the runtime teardown is deferred AFTER the control socket's, so LIFO closes the runtime first (lines ${sock_line:-?} < ${rt_line:-?})"
+ladder "$o" "node-exit.1  the runtime teardown is deferred AFTER the control socket's, so LIFO closes the runtime first (lines ${sock_line:-?} < ${rt_line:-?})"
 
 # The stop takes NO context. Close derives its own bound; handing it the node's
 # context would hand it one that is already cancelled on the commonest shutdown
 # path (SIGTERM).
 c=ok
 grep -qF 'func stopEmbeddedRuntime(prov vkadapter.Provider, log *slog.Logger) func()' "$NODE_GO" || c=no
-ladder "$c" "b253.1  stopEmbeddedRuntime takes no context (the close bound is Close's own, never the node's cancelled one)"
+ladder "$c" "node-exit.1  stopEmbeddedRuntime takes no context (the close bound is Close's own, never the node's cancelled one)"
 
 # The startup re-attach and orphan sweep are what a surviving pod meets at the
 # next start: NewRuntimed runs adoptNodePods, which re-attaches surviving pods
@@ -118,9 +118,9 @@ ladder "$c" "b253.1  stopEmbeddedRuntime takes no context (the close bound is Cl
 r=ok
 grep -qE '^[[:space:]]*r\.adoptNodePods\(ctx, rt\)$' <<<"$(sed -n '/^func NewRuntimed(/,/^}/p' "$PROVIDER_GO")" || r=no
 grep -qF 'if err := a.ReapOrphanedPods(); err != nil {' <<<"$(sed -n '/^func (r \*runtimedRuntime) adoptNodePods(/,/^}/p' "$ATTACH_GO")" || r=no
-ladder "$r" "b253.1  the startup re-attach and pod reap are still wired into provider.NewRuntimed"
+ladder "$r" "node-exit.1  the startup re-attach and pod reap are still wired into provider.NewRuntimed"
 
-# ---- b253.1 — the BUDGET, and the two copies that must not drift -----------
+# ---- node-exit.1 — the BUDGET, and the two copies that must not drift -----------
 # The node's close is now a named stage of the plist's ExitTimeOut, which
 # pkg/install derives (serverExitTimeOut / agentExitTimeOut). Two of the stage
 # bounds is runtimed's close grace, which runtimed does not export, so the k3sm
@@ -138,7 +138,7 @@ grep -qE '^const serverExitTimeOutSeconds = [0-9]+$' "$PLIST_GO" || b=no
 # one has an importable owner, so the binding lives in the Go test; the rung below
 # is the binding for runtimed's close grace, which is unexported.
 grep -qF 'int(executor.StopBound/time.Second)' "$K3SM_ROOT/pkg/install/exittimeout_test.go" || b=no
-ladder "$b" "b253.1  both node plists render a DERIVED ExitTimeOut and the control-plane stage is bound to executor.StopBound by a test"
+ladder "$b" "node-exit.1  both node plists render a DERIVED ExitTimeOut and the control-plane stage is bound to executor.StopBound by a test"
 
 d=ok
 RUNTIMED_DIR="$(cd "$K3SM_ROOT" && go list -m -f '{{.Dir}}' k3sm.io/runtimed 2>/dev/null || true)"
@@ -159,7 +159,7 @@ else
 		echo "    runtimed's close carries a vm stop bound again, which pkg/install no longer budgets"
 	fi
 fi
-ladder "$d" "b253.1  pkg/install's runtimed-close budget still equals runtimed's own defaultCloseGrace, and the close stops no vm"
+ladder "$d" "node-exit.1  pkg/install's runtimed-close budget still equals runtimed's own defaultCloseGrace, and the close stops no vm"
 
 # ---- Go leg runner ---------------------------------------------------------
 # GOARCH is pinned to arm64: a Mac whose Go toolchain is itself x86_64-under-
@@ -192,23 +192,23 @@ run_test() {
 	fi
 }
 
-# ---- b253.2 — the behaviour: closed exactly once, on both paths, first ------
-run_test "b253.2" 2 TestNodeExitClosesTheEmbeddedRuntime
-run_test "b253.3" 0 TestNodeExitReportsAFailedRuntimeClose
-run_test "b253.4" 0 TestStopEmbeddedRuntimeWithoutARuntimeIsANoop
+# ---- node-exit.2 — the behaviour: closed exactly once, on both paths, first ------
+run_test "node-exit.2" 2 TestNodeExitClosesTheEmbeddedRuntime
+run_test "node-exit.3" 0 TestNodeExitReportsAFailedRuntimeClose
+run_test "node-exit.4" 0 TestStopEmbeddedRuntimeWithoutARuntimeIsANoop
 # The budget the stage above has to fit inside: derived, not chosen, and asserted
 # to cover the sum of every serial stage.
-run_test "b253.5" 2 TestExitTimeOutCoversTheDaemonTeardown ./pkg/install/
+run_test "node-exit.5" 2 TestExitTimeOutCoversTheDaemonTeardown ./pkg/install/
 
-# ---- b253.L — the lab tier --------------------------------------------------
+# ---- node-exit.L — the lab tier --------------------------------------------------
 if [ "${K3SM_LAB:-}" != 1 ]; then
-	lab_pending "b253.L1  booting out io.k3sm.server leaves every k3sm-vmhost running under its same pid"
-	lab_pending "b253.L2  once the server is out, only surviving pod processes dissent to unmounting the data root"
+	lab_pending "node-exit.L1  booting out io.k3sm.server leaves every k3sm-vmhost running under its same pid"
+	lab_pending "node-exit.L2  once the server is out, only surviving pod processes dissent to unmounting the data root"
 	lab_pending "     set K3SM_LAB=1 to run them on a rig with a vm pod — they stop the cluster"
 elif [ "$(uname -s)" != Darwin ]; then
-	lab_pending "b253.L  skipped — the lab tier needs a Mac with k3sm installed"
+	lab_pending "node-exit.L  skipped — the lab tier needs a Mac with k3sm installed"
 elif ! launchctl print system/io.k3sm.server >/dev/null 2>&1; then
-	lab_pending "b253.L  skipped — io.k3sm.server is not loaded on this Mac"
+	lab_pending "node-exit.L  skipped — io.k3sm.server is not loaded on this Mac"
 else
 	SERVER_PLIST=/Library/LaunchDaemons/io.k3sm.server.plist
 	NETD_PLIST=/Library/LaunchDaemons/io.k3sm.netd.plist
@@ -218,7 +218,7 @@ else
 	# Read from the INSTALLED plist, never from a constant in this checkout: the
 	# rig's daemon is stopping on the budget launchd actually gave it. The fallback
 	# is this tree's derived server value (serverExitTimeOutSeconds in plist.go,
-	# pinned by b253.1 and bound to the derivation by a Go test), used only when
+	# pinned by node-exit.1 and bound to the derivation by a Go test), used only when
 	# plutil cannot read it; with neither, the waits cannot be sized and the tier
 	# stops rather than guess.
 	EXIT_TIMEOUT="$(plutil -extract ExitTimeOut raw -o - "$SERVER_PLIST" 2>/dev/null || true)"
@@ -226,7 +226,7 @@ else
 		''|*[!0-9]*) EXIT_TIMEOUT="$(grep -oE '^const serverExitTimeOutSeconds = [0-9]+$' "$PLIST_GO" | grep -oE '[0-9]+$' || true)" ;;
 	esac
 	case "$EXIT_TIMEOUT" in
-		''|*[!0-9]*) echo "b253.L  cannot size the waits: no ExitTimeOut in $SERVER_PLIST and no serverExitTimeOutSeconds in $PLIST_GO" >&2; exit 1 ;;
+		''|*[!0-9]*) echo "node-exit.L  cannot size the waits: no ExitTimeOut in $SERVER_PLIST and no serverExitTimeOutSeconds in $PLIST_GO" >&2; exit 1 ;;
 	esac
 	DEADLINE=$((EXIT_TIMEOUT + 10))
 
@@ -270,8 +270,8 @@ else
 	# pass it did not earn.
 	before="$(pgrep -x k3sm-vmhost 2>/dev/null | tr '\n' ' ' || true)"
 	if [ -z "$before" ]; then
-		lab_pending "b253.L1  skipped — no k3sm-vmhost is running, so the assertion would be vacuous; start a vm-RuntimeClass pod first"
-		lab_pending "b253.L2  skipped — same reason"
+		lab_pending "node-exit.L1  skipped — no k3sm-vmhost is running, so the assertion would be vacuous; start a vm-RuntimeClass pod first"
+		lab_pending "node-exit.L2  skipped — same reason"
 	else
 		trap restore EXIT
 		echo "--- k3sm-vmhost pids before the bootout: $before"
@@ -284,21 +284,21 @@ else
 		if await_exited "$DEADLINE"; then
 			after="$(pgrep -x k3sm-vmhost 2>/dev/null | tr '\n' ' ' || true)"
 			if [ "$after" = "$before" ]; then
-				ladder ok "b253.L1  every k3sm-vmhost kept running under its same pid once the server was out (pids: $after)"
+				ladder ok "node-exit.L1  every k3sm-vmhost kept running under its same pid once the server was out (pids: $after)"
 			else
-				ladder no "b253.L1  the k3sm-vmhost pids changed across the bootout: before '$before', after '$after'"
+				ladder no "node-exit.L1  the k3sm-vmhost pids changed across the bootout: before '$before', after '$after'"
 			fi
 		else
-			ladder no "b253.L1  the server process was still alive ${DEADLINE}s after the bootout (ExitTimeOut ${EXIT_TIMEOUT}s)"
+			ladder no "node-exit.L1  the server process was still alive ${DEADLINE}s after the bootout (ExitTimeOut ${EXIT_TIMEOUT}s)"
 		fi
 
 		# A surviving pod process (a native pod's, or a vm pod's helper, whose cwd
 		# is the data root) keeps the volume busy by design, so the unmount may be
 		# dissented by one; never by the server.
 		if [ -z "$VOLUME" ]; then
-			lab_pending "b253.L2  skipped — $DATA_ROOT is not a separate volume on this Mac, so there is nothing to unmount"
+			lab_pending "node-exit.L2  skipped — $DATA_ROOT is not a separate volume on this Mac, so there is nothing to unmount"
 		elif ! mounted; then
-			lab_pending "b253.L2  skipped — $DATA_ROOT is not mounted"
+			lab_pending "node-exit.L2  skipped — $DATA_ROOT is not mounted"
 		else
 			# The server must be fully out before the unmount: its own pid holds the
 			# data root as its cwd until the last stage of its teardown returns.
@@ -314,14 +314,14 @@ else
 			# fails.
 			if mounted; then
 				if grep -qE 'dissented by PID [0-9]+ \(((/private)?'"$DATA_ROOT"'/pods/|[^)]*k3sm-vmhost)' <<<"$unmount_out"; then
-					ladder ok "b253.L2  no server pid held $DATA_ROOT once the server was out; the one dissenter is a pod process, which survives the stop by design: $unmount_out"
+					ladder ok "node-exit.L2  no server pid held $DATA_ROOT once the server was out; the one dissenter is a pod process, which survives the stop by design: $unmount_out"
 				else
-					ladder no "b253.L2  $DATA_ROOT did not unmount after the server was booted out: $unmount_out"
+					ladder no "node-exit.L2  $DATA_ROOT did not unmount after the server was booted out: $unmount_out"
 				fi
 			elif grep -qi 'dissent' <<<"$unmount_out"; then
-				ladder no "b253.L2  the unmount was dissented: $unmount_out"
+				ladder no "node-exit.L2  the unmount was dissented: $unmount_out"
 			else
-				ladder ok "b253.L2  $DATA_ROOT unmounted with no dissent once the server was out"
+				ladder ok "node-exit.L2  $DATA_ROOT unmounted with no dissent once the server was out"
 			fi
 		fi
 

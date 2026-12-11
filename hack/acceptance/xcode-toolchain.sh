@@ -9,7 +9,7 @@
 # The pod is PINNED to THIS Mac (nodeSelector kubernetes.io/hostname), because the grant is a NODE
 # fact: the toolchain the profile widens onto is the one `xcode-select -p` names on the node that
 # runs the pod. On a multi-node cluster an unpinned pod would answer a question about some other
-# Mac's Xcode. Override with K3SM_B264_NODE.
+# Mac's Xcode. Override with K3SM_XCODE_TOOLCHAIN_NODE.
 #
 # Skip contract: `xcode-select -p` failing prints the literal
 #   SKIP (xcode-select absent) — NOT a pass
@@ -50,9 +50,9 @@
 #   xcode.5  denials                    the Seatbelt denials the run produced (kernel log), REC — the
 #                                      ablation evidence for the opt-in stanza
 #
-# Env: B264_ANNOTATE=1 adds the opt-in annotation (k3sm.io/xcode-toolchain) so the allowed case can
-#      be run; K3SM_B264_NODE (default k3sm-<LocalHostName>); K3SM_B264_NAMESPACE (default
-#      k3sm-b264); K3SM_B264_TIMEOUT (default 600).
+# Env: K3SM_XCODE_TOOLCHAIN_ANNOTATE=1 adds the opt-in annotation (k3sm.io/xcode-toolchain) so the allowed case can
+#      be run; K3SM_XCODE_TOOLCHAIN_NODE (default k3sm-<LocalHostName>); K3SM_XCODE_TOOLCHAIN_NAMESPACE (default
+#      k3sm-xcode-toolchain); K3SM_XCODE_TOOLCHAIN_TIMEOUT (default 600).
 set -u
 GATE_NAME=B264
 if ! xcode-select -p >/dev/null 2>&1; then
@@ -68,9 +68,9 @@ command -v kubectl >/dev/null 2>&1 || { echo "${GATE_NAME} gate requires kubectl
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
 kubectl --request-timeout=15s get --raw /healthz >/dev/null || { echo "cluster at \$KUBECONFIG is not serving" >&2; exit 1; }
 
-NS="${K3SM_B264_NAMESPACE:-k3sm-b264}"
-TIMEOUT="${K3SM_B264_TIMEOUT:-600}"
-POD=b264-xcode
+NS="${K3SM_XCODE_TOOLCHAIN_NAMESPACE:-k3sm-xcode-toolchain}"
+TIMEOUT="${K3SM_XCODE_TOOLCHAIN_TIMEOUT:-600}"
+POD=xcode-toolchain-xcode
 PASS=0; FAIL=0; REC=0; SKIP=0
 rung() { # <n> <PASS|FAIL|REC|SKIP> <text>
 	case "$2" in PASS) PASS=$((PASS+1));; FAIL) FAIL=$((FAIL+1));; REC) REC=$((REC+1));; SKIP) SKIP=$((SKIP+1));; esac
@@ -82,17 +82,17 @@ trap cleanup EXIT
 kn() { kubectl -n "$NS" "$@"; }
 
 # THIS Mac's node. The k3sm node name is k3sm-<LocalHostName, lowercased>; a cluster whose node is
-# named otherwise is addressed with K3SM_B264_NODE. A missing node is a setup error, not a verdict —
+# named otherwise is addressed with K3SM_XCODE_TOOLCHAIN_NODE. A missing node is a setup error, not a verdict —
 # an unpinned pod would silently measure another Mac's toolchain.
-NODE="${K3SM_B264_NODE:-k3sm-$(scutil --get LocalHostName 2>/dev/null | tr 'A-Z' 'a-z')}"
+NODE="${K3SM_XCODE_TOOLCHAIN_NODE:-k3sm-$(scutil --get LocalHostName 2>/dev/null | tr 'A-Z' 'a-z')}"
 if ! kubectl get node "$NODE" >/dev/null 2>&1; then
-	echo "${GATE_NAME} gate: node '$NODE' is not in this cluster — set K3SM_B264_NODE to THIS Mac's node (kubectl get nodes)" >&2
+	echo "${GATE_NAME} gate: node '$NODE' is not in this cluster — set K3SM_XCODE_TOOLCHAIN_NODE to THIS Mac's node (kubectl get nodes)" >&2
 	exit 1
 fi
 NODE_HOSTNAME="$(kubectl get node "$NODE" -o jsonpath='{.metadata.labels.kubernetes\.io/hostname}' 2>/dev/null)"
 [ -n "$NODE_HOSTNAME" ] || { echo "${GATE_NAME} gate: node '$NODE' carries no kubernetes.io/hostname label to pin the pod with" >&2; exit 1; }
 
-echo "==> k3sm ${GATE_NAME} gate — Xcode toolchain from a native Pod (ns $NS; node $NODE; annotate=${B264_ANNOTATE:-0}; host $(sw_vers -productVersion) $(uname -m); $(xcodebuild -version 2>/dev/null | head -1))"
+echo "==> k3sm ${GATE_NAME} gate — Xcode toolchain from a native Pod (ns $NS; node $NODE; annotate=${K3SM_XCODE_TOOLCHAIN_ANNOTATE:-0}; host $(sw_vers -productVersion) $(uname -m); $(xcodebuild -version 2>/dev/null | head -1))"
 
 # Host precondition for xcode.4: can the host's own xcodebuild run at all? The probe is
 # `xcodebuild -version` — it loads the same plugin machinery but needs NO project in the
@@ -112,7 +112,7 @@ done
 kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS" >/dev/null
 
 ANNOT=""
-[ "${B264_ANNOTATE:-0}" = "1" ] && ANNOT='  annotations: {"k3sm.io/xcode-toolchain": ""}'
+[ "${K3SM_XCODE_TOOLCHAIN_ANNOTATE:-0}" = "1" ] && ANNOT='  annotations: {"k3sm.io/xcode-toolchain": ""}'
 T0="$(date '+%Y-%m-%d %H:%M:%S')"
 DEVELOPER_DIR_HOST="$(xcode-select -p)"
 
@@ -125,7 +125,7 @@ DEVELOPER_DIR_HOST="$(xcode-select -p)"
 # Every directory the pod makes is a SINGLE-LEVEL RELATIVE mkdir from that cwd: `mkdir -p` and any
 # absolute path stat the data volume's ancestors, which the profile denies metadata on, so the
 # creation fails for a reason that has nothing to do with the toolchain grant under test.
-kn create configmap b264-script --from-literal=run.sh='set -u
+kn create configmap xcode-toolchain-script --from-literal=run.sh='set -u
 export HOME="$PWD" TMPDIR="$PWD/tmp"
 mkdir tmp
 # CLANG_MODULE_CACHE_PATH is DELIBERATELY not set here. runtimed injects it, per
@@ -133,7 +133,7 @@ mkdir tmp
 # default it is meant to test, and that is exactly how the missing grant survived
 # an earlier ablation. If the daemon stops injecting it, the compile rungs below
 # must go red.
-export DEVELOPER_DIR="${B264_DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+export DEVELOPER_DIR="${K3SM_XCODE_TOOLCHAIN_DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export SDKROOT="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
 TC="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin"
 # r keeps stdout and stderr in SEPARATE files. They used to be merged with 2>&1,
@@ -166,7 +166,7 @@ r spm-build "$TC/swift" build $SPMFLAGS
 # failure that never happened.
 SPMBIN="$("$TC/swift" build $SPMFLAGS --show-bin-path 2>/dev/null | tail -1)"
 if [ -n "$SPMBIN" ] && [ -x "$SPMBIN/hello" ]; then r run-spm "$SPMBIN/hello"; said run-spm; else echo "step=run-spm exit=127"; fi
-if [ "${B264_HOST_XCODEBUILD_OK:-1}" = "1" ]; then
+if [ "${K3SM_XCODE_TOOLCHAIN_HOST_XCODEBUILD_OK:-1}" = "1" ]; then
   # (a) the REACH the grant claims: interrogating the installation.
   r xcodebuild-showsdks /usr/bin/xcodebuild -showsdks
   # (b) the CEILING: evaluating a package needs job-creation, Mach services and
@@ -187,12 +187,12 @@ spec:
   restartPolicy: Never
   nodeSelector: {kubernetes.io/os: darwin, kubernetes.io/hostname: "$NODE_HOSTNAME"}
   tolerations: [{key: k3sm.io/provider, operator: Exists, effect: NoSchedule}]
-  volumes: [{name: script, configMap: {name: b264-script}}]
+  volumes: [{name: script, configMap: {name: xcode-toolchain-script}}]
   containers:
   - name: c
     image: native
     command: ["/bin/sh", "-c", "exec /bin/sh \"\$PWD/script/run.sh\""]
-    env: [{name: B264_HOST_XCODEBUILD_OK, value: "$HOST_XCODEBUILD_OK"}, {name: B264_DEVELOPER_DIR, value: "$DEVELOPER_DIR_HOST"}]
+    env: [{name: K3SM_XCODE_TOOLCHAIN_HOST_XCODEBUILD_OK, value: "$HOST_XCODEBUILD_OK"}, {name: K3SM_XCODE_TOOLCHAIN_DEVELOPER_DIR, value: "$DEVELOPER_DIR_HOST"}]
     volumeMounts: [{name: script, mountPath: /script}]
 PODYAML
 deadline=$((SECONDS + TIMEOUT)); phase=""

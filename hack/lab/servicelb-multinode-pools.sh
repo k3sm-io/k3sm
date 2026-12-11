@@ -19,12 +19,12 @@
 #   boots nothing. The driver has already installed the build under test
 #   AGENT FIRST, SERVER LAST (the deploy contract's order), polled the join port
 #   before the agent rejoin, and re-copied the kubeconfig. Required:
-#     K3SM_B416_SERVER_NODE   the server's node name
-#     K3SM_B416_WORKER_NODE   the joined worker's node name
-#     K3SM_B416_SERVER_SSH    ssh destination of the server Mac
-#     K3SM_B416_WORKER_SSH    ssh destination of the worker Mac
+#     K3SM_SERVICELB_MULTINODE_POOLS_SERVER_NODE   the server's node name
+#     K3SM_SERVICELB_MULTINODE_POOLS_WORKER_NODE   the joined worker's node name
+#     K3SM_SERVICELB_MULTINODE_POOLS_SERVER_SSH    ssh destination of the server Mac
+#     K3SM_SERVICELB_MULTINODE_POOLS_WORKER_SSH    ssh destination of the worker Mac
 #   Optional:
-#     K3SM_B416_EVIDENCE      evidence directory (default: a new mktemp dir)
+#     K3SM_SERVICELB_MULTINODE_POOLS_EVIDENCE      evidence directory (default: a new mktemp dir)
 #     KUBECTL                 kubectl binary (default kubectl)
 #     K3SM_LAB_TOLERATE_KEYS  extra taint keys every lab pod tolerates, space-separated
 #                             (hack/lab/lib/tolerations.sh)
@@ -48,8 +48,8 @@
 # run, 3 integration green with the lab tier owed.
 #
 # Usage:  hack/lab/servicelb-multinode-pools.sh                       # integration tier
-#         K3SM_LAB=1 K3SM_B416_SERVER_NODE=node-a K3SM_B416_WORKER_NODE=node-b \
-#           K3SM_B416_SERVER_SSH=node-a.example K3SM_B416_WORKER_SSH=node-b.example \
+#         K3SM_LAB=1 K3SM_SERVICELB_MULTINODE_POOLS_SERVER_NODE=node-a K3SM_SERVICELB_MULTINODE_POOLS_WORKER_NODE=node-b \
+#           K3SM_SERVICELB_MULTINODE_POOLS_SERVER_SSH=node-a.example K3SM_SERVICELB_MULTINODE_POOLS_WORKER_SSH=node-b.example \
 #           hack/lab/servicelb-multinode-pools.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -59,13 +59,13 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 LAB_TOLERATIONS="$(lab_tolerations_yaml "")" || exit 2
 
 # backend_pod <namespace> <node>: the backend's manifest. A native pod pinned to
-# the server, answering "b416" on 8080; the responder ships inline (a native pod
+# the server, answering "servicelb-multinode-pools" on 8080; the responder ships inline (a native pod
 # cannot read files under /tmp).
 backend_pod() {
 	cat <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: b416-backend, namespace: $1, labels: {app: b416-backend}}
+metadata: {name: servicelb-multinode-pools-backend, namespace: $1, labels: {app: servicelb-multinode-pools-backend}}
 spec:
   nodeName: $2
   nodeSelector: {kubernetes.io/os: darwin}
@@ -93,25 +93,25 @@ summary() {
 
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	# ---- INTEGRATION tier ---------------------------------------------------
-	APISERVER_PORT="${B416_API_PORT:-6458}"
-	KINE_PORT="${B416_KINE_PORT:-2398}"
-	SCHEDULER_PORT="${B416_SCHEDULER_PORT:-10368}"
-	CONTROLLER_MANAGER_PORT="${B416_CONTROLLER_MANAGER_PORT:-10366}"
-	: "${K3SM_WORKDIR:=/tmp/k3sm-b416}"
+	APISERVER_PORT="${K3SM_SERVICELB_MULTINODE_POOLS_API_PORT:-6458}"
+	KINE_PORT="${K3SM_SERVICELB_MULTINODE_POOLS_KINE_PORT:-2398}"
+	SCHEDULER_PORT="${K3SM_SERVICELB_MULTINODE_POOLS_SCHEDULER_PORT:-10368}"
+	CONTROLLER_MANAGER_PORT="${K3SM_SERVICELB_MULTINODE_POOLS_CONTROLLER_MANAGER_PORT:-10366}"
+	: "${K3SM_WORKDIR:=/tmp/k3sm-servicelb-multinode-pools}"
 	. "$HERE/../lib/clusterup.sh"
 	. "$HERE/../lib/conformance.sh"
-	: "${B416_NODE_NAME:=k3sm-b416}"
-	: "${B416_KUBELET_PORT:=10356}"
+	: "${K3SM_SERVICELB_MULTINODE_POOLS_NODE_NAME:=k3sm-servicelb-multinode-pools}"
+	: "${K3SM_SERVICELB_MULTINODE_POOLS_KUBELET_PORT:=10356}"
 	trap cluster_down EXIT
-	echo "==> k3sm integration gate (single-node k3sm server; node $B416_NODE_NAME on :$B416_KUBELET_PORT)"
-	server_up "$B416_NODE_NAME" hostprocess none "" "$B416_KUBELET_PORT"
+	echo "==> k3sm integration gate (single-node k3sm server; node $K3SM_SERVICELB_MULTINODE_POOLS_NODE_NAME on :$K3SM_SERVICELB_MULTINODE_POOLS_KUBELET_PORT)"
+	server_up "$K3SM_SERVICELB_MULTINODE_POOLS_NODE_NAME" hostprocess none "" "$K3SM_SERVICELB_MULTINODE_POOLS_KUBELET_PORT"
 	# The leg mints the node identity from this cluster's signing CA.
 	export K3SM_WORK_DIR="$SERVER_WORKDIR"
-	export K3SM_B416_NODE="$B416_NODE_NAME"
+	export K3SM_SERVICELB_MULTINODE_POOLS_NODE="$K3SM_SERVICELB_MULTINODE_POOLS_NODE_NAME"
 	if run_conformance_slice "$REPO_ROOT" '^TestNodePoolSelection$' 600s NodePoolSelection; then
-		ladder ok "b416.I  report channel: own Node patch allowed, other Node and Services denied, intact across the heartbeat (i.1-i.3)"
+		ladder ok "servicelb-multinode-pools.I  report channel: own Node patch allowed, other Node and Services denied, intact across the heartbeat (i.1-i.3)"
 	else
-		ladder no "b416.I  report channel: own Node patch allowed, other Node and Services denied, intact across the heartbeat (i.1-i.3)"
+		ladder no "servicelb-multinode-pools.I  report channel: own Node patch allowed, other Node and Services denied, intact across the heartbeat (i.1-i.3)"
 	fi
 	summary integration
 	[ "$FAIL" -eq 0 ] || exit 1
@@ -122,7 +122,7 @@ fi
 
 # ---- LAB tier -----------------------------------------------------------------
 missing=""
-for v in KUBECONFIG K3SM_B416_SERVER_NODE K3SM_B416_WORKER_NODE K3SM_B416_SERVER_SSH K3SM_B416_WORKER_SSH; do
+for v in KUBECONFIG K3SM_SERVICELB_MULTINODE_POOLS_SERVER_NODE K3SM_SERVICELB_MULTINODE_POOLS_WORKER_NODE K3SM_SERVICELB_MULTINODE_POOLS_SERVER_SSH K3SM_SERVICELB_MULTINODE_POOLS_WORKER_SSH; do
 	[ -n "${!v:-}" ] || missing="$missing $v"
 done
 if [ -n "$missing" ]; then
@@ -130,9 +130,9 @@ if [ -n "$missing" ]; then
 	exit 2
 fi
 KUBECTL="${KUBECTL:-kubectl}"
-SERVER="$K3SM_B416_SERVER_NODE"
-WORKER="$K3SM_B416_WORKER_NODE"
-EVIDENCE="${K3SM_B416_EVIDENCE:-$(mktemp -d -t b416-evidence)}"
+SERVER="$K3SM_SERVICELB_MULTINODE_POOLS_SERVER_NODE"
+WORKER="$K3SM_SERVICELB_MULTINODE_POOLS_WORKER_NODE"
+EVIDENCE="${K3SM_SERVICELB_MULTINODE_POOLS_EVIDENCE:-$(mktemp -d -t servicelb-multinode-pools-evidence)}"
 mkdir -p "$EVIDENCE"
 NS=default
 kc() { "$KUBECTL" "$@"; }
@@ -155,17 +155,17 @@ PORT_HOLDER_PID=""
 cleanup() {
 	set +e
 	kc delete svc -n "$NS" lb-a lb-blue lb-green lb-c lb-d1 lb-d2 --ignore-not-found >/dev/null 2>&1
-	kc delete pod -n "$NS" b416-backend --ignore-not-found >/dev/null 2>&1
+	kc delete pod -n "$NS" servicelb-multinode-pools-backend --ignore-not-found >/dev/null 2>&1
 	kc label node "$SERVER" svclb.k3sm.io/enablelb- lbpool.svclb.k3sm.io/blue- >/dev/null 2>&1
 	kc label node "$WORKER" svclb.k3sm.io/lbpool- >/dev/null 2>&1
-	[ -n "$PORT_HOLDER_PID" ] && on "$K3SM_B416_WORKER_SSH" "kill $PORT_HOLDER_PID" >/dev/null 2>&1
+	[ -n "$PORT_HOLDER_PID" ] && on "$K3SM_SERVICELB_MULTINODE_POOLS_WORKER_SSH" "kill $PORT_HOLDER_PID" >/dev/null 2>&1
 	kc get svc,events -n "$NS" -o wide > "$EVIDENCE/final-state.txt" 2>&1
 }
 trap cleanup EXIT
 
 # The backend (backend_pod above).
 backend_pod "$NS" "$SERVER" | kc apply -f - >/dev/null
-kc wait --for=condition=Ready pod/b416-backend -n "$NS" --timeout=180s >/dev/null
+kc wait --for=condition=Ready pod/servicelb-multinode-pools-backend -n "$NS" --timeout=180s >/dev/null
 
 lb_service() { # name port [label=value]
 	local name="$1" port="$2" label="${3:-}" labels="{}"
@@ -176,7 +176,7 @@ kind: Service
 metadata: {name: $name, namespace: $NS, labels: $labels}
 spec:
   type: LoadBalancer
-  selector: {app: b416-backend}
+  selector: {app: servicelb-multinode-pools-backend}
   ports: [{port: $port, targetPort: 8080}]
 EOF
 }
@@ -203,30 +203,30 @@ listening() { on "$1" "sudo -n lsof -nP -iTCP:$2 -sTCP:LISTEN 2>/dev/null | awk 
 # l.3 -------------------------------------------------------------------------
 lb_service lb-a 18080
 if wait_ingress lb-a "$(sorted "$SERVER_IP" "$WORKER_IP")"; then
-	ladder ok "b416.l3a lb-a ingress lists both nodes' mesh addresses"
+	ladder ok "servicelb-multinode-pools.l3a lb-a ingress lists both nodes' mesh addresses"
 else
-	ladder no "b416.l3a lb-a ingress lists both nodes' mesh addresses"
+	ladder no "servicelb-multinode-pools.l3a lb-a ingress lists both nodes' mesh addresses"
 fi
-a="$(on "$K3SM_B416_WORKER_SSH" "curl -fsS -m 5 http://$SERVER_IP:18080/" 2>/dev/null || true)"
-b="$(on "$K3SM_B416_SERVER_SSH" "curl -fsS -m 5 http://$WORKER_IP:18080/" 2>/dev/null || true)"
-if [ "$a" = b416 ] && [ "$b" = b416 ]; then
-	ladder ok "b416.l3b each address serves the backend from the other Mac"
+a="$(on "$K3SM_SERVICELB_MULTINODE_POOLS_WORKER_SSH" "curl -fsS -m 5 http://$SERVER_IP:18080/" 2>/dev/null || true)"
+b="$(on "$K3SM_SERVICELB_MULTINODE_POOLS_SERVER_SSH" "curl -fsS -m 5 http://$WORKER_IP:18080/" 2>/dev/null || true)"
+if [ "$a" = servicelb-multinode-pools ] && [ "$b" = servicelb-multinode-pools ]; then
+	ladder ok "servicelb-multinode-pools.l3b each address serves the backend from the other Mac"
 else
-	ladder no "b416.l3b each address serves the backend from the other Mac (worker->server '$a', server->worker '$b')"
+	ladder no "servicelb-multinode-pools.l3b each address serves the backend from the other Mac (worker->server '$a', server->worker '$b')"
 fi
 kc get svc lb-a -n "$NS" -o yaml > "$EVIDENCE/l3-lb-a.yaml"
 
 # l.4 -------------------------------------------------------------------------
 kc label node "$SERVER" svclb.k3sm.io/enablelb=true --overwrite >/dev/null
 if wait_ingress lb-a "$SERVER_IP"; then
-	ladder ok "b416.l4a allow-list mode: lb-a ingress drops to the server"
+	ladder ok "servicelb-multinode-pools.l4a allow-list mode: lb-a ingress drops to the server"
 else
-	ladder no "b416.l4a allow-list mode: lb-a ingress drops to the server"
+	ladder no "servicelb-multinode-pools.l4a allow-list mode: lb-a ingress drops to the server"
 fi
-if [ "$(listening "$K3SM_B416_WORKER_SSH" 18080)" = 0 ]; then
-	ladder ok "b416.l4b the worker holds no wildcard LoadBalancer listener on 18080"
+if [ "$(listening "$K3SM_SERVICELB_MULTINODE_POOLS_WORKER_SSH" 18080)" = 0 ]; then
+	ladder ok "servicelb-multinode-pools.l4b the worker holds no wildcard LoadBalancer listener on 18080"
 else
-	ladder no "b416.l4b the worker holds no wildcard LoadBalancer listener on 18080"
+	ladder no "servicelb-multinode-pools.l4b the worker holds no wildcard LoadBalancer listener on 18080"
 fi
 kc label node "$SERVER" svclb.k3sm.io/enablelb- >/dev/null
 
@@ -236,29 +236,29 @@ kc label node "$WORKER" svclb.k3sm.io/lbpool=green --overwrite >/dev/null
 lb_service lb-blue 18081 svclb.k3sm.io/lbpool=blue
 lb_service lb-green 18081 svclb.k3sm.io/lbpool=green
 if wait_ingress lb-blue "$SERVER_IP" && wait_ingress lb-green "$WORKER_IP"; then
-	ladder ok "b416.l5  one port, two pools: lb-blue on the server, lb-green on the worker"
+	ladder ok "servicelb-multinode-pools.l5  one port, two pools: lb-blue on the server, lb-green on the worker"
 else
-	ladder no "b416.l5  one port, two pools: lb-blue on the server, lb-green on the worker"
+	ladder no "servicelb-multinode-pools.l5  one port, two pools: lb-blue on the server, lb-green on the worker"
 fi
 kc label node "$SERVER" lbpool.svclb.k3sm.io/blue- >/dev/null
 kc label node "$WORKER" svclb.k3sm.io/lbpool- >/dev/null
 kc delete svc -n "$NS" lb-blue lb-green >/dev/null
 
 # l.6 -------------------------------------------------------------------------
-PORT_HOLDER_PID="$(on "$K3SM_B416_WORKER_SSH" "nohup /usr/bin/nc -lk 18082 >/dev/null 2>&1 & echo \$!")"
+PORT_HOLDER_PID="$(on "$K3SM_SERVICELB_MULTINODE_POOLS_WORKER_SSH" "nohup /usr/bin/nc -lk 18082 >/dev/null 2>&1 & echo \$!")"
 sleep 2
 lb_service lb-c 18082
 if wait_ingress lb-c "$SERVER_IP"; then
-	ladder ok "b416.l6a a held port keeps the worker out of lb-c's status"
+	ladder ok "servicelb-multinode-pools.l6a a held port keeps the worker out of lb-c's status"
 else
-	ladder no "b416.l6a a held port keeps the worker out of lb-c's status"
+	ladder no "servicelb-multinode-pools.l6a a held port keeps the worker out of lb-c's status"
 fi
 uid="$(kc get svc lb-c -n "$NS" -o jsonpath='{.metadata.uid}')"
 bound="$(kc get node "$WORKER" -o jsonpath='{.metadata.annotations.svclb\.k3sm\.io/bound}')"
 echo "$bound" > "$EVIDENCE/l6-worker-bound.txt"
 case "$bound" in
-*"$NS/lb-c:$uid"*) ladder no "b416.l6b the worker's bound report lacks lb-c" ;;
-*) ladder ok "b416.l6b the worker's bound report lacks lb-c" ;;
+*"$NS/lb-c:$uid"*) ladder no "servicelb-multinode-pools.l6b the worker's bound report lacks lb-c" ;;
+*) ladder ok "servicelb-multinode-pools.l6b the worker's bound report lacks lb-c" ;;
 esac
 ev=""
 for _ in $(seq 1 45); do
@@ -267,8 +267,8 @@ for _ in $(seq 1 45); do
 	sleep 2
 done
 case "$ev" in
-*"$WORKER"*) ladder ok "b416.l6c a HostNotBound Event names the worker" ;;
-*) ladder no "b416.l6c a HostNotBound Event names the worker (got '${ev:-none}')" ;;
+*"$WORKER"*) ladder ok "servicelb-multinode-pools.l6c a HostNotBound Event names the worker" ;;
+*) ladder no "servicelb-multinode-pools.l6c a HostNotBound Event names the worker (got '${ev:-none}')" ;;
 esac
 
 # l.7 -------------------------------------------------------------------------
@@ -279,17 +279,17 @@ d1="$(ingress_of lb-d1)"; d2="$(ingress_of lb-d2)"
 dup=""
 for ip in $d1; do case " $d2 " in *" $ip "*) dup="$dup $ip" ;; esac; done
 if [ -z "$dup" ] && [ -n "$d1$d2" ]; then
-	ladder ok "b416.l7  same port on one pool: no node is listed for both Services (lb-d1 '$d1', lb-d2 '$d2')"
+	ladder ok "servicelb-multinode-pools.l7  same port on one pool: no node is listed for both Services (lb-d1 '$d1', lb-d2 '$d2')"
 else
-	ladder no "b416.l7  same port on one pool: no node is listed for both Services (lb-d1 '$d1', lb-d2 '$d2')"
+	ladder no "servicelb-multinode-pools.l7  same port on one pool: no node is listed for both Services (lb-d1 '$d1', lb-d2 '$d2')"
 fi
 
 # l.8 -------------------------------------------------------------------------
 got="$(kc auth can-i patch services/status --as="system:node:$WORKER" --as-group=system:nodes 2>/dev/null || true)"
 if [ "${got%% *}" = no ]; then
-	ladder ok "b416.l8  can-i patch services/status as system:node:$WORKER: no"
+	ladder ok "servicelb-multinode-pools.l8  can-i patch services/status as system:node:$WORKER: no"
 else
-	ladder no "b416.l8  can-i patch services/status as system:node:$WORKER: ${got:-<no answer>} (want no)"
+	ladder no "servicelb-multinode-pools.l8  can-i patch services/status as system:node:$WORKER: ${got:-<no answer>} (want no)"
 fi
 
 summary lab

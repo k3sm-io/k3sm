@@ -39,20 +39,20 @@
 # rig is hard-coded; every host fact comes from the environment:
 #
 #   K3SM_LAB=1                  required to run at all
-#   K3SM_B46_SSH                ssh destination of the server (user@host or alias)
-#   K3SM_B46_NODE               the server's Kubernetes node name
+#   K3SM_MEMORY_PRESSURE_SSH                ssh destination of the server (user@host or alias)
+#   K3SM_MEMORY_PRESSURE_NODE               the server's Kubernetes node name
 #   KUBECONFIG                  admin kubeconfig for the cluster (driving host)
-#   K3SM_B46_MIN_NODES          nodes that must be Ready (default 2)
-#   K3SM_B46_WORK_DIR           server work dir (default /var/lib/k3sm/server)
-#   K3SM_B46_SERVER_LOG         server daemon log (default /var/log/k3sm/server.log)
-#   K3SM_B46_REMOTE_DIR         server scratch dir for helpers + backups
-#                               (default /var/tmp/k3sm-b46; must be traversable by
+#   K3SM_MEMORY_PRESSURE_MIN_NODES          nodes that must be Ready (default 2)
+#   K3SM_MEMORY_PRESSURE_WORK_DIR           server work dir (default /var/lib/k3sm/server)
+#   K3SM_MEMORY_PRESSURE_SERVER_LOG         server daemon log (default /var/log/k3sm/server.log)
+#   K3SM_MEMORY_PRESSURE_REMOTE_DIR         server scratch dir for helpers + backups
+#                               (default /var/tmp/k3sm-memory-pressure; must be traversable by
 #                               the pod user, since the fill runs from it)
-#   K3SM_B46_EVIDENCE           local evidence dir (default: a new mktemp dir)
-#   K3SM_B46_RATE_MIB           fill rate, MiB/s (default 256)
-#   K3SM_B46_WALL_SECONDS       per-leg wall clock and pod activeDeadlineSeconds
+#   K3SM_MEMORY_PRESSURE_EVIDENCE           local evidence dir (default: a new mktemp dir)
+#   K3SM_MEMORY_PRESSURE_RATE_MIB           fill rate, MiB/s (default 256)
+#   K3SM_MEMORY_PRESSURE_WALL_SECONDS       per-leg wall clock and pod activeDeadlineSeconds
 #                               (default 1200)
-#   K3SM_B46_CP_PROCS           control-plane process names to pin by pid
+#   K3SM_MEMORY_PRESSURE_CP_PROCS           control-plane process names to pin by pid
 #                               (default "kine kube-apiserver kube-controller-manager
 #                               kube-scheduler")
 #   K3SM_ARTIFACT, K3SM_RC_TAG  the binary under test, for the run-log header
@@ -61,13 +61,13 @@
 #   K3SM_LAB_PRINT_MANIFESTS=1  print the fill pod manifests and exit; contacts nothing
 #
 # Workload delivery: the fill and the pcontrol reader are tiny C programs
-# compiled on the server with cc into K3SM_B46_REMOTE_DIR, ad-hoc signed, and
+# compiled on the server with cc into K3SM_MEMORY_PRESSURE_REMOTE_DIR, ad-hoc signed, and
 # run by an `image: native` pod (the pattern the native acceptance gates use for
 # host binaries). Nothing is read by the pod from a file it would need a
 # ConfigMap for.
 #
 # Usage:
-#   K3SM_LAB=1 K3SM_B46_SSH=... K3SM_B46_NODE=... hack/lab/memory-pressure-lab.sh [--leg 1|2]
+#   K3SM_LAB=1 K3SM_MEMORY_PRESSURE_SSH=... K3SM_MEMORY_PRESSURE_NODE=... hack/lab/memory-pressure-lab.sh [--leg 1|2]
 #   hack/lab/memory-pressure-lab.sh --self-test
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -128,7 +128,7 @@ fill_pod_manifest() {
 	cat <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: $2, namespace: $1, labels: {k3sm.io/lab: b46}}
+metadata: {name: $2, namespace: $1, labels: {k3sm.io/lab: memory-pressure}}
 spec:
   nodeName: $NODE
   nodeSelector: {kubernetes.io/os: darwin}
@@ -139,43 +139,43 @@ $3
   containers:
   - name: fill
     image: native
-    command: ["$RDIR/b46-fill", "$RATE_MIB", "$CEILING_BYTES", "95", "$WALL", "$RUN_TOKEN-$2"]
+    command: ["$RDIR/memory-pressure-fill", "$RATE_MIB", "$CEILING_BYTES", "95", "$WALL", "$RUN_TOKEN-$2"]
 EOF
 }
 
 if [ "${K3SM_LAB_PRINT_MANIFESTS:-}" = 1 ]; then
-	NODE="<server-node>" WALL=1200 RDIR=/var/tmp/k3sm-b46 RATE_MIB=256 CEILING_BYTES="<ceiling>" RUN_TOKEN=b46-print
+	NODE="<server-node>" WALL=1200 RDIR=/var/tmp/k3sm-memory-pressure RATE_MIB=256 CEILING_BYTES="<ceiling>" RUN_TOKEN=memory-pressure-print
 	lab_tolerations_header
-	fill_pod_manifest default b46-fill-1 ""
+	fill_pod_manifest default memory-pressure-fill-1 ""
 	echo "---"
-	fill_pod_manifest kube-system b46-fill-2 "  priorityClassName: system-node-critical"
+	fill_pod_manifest kube-system memory-pressure-fill-2 "  priorityClassName: system-node-critical"
 	exit 0
 fi
 
 # ── Lab guard ─────────────────────────────────────────────────────────────────────
 if [ "${K3SM_LAB:-}" != "1" ]; then
-	echo "lab gate: $PENDING_TEXT. Set K3SM_LAB=1 and point K3SM_B46_SSH / K3SM_B46_NODE at the server to run it."
+	echo "lab gate: $PENDING_TEXT. Set K3SM_LAB=1 and point K3SM_MEMORY_PRESSURE_SSH / K3SM_MEMORY_PRESSURE_NODE at the server to run it."
 	exit 3
 fi
 
 # ── Knobs ─────────────────────────────────────────────────────────────────────────
-SSH_DEST="${K3SM_B46_SSH:-}"
-NODE="${K3SM_B46_NODE:-}"
-MIN_NODES="${K3SM_B46_MIN_NODES:-2}"
-WORK_DIR="${K3SM_B46_WORK_DIR:-/var/lib/k3sm/server}"
+SSH_DEST="${K3SM_MEMORY_PRESSURE_SSH:-}"
+NODE="${K3SM_MEMORY_PRESSURE_NODE:-}"
+MIN_NODES="${K3SM_MEMORY_PRESSURE_MIN_NODES:-2}"
+WORK_DIR="${K3SM_MEMORY_PRESSURE_WORK_DIR:-/var/lib/k3sm/server}"
 STATE_DB="$WORK_DIR/db/state.db"
-SERVER_LOG="${K3SM_B46_SERVER_LOG:-/var/log/k3sm/server.log}"
-RDIR="${K3SM_B46_REMOTE_DIR:-/var/tmp/k3sm-b46}"
-EV="${K3SM_B46_EVIDENCE:-}"
-RATE_MIB="${K3SM_B46_RATE_MIB:-256}"
-WALL="${K3SM_B46_WALL_SECONDS:-1200}"
-CP_PROCS="${K3SM_B46_CP_PROCS:-kine kube-apiserver kube-controller-manager kube-scheduler}"
-NS1="${K3SM_B46_NAMESPACE:-default}"
+SERVER_LOG="${K3SM_MEMORY_PRESSURE_SERVER_LOG:-/var/log/k3sm/server.log}"
+RDIR="${K3SM_MEMORY_PRESSURE_REMOTE_DIR:-/var/tmp/k3sm-memory-pressure}"
+EV="${K3SM_MEMORY_PRESSURE_EVIDENCE:-}"
+RATE_MIB="${K3SM_MEMORY_PRESSURE_RATE_MIB:-256}"
+WALL="${K3SM_MEMORY_PRESSURE_WALL_SECONDS:-1200}"
+CP_PROCS="${K3SM_MEMORY_PRESSURE_CP_PROCS:-kine kube-apiserver kube-controller-manager kube-scheduler}"
+NS1="${K3SM_MEMORY_PRESSURE_NAMESPACE:-default}"
 NS2="kube-system"
-RUN_TOKEN="b46-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+RUN_TOKEN="memory-pressure-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 GIB=$((1 << 30))
 
-[ -n "$EV" ] || EV="$(mktemp -d "${TMPDIR:-/tmp}/k3sm-b46-evidence.XXXXXX")"
+[ -n "$EV" ] || EV="$(mktemp -d "${TMPDIR:-/tmp}/k3sm-memory-pressure-evidence.XXXXXX")"
 mkdir -p "$EV"
 
 PASS=0; FAIL=0
@@ -296,8 +296,8 @@ all_nodes_ready() {
 }
 
 # ── Preconditions (exit 2, never a skip) ──────────────────────────────────────────
-[ -n "$SSH_DEST" ] || refuse "K3SM_B46_SSH is unset (the server's ssh destination)"
-[ -n "$NODE" ] || refuse "K3SM_B46_NODE is unset (the server's node name)"
+[ -n "$SSH_DEST" ] || refuse "K3SM_MEMORY_PRESSURE_SSH is unset (the server's ssh destination)"
+[ -n "$NODE" ] || refuse "K3SM_MEMORY_PRESSURE_NODE is unset (the server's node name)"
 command -v kubectl >/dev/null 2>&1 || refuse "kubectl is not on PATH"
 rsh true >/dev/null 2>&1 || refuse "ssh to the server failed"
 # The run must be driven from ANOTHER host, so the watchdog does not starve with
@@ -334,7 +334,7 @@ rsudo backup "sqlite3 '$STATE_DB' \".backup '$RDIR/state.db.bak'\" && sqlite3 '$
 [ "$(tr -d '[:space:]' <"$EV/backup-quick-check.txt")" = "ok" ] || refuse "PRAGMA quick_check on the backup is not ok"
 
 # A copy of the installed binary, for rollback.
-rsudo binary "cp -p \"\$(command -v k3sm)\" '$RDIR/k3sm.pre-b46'" || refuse "could not copy the installed k3sm binary"
+rsudo binary "cp -p \"\$(command -v k3sm)\" '$RDIR/k3sm.pre-memory-pressure'" || refuse "could not copy the installed k3sm binary"
 
 # Host readings, and the free-space floor.
 rsh "sysctl hw.memsize hw.pagesize vm.compressor.pages_compressed_limit vm.compressor.segment.limit vm.swapusage; df -k /System/Volumes/Data /System/Volumes/VM" \
@@ -356,7 +356,7 @@ FILL_C='#include <stdint.h>
 #include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
-/* b46-fill <rate-mib> <ceiling-bytes> <limit-pct> <deadline-s> <token>
+/* memory-pressure-fill <rate-mib> <ceiling-bytes> <limit-pct> <deadline-s> <token>
  * Allocates incompressible memory (arc4random_buf on every page) at a fixed
  * rate, re-touches a rolling window so the pages stay in use, and stops
  * allocating at the byte ceiling or at limit-pct of either compressor limit,
@@ -368,7 +368,7 @@ static uint64_t rd(const char *name) {
 	return v;
 }
 int main(int argc, char **argv) {
-	if (argc < 6) { fprintf(stderr, "usage: b46-fill rate-mib ceiling-bytes limit-pct deadline-s token\n"); return 2; }
+	if (argc < 6) { fprintf(stderr, "usage: memory-pressure-fill rate-mib ceiling-bytes limit-pct deadline-s token\n"); return 2; }
 	uint64_t rate = strtoull(argv[1], 0, 10) << 20, ceil = strtoull(argv[2], 0, 10);
 	int lim = atoi(argv[3]); long dl = atol(argv[4]);
 	size_t pg = (size_t)sysconf(_SC_PAGESIZE), chunk = (size_t)16 << 20;
@@ -376,22 +376,22 @@ int main(int argc, char **argv) {
 	char **chunks = calloc(cap, sizeof *chunks);
 	time_t start = time(NULL); int held = 0;
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	printf("b46-fill pid=%d token=%s start\n", getpid(), argv[5]);
+	printf("memory-pressure-fill pid=%d token=%s start\n", getpid(), argv[5]);
 	for (;;) {
 		struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
-		if (time(NULL) - start >= dl) { printf("b46-fill deadline\n"); return 0; }
+		if (time(NULL) - start >= dl) { printf("memory-pressure-fill deadline\n"); return 0; }
 		uint64_t pl = rd("vm.compressor.pages_compressed_limit"), sl = rd("vm.compressor.segment.limit");
 		int pp = pl ? (int)(rd("vm.compressor.pages_compressed") * 100 / pl) : 0;
 		int sp = sl ? (int)(rd("vm.compressor.segment.total") * 100 / sl) : 0;
 		uint64_t have = (uint64_t)n * chunk;
 		if (!held && (have >= ceil || pp >= lim || sp >= lim)) {
-			held = 1; printf("b46-fill CEILING bytes=%llu pages_pct=%d segments_pct=%d\n", (unsigned long long)have, pp, sp);
+			held = 1; printf("memory-pressure-fill CEILING bytes=%llu pages_pct=%d segments_pct=%d\n", (unsigned long long)have, pp, sp);
 		}
 		if (!held) {
 			size_t per = (size_t)(rate / chunk); if (per < 1) per = 1;
 			for (size_t i = 0; i < per && n < cap; i++) {
 				char *p = mmap(NULL, chunk, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-				if (p == MAP_FAILED) { printf("b46-fill mmap failed\n"); held = 1; break; }
+				if (p == MAP_FAILED) { printf("memory-pressure-fill mmap failed\n"); held = 1; break; }
 				for (size_t o = 0; o < chunk; o += pg) arc4random_buf(p + o, pg);
 				chunks[n++] = p;
 			}
@@ -400,7 +400,7 @@ int main(int argc, char **argv) {
 			char *p = chunks[touch++ % n];
 			for (size_t o = 0; o < chunk; o += pg) arc4random_buf(p + o, 8);
 		}
-		printf("b46-fill bytes=%llu pages_pct=%d segments_pct=%d\n", (unsigned long long)n * chunk, pp, sp);
+		printf("memory-pressure-fill bytes=%llu pages_pct=%d segments_pct=%d\n", (unsigned long long)n * chunk, pp, sp);
 		clock_gettime(CLOCK_MONOTONIC, &t1);
 		long ns = (t1.tv_sec - t0.tv_sec) * 1000000000L + (t1.tv_nsec - t0.tv_nsec);
 		if (ns < 1000000000L) { struct timespec r = {0, 1000000000L - ns}; nanosleep(&r, NULL); }
@@ -410,7 +410,7 @@ PCFLAGS_C='#include <libproc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/proc_info.h>
-/* b46-pcflags <pid>: prints the pid'"'"'s pbsi_flags (PROC_PIDT_SHORTBSDINFO) in hex. */
+/* memory-pressure-pcflags <pid>: prints the pid'"'"'s pbsi_flags (PROC_PIDT_SHORTBSDINFO) in hex. */
 int main(int argc, char **argv) {
 	if (argc < 2) return 2;
 	struct proc_bsdshortinfo si;
@@ -419,9 +419,9 @@ int main(int argc, char **argv) {
 	printf("0x%x\n", si.pbsi_flags);
 	return 0;
 }'
-printf '%s\n' "$FILL_C" | ssh "${SSH_OPTS[@]}" "$SSH_DEST" "cat > $RDIR/b46-fill.c" || refuse "could not stage the fill source"
-printf '%s\n' "$PCFLAGS_C" | ssh "${SSH_OPTS[@]}" "$SSH_DEST" "cat > $RDIR/b46-pcflags.c" || refuse "could not stage the pcflags source"
-rsh "cd '$RDIR' && cc -O2 -o b46-fill b46-fill.c && cc -O2 -o b46-pcflags b46-pcflags.c && codesign -s - -f b46-fill b46-pcflags >/dev/null 2>&1 && chmod 755 b46-fill b46-pcflags" \
+printf '%s\n' "$FILL_C" | ssh "${SSH_OPTS[@]}" "$SSH_DEST" "cat > $RDIR/memory-pressure-fill.c" || refuse "could not stage the fill source"
+printf '%s\n' "$PCFLAGS_C" | ssh "${SSH_OPTS[@]}" "$SSH_DEST" "cat > $RDIR/memory-pressure-pcflags.c" || refuse "could not stage the pcflags source"
+rsh "cd '$RDIR' && cc -O2 -o memory-pressure-fill memory-pressure-fill.c && cc -O2 -o memory-pressure-pcflags memory-pressure-pcflags.c && codesign -s - -f memory-pressure-fill memory-pressure-pcflags >/dev/null 2>&1 && chmod 755 memory-pressure-fill memory-pressure-pcflags" \
 	>"$EV/compile.txt" 2>&1 || refuse "compiling the helpers on the server failed (see $EV/compile.txt)"
 
 # ── The watchdog (driving host) and the deadman (server) ────────────────────────
@@ -438,13 +438,13 @@ fill_pattern() { echo "[b]46-fill .*$RUN_TOKEN${1:+-$1}"; }
 # the process GROUP only when that is provably the fill's own: never an empty,
 # 0 or 1 pgid, and never the group of a recorded control-plane process or of the
 # server daemon (which hosts the runtime). Otherwise it kills the pid alone, and
-# only a pid whose comm is b46-fill.
+# only a pid whose comm is memory-pressure-fill.
 kill_fill() {
 	local protect
 	protect="$(printf '%s\n' "$CP_BEFORE" | cut -d= -f2 | grep -E '^[0-9]+$' | tr '\n' ' ')"
 	rsudo killfill "for p in \$(pgrep -f '$(fill_pattern "${1:-}")'); do
 	c=\$(ps -o comm= -p \$p 2>/dev/null)
-	[ \"\${c##*/}\" = b46-fill ] || continue
+	[ \"\${c##*/}\" = memory-pressure-fill ] || continue
 	g=\$(ps -o pgid= -p \$p 2>/dev/null | tr -d ' ')
 	safe=1
 	case \"\$g\" in ''|0|1) safe=0 ;; esac
@@ -484,7 +484,7 @@ watchdog() {
 			"$(lease_renew kube-system kube-controller-manager)" >>"$EV/watch.tsv"
 		if [ "$readyz_bad" -ge 15 ]; then echo "/readyz failed for ${readyz_bad} s" >"$EV/watchdog.fired"; kill_fill "$pod"; return; fi
 		if [ "$now" -ge "$deadline" ]; then echo "leg wall clock reached" >"$EV/watchdog.fired"; kill_fill "$pod"; return; fi
-		if [ "$ceiling_at" -eq 0 ] && grep -q 'b46-fill CEILING' <<<"$(kc logs -n "$ns" "$pod" 2>/dev/null)"; then ceiling_at="$now"; fi
+		if [ "$ceiling_at" -eq 0 ] && grep -q 'memory-pressure-fill CEILING' <<<"$(kc logs -n "$ns" "$pod" 2>/dev/null)"; then ceiling_at="$now"; fi
 		if [ "$ceiling_at" -ne 0 ] && [ "$phase" = Running ] && [ $((now - ceiling_at)) -ge 120 ]; then
 			echo "fill held at its ceiling for 120 s and neither mechanism acted" >"$EV/watchdog.fired"; kill_fill "$pod"; return
 		fi
@@ -497,13 +497,13 @@ watchdog() {
 # can never fire into leg 2.
 arm_deadman() {
 	local leg="$1" pod="$2"
-	rsudo "deadman-$leg" "cat > '$RDIR/b46-deadman-$leg' <<'EOF'
+	rsudo "deadman-$leg" "cat > '$RDIR/memory-pressure-deadman-$leg' <<'EOF'
 #!/bin/zsh
 sleep \$1
 pkill -KILL -f '$(fill_pattern "$pod")'
 EOF
-chmod 755 '$RDIR/b46-deadman-$leg'
-nohup '$RDIR/b46-deadman-$leg' $((WALL + 300)) >/dev/null 2>&1 &" >/dev/null 2>&1 || refuse "could not arm the server-side deadman for leg $leg"
+chmod 755 '$RDIR/memory-pressure-deadman-$leg'
+nohup '$RDIR/memory-pressure-deadman-$leg' $((WALL + 300)) >/dev/null 2>&1 &" >/dev/null 2>&1 || refuse "could not arm the server-side deadman for leg $leg"
 }
 disarm_deadman() { rsudo "disarm-$1" "pkill -f '[b]46-deadman-$1' || true" >/dev/null 2>&1 || true; }
 
@@ -523,9 +523,9 @@ wait_running() {
 }
 # fill_pid <pod>: the fill's pid, matched by helper name + run token (the
 # bracket keeps the remote shell from matching itself), and accepted only if
-# that pid's comm really is b46-fill.
+# that pid's comm really is memory-pressure-fill.
 fill_pid() {
-	rsh "p=\$(pgrep -f '$(fill_pattern "$1")' | sed -n 1p); [ -n \"\$p\" ] || exit 0; c=\$(ps -o comm= -p \$p); [ \"\${c##*/}\" = b46-fill ] && echo \$p" 2>/dev/null | tr -d '[:space:]'
+	rsh "p=\$(pgrep -f '$(fill_pattern "$1")' | sed -n 1p); [ -n \"\$p\" ] || exit 0; c=\$(ps -o comm= -p \$p); [ \"\${c##*/}\" = memory-pressure-fill ] && echo \$p" 2>/dev/null | tr -d '[:space:]'
 }
 kernel_lines() {
 	# kernel_lines <start> <end|""> : the kernel's out-of-swap lines over a window.
@@ -576,7 +576,7 @@ lease_gaps() {
 
 # ── Leg 1 ─────────────────────────────────────────────────────────────────────────
 leg1() {
-	local pod="b46-fill-1" uid start_srv start_epoch end_srv phase reason evicted_cnt etm comp_at mpmsg_seen taint log_off
+	local pod="memory-pressure-fill-1" uid start_srv start_epoch end_srv phase reason evicted_cnt etm comp_at mpmsg_seen taint log_off
 	echo "==> leg 1: eviction acts first ($NS1/$pod, BestEffort)"
 	rm -f "$EV/watchdog.fired"
 	arm_deadman 1 "$pod"
@@ -640,7 +640,7 @@ leg1() {
 
 # ── Leg 2 ─────────────────────────────────────────────────────────────────────────
 leg2() {
-	local pod="b46-fill-2" start_srv start_epoch pid flags skip_srv exitc log_off
+	local pod="memory-pressure-fill-2" start_srv start_epoch pid flags skip_srv exitc log_off
 	echo "==> leg 2: the kernel picks the marked pod ($NS2/$pod, system-node-critical)"
 	rm -f "$EV/watchdog.fired"
 	disarm_deadman 1
@@ -651,7 +651,7 @@ leg2() {
 	wait_running "$NS2" "$pod" || { ladder no "l2.start  the fill pod never reached Running"; return 1; }
 	pid="$(fill_pid "$pod")"
 	echo "fill pid: ${pid:-unknown}" >"$EV/leg2-pid.txt"
-	flags="$(rsudo pcflags "'$RDIR/b46-pcflags' '$pid'" 2>/dev/null | tr -d '[:space:]')"
+	flags="$(rsudo pcflags "'$RDIR/memory-pressure-pcflags' '$pid'" 2>/dev/null | tr -d '[:space:]')"
 	if [ -n "$pid" ] && [[ "$flags" =~ ^0x[0-9a-fA-F]+$ ]] && [ $((flags & 0x600)) -eq $((0x600)) ]; then
 		ladder ok "l2.mark  fill pid $pid reads pbsi_flags=$flags (pcontrol KILL)"
 	else ladder no "l2.mark  fill pid ${pid:-unknown} reads pbsi_flags=${flags:-unreadable}, want (flags & 0x600) == 0x600"; fi

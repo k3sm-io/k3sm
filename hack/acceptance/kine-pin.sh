@@ -4,18 +4,18 @@
 #
 # What it proves, in seven legs:
 #
-#   b69.1 LINT       ONE kine pin, >=0.16.x, built CGO_ENABLED=0, with the startup-VACUUM
+#   kine-pin.1 LINT       ONE kine pin, >=0.16.x, built CGO_ENABLED=0, with the startup-VACUUM
 #                    opt-out on the shipped SQLite DSN.
-#   b69.2 FORWARD    a production-shaped datastore written and CHURNED by the superseded
+#   kine-pin.2 FORWARD    a production-shaped datastore written and CHURNED by the superseded
 #                    pin is fully readable — and writable — by the new one.
-#   b69.3 DOWNGRADE  the superseded pin can still read a datastore the new pin created
+#   kine-pin.3 DOWNGRADE  the superseded pin can still read a datastore the new pin created
 #                    and migrated (the rollback half; not implied by FORWARD).
-#   b69.4 SNAPSHOT   the pre-migration backup drains the WAL, verifies the copy, is
+#   kine-pin.4 SNAPSHOT   the pre-migration backup drains the WAL, verifies the copy, is
 #                    write-once across re-boots, and REFUSES on a nearly-full volume.
-#   b69.5 DEP-LINT   the shipped kine binary links no mattn/go-sqlite3.
-#   b69.6 MARKER     a kine staged with a stale/absent version marker is RE-STAGED, and
+#   kine-pin.5 DEP-LINT   the shipped kine binary links no mattn/go-sqlite3.
+#   kine-pin.6 MARKER     a kine staged with a stale/absent version marker is RE-STAGED, and
 #                    the new marker records the nocgo variant.
-#   b69.7 REAP       no kine the legs above started is still alive when they are done.
+#   kine-pin.7 REAP       no kine the legs above started is still alive when they are done.
 #
 # red-at-main: pkg/executor/executor.go carries TWO pins (DefaultKineVersion v1.14.2 +
 # DefaultKineVersionHA v0.16.3), ensureKineInto builds CGO_ENABLED=1 and short-circuits
@@ -30,7 +30,7 @@
 #   *** GOPROXY REQUIREMENT (not optional) ***
 # The superseded pin, kine v1.14.2, has NO corresponding upstream git tag: it resolves
 # only through a module proxy that already carries it (the provenance finding). With
-# GOPROXY=direct — or a cold proxy — the b69.2/b69.3 fixture build CANNOT succeed, and
+# GOPROXY=direct — or a cold proxy — the kine-pin.2/kine-pin.3 fixture build CANNOT succeed, and
 # this script says so explicitly rather than surfacing an opaque resolution error.
 #
 # Usage: hack/acceptance/kine-pin.sh
@@ -44,7 +44,7 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm kine pin acceptance (kine single-pin collapse: >=0.16.x, CGO_ENABLED=0, migration-safe)"
 
-WORK="$(mktemp -d /tmp/b69.XXXXXX)"
+WORK="$(mktemp -d /tmp/kine-pin.XXXXXX)"
 # The scratch GOPATHs below hold only bin/ — GOMODCACHE stays on the shared, already
 # warm module cache, so the two fixture builds do not re-download the world AND the
 # cleanup does not have to fight the module cache's read-only trees.
@@ -75,7 +75,7 @@ name_pids() {
 # the target explicitly so the gate measures the architecture k3sm actually ships.
 export GOOS=darwin GOARCH=arm64
 
-# ---- b69.1 — LINT: one pin, >=0.16.x, nocgo, vacuum opt-out ------------------
+# ---- kine-pin.1 — LINT: one pin, >=0.16.x, nocgo, vacuum opt-out ------------------
 lint_ok=true
 
 pins="$(grep -nE '^\s*DefaultKineVersion[A-Za-z]*\s*=' "$EXEC_PKG/executor.go" || true)"
@@ -139,9 +139,9 @@ if grep -q 'KINE_VERSION:=v1.14.2' "$REPO_ROOT/hack/lib/clusterup.sh"; then
 fi
 
 if $lint_ok; then
-	ladder ok "b69.1  ONE kine pin ($KINE_PIN, >=0.16.x), CGO_ENABLED=0 child build, marker-gated staging, VACUUM opt-out"
+	ladder ok "kine-pin.1  ONE kine pin ($KINE_PIN, >=0.16.x), CGO_ENABLED=0 child build, marker-gated staging, VACUUM opt-out"
 else
-	ladder no "b69.1  ONE kine pin (>=0.16.x), CGO_ENABLED=0 child build, marker-gated staging, VACUUM opt-out"
+	ladder no "kine-pin.1  ONE kine pin (>=0.16.x), CGO_ENABLED=0 child build, marker-gated staging, VACUUM opt-out"
 	echo "----------------------------------------"
 	echo "kine pin: the lint leg is red — the compat legs below would measure the wrong build" >&2
 	echo "kine pin: $PASS passed, $FAIL failed" >&2
@@ -201,8 +201,8 @@ if ! KINE_OLD="$(build_kine "$OLD_PIN" 1 "$GOPATH_OLD")"; then
 	echo "kine pin: resolve it, and no amount of retrying will change that." >&2
 	echo "kine pin: go install output:" >&2
 	tail -20 "$GOPATH_OLD.log" >&2 || true
-	ladder no "b69.2  FORWARD: old-pin datastore served by the new pin"
-	ladder no "b69.3  DOWNGRADE: new-pin datastore served by the old pin"
+	ladder no "kine-pin.2  FORWARD: old-pin datastore served by the new pin"
+	ladder no "kine-pin.3  DOWNGRADE: new-pin datastore served by the old pin"
 	echo "----------------------------------------"
 	echo "kine pin: $PASS passed, $FAIL failed" >&2
 	exit 1
@@ -212,8 +212,8 @@ echo "==> building the target pin ($NEW_PIN, CGO_ENABLED=0) — the shipped buil
 if ! KINE_NEW="$(build_kine "$NEW_PIN" 0 "$GOPATH_NEW")"; then
 	echo "kine pin: could not build kine $NEW_PIN (CGO_ENABLED=0):" >&2
 	tail -20 "$GOPATH_NEW.log" >&2 || true
-	ladder no "b69.2  FORWARD: old-pin datastore served by the new pin"
-	ladder no "b69.3  DOWNGRADE: new-pin datastore served by the old pin"
+	ladder no "kine-pin.2  FORWARD: old-pin datastore served by the new pin"
+	ladder no "kine-pin.3  DOWNGRADE: new-pin datastore served by the old pin"
 	echo "----------------------------------------"
 	echo "kine pin: $PASS passed, $FAIL failed" >&2
 	exit 1
@@ -222,15 +222,15 @@ export K3SM_KINE_OLD="$KINE_OLD" K3SM_KINE_NEW="$KINE_NEW"
 echo "    old: $KINE_OLD"
 echo "    new: $KINE_NEW"
 
-# ---- b69.2 — FORWARD ---------------------------------------------------------
+# ---- kine-pin.2 — FORWARD ---------------------------------------------------------
 # A HARD STOP, not just a red leg: a genuine forward incompatibility means the collapse
 # must escalate to the phased additive cycle, and running the remaining legs would only
 # bury that verdict under other output.
 if run_test "$WORK/forward.log" -tags kinecompat ./pkg/executor/ -run TestKineCompatForward -count=1 -v \
 		&& grep -q '^--- PASS: TestKineCompatForward' "$WORK/forward.log"; then
-	ladder ok "b69.2  FORWARD: production-shaped old-pin datastore (churn + tombstones) round-trips on $NEW_PIN"
+	ladder ok "kine-pin.2  FORWARD: production-shaped old-pin datastore (churn + tombstones) round-trips on $NEW_PIN"
 else
-	ladder no "b69.2  FORWARD: production-shaped old-pin datastore round-trips on $NEW_PIN"
+	ladder no "kine-pin.2  FORWARD: production-shaped old-pin datastore round-trips on $NEW_PIN"
 	echo "----------------------------------------" >&2
 	echo "kine pin: FORWARD compatibility FAILED. If this is not a harness bug, the collapse HALTS:" >&2
 	echo "kine pin: it escalates to the phased additive cycle (ADD -> dual-read -> CUT -> DROP)." >&2
@@ -240,16 +240,16 @@ else
 	exit 1
 fi
 
-# ---- b69.3 — DOWNGRADE -------------------------------------------------------
+# ---- kine-pin.3 — DOWNGRADE -------------------------------------------------------
 if run_test "$WORK/downgrade.log" -tags kinecompat ./pkg/executor/ -run TestKineCompatDowngrade -count=1 -v \
 		&& grep -q '^--- PASS: TestKineCompatDowngrade' "$WORK/downgrade.log"; then
-	ladder ok "b69.3  DOWNGRADE: a $NEW_PIN-written+migrated datastore still round-trips on $OLD_PIN"
+	ladder ok "kine-pin.3  DOWNGRADE: a $NEW_PIN-written+migrated datastore still round-trips on $OLD_PIN"
 else
-	ladder no "b69.3  DOWNGRADE: a $NEW_PIN-written+migrated datastore still round-trips on $OLD_PIN"
+	ladder no "kine-pin.3  DOWNGRADE: a $NEW_PIN-written+migrated datastore still round-trips on $OLD_PIN"
 	tail -40 "$WORK/downgrade.log" >&2 || true
 fi
 
-# ---- b69.4 — SNAPSHOT --------------------------------------------------------
+# ---- kine-pin.4 — SNAPSHOT --------------------------------------------------------
 # The pre-migration backup: WAL drained (TRUNCATE, asserted), copy integrity-checked
 # before it takes the final name, write-once across re-boots, old kine binary preserved,
 # and the free-space floor REFUSING rather than half-writing.
@@ -266,16 +266,16 @@ if run_test "$WORK/snapshot.log" ./pkg/executor/ -run 'TestKineSnapshot|TestReco
 		snap_ok=false
 	fi
 	if $snap_ok; then
-		ladder ok "b69.4  SNAPSHOT: WAL drained + copy integrity-checked + write-once + old kine preserved + free-space refusal"
+		ladder ok "kine-pin.4  SNAPSHOT: WAL drained + copy integrity-checked + write-once + old kine preserved + free-space refusal"
 	else
-		ladder no "b69.4  SNAPSHOT: WAL drained + copy integrity-checked + write-once + old kine preserved + free-space refusal"
+		ladder no "kine-pin.4  SNAPSHOT: WAL drained + copy integrity-checked + write-once + old kine preserved + free-space refusal"
 	fi
 else
-	ladder no "b69.4  SNAPSHOT: WAL drained + copy integrity-checked + write-once + old kine preserved + free-space refusal"
+	ladder no "kine-pin.4  SNAPSHOT: WAL drained + copy integrity-checked + write-once + old kine preserved + free-space refusal"
 	tail -40 "$WORK/snapshot.log" >&2 || true
 fi
 
-# ---- b69.5 — DEP-LINT --------------------------------------------------------
+# ---- kine-pin.5 — DEP-LINT --------------------------------------------------------
 # The whole point of the collapse: the unmaintained cgo mattn/go-sqlite3 is gone from
 # every shipped artifact. Read the BUILT binary's module list, not the source.
 mods="$(go version -m "$KINE_NEW" || true)"
@@ -294,24 +294,24 @@ if (cd "$REPO_ROOT" && grep -q 'github.com/mattn/go-sqlite3' <<<"$(go list -deps
 	dep_ok=false
 fi
 if $dep_ok; then
-	ladder ok "b69.5  DEP-LINT: the shipped kine links modernc.org/sqlite and NO mattn/go-sqlite3"
+	ladder ok "kine-pin.5  DEP-LINT: the shipped kine links modernc.org/sqlite and NO mattn/go-sqlite3"
 else
-	ladder no "b69.5  DEP-LINT: the shipped kine links modernc.org/sqlite and NO mattn/go-sqlite3"
+	ladder no "kine-pin.5  DEP-LINT: the shipped kine links modernc.org/sqlite and NO mattn/go-sqlite3"
 fi
 
-# ---- b69.6 — MARKER ----------------------------------------------------------
+# ---- kine-pin.6 — MARKER ----------------------------------------------------------
 # A real ensureKineInto over a stale staging: the binary is replaced by a fresh nocgo
 # build and the marker records the pin + variant. This is the leg that proves the
 # collapse REACHES a node that has already booted.
 if run_test "$WORK/marker.log" -tags kinecompat ./pkg/executor/ -run TestEnsureKineIntoRestagesStaleMarker -count=1 -v -timeout 15m \
 		&& grep -q '^--- PASS: TestEnsureKineIntoRestagesStaleMarker' "$WORK/marker.log"; then
-	ladder ok "b69.6  MARKER: a stale/unmarked kine is re-staged; the new marker records $NEW_PIN nocgo"
+	ladder ok "kine-pin.6  MARKER: a stale/unmarked kine is re-staged; the new marker records $NEW_PIN nocgo"
 else
-	ladder no "b69.6  MARKER: a stale/unmarked kine is re-staged; the new marker records $NEW_PIN nocgo"
+	ladder no "kine-pin.6  MARKER: a stale/unmarked kine is re-staged; the new marker records $NEW_PIN nocgo"
 	tail -40 "$WORK/marker.log" >&2 || true
 fi
 
-# ---- b69.7 — REAP ------------------------------------------------------------
+# ---- kine-pin.7 — REAP ------------------------------------------------------------
 # Every kine the legs above started must be gone now. A leaked one holds its port and
 # its temp-dir datastore for as long as the machine stays up, and bring-up refuses a
 # datastore port it finds held — so one run's leftover becomes the next run's
@@ -323,9 +323,9 @@ fi
 # pre-flight does.
 POST_ORPHANS="$(fixture_kine_pids)"
 if [ -z "$POST_ORPHANS" ]; then
-	ladder ok "b69.7  REAP: every kine the compat legs started was reaped with the test that started it"
+	ladder ok "kine-pin.7  REAP: every kine the compat legs started was reaped with the test that started it"
 else
-	ladder no "b69.7  REAP: every kine the compat legs started was reaped with the test that started it"
+	ladder no "kine-pin.7  REAP: every kine the compat legs started was reaped with the test that started it"
 	echo "  these outlived the test binary that spawned them:" >&2
 	name_pids "$POST_ORPHANS"
 	echo "  kill them by hand ($(echo "$POST_ORPHANS" | tr "\n" " ")); this gate does not reap what it cannot attribute" >&2

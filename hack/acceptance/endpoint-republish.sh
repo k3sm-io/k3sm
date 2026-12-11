@@ -63,12 +63,12 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm endpoint republish acceptance (a node republishes its mesh endpoint when its address changes)"
 
-# ---- b283.0 — the gate parses and its sources exist -------------------------
+# ---- endpoint-republish.0 — the gate parses and its sources exist -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$K3SM_ROOT/pkg/bootstrap/meshendpoint.go" ] || b0=no
 [ -f "$K3SM_ROOT/cmd/k3sm/meshrefresh.go" ] || b0=no
-ladder "$b0" "b283.0  gate parses (bash -n) + pkg/bootstrap/meshendpoint.go + cmd/k3sm/meshrefresh.go present"
+ladder "$b0" "endpoint-republish.0  gate parses (bash -n) + pkg/bootstrap/meshendpoint.go + cmd/k3sm/meshrefresh.go present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "endpoint republish: the gate or its wiring source is missing/unparseable — nothing else can run" >&2
@@ -76,7 +76,7 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b283.pre — the cross-repo precondition --------------------------------
+# ---- endpoint-republish.pre — the cross-repo precondition --------------------------------
 # The behaviour spans three repos and they only meet through the workspace
 # go.work, so a standalone k3sm clone cannot prove it — its absence is a hard FAIL,
 # never a skip, or "green" would mean "endpoint republish was not checked".
@@ -84,14 +84,14 @@ pre=ok
 [ -f "$WS_ROOT/go.work" ] || pre=no
 [ -d "$APIS_ROOT" ] || pre=no
 [ -d "$DNET_ROOT" ] || pre=no
-ladder "$pre" "b283.pre  workspace go.work + sibling apis and darwin-net present ($WS_ROOT)"
+ladder "$pre" "endpoint-republish.pre  workspace go.work + sibling apis and darwin-net present ($WS_ROOT)"
 if [ "$FAIL" -ne 0 ]; then
 	echo "----------------------------------------"
 	echo "endpoint republish: $PASS passed, $FAIL failed (cross-repo preconditions unmet)" >&2
 	exit 1
 fi
 
-# ---- b283.1 — the WIRING, read straight out of the source ------------------
+# ---- endpoint-republish.1 — the WIRING, read straight out of the source ------------------
 # Structural pins for the three properties a later edit would quietly undo: the
 # listener verifies client certificates, the handler reads VerifiedChains (never
 # PeerCertificates — the difference between enforced and decorative mTLS), and the
@@ -99,7 +99,7 @@ fi
 w=ok
 grep -qE 'ClientAuth:\s+tls\.VerifyClientCertIfGiven' "$K3SM_ROOT/pkg/bootstrap/meshendpoint.go" || w=no
 grep -qE 'bootstrap\.ListenerTLSConfig\(servingChain, h\.Signing\.CertPEM\)' "$K3SM_ROOT/cmd/k3sm/enroll.go" || w=no
-ladder "$w" "b283.1  the bootstrap listener verifies node client certificates against the signing CA"
+ladder "$w" "endpoint-republish.1  the bootstrap listener verifies node client certificates against the signing CA"
 
 v=ok
 grep -qE 'r\.TLS\.VerifiedChains' "$K3SM_ROOT/pkg/bootstrap/meshendpoint.go" || v=no
@@ -111,13 +111,13 @@ if grep -qE 'r\.TLS\.PeerCertificates' "$K3SM_ROOT/pkg/bootstrap/meshendpoint.go
 grep -qE 'AuthorizeMeshPeerWrite\(certNode, bodyNode\)' <<<"$(sed -n '/^func (s \*Server) authorizeNodeSelf(/,/^}/p' "$K3SM_ROOT/pkg/bootstrap/meshendpoint.go")" || v=no
 grep -qE 's\.verifiedNodeLeaf\(w, r, ' <<<"$(sed -n '/^func (s \*Server) handleMeshEndpoint(/,/^}/p' "$K3SM_ROOT/pkg/bootstrap/meshendpoint.go")" || v=no
 grep -qE 's\.authorizeNodeSelf\(w, leaf, req\.NodeName, ' <<<"$(sed -n '/^func (s \*Server) handleMeshEndpoint(/,/^}/p' "$K3SM_ROOT/pkg/bootstrap/meshendpoint.go")" || v=no
-ladder "$v" "b283.1  the handler authorizes on VerifiedChains (never PeerCertificates) + AuthorizeMeshPeerWrite"
+ladder "$v" "endpoint-republish.1  the handler authorizes on VerifiedChains (never PeerCertificates) + AuthorizeMeshPeerWrite"
 
 s=ok
 grep -qE 'refresher:\s+newServerEndpointRefresher\(' "$K3SM_ROOT/cmd/k3sm/servermesh.go" || s=no
 grep -qE 'newWorkerEndpointRefresher\(' "$K3SM_ROOT/cmd/k3sm/agent.go" || s=no
 grep -qE 'in\.refresher\.Run\(ctx\)' "$K3SM_ROOT/cmd/k3sm/agent.go" || s=no
-ladder "$s" "b283.1  bringUpMesh starts the endpoint refresher for BOTH roles"
+ladder "$s" "endpoint-republish.1  bringUpMesh starts the endpoint refresher for BOTH roles"
 
 # ---- Go leg runner ---------------------------------------------------------
 # GOARCH is pinned to arm64: a Mac whose Go toolchain is itself x86_64-under-Rosetta
@@ -153,23 +153,23 @@ run_test() {
 	fi
 }
 
-# ---- b283.2 — k3sm (CGO_ENABLED=1) -----------------------------------------
+# ---- endpoint-republish.2 — k3sm (CGO_ENABLED=1) -----------------------------------------
 # The security table is the leg that matters most: it is the whole authentication
 # of a LAN-reachable write path into the object that decides where every peer sends
 # a node's pod traffic. The minimum subtest count is pinned at 7 so a row deleted
 # from the table reddens the gate rather than shrinking it silently.
-run_test "b283.2" 7 TestMeshEndpointVerbAuthAndGuard ./pkg/bootstrap/ "$K3SM_ROOT" 1
-run_test "b283.2" 5 TestMeshEndpointRefresherRepublishesOnChange ./cmd/k3sm/ "$K3SM_ROOT" 1
-run_test "b283.2" 0 TestServerMeshEndpointNeverPicksATunnel ./cmd/k3sm/ "$K3SM_ROOT" 1
+run_test "endpoint-republish.2" 7 TestMeshEndpointVerbAuthAndGuard ./pkg/bootstrap/ "$K3SM_ROOT" 1
+run_test "endpoint-republish.2" 5 TestMeshEndpointRefresherRepublishesOnChange ./cmd/k3sm/ "$K3SM_ROOT" 1
+run_test "endpoint-republish.2" 0 TestServerMeshEndpointNeverPicksATunnel ./cmd/k3sm/ "$K3SM_ROOT" 1
 
-# ---- b283.3 — apis (CGO_ENABLED=0) -----------------------------------------
-run_test "b283.3" 0 TestMeshPeerEndpointMustBeHostPort ./net/v1/ "$APIS_ROOT" 0
+# ---- endpoint-republish.3 — apis (CGO_ENABLED=0) -----------------------------------------
+run_test "endpoint-republish.3" 0 TestMeshPeerEndpointMustBeHostPort ./net/v1/ "$APIS_ROOT" 0
 
-# ---- b283.4 — darwin-net (CGO_ENABLED=0) -----------------------------------
+# ---- endpoint-republish.4 — darwin-net (CGO_ENABLED=0) -----------------------------------
 # The reconcile side needs no change to accept a refreshed endpoint; these two pin
 # that it still does not, and that the resync fan-out stays one Reconcile per tick.
-run_test "b283.4" 0 TestMeshWatcherCoalescesResync ./pkg/mesh/ "$DNET_ROOT" 0
-run_test "b283.4" 0 TestMeshReconcileDoesNotStompRoamedEndpoint ./pkg/mesh/ "$DNET_ROOT" 0
+run_test "endpoint-republish.4" 0 TestMeshWatcherCoalescesResync ./pkg/mesh/ "$DNET_ROOT" 0
+run_test "endpoint-republish.4" 0 TestMeshReconcileDoesNotStompRoamedEndpoint ./pkg/mesh/ "$DNET_ROOT" 0
 
 # ============================================================================
 # INTEGRATION TIER — TWO MACS (K3SM_LAB=1).
@@ -179,9 +179,9 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	echo "----------------------------------------"
 	echo "INTEGRATION tier (TWO MACS; set K3SM_LAB=1 on the control-plane Mac to run):"
-	lab_pending "b283.L0  a joined worker is Ready and its MeshPeer names its current LAN address"
-	lab_pending "b283.L1  after the worker's LAN address changes, its MeshPeer endpoint follows within 120s"
-	lab_pending "b283.L2  \`kubectl logs\` of a pod on that worker succeeds from the control-plane Mac afterwards"
+	lab_pending "endpoint-republish.L0  a joined worker is Ready and its MeshPeer names its current LAN address"
+	lab_pending "endpoint-republish.L1  after the worker's LAN address changes, its MeshPeer endpoint follows within 120s"
+	lab_pending "endpoint-republish.L2  \`kubectl logs\` of a pod on that worker succeeds from the control-plane Mac afterwards"
 	echo
 	echo "  The procedure, run by hand on the two-Mac lab (it needs a real address change,"
 	echo "  which no single-host harness can produce):"
@@ -207,9 +207,9 @@ else
 	echo "a SECOND machine, and its assertion is that a peer on the FIRST one follows it."
 	echo "Run the numbered procedure printed by this gate without K3SM_LAB=1, and record the"
 	echo "result on the item. Nothing is asserted here, so nothing is claimed here."
-	lab_pending "b283.L0  a joined worker is Ready and its MeshPeer names its current LAN address"
-	lab_pending "b283.L1  after the worker's LAN address changes, its MeshPeer endpoint follows within 120s"
-	lab_pending "b283.L2  \`kubectl logs\` of a pod on that worker succeeds from the control-plane Mac afterwards"
+	lab_pending "endpoint-republish.L0  a joined worker is Ready and its MeshPeer names its current LAN address"
+	lab_pending "endpoint-republish.L1  after the worker's LAN address changes, its MeshPeer endpoint follows within 120s"
+	lab_pending "endpoint-republish.L2  \`kubectl logs\` of a pod on that worker succeeds from the control-plane Mac afterwards"
 fi
 
 echo "----------------------------------------"

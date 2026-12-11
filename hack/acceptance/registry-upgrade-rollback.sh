@@ -53,7 +53,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 GATE_NAME=B1027
 USER_NAME=k3sm
-PASSWORD="b1027-$$-leg"
+PASSWORD="registry-upgrade-rollback-$$-leg"
 TEMP_REPO=rollback/one
 CONTROL_REPO=rollback/two
 
@@ -145,7 +145,7 @@ self_test() {
 
 	rd_self_test || bad=1
 
-	t="$(mktemp -d "${TMPDIR:-/tmp}/b1027-self-test.XXXXXX")"
+	t="$(mktemp -d "${TMPDIR:-/tmp}/registry-upgrade-rollback-self-test.XXXXXX")"
 	root="$t/store"
 	RD_SERVED="$t/served"
 	# The lines zot v2.1.22 writes, trimmed: read from a run over a store with a temp.
@@ -304,7 +304,7 @@ usage: K3SM_LAB=1 hack/acceptance/registry-upgrade-rollback.sh --lab \
   --server-lan  the server's LAN address, which the worker joins (port 9345)
   --evidence    absolute, empty or absent: ../k3sm-io.scratch/B1027-evidence-<date>/
   --server-work / --worker-work  absolute scratch directory on that host, empty or
-                absent (default /tmp/b1027-<run>-server and -worker); removed at the end
+                absent (default /tmp/registry-upgrade-rollback-<run>-server and -worker); removed at the end
   --gc-wait     seconds from the new server's start to wait for its first GC sweep
                 (default 4500: the sweep comes one grace plus a sixtieth after start)
   --zot-gc-wait seconds to wait, after the rollback, for zot's GC report (default 1800);
@@ -373,7 +373,7 @@ class Layout:
         return d
     def image(s, docker, layers, osname, entry=None):
         cfg = {"architecture": "arm64", "os": osname, "rootfs": {"type": "layers", "diff_ids": [l[1] for l in layers]},
-               "config": {"Labels": {"io.k3sm.b1027.run": s.run, "io.k3sm.b1027.layout": s.name}}}
+               "config": {"Labels": {"io.k3sm.registry-upgrade-rollback.run": s.run, "io.k3sm.registry-upgrade-rollback.layout": s.name}}}
         if entry: cfg["config"]["Entrypoint"] = entry
         cb = json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()
         m = {"schemaVersion": 2, "mediaType": D_M if docker else OCI_M,
@@ -397,18 +397,18 @@ if cmd == "gen":
     rnd = lambda tag: os.urandom(262144) + (run + tag).encode()
     dig = {}
     L = Layout(out, "index", run)
-    dar = L.image(False, [layer([("bin/hello-http", hb, 0o755)])], "darwin", ["/bin/hello-http", "--id", "b1027-index", "--addr", ":8080"])
-    lin = L.image(False, [layer([("b1027/linux", rnd("linux"), 0o644)])], "linux")
+    dar = L.image(False, [layer([("bin/hello-http", hb, 0o755)])], "darwin", ["/bin/hello-http", "--id", "registry-upgrade-rollback-index", "--addr", ":8080"])
+    lin = L.image(False, [layer([("registry-upgrade-rollback/linux", rnd("linux"), 0o644)])], "linux")
     dar["platform"] = {"os": "darwin", "architecture": "arm64"}; lin["platform"] = {"os": "linux", "architecture": "arm64"}
     ib = json.dumps({"schemaVersion": 2, "mediaType": OCI_I, "manifests": [dar, lin]}, separators=(",", ":")).encode()
     L.top({"mediaType": OCI_I, "digest": L.put(ib), "size": len(ib)})
     dig["index"], dig["index.darwin"], dig["index.linux"] = sha(ib), dar["digest"], lin["digest"]
     tar_dir(L.dir, os.path.join(out, "index.tar"))
-    D = Layout(out, "docker", run); d = D.image(True, [layer([("b1027/docker", rnd("docker"), 0o644)])], "linux"); D.top(d); dig["docker"] = d["digest"]
-    shared = layer([("b1027/shared", rnd("shared"), 0o644)])
+    D = Layout(out, "docker", run); d = D.image(True, [layer([("registry-upgrade-rollback/docker", rnd("docker"), 0o644)])], "linux"); D.top(d); dig["docker"] = d["digest"]
+    shared = layer([("registry-upgrade-rollback/shared", rnd("shared"), 0o644)])
     for n in ("shared-a", "shared-b", "pushed", "gc"):
         X = Layout(out, n, run)
-        x = X.image(False, [shared] if n.startswith("shared") else [layer([("b1027/" + n, rnd(n), 0o644)])], "linux")
+        x = X.image(False, [shared] if n.startswith("shared") else [layer([("registry-upgrade-rollback/" + n, rnd(n), 0o644)])], "linux")
         X.top(x); dig[n] = x["digest"]
     with open(os.path.join(out, "digests.txt"), "w") as f:
         for k in sorted(dig): f.write("%s %s\n" % (k, dig[k]))
@@ -730,7 +730,7 @@ copy_kubeconfig() {
 		return 0
 	}
 	KUBE_COPIES=$((KUBE_COPIES + 1))
-	printf '%s\n' "$cfg" | bounded "$STEP_TIMEOUT" rsh_raw "$WORKER" "umask 077; mkdir -p ~/.kube; if [ -f ~/.kube/config ]; then cp ~/.kube/config ~/.kube/config.b1027-$RUN-$KUBE_COPIES; fi; cat >~/.kube/config" ||
+	printf '%s\n' "$cfg" | bounded "$STEP_TIMEOUT" rsh_raw "$WORKER" "umask 077; mkdir -p ~/.kube; if [ -f ~/.kube/config ]; then cp ~/.kube/config ~/.kube/config.registry-upgrade-rollback-$RUN-$KUBE_COPIES; fi; cat >~/.kube/config" ||
 		echo "note: could not copy the admin kubeconfig to the worker"
 }
 # roll <set> <label>: the worker, then the server (workers first); both
@@ -771,7 +771,7 @@ pod_yaml() { # <name> <image> <policy>
 	cat <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: $1, namespace: $NS, labels: {app: b1027}}
+metadata: {name: $1, namespace: $NS, labels: {app: registry-upgrade-rollback}}
 spec:
   nodeName: $WORKER_NODE
   nodeSelector: {kubernetes.io/os: darwin}
@@ -1274,7 +1274,7 @@ s_f1() {
 		echo "note: no listing to untag from"
 		rc=1
 	fi
-	case "$P" in b1027-[0-9]*) ;; *) return 1 ;; esac
+	case "$P" in registry-upgrade-rollback-[0-9]*) ;; *) return 1 ;; esac
 	root_run "$SERVER" "$SERVER_WORK" cleanup-store "$STEP_TIMEOUT" 3</dev/null <<EOF || rc=1
 rm -rf $(quoted "$STORE/$P")
 EOF
@@ -1283,7 +1283,7 @@ EOF
 	if [ "$KUBE_COPIES" -gt 0 ]; then
 		local i=1 files=""
 		while [ "$i" -le "$KUBE_COPIES" ]; do
-			files="$files ~/.kube/config.b1027-$RUN-$i"
+			files="$files ~/.kube/config.registry-upgrade-rollback-$RUN-$i"
 			i=$((i + 1))
 		done
 		bounded "$STEP_TIMEOUT" rsh_raw "$WORKER" "rm -f$files" </dev/null || rc=1
@@ -1339,32 +1339,32 @@ lab_main() {
 	[ -n "$OLD_VER" ] && [ -n "$NEW_VER" ] || lab_refuse "a set's k3sm does not report its version"
 	[ "$OLD_VER" != "$NEW_VER" ] || lab_refuse "the two sets report one version ($OLD_VER), so a roll cannot be told from none"
 	for a in python3 shasum tar curl htpasswd; do command -v "$a" >/dev/null 2>&1 || lab_refuse "$a not found"; done
-	[ -n "${K3SM_B1027_HELLO:-}" ] || command -v go >/dev/null 2>&1 || lab_refuse "go not found; the pod fixture is built here"
+	[ -n "${K3SM_REGISTRY_UPGRADE_ROLLBACK_HELLO:-}" ] || command -v go >/dev/null 2>&1 || lab_refuse "go not found; the pod fixture is built here"
 	if [ "$SERVER" != local ] || [ "$WORKER" != local ]; then
 		command -v ssh >/dev/null 2>&1 && command -v scp >/dev/null 2>&1 || lab_refuse "ssh and scp are required"
 	fi
 
 	RUN="$(date -u +%m%d%H%M%S)"
-	P="b1027-$RUN"
-	NS="b1027-$RUN"
+	P="registry-upgrade-rollback-$RUN"
+	NS="registry-upgrade-rollback-$RUN"
 	REG="registry-k3sm:6450"
 	RUN_REPOS="index docker shared-a shared-b pushed app buildx mounted"
-	: "${SERVER_WORK:=/tmp/b1027-$RUN-server}"
-	: "${WORKER_WORK:=/tmp/b1027-$RUN-worker}"
+	: "${SERVER_WORK:=/tmp/registry-upgrade-rollback-$RUN-server}"
+	: "${WORKER_WORK:=/tmp/registry-upgrade-rollback-$RUN-worker}"
 	for a in "$SERVER_WORK" "$WORKER_WORK"; do
 		case "$a" in *[!A-Za-z0-9_./-]* | "" | /) lab_refuse "a work directory must be a plain absolute path (got '$a')" ;; /*) ;; *) lab_refuse "a work directory must be absolute (got '$a')" ;; esac
 		case "$a/" in "$EVIDENCE"/*) lab_refuse "a work directory must not be inside the evidence directory" ;; esac
 	done
 	if [ -d "$EVIDENCE" ] && [ -n "$(ls -A "$EVIDENCE")" ]; then lab_refuse "the evidence directory $EVIDENCE is not empty"; fi
-	STEP_TIMEOUT="${K3SM_B1027_STEP_TIMEOUT:-120}"
-	INSTALL_TIMEOUT="${K3SM_B1027_INSTALL_TIMEOUT:-900}"
-	ZOT_START_WAIT="${K3SM_B1027_ZOT_START_WAIT:-180}"
-	REGISTRY_WAIT="${K3SM_B1027_REGISTRY_WAIT:-180}"
-	READY_TIMEOUT="${K3SM_B1027_READY_TIMEOUT:-240}"
-	POD_TIMEOUT="${K3SM_B1027_POD_TIMEOUT:-240}"
-	POLL="${K3SM_B1027_POLL:-3}"
-	K3SM_BIN="${K3SM_B1027_K3SM:-/Library/k3sm/k3sm}"
-	DATA_ROOT="${K3SM_B1027_DATA_ROOT:-/var/lib/k3sm}"
+	STEP_TIMEOUT="${K3SM_REGISTRY_UPGRADE_ROLLBACK_STEP_TIMEOUT:-120}"
+	INSTALL_TIMEOUT="${K3SM_REGISTRY_UPGRADE_ROLLBACK_INSTALL_TIMEOUT:-900}"
+	ZOT_START_WAIT="${K3SM_REGISTRY_UPGRADE_ROLLBACK_ZOT_START_WAIT:-180}"
+	REGISTRY_WAIT="${K3SM_REGISTRY_UPGRADE_ROLLBACK_REGISTRY_WAIT:-180}"
+	READY_TIMEOUT="${K3SM_REGISTRY_UPGRADE_ROLLBACK_READY_TIMEOUT:-240}"
+	POD_TIMEOUT="${K3SM_REGISTRY_UPGRADE_ROLLBACK_POD_TIMEOUT:-240}"
+	POLL="${K3SM_REGISTRY_UPGRADE_ROLLBACK_POLL:-3}"
+	K3SM_BIN="${K3SM_REGISTRY_UPGRADE_ROLLBACK_K3SM:-/Library/k3sm/k3sm}"
+	DATA_ROOT="${K3SM_REGISTRY_UPGRADE_ROLLBACK_DATA_ROOT:-/var/lib/k3sm}"
 	SWD="$DATA_ROOT/server"
 	STORE="$SWD/registry"
 	RLOG="$SWD/registry.log"
@@ -1395,7 +1395,7 @@ lab_main() {
 
 	# The rig is not touched before this line; from here on, f.1 runs on every way out.
 	mkdir -p "$EVIDENCE/scripts"
-	LOCAL_WORK="$(mktemp -d "${TMPDIR:-/tmp}/b1027-lab.XXXXXX")"
+	LOCAL_WORK="$(mktemp -d "${TMPDIR:-/tmp}/registry-upgrade-rollback-lab.XXXXXX")"
 	RUNLOG="$EVIDENCE/run.log"
 	REC="$EVIDENCE/recorded.txt"
 	CHILDREN="$EVIDENCE/children.txt"
@@ -1422,7 +1422,7 @@ lab_main() {
 	trap 'exit 143' TERM
 
 	# What the run ships: the sets, the image layouts and the build contexts.
-	local s hello="${K3SM_B1027_HELLO:-}"
+	local s hello="${K3SM_REGISTRY_UPGRADE_ROLLBACK_HELLO:-}"
 	for s in old new; do
 		if [ "$s" = old ]; then a="$OLD_SET"; else a="$NEW_SET"; fi
 		COPYFILE_DISABLE=1 tar -czf "$LOCAL_WORK/$s.tar.gz" -C "$a" . || lab_refuse "could not pack the $s set"
@@ -1439,7 +1439,7 @@ lab_main() {
 	for v in v1 v2; do
 		mkdir -p "$LOCAL_WORK/ctx-$v"
 		cp "$hello" "$LOCAL_WORK/ctx-$v/hello-http"
-		printf 'FROM scratch\nCOPY hello-http /bin/hello-http\nENTRYPOINT ["/bin/hello-http", "--id", "b1027-app-%s", "--addr", ":8080"]\n' "$v" >"$LOCAL_WORK/ctx-$v/Dockerfile"
+		printf 'FROM scratch\nCOPY hello-http /bin/hello-http\nENTRYPOINT ["/bin/hello-http", "--id", "registry-upgrade-rollback-app-%s", "--addr", ":8080"]\n' "$v" >"$LOCAL_WORK/ctx-$v/Dockerfile"
 	done
 	COPYFILE_DISABLE=1 tar -czf "$LOCAL_WORK/ctx.tar.gz" -C "$LOCAL_WORK" ctx-v1 ctx-v2
 	bounded "$STEP_TIMEOUT" rsh_raw "$SERVER" "$(quoted mkdir -p "$SERVER_WORK")" </dev/null || lab_refuse "cannot make $SERVER_WORK"
@@ -1447,7 +1447,7 @@ lab_main() {
 
 	# e.5 runs beside the leg: loopback only, its own temp store, about 61 minutes.
 	mkdir -p "$LOCAL_WORK/rollback"
-	K3SM_LAB=1 "${K3SM_B1027_ROLLBACK_LEG:-$SELF}" --rollback-leg --zot "$ZOT_BIN" --k3sm "$NEW_SET/k3sm" --work "$LOCAL_WORK/rollback" \
+	K3SM_LAB=1 "${K3SM_REGISTRY_UPGRADE_ROLLBACK_ROLLBACK_LEG:-$SELF}" --rollback-leg --zot "$ZOT_BIN" --k3sm "$NEW_SET/k3sm" --work "$LOCAL_WORK/rollback" \
 		>"$EVIDENCE/e.5-rollback-leg.log" 2>&1 </dev/null &
 	LEG_PID=$!
 
@@ -1769,9 +1769,9 @@ lab_fake_run() {
 		FAKE_STATE="$d/state" FAKE_SERVER=srv FAKE_K3SM="$d/bin/k3sm" FAKE_KUBECTL="$d/bin/kubectl" \
 		FAKE_STORE="$d/data/server/registry" FAKE_RLOG="$d/data/server/registry.log" FAKE_MUTATE="$mut" \
 		FAKE_GC_FAILED="${FAKE_GC_FAILED:-0}" FAKE_LEG_RC="${FAKE_LEG_RC:-0}" FAKE_ZOT_GC="${FAKE_ZOT_GC:-ok}" \
-		K3SM_B1027_K3SM="$d/bin/k3sm" K3SM_B1027_DATA_ROOT="$d/data" K3SM_B1027_HELLO="$d/hello" \
-		K3SM_B1027_ROLLBACK_LEG="$d/bin/rollback-leg" K3SM_B1027_POLL=0.05 K3SM_B1027_STEP_TIMEOUT=60 \
-		K3SM_B1027_READY_TIMEOUT=5 K3SM_B1027_POD_TIMEOUT=5 K3SM_B1027_ZOT_START_WAIT=0 K3SM_B1027_REGISTRY_WAIT=0 K3SM_LAB_TOLERATE_KEYS= \
+		K3SM_REGISTRY_UPGRADE_ROLLBACK_K3SM="$d/bin/k3sm" K3SM_REGISTRY_UPGRADE_ROLLBACK_DATA_ROOT="$d/data" K3SM_REGISTRY_UPGRADE_ROLLBACK_HELLO="$d/hello" \
+		K3SM_REGISTRY_UPGRADE_ROLLBACK_ROLLBACK_LEG="$d/bin/rollback-leg" K3SM_REGISTRY_UPGRADE_ROLLBACK_POLL=0.05 K3SM_REGISTRY_UPGRADE_ROLLBACK_STEP_TIMEOUT=60 \
+		K3SM_REGISTRY_UPGRADE_ROLLBACK_READY_TIMEOUT=5 K3SM_REGISTRY_UPGRADE_ROLLBACK_POD_TIMEOUT=5 K3SM_REGISTRY_UPGRADE_ROLLBACK_ZOT_START_WAIT=0 K3SM_REGISTRY_UPGRADE_ROLLBACK_REGISTRY_WAIT=0 K3SM_LAB_TOLERATE_KEYS= \
 		"$SELF" --lab --old-set "$d/sets/old" --new-set "$d/sets/new" --server-ssh srv --worker-ssh wrk \
 		--server-lan 192.0.2.1 --evidence "$d/evidence" --server-work "$d/remote-server" --worker-work "$d/remote-worker" \
 		--gc-wait 30 --zot-gc-wait 5 >"$d/out" 2>&1 </dev/null || rc=$?
@@ -1782,7 +1782,7 @@ lab_self_test() {
 	local t bad=0 d want got
 	lchk() { [ "$2" = "$3" ] || { echo "self-test FAIL: $1: got '$2', want '$3'"; bad=1; }; }
 	lexp() { local w="$1" n="$2" g=no; shift 2; if "$@" >/dev/null 2>&1; then g=ok; fi; [ "$g" = "$w" ] || { echo "self-test FAIL: $n: got $g, want $w"; bad=1; }; }
-	t="$(mktemp -d "${TMPDIR:-/tmp}/b1027-lab-self-test.XXXXXX")"
+	t="$(mktemp -d "${TMPDIR:-/tmp}/registry-upgrade-rollback-lab-self-test.XXXXXX")"
 
 	# digests_hold: the refusal on a digest that moved or a tag that went.
 	printf 'r/a:v1 sha256:aa\nr/b:v1 sha256:bb\n' >"$t/rec"
@@ -1867,12 +1867,12 @@ lab_self_test() {
 		[ "${row%%|*}" = p.0 ] || [ -f "$d/evidence/${row%%|*}.log" ] || { echo "self-test FAIL: lab clean: no evidence for ${row%%|*}"; bad=1; }
 	done
 	lchk "lab clean: the store diff" "$(tail -1 "$d/evidence/d.3-verdict.txt")" "verdict: PASS"
-	lchk "lab clean: run repositories removed" "$(find "$d/data/server/registry" -mindepth 1 -maxdepth 1 -name 'b1027-*' | grep -c .)" 0
+	lchk "lab clean: run repositories removed" "$(find "$d/data/server/registry" -mindepth 1 -maxdepth 1 -name 'registry-upgrade-rollback-*' | grep -c .)" 0
 	lchk "lab clean: no run tag left" "$(grep -c . "$d/state/tags")" 0
 	lchk "lab clean: namespace removed" "$(find "$d/state/ns" -type f | grep -c .)" 0
 	lchk "lab clean: no pod left" "$(find "$d/state/pods" -type f | grep -c .)" 0
 	lchk "lab clean: remote scratch removed" "$(find "$d" -maxdepth 1 -name 'remote-*' | grep -c .)" 0
-	lchk "lab clean: kubeconfig backups removed" "$(find "$d/home/.kube" -name 'config.b1027-*' | grep -c .)" 0
+	lchk "lab clean: kubeconfig backups removed" "$(find "$d/home/.kube" -name 'config.registry-upgrade-rollback-*' | grep -c .)" 0
 	lchk "lab clean: IfNotPresent kept the cached digest" "$(grep -c 'IfNotPresent kept' "$d/evidence/run.log")" 1
 	lchk "lab clean: e.3 judged zot's reports" "$(grep -c '^PASS e.3 zot GC ok on:' "$d/evidence/run.log")" 1
 
@@ -1958,7 +1958,7 @@ case "$PASS_WAIT$ZOT_GC_WAIT" in *[!0-9]* | "") usage ;; esac
 for t in curl python3 shasum htpasswd awk; do command -v "$t" >/dev/null || { echo "$GATE_NAME: $t is required" >&2; exit 2; }; done
 
 WORK="$(cd "$WORK" && pwd)"
-RUN="$(mktemp -d "$WORK/b1027.XXXXXX")"
+RUN="$(mktemp -d "$WORK/registry-upgrade-rollback.XXXXXX")"
 PIDS=()
 cleanup() {
 	local p

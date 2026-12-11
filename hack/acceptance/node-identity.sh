@@ -16,7 +16,7 @@
 #   apiserver :6454, kine :2394, kubelet :10350, scheduler :10364 and
 #   controller-manager :10362 (the B4_*_PORT knobs below override each), the same
 #   off-default band the kubelet-serving-cert lab tier boots in, and taken by no other gate. Then it
-#   runs the build-tagged e2e/TestB4_InProcessNodeIdentityScoped against it:
+#   runs the build-tagged e2e/TestNodeIdentity_InProcessNodeIdentityScoped against it:
 #     leg 1  the node's Lease and nodes/status are written by system:node:<node>
 #            (system:nodes), and by nobody else afterwards. RED on a build whose
 #            server node still uses the admin identity.
@@ -37,13 +37,13 @@
 #
 #   LAB (K3SM_LAB=1). Runs against the RUNNING cluster in $KUBECONFIG and boots
 #   nothing. Required:
-#     K3SM_B4_NODES        node names to pin the reference-resolution pods to
+#     K3SM_NODE_IDENTITY_NODES        node names to pin the reference-resolution pods to
 #                          (the server's own node, and any worker to check)
-#     K3SM_B4_WORKERS      joined worker node names for the can-i tripwire
-#     K3SM_B4_AUDIT_CMD    a command that prints the SERVER's audit log (JSON lines)
+#     K3SM_NODE_IDENTITY_WORKERS      joined worker node names for the can-i tripwire
+#     K3SM_NODE_IDENTITY_AUDIT_CMD    a command that prints the SERVER's audit log (JSON lines)
 #                          on stdout
-#     K3SM_B4_AUDIT_WINDOW seconds of node traffic to observe (default 600)
-#   For each node it runs e2e/TestB4_ServerNodeResolvesReferencedSecret; for each
+#     K3SM_NODE_IDENTITY_AUDIT_WINDOW seconds of node traffic to observe (default 600)
+#   For each node it runs e2e/TestNodeIdentity_ServerNodeResolvesReferencedSecret; for each
 #   worker it asserts `kubectl auth can-i` answers no to a cluster-wide secret list
 #   and configmap watch; then, over the window, every node user must appear in the
 #   audit log (positive control) and none may list or watch secrets or configmaps
@@ -53,16 +53,16 @@
 # owed.
 #
 # Usage:  hack/acceptance/node-identity.sh                # integration tier
-#         K3SM_LAB=1 K3SM_B4_NODES=… K3SM_B4_WORKERS=… K3SM_B4_AUDIT_CMD=… hack/acceptance/node-identity.sh
+#         K3SM_LAB=1 K3SM_NODE_IDENTITY_NODES=… K3SM_NODE_IDENTITY_WORKERS=… K3SM_NODE_IDENTITY_AUDIT_CMD=… hack/acceptance/node-identity.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # Set BEFORE sourcing clusterup.sh, whose defaults (the installed node's ports) apply
 # only to a variable that is still unset; server_up, kc and the reset/teardown reaps
 # all read these.
-APISERVER_PORT="${B4_API_PORT:-6454}"
-KINE_PORT="${B4_KINE_PORT:-2394}"
-SCHEDULER_PORT="${B4_SCHEDULER_PORT:-10364}"
-CONTROLLER_MANAGER_PORT="${B4_CONTROLLER_MANAGER_PORT:-10362}"
+APISERVER_PORT="${K3SM_NODE_IDENTITY_API_PORT:-6454}"
+KINE_PORT="${K3SM_NODE_IDENTITY_KINE_PORT:-2394}"
+SCHEDULER_PORT="${K3SM_NODE_IDENTITY_SCHEDULER_PORT:-10364}"
+CONTROLLER_MANAGER_PORT="${K3SM_NODE_IDENTITY_CONTROLLER_MANAGER_PORT:-10362}"
 . "$HERE/../lib/clusterup.sh"
 . "$HERE/../lib/conformance.sh"
 
@@ -75,11 +75,11 @@ summary() {
 
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	# ---- INTEGRATION tier ---------------------------------------------------
-	: "${B4_NODE_NAME:=k3sm-b4}"
-	: "${B4_KUBELET_PORT:=10350}"
+	: "${K3SM_NODE_IDENTITY_NODE_NAME:=k3sm-node-identity}"
+	: "${K3SM_NODE_IDENTITY_KUBELET_PORT:=10350}"
 	trap cluster_down EXIT
-	echo "==> k3sm B4 integration gate (single-node k3sm server; node $B4_NODE_NAME on :$B4_KUBELET_PORT)"
-	server_up "$B4_NODE_NAME" hostprocess none "" "$B4_KUBELET_PORT"
+	echo "==> k3sm B4 integration gate (single-node k3sm server; node $K3SM_NODE_IDENTITY_NODE_NAME on :$K3SM_NODE_IDENTITY_KUBELET_PORT)"
+	server_up "$K3SM_NODE_IDENTITY_NODE_NAME" hostprocess none "" "$K3SM_NODE_IDENTITY_KUBELET_PORT"
 
 	# The upgrade case (leg 5). A server Node registered while its node ran as the
 	# admin identity can carry kubernetes.io/role=agent both as a live label and in
@@ -89,38 +89,38 @@ if [ "${K3SM_LAB:-}" != 1 ]; then
 	# datastore survives): the boot under test must clear the stale label it can no
 	# longer remove as a node, and keep the operator's.
 	ann_key='virtual-kubelet.io/last-applied-object-meta'
-	ann="$(kc get node "$B4_NODE_NAME" -o jsonpath='{.metadata.annotations.virtual-kubelet\.io/last-applied-object-meta}')"
+	ann="$(kc get node "$K3SM_NODE_IDENTITY_NODE_NAME" -o jsonpath='{.metadata.annotations.virtual-kubelet\.io/last-applied-object-meta}')"
 	if [ -z "$ann" ]; then
-		echo "B4: node $B4_NODE_NAME carries no $ann_key annotation; cannot seed the upgrade state" >&2
+		echo "B4: node $K3SM_NODE_IDENTITY_NODE_NAME carries no $ann_key annotation; cannot seed the upgrade state" >&2
 		exit 1
 	fi
 	ann="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); m.setdefault("labels",{})["kubernetes.io/role"]="agent"; print(json.dumps(m,separators=(",",":")))' "$ann")"
-	kc annotate node "$B4_NODE_NAME" --overwrite "$ann_key=$ann" >/dev/null
-	kc label node "$B4_NODE_NAME" --overwrite kubernetes.io/role=agent node-role.kubernetes.io/control-plane= >/dev/null
-	kc taint node "$B4_NODE_NAME" --overwrite k3sm.io/b4-operator=seeded:NoSchedule >/dev/null
-	echo "B4: seeded the upgrade state on $B4_NODE_NAME; restarting the server on the same work dir"
+	kc annotate node "$K3SM_NODE_IDENTITY_NODE_NAME" --overwrite "$ann_key=$ann" >/dev/null
+	kc label node "$K3SM_NODE_IDENTITY_NODE_NAME" --overwrite kubernetes.io/role=agent node-role.kubernetes.io/control-plane= >/dev/null
+	kc taint node "$K3SM_NODE_IDENTITY_NODE_NAME" --overwrite k3sm.io/node-identity-operator=seeded:NoSchedule >/dev/null
+	echo "B4: seeded the upgrade state on $K3SM_NODE_IDENTITY_NODE_NAME; restarting the server on the same work dir"
 	cluster_down
 	# The second boot must not race the first one's listeners (cluster_reset, which
 	# would reap them, runs only once per gate).
-	for port in "$KINE_PORT" "$APISERVER_PORT" "$B4_KUBELET_PORT"; do
+	for port in "$KINE_PORT" "$APISERVER_PORT" "$K3SM_NODE_IDENTITY_KUBELET_PORT"; do
 		reap_port "$port" fatal || { echo "B4: :$port still held after the first server stopped" >&2; exit 1; }
 	done
 	SERVER_PID=""
 	# Every boot mints a new admin token and rewrites the kubeconfig; remove the old
 	# one so server_up waits for (and reads its token from) the new boot's file.
 	rm -f "$SERVER_WORKDIR/k3sm.kubeconfig"
-	K3SM_B4_BOOTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-	export K3SM_B4_BOOTED_AT
-	server_up "$B4_NODE_NAME" hostprocess none "" "$B4_KUBELET_PORT"
+	K3SM_NODE_IDENTITY_BOOTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	export K3SM_NODE_IDENTITY_BOOTED_AT
+	server_up "$K3SM_NODE_IDENTITY_NODE_NAME" hostprocess none "" "$K3SM_NODE_IDENTITY_KUBELET_PORT"
 
 	# The legs read this cluster's audit log and sign a node identity with this
 	# cluster's signing CA, both under the server work dir.
 	export K3SM_WORK_DIR="$SERVER_WORKDIR"
-	export K3SM_B4_NODE="$B4_NODE_NAME"
-	if run_conformance_slice "$REPO_ROOT" '^TestB4_InProcessNodeIdentityScoped$' 900s B4_InProcessNodeIdentityScoped; then
-		ladder ok "b4.I  the in-process server node runs as system:node:$B4_NODE_NAME, scoped by the Node authorizer (legs 1-5)"
+	export K3SM_NODE_IDENTITY_NODE="$K3SM_NODE_IDENTITY_NODE_NAME"
+	if run_conformance_slice "$REPO_ROOT" '^TestNodeIdentity_InProcessNodeIdentityScoped$' 900s K3SM_NODE_IDENTITY_InProcessNodeIdentityScoped; then
+		ladder ok "node-identity.I  the in-process server node runs as system:node:$K3SM_NODE_IDENTITY_NODE_NAME, scoped by the Node authorizer (legs 1-5)"
 	else
-		ladder no "b4.I  the in-process server node runs as system:node:$B4_NODE_NAME, scoped by the Node authorizer (legs 1-5)"
+		ladder no "node-identity.I  the in-process server node runs as system:node:$K3SM_NODE_IDENTITY_NODE_NAME, scoped by the Node authorizer (legs 1-5)"
 	fi
 	summary integration
 	[ "$FAIL" -eq 0 ] || exit 1
@@ -132,48 +132,48 @@ fi
 # ---- LAB tier -----------------------------------------------------------------
 missing=""
 [ -n "${KUBECONFIG:-}" ] || missing="$missing KUBECONFIG"
-[ -n "${K3SM_B4_NODES:-}" ] || missing="$missing K3SM_B4_NODES"
-[ -n "${K3SM_B4_WORKERS:-}" ] || missing="$missing K3SM_B4_WORKERS"
-[ -n "${K3SM_B4_AUDIT_CMD:-}" ] || missing="$missing K3SM_B4_AUDIT_CMD"
+[ -n "${K3SM_NODE_IDENTITY_NODES:-}" ] || missing="$missing K3SM_NODE_IDENTITY_NODES"
+[ -n "${K3SM_NODE_IDENTITY_WORKERS:-}" ] || missing="$missing K3SM_NODE_IDENTITY_WORKERS"
+[ -n "${K3SM_NODE_IDENTITY_AUDIT_CMD:-}" ] || missing="$missing K3SM_NODE_IDENTITY_AUDIT_CMD"
 if [ -n "$missing" ]; then
 	echo "B4 lab tier: required variable(s) unset:$missing (see the header of $0)" >&2
 	exit 1
 fi
-: "${K3SM_B4_AUDIT_WINDOW:=600}"
+: "${K3SM_NODE_IDENTITY_AUDIT_WINDOW:=600}"
 KUBECTL="${KUBECTL:-kubectl}"
 "$KUBECTL" get --raw /healthz >/dev/null || { echo "the cluster at \$KUBECONFIG is not serving" >&2; exit 1; }
-echo "==> k3sm B4 lab tier (nodes: $K3SM_B4_NODES; workers: $K3SM_B4_WORKERS)"
+echo "==> k3sm B4 lab tier (nodes: $K3SM_NODE_IDENTITY_NODES; workers: $K3SM_NODE_IDENTITY_WORKERS)"
 
-for n in $K3SM_B4_NODES; do
-	if K3SM_B4_NODE="$n" run_conformance_slice "$REPO_ROOT" '^TestB4_ServerNodeResolvesReferencedSecret$' 900s B4_ServerNodeResolvesReferencedSecret; then
-		ladder ok "b4.L1  pods pinned to $n resolve secretKeyRef env + Secret and ConfigMap volumes; a Never pod Succeeds; a Secret update lands within two ticks"
+for n in $K3SM_NODE_IDENTITY_NODES; do
+	if K3SM_NODE_IDENTITY_NODE="$n" run_conformance_slice "$REPO_ROOT" '^TestNodeIdentity_ServerNodeResolvesReferencedSecret$' 900s K3SM_NODE_IDENTITY_ServerNodeResolvesReferencedSecret; then
+		ladder ok "node-identity.L1  pods pinned to $n resolve secretKeyRef env + Secret and ConfigMap volumes; a Never pod Succeeds; a Secret update lands within two ticks"
 	else
-		ladder no "b4.L1  pods pinned to $n resolve secretKeyRef env + Secret and ConfigMap volumes; a Never pod Succeeds; a Secret update lands within two ticks"
+		ladder no "node-identity.L1  pods pinned to $n resolve secretKeyRef env + Secret and ConfigMap volumes; a Never pod Succeeds; a Secret update lands within two ticks"
 	fi
 done
 
-for w in $K3SM_B4_WORKERS; do
+for w in $K3SM_NODE_IDENTITY_WORKERS; do
 	for check in "list secrets" "watch configmaps"; do
 		# shellcheck disable=SC2086 # the verb and resource are two words on purpose
 		got="$("$KUBECTL" auth can-i $check --all-namespaces --as="system:node:$w" --as-group=system:nodes 2>/dev/null || true)"
 		# kubectl appends the authorizer's reason ("no - can only read namespaced
 		# object of this type"); the verdict is the first word.
 		if [ "${got%% *}" = no ]; then
-			ladder ok "b4.L2  can-i $check --all-namespaces as system:node:$w: no"
+			ladder ok "node-identity.L2  can-i $check --all-namespaces as system:node:$w: no"
 		else
-			ladder no "b4.L2  can-i $check --all-namespaces as system:node:$w: ${got:-<no answer>} (want no)"
+			ladder no "node-identity.L2  can-i $check --all-namespaces as system:node:$w: ${got:-<no answer>} (want no)"
 		fi
 	done
 done
 
 window_start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "B4 lab tier: observing $K3SM_B4_AUDIT_WINDOW s of node traffic from $window_start"
-sleep "$K3SM_B4_AUDIT_WINDOW"
-audit="$(mktemp -t b4-audit)"
-if ! bash -c "$K3SM_B4_AUDIT_CMD" > "$audit"; then
-	ladder no "b4.L3  K3SM_B4_AUDIT_CMD printed the server's audit log"
+echo "B4 lab tier: observing $K3SM_NODE_IDENTITY_AUDIT_WINDOW s of node traffic from $window_start"
+sleep "$K3SM_NODE_IDENTITY_AUDIT_WINDOW"
+audit="$(mktemp -t node-identity-audit)"
+if ! bash -c "$K3SM_NODE_IDENTITY_AUDIT_CMD" > "$audit"; then
+	ladder no "node-identity.L3  K3SM_NODE_IDENTITY_AUDIT_CMD printed the server's audit log"
 else
-	for n in $K3SM_B4_NODES $K3SM_B4_WORKERS; do
+	for n in $K3SM_NODE_IDENTITY_NODES $K3SM_NODE_IDENTITY_WORKERS; do
 		verdict="$(python3 - "$audit" "$window_start" "system:node:$n" <<'PY'
 import json, sys
 from datetime import datetime, timezone
@@ -209,14 +209,14 @@ PY
 )"
 		seen="${verdict% *}"; bad="${verdict#* }"
 		if [ "$seen" -ge 1 ] 2>/dev/null; then
-			ladder ok "b4.L3  system:node:$n made $seen requests in the window (positive control)"
+			ladder ok "node-identity.L3  system:node:$n made $seen requests in the window (positive control)"
 		else
-			ladder no "b4.L3  system:node:$n made no request in the window — the audit command or the window is wrong (positive control)"
+			ladder no "node-identity.L3  system:node:$n made no request in the window — the audit command or the window is wrong (positive control)"
 		fi
 		if [ "$bad" = 0 ]; then
-			ladder ok "b4.L3  system:node:$n made no cluster-wide secret/configmap list or watch"
+			ladder ok "node-identity.L3  system:node:$n made no cluster-wide secret/configmap list or watch"
 		else
-			ladder no "b4.L3  system:node:$n made $bad cluster-wide secret/configmap list/watch requests"
+			ladder no "node-identity.L3  system:node:$n made $bad cluster-wide secret/configmap list/watch requests"
 		fi
 	done
 fi

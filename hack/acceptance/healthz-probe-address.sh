@@ -63,11 +63,11 @@ skipped() { echo "SKIP  $1"; SKIP=$((SKIP+1)); }
 
 echo "==> k3sm healthz probe address acceptance (apiserver probe + in-process clients follow the effective bind)"
 
-# ---- b222.0 — the gate parses and its sources exist -------------------------
+# ---- healthz-probe-address.0 — the gate parses and its sources exist -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 for f in "$SETUP" "$SUPERVISED" "$EMBEDDED"; do [ -f "$f" ] || b0=no; done
-ladder "$b0" "b222.0  gate parses (bash -n) + pkg/executor sources present"
+ladder "$b0" "healthz-probe-address.0  gate parses (bash -n) + pkg/executor sources present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "healthz probe address: the gate or its sources are missing/unparseable — nothing else can run" >&2
@@ -75,7 +75,7 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b222.1 — the derivation exists and is SINGLE-SOURCED -------------------
+# ---- healthz-probe-address.1 — the derivation exists and is SINGLE-SOURCED -------------------
 # Structural pins, so the gate reddens if the helper is deleted or if either side
 # grows its own copy of the chain again. The negative pin is the sharp one: the
 # exact defect literal must be gone from the URL renderer.
@@ -84,17 +84,17 @@ grep -qE '^func apiServerHost\(cfg Config\) string \{' "$SETUP" || d=no
 grep -qE '^func apiServerURL\(cfg Config\) string \{' "$SETUP" || d=no
 grep -qE 'net\.JoinHostPort\(apiServerHost\(cfg\), strconv\.Itoa\(cfg\.APIServerPort\)\)' "$SETUP" || d=no
 if grep -qE '"https://127\.0\.0\.1:" \+ strconv\.Itoa' "$SETUP"; then d=no; fi
-ladder "$d" "b222.1  apiServerHost/apiServerURL derive the host (and the hardcoded loopback URL literal is gone)"
+ladder "$d" "healthz-probe-address.1  apiServerHost/apiServerURL derive the host (and the hardcoded loopback URL literal is gone)"
 
-# ---- b222.2 — apiServerArgs renders --bind-address from the SAME helper -----
+# ---- healthz-probe-address.2 — apiServerArgs renders --bind-address from the SAME helper -----
 # Without this, --bind-address and the client URL are two derivations again, and
 # the whole class of defect is one edit away from returning.
 a=ok
 grep -qE 'bind := apiServerHost\(cfg\)' "$SUPERVISED" || a=no
 grep -qE '"--bind-address", bind,' "$SUPERVISED" || a=no
-ladder "$a" "b222.2  apiServerArgs renders --bind-address from apiServerHost (ONE derivation)"
+ladder "$a" "healthz-probe-address.2  apiServerArgs renders --bind-address from apiServerHost (ONE derivation)"
 
-# ---- b222.3 — every consumer is threaded --------------------------------------
+# ---- healthz-probe-address.3 — every consumer is threaded --------------------------------------
 # The full consumer set: the healthz probe, both RESTConfigToken implementations,
 # and the three kubeconfig writes (admin + scheduler + controller-manager).
 #
@@ -107,7 +107,7 @@ ladder "$a" "b222.2  apiServerArgs renders --bind-address from apiServerHost (ON
 # `s.currentToken()` (a mutex-guarded read added with the concurrency fix), and
 # the writeKubeconfig call site hoisted the same value into a local so the token
 # FILE and the kubeconfig are written from one snapshot. Neither touched a host
-# derivation — the behavioural rungs b222.4-b222.9 stayed green throughout — so
+# derivation — the behavioural rungs healthz-probe-address.4-healthz-probe-address.9 stayed green throughout — so
 # this rung was reporting on token plumbing it does not own. The host halves
 # (`apiServerURL(s.cfg)`, `apiServerURL(e.cfg)`, `writeKubeconfig(s.cfg,`,
 # `writeComponentKubeconfig(s.cfg,`) stay pinned EXACTLY: those are the literals
@@ -120,7 +120,7 @@ grep -qE '^func writeKubeconfig\(cfg Config, token string\) error \{' "$SETUP" |
 grep -qE '^func writeComponentKubeconfig\(cfg Config, path, cn string,' "$SETUP" || c=no
 grep -qE 'writeKubeconfig\(s\.cfg, ' "$SUPERVISED" || c=no
 [ "$(grep -cE 'writeComponentKubeconfig\(s\.cfg, ' "$SUPERVISED")" -eq 2 ] || c=no
-ladder "$c" "b222.3  Ready, both RESTConfigToken, and all three kubeconfig writes consume the derived host"
+ladder "$c" "healthz-probe-address.3  Ready, both RESTConfigToken, and all three kubeconfig writes consume the derived host"
 
 # ---- Go leg runner (GOARCH=arm64 CGO_ENABLED=1) ----------------------------
 GOFLAGS_ENV=(env GOARCH=arm64 CGO_ENABLED=1)
@@ -158,47 +158,47 @@ run_test() {
 	fi
 }
 
-# ---- b222.4 — the derivation chain, including the IPv6 bracketing -----------
-run_test "b222.4" 4 TestAPIServerHostChain ./pkg/executor/
+# ---- healthz-probe-address.4 — the derivation chain, including the IPv6 bracketing -----------
+run_test "healthz-probe-address.4" 4 TestAPIServerHostChain ./pkg/executor/
 
-# ---- b222.5 — the probe URL / in-process client host tracks the bind -------
+# ---- healthz-probe-address.5 — the probe URL / in-process client host tracks the bind -------
 # RED before the fix: the mesh, BindAddress-over-NodeIP and NodeIP-fallback rows all
 # report https://127.0.0.1:6444 while --bind-address is the mesh/node address.
-run_test "b222.5" 5 TestAPIServerClientsFollowEffectiveBind ./pkg/executor/
+run_test "healthz-probe-address.5" 5 TestAPIServerClientsFollowEffectiveBind ./pkg/executor/
 
-# ---- b222.6 — the admin kubeconfig follows the bind (single-node pinned) ----
-run_test "b222.6" 5 TestAdminKubeconfigServerFollowsEffectiveBind ./pkg/executor/
+# ---- healthz-probe-address.6 — the admin kubeconfig follows the bind (single-node pinned) ----
+run_test "healthz-probe-address.6" 5 TestAdminKubeconfigServerFollowsEffectiveBind ./pkg/executor/
 
-# ---- b222.7 — both per-component kubeconfigs follow the bind ---------------
-run_test "b222.7" 5 TestComponentKubeconfigServersFollowEffectiveBind ./pkg/executor/
+# ---- healthz-probe-address.7 — both per-component kubeconfigs follow the bind ---------------
+run_test "healthz-probe-address.7" 5 TestComponentKubeconfigServersFollowEffectiveBind ./pkg/executor/
 
-# ---- b222.8 — END-TO-END: Ready() reaches a NON-loopback-literal apiserver --
+# ---- healthz-probe-address.8 — END-TO-END: Ready() reaches a NON-loopback-literal apiserver --
 # A real TLS server on [::1]. No root, no lo0 alias, and the hardcoded-127.0.0.1
 # probe cannot reach it — so this leg is genuinely red before the fix.
-run_test "b222.8" 0 TestReadyProbesEffectiveBindAddress ./pkg/executor/
+run_test "healthz-probe-address.8" 0 TestReadyProbesEffectiveBindAddress ./pkg/executor/
 
-# ---- b222.9 — the compatibility contract: the default did not move ----------
+# ---- healthz-probe-address.9 — the compatibility contract: the default did not move ----------
 # The pre-existing single-node pins must stay green. A "fix" that moved the default
 # posture would be a silent break for every single-node install.
-run_test "b222.9a" 0 TestSupervisedPathsLayout ./pkg/executor/
-run_test "b222.9b" 0 TestApiserverArgsSingleNodeDefault ./pkg/executor/
-run_test "b222.9c" 2 TestLoopbackComponentsBindLoopbackOnly ./pkg/executor/
+run_test "healthz-probe-address.9a" 0 TestSupervisedPathsLayout ./pkg/executor/
+run_test "healthz-probe-address.9b" 0 TestApiserverArgsSingleNodeDefault ./pkg/executor/
+run_test "healthz-probe-address.9c" 2 TestLoopbackComponentsBindLoopbackOnly ./pkg/executor/
 
 # ============================================================================
 # INTEGRATION TIER — a live server bound to a NON-loopback lo0 alias.
 # ============================================================================
-ALIAS="${B222_ALIAS:-100.64.222.1}"
+ALIAS="${K3SM_HEALTHZ_PROBE_ADDRESS_ALIAS:-100.64.222.1}"
 
 if [ "${K3SM_LAB:-}" != 1 ] || [ "$(id -u)" -ne 0 ]; then
 	echo "----------------------------------------"
 	echo "INTEGRATION tier — NOT RUN (requires root: creating the lo0 alias $ALIAS needs \`ifconfig lo0 alias\`)."
 	echo "  Run it with:  sudo K3SM_LAB=1 $SELF"
-	skipped "b222.I1  \`k3sm server --node-ip $ALIAS\` (a NON-loopback bind) reaches 'control plane healthy' — requires root"
-	skipped "b222.I2  the written k3sm.kubeconfig names https://$ALIAS:<api-port> — requires root"
+	skipped "healthz-probe-address.I1  \`k3sm server --node-ip $ALIAS\` (a NON-loopback bind) reaches 'control plane healthy' — requires root"
+	skipped "healthz-probe-address.I2  the written k3sm.kubeconfig names https://$ALIAS:<api-port> — requires root"
 else
 	echo "----------------------------------------"
 	echo "INTEGRATION tier: adding lo0 alias $ALIAS and booting a server bound to it"
-	IWD="$(mktemp -d /tmp/b222.XXXXXX)"
+	IWD="$(mktemp -d /tmp/healthz-probe-address.XXXXXX)"
 	SRV_PID=""
 	int_cleanup() {
 		[ -n "$SRV_PID" ] && kill -TERM "$SRV_PID" 2>/dev/null || true
@@ -207,14 +207,14 @@ else
 	}
 	trap int_cleanup EXIT INT TERM
 
-	API_PORT="${B222_API_PORT:-6455}"
-	KINE_PORT="${B222_KINE_PORT:-2390}"
-	SCHED_PORT="${B222_SCHED_PORT:-10289}"
-	KCM_PORT="${B222_KCM_PORT:-10287}"
-	KUBELET_PORT="${B222_KUBELET_PORT:-10280}"
+	API_PORT="${K3SM_HEALTHZ_PROBE_ADDRESS_API_PORT:-6455}"
+	KINE_PORT="${K3SM_HEALTHZ_PROBE_ADDRESS_KINE_PORT:-2390}"
+	SCHED_PORT="${K3SM_HEALTHZ_PROBE_ADDRESS_SCHED_PORT:-10289}"
+	KCM_PORT="${K3SM_HEALTHZ_PROBE_ADDRESS_KCM_PORT:-10287}"
+	KUBELET_PORT="${K3SM_HEALTHZ_PROBE_ADDRESS_KUBELET_PORT:-10280}"
 
 	if ifconfig lo0 alias "$ALIAS"/32; then
-		ladder ok "b222.I0  lo0 alias $ALIAS created"
+		ladder ok "healthz-probe-address.I0  lo0 alias $ALIAS created"
 		# --node-ip alone is enough: with no --mesh-ip, BindAddress is empty and the
 		# derivation falls to the NodeIP rung, so the apiserver binds $ALIAS ONLY.
 		# That is the same wedge the mesh path hits, without needing wireguard.
@@ -222,7 +222,7 @@ else
 		# "control plane healthy" line, which the server logs immediately after the
 		# executor's healthz wait returns — the exact wait that hung before the fix.
 		( cd "$K3SM_ROOT" && CGO_ENABLED=1 go run ./cmd/k3sm server \
-			--work-dir "$IWD/server" --node-name b222 --node-ip "$ALIAS" \
+			--work-dir "$IWD/server" --node-name healthz-probe-address --node-ip "$ALIAS" \
 			--runtime hostprocess --network none --pod-root "$IWD/pods" \
 			--api-port "$API_PORT" --kine-port "$KINE_PORT" \
 			--scheduler-port "$SCHED_PORT" --controller-manager-port "$KCM_PORT" \
@@ -240,20 +240,20 @@ else
 			sleep 1
 		done
 		if [ "$healthy" = ok ]; then
-			ladder ok "b222.I1  \`k3sm server --node-ip $ALIAS\` (NON-loopback bind) reached 'control plane healthy'"
+			ladder ok "healthz-probe-address.I1  \`k3sm server --node-ip $ALIAS\` (NON-loopback bind) reached 'control plane healthy'"
 		else
 			tail -30 "$IWD/server.log" 2>/dev/null || true
-			ladder no "b222.I1  \`k3sm server --node-ip $ALIAS\` reached 'control plane healthy' (it did not — RED-before shape: the healthz probe dials 127.0.0.1 while the apiserver binds $ALIAS)"
+			ladder no "healthz-probe-address.I1  \`k3sm server --node-ip $ALIAS\` reached 'control plane healthy' (it did not — RED-before shape: the healthz probe dials 127.0.0.1 while the apiserver binds $ALIAS)"
 		fi
 
 		KCFG="$IWD/server/k3sm.kubeconfig"
 		if [ -f "$KCFG" ] && grep -qF "https://$ALIAS:$API_PORT" "$KCFG"; then
-			ladder ok "b222.I2  the written k3sm.kubeconfig names https://$ALIAS:$API_PORT"
+			ladder ok "healthz-probe-address.I2  the written k3sm.kubeconfig names https://$ALIAS:$API_PORT"
 		else
-			ladder no "b222.I2  the written k3sm.kubeconfig names https://$ALIAS:$API_PORT (got: $(grep -o 'server: [^ ]*' "$KCFG" 2>/dev/null || echo '<no kubeconfig>'))"
+			ladder no "healthz-probe-address.I2  the written k3sm.kubeconfig names https://$ALIAS:$API_PORT (got: $(grep -o 'server: [^ ]*' "$KCFG" 2>/dev/null || echo '<no kubeconfig>'))"
 		fi
 	else
-		ladder no "b222.I0  lo0 alias $ALIAS created (ifconfig failed — is $ALIAS already in use?)"
+		ladder no "healthz-probe-address.I0  lo0 alias $ALIAS created (ifconfig failed — is $ALIAS already in use?)"
 	fi
 	int_cleanup
 	trap - EXIT INT TERM

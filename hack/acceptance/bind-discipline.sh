@@ -47,11 +47,11 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm bind discipline acceptance (provider K3SM_POD_IP injection + per-IP port spaces)"
 
-# ---- b217.0 — the gate parses and the wiring source exists -----------------
+# ---- bind-discipline.0 — the gate parses and the wiring source exists -----------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$TRANSLATE" ] || b0=no
-ladder "$b0" "b217.0  gate parses (bash -n) + pkg/provider/translate.go present"
+ladder "$b0" "bind-discipline.0  gate parses (bash -n) + pkg/provider/translate.go present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "bind discipline: the gate or its wiring source is missing/unparseable — nothing else can run" >&2
@@ -59,20 +59,20 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b217.pre — the cross-repo preconditions -------------------------------
+# ---- bind-discipline.pre — the cross-repo preconditions -------------------------------
 # The injection legally imports darwin-net's podnet.BindDisciplineEnv; the two halves
 # only compile against each other through the workspace go.work. A standalone k3sm
 # clone cannot prove it, so its absence is a hard FAIL (never a skip, or "green"
 # would mean "bind discipline was not checked").
 if [ -f "$WS_ROOT/go.work" ]; then
-	ladder ok "b217.pre  workspace go.work present ($WS_ROOT/go.work)"
+	ladder ok "bind-discipline.pre  workspace go.work present ($WS_ROOT/go.work)"
 else
-	ladder no "b217.pre  workspace go.work present — imports darwin-net; a standalone k3sm checkout cannot prove it"
+	ladder no "bind-discipline.pre  workspace go.work present — imports darwin-net; a standalone k3sm checkout cannot prove it"
 fi
 if [ -f "$DARWIN_NET_ROOT/pkg/podnet/env.go" ]; then
-	ladder ok "b217.pre  sibling darwin-net podnet ABI present ($DARWIN_NET_ROOT/pkg/podnet/env.go)"
+	ladder ok "bind-discipline.pre  sibling darwin-net podnet ABI present ($DARWIN_NET_ROOT/pkg/podnet/env.go)"
 else
-	ladder no "b217.pre  sibling darwin-net podnet ABI absent — the bind-discipline ABI the provider consumes is unreachable"
+	ladder no "bind-discipline.pre  sibling darwin-net podnet ABI absent — the bind-discipline ABI the provider consumes is unreachable"
 fi
 if [ "$FAIL" -ne 0 ]; then
 	echo "----------------------------------------"
@@ -80,7 +80,7 @@ if [ "$FAIL" -ne 0 ]; then
 	exit 1
 fi
 
-# ---- b217.1 — darwin-net exposes the exact ABI the provider consumes -------
+# ---- bind-discipline.1 — darwin-net exposes the exact ABI the provider consumes -------
 # The single-sourced encoder + env const the provider imports. A rename on the
 # darwin-net side (which the provider cannot see at grep time) would break the build,
 # but this pin makes the ABI dependency explicit in the gate so a reader knows what
@@ -88,9 +88,9 @@ fi
 abi=ok
 grep -qE 'func BindDisciplineEnv\(' "$DARWIN_NET_ROOT/pkg/podnet/env.go" || abi=no
 grep -qE 'EnvPodIP\s*=\s*"K3SM_POD_IP"' "$DARWIN_NET_ROOT/pkg/podnet/env.go" || abi=no
-ladder "$abi" "b217.1  darwin-net podnet exports BindDisciplineEnv + EnvPodIP (K3SM_POD_IP)"
+ladder "$abi" "bind-discipline.1  darwin-net podnet exports BindDisciplineEnv + EnvPodIP (K3SM_POD_IP)"
 
-# ---- b217.2 — the wiring is present and gated on a DISTINCT /32 -------------
+# ---- bind-discipline.2 — the wiring is present and gated on a DISTINCT /32 -------------
 # Structural pins so the gate reddens if the injection call or its hostNetwork guard is
 # deleted — the mutant check for a change that would silently narrow the shipped
 # hostNetwork semantic or drop the discipline entirely.
@@ -103,7 +103,7 @@ w=ok
 grep -qE 'injectBindDisciplineEnv\(box, podIP, nodeIP, clusterCIDRs\(dnsCfg\.ClusterDNSIP\), log\)' "$TRANSLATE" || w=no
 grep -qE 'podIP == "" \|\| podIP == nodeIP' "$TRANSLATE" || w=no
 grep -qE 'podnet\.BindDisciplineEnvWithCIDRs\(addr, cidrs\)' "$TRANSLATE" || w=no
-ladder "$w" "b217.2  toPodBox calls injectBindDisciplineEnv, gated on podIP != nodeIP (distinct /32)"
+ladder "$w" "bind-discipline.2  toPodBox calls injectBindDisciplineEnv, gated on podIP != nodeIP (distinct /32)"
 
 # ---- Go leg runner (GOARCH=arm64 CGO_ENABLED=1) ----------------------------
 GOFLAGS_ENV=(env GOARCH=arm64 CGO_ENABLED=1)
@@ -133,15 +133,15 @@ run_test() {
 	fi
 }
 
-# ---- b217.3 — the unit-tier injection matrix -------------------------------
+# ---- bind-discipline.3 — the unit-tier injection matrix -------------------------------
 # distinct-/32 injection, infra-wins, the hostNetwork/empty/unspecified/IPv6 no-op
 # cases, and the host-binary warn + ordinary-route no-warn split.
-run_test "b217.3" 7 TestToPodBoxInjectsBindDisciplineEnv ./pkg/provider/
+run_test "bind-discipline.3" 7 TestToPodBoxInjectsBindDisciplineEnv ./pkg/provider/
 
-# ---- b217.4 — the full CreatePod flow: distinct /32 gets it, hostNetwork none
+# ---- bind-discipline.4 — the full CreatePod flow: distinct /32 gets it, hostNetwork none
 # The end-to-end assertion through the podnet adapter: two pods get distinct /32s AND
 # carry K3SM_POD_IP == their /32; a hostNetwork pod resolves to nodeIP and carries NONE.
-run_test "b217.4" 3 TestCreatePodAssignsDistinctPodIP ./pkg/provider/
+run_test "bind-discipline.4" 3 TestCreatePodAssignsDistinctPodIP ./pkg/provider/
 
 # ============================================================================
 # LAB TIER — the live single-node datapath (K3SM_LAB=1, a dev Mac).
@@ -151,11 +151,11 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	echo "----------------------------------------"
 	echo "LAB tier (set K3SM_LAB=1 on a dev Mac to run):"
-	lab_pending "b217.L1  two Pods each binding :8080 both reach Running (RED before: the 2nd crash-loops EADDRINUSE on origin/main)"
-	lab_pending "b217.L2  each Pod is reachable at its own podIP:8080 through its Service"
-	lab_pending "b217.L3  coexistence with BOTH standing wildcard binders (svclb 0.0.0.0:8080 AND proxy *:NodePort)"
-	lab_pending "b217.L4  a hostNetwork-shaped Pod's bind stays WILDCARD (no rewrite; K3SM_POD_IP not injected)"
-	lab_pending "b217.L5  [two-Mac harness] a remote Pod dials this Pod's /32 over wireguard; the specific bind still accepts post-decap"
+	lab_pending "bind-discipline.L1  two Pods each binding :8080 both reach Running (RED before: the 2nd crash-loops EADDRINUSE on origin/main)"
+	lab_pending "bind-discipline.L2  each Pod is reachable at its own podIP:8080 through its Service"
+	lab_pending "bind-discipline.L3  coexistence with BOTH standing wildcard binders (svclb 0.0.0.0:8080 AND proxy *:NodePort)"
+	lab_pending "bind-discipline.L4  a hostNetwork-shaped Pod's bind stays WILDCARD (no rewrite; K3SM_POD_IP not injected)"
+	lab_pending "bind-discipline.L5  [two-Mac harness] a remote Pod dials this Pod's /32 over wireguard; the specific bind still accepts post-decap"
 else
 	# The live datapath. Boots `k3sm server` via the shared clusterup library, applies
 	# the two-:8080-pods + Services fixture, and asserts coexistence + reachability.
@@ -163,22 +163,22 @@ else
 	# the proxy/svclb listeners); it is never exercised in hack/ci.sh.
 	LIB="$K3SM_ROOT/hack/lib/clusterup.sh"
 	if [ ! -f "$LIB" ]; then
-		ladder no "b217.L0  hack/lib/clusterup.sh present (required for the live tier)"
+		ladder no "bind-discipline.L0  hack/lib/clusterup.sh present (required for the live tier)"
 	else
 		# shellcheck source=/dev/null
 		. "$LIB"
 		echo "----------------------------------------"
 		echo "LAB tier: booting a single-node cluster (this mutates lo0/datastore on this Mac)"
 		if cluster_up; then
-			ladder ok "b217.L0  single-node cluster up"
+			ladder ok "bind-discipline.L0  single-node cluster up"
 			# The live fixture + assertions are authored against the shared kubectl
 			# helpers; the operator running this tier fills in the datapath probe (two
 			# Pods on :8080 + a curl through each Service VIP). Left as an explicit
 			# operator step rather than a half-tested auto-run, per the lab-run contract.
-			lab_pending "b217.L1-L5  two Pods each binding :8080, each probed at its own podIP:8080 (no fixture ships; run by hand)"
+			lab_pending "bind-discipline.L1-L5  two Pods each binding :8080, each probed at its own podIP:8080 (no fixture ships; run by hand)"
 			cluster_down || true
 		else
-			ladder no "b217.L0  single-node cluster up (cluster_up failed — see output above)"
+			ladder no "bind-discipline.L0  single-node cluster up (cluster_up failed — see output above)"
 			cluster_down || true
 		fi
 	fi

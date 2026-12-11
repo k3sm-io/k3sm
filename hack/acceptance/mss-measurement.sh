@@ -17,7 +17,7 @@
 # `pfctl -sr`, `pfctl -a io.k3sm.mesh -sr`, `route -n get`, `ifconfig` (read),
 # `ping` and `tcpdump -i <utun>`; it never enables, disables, loads or flushes
 # pf, never changes a route or an interface MTU, and toggles no system setting.
-# Its only writes are two pods in the `b299` namespace it owns and
+# Its only writes are two pods in the `mss-measurement` namespace it owns and
 # deletes on exit.
 #
 # Legs (each writes its own log under the run directory):
@@ -51,20 +51,20 @@
 # 3 (not run, not a pass), the release gate's convention for a lab-only gate.
 #
 # Knobs:
-#   K3SM_B299_PEER_SSH      ssh destination of the OTHER node (required)
-#   K3SM_B299_EVIDENCE_DIR  where per-leg logs go (default: a temp dir)
-#   K3SM_B299_LEGS          comma list (default pf,panic,mss,udp,pmtud,bulk,soak)
-#   K3SM_B299_BULK_SECS     per-direction bulk duration (default 30)
-#   K3SM_B299_SOAK_SECS     soak duration (default 300, capped at 600)
+#   K3SM_MSS_MEASUREMENT_PEER_SSH      ssh destination of the OTHER node (required)
+#   K3SM_MSS_MEASUREMENT_EVIDENCE_DIR  where per-leg logs go (default: a temp dir)
+#   K3SM_MSS_MEASUREMENT_LEGS          comma list (default pf,panic,mss,udp,pmtud,bulk,soak)
+#   K3SM_MSS_MEASUREMENT_BULK_SECS     per-direction bulk duration (default 30)
+#   K3SM_MSS_MEASUREMENT_SOAK_SECS     soak duration (default 300, capped at 600)
 #   K3SM_ARTIFACT           the k3sm binary under test (default: the one on PATH)
-#   K3SM_B299_PYTHON        interpreter path on BOTH nodes (default: the Command
+#   K3SM_MSS_MEASUREMENT_PYTHON        interpreter path on BOTH nodes (default: the Command
 #                           Line Tools python3, which a native pod can exec;
 #                           the /usr/bin/python3 stub cannot resolve it inside
 #                           the sandbox)
 #
 # Requires: kubectl, ssh (non-interactive) to the peer, passwordless sudo on both
 # nodes for tcpdump/pfctl reads and the panic-directory listing, and the
-# K3SM_B299_PYTHON interpreter on both nodes (the pods are native and use the
+# K3SM_MSS_MEASUREMENT_PYTHON interpreter on both nodes (the pods are native and use the
 # host interpreter; the tool is passed inline with -c, so no file is mounted).
 set -uo pipefail
 
@@ -75,16 +75,16 @@ if [ "${K3SM_LAB:-}" != "1" ]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PEER_SSH="${K3SM_B299_PEER_SSH:-}"
-LEGS="${K3SM_B299_LEGS:-pf,panic,mss,udp,pmtud,bulk,soak}"
-BULK_SECS="${K3SM_B299_BULK_SECS:-30}"
-PY="${K3SM_B299_PYTHON:-/Library/Developer/CommandLineTools/usr/bin/python3}"
-SOAK_SECS="${K3SM_B299_SOAK_SECS:-300}"
+PEER_SSH="${K3SM_MSS_MEASUREMENT_PEER_SSH:-}"
+LEGS="${K3SM_MSS_MEASUREMENT_LEGS:-pf,panic,mss,udp,pmtud,bulk,soak}"
+BULK_SECS="${K3SM_MSS_MEASUREMENT_BULK_SECS:-30}"
+PY="${K3SM_MSS_MEASUREMENT_PYTHON:-/Library/Developer/CommandLineTools/usr/bin/python3}"
+SOAK_SECS="${K3SM_MSS_MEASUREMENT_SOAK_SECS:-300}"
 [ "$SOAK_SECS" -gt 600 ] && SOAK_SECS=600
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
-EVID="${K3SM_B299_EVIDENCE_DIR:-$(mktemp -d -t b299)}"
+EVID="${K3SM_MSS_MEASUREMENT_EVIDENCE_DIR:-$(mktemp -d -t mss-measurement)}"
 RUN_DIR="$EVID/run-$RUN_ID"
-NS=b299
+NS=mss-measurement
 MSS_LIMIT=1340
 PORT_SYN=18299; PORT_BULK=18302; PORT_SOAK=18303
 UDP_PORT=18301; UDP_PORT_DF=18304; UDP_PORT_SOAK=18305
@@ -141,11 +141,11 @@ INCOMPLETE=""
 note_incomplete() { INCOMPLETE="$INCOMPLETE $1"; log "LEG INCOMPLETE: $1 ($2)"; }
 
 # ── Preflight ─────────────────────────────────────────────────────────────────
-[ -n "$PEER_SSH" ] || { echo "K3SM_B299_PEER_SSH must name the ssh destination of the other node" >&2; exit 1; }
+[ -n "$PEER_SSH" ] || { echo "K3SM_MSS_MEASUREMENT_PEER_SSH must name the ssh destination of the other node" >&2; exit 1; }
 kc get --raw /healthz >/dev/null 2>&1 || { echo "the cluster at \$KUBECONFIG is not serving" >&2; exit 1; }
 sudo -n true 2>/dev/null || { echo "passwordless sudo is required on this node (tcpdump/pfctl reads)" >&2; exit 1; }
 rsh "sudo -n true" >/dev/null 2>&1 || { echo "ssh + passwordless sudo is required on the peer" >&2; exit 1; }
-[ -x "$PY" ] && rsh "test -x $PY" || { echo "$PY must exist on both nodes (K3SM_B299_PYTHON)" >&2; exit 1; }
+[ -x "$PY" ] && rsh "test -x $PY" || { echo "$PY must exist on both nodes (K3SM_MSS_MEASUREMENT_PYTHON)" >&2; exit 1; }
 
 LOCAL_NODE=""; LOCAL_NODE_IP=""; PEER_NODE=""; PEER_NODE_IP=""
 while read -r name ip ready; do
@@ -397,7 +397,7 @@ panic_list() { # <tag>
 }
 
 # ── Pods ──────────────────────────────────────────────────────────────────────
-POD_L="b299-l-$RUN_ID"; POD_P="b299-p-$RUN_ID"
+POD_L="mss-measurement-l-$RUN_ID"; POD_P="mss-measurement-p-$RUN_ID"
 POD_L=$(echo "$POD_L" | tr 'A-Z' 'a-z'); POD_P=$(echo "$POD_P" | tr 'A-Z' 'a-z')
 POD_L_IP=""; POD_P_IP=""
 pod_json() { # <name> <node>  (the tool source rides the command as -c)
@@ -406,7 +406,7 @@ import json, sys
 name, node, ns, py, tcp, udp, ctrl, tool = sys.argv[1:]
 print(json.dumps({
     "apiVersion": "v1", "kind": "Pod",
-    "metadata": {"name": name, "namespace": ns, "labels": {"app": "b299"}},
+    "metadata": {"name": name, "namespace": ns, "labels": {"app": "mss-measurement"}},
     "spec": {
         "nodeName": node,
         "nodeSelector": {"kubernetes.io/os": "darwin"},

@@ -43,7 +43,7 @@ func main() {
 	addr := flag.String("addr", ":8443", "listen address")
 	certFile := flag.String("cert", "", "serving certificate PEM")
 	keyFile := flag.String("key", "", "serving key PEM")
-	gv := flag.String("group-version", "b411.test.k3sm.io/v1alpha1", "the API group/version this backend serves")
+	gv := flag.String("group-version", "request-header-ca.test.k3sm.io/v1alpha1", "the API group/version this backend serves")
 	flag.Parse()
 
 	base := "/apis/" + *gv

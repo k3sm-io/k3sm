@@ -6,7 +6,7 @@
 #
 # --run (needs the module proxy or a warm module cache for the build; the run
 # itself has no network):
-#   b1021.run.1  hack/ociconformance.sh builds the pinned suite and the server
+#   registry-oci-conformance.run.1  hack/ociconformance.sh builds the pinned suite and the server
 #                launcher, then runs all four areas (pull, push, content
 #                discovery, content management) against a fresh server, as the
 #                k3sm principal with a credential minted for the run, in an
@@ -19,26 +19,26 @@
 #                accepted in place of a denied one. The logs are scanned for
 #                the credential, its Basic form and any Authorization header
 #                before anything is printed or kept
-#   b1021.run.2  no spec failed and the suite exited zero
-#   b1021.run.3  the skipped specs are exactly EXPECTED_SKIPS, the five this
+#   registry-oci-conformance.run.2  no spec failed and the suite exited zero
+#   registry-oci-conformance.run.3  the skipped specs are exactly EXPECTED_SKIPS, the five this
 #                server produces, and each one's either-or partner passed in
 #                the same run; any other skip set is red
-#   b1021.run.4  each area passed at least its floor of specs (MIN_* below)
+#   registry-oci-conformance.run.4  each area passed at least its floor of specs (MIN_* below)
 #
 # --check (offline):
-#   b1021.1  hack/deps-ociconformance.lock exists, names the suite at the pin
+#   registry-oci-conformance.1  hack/deps-ociconformance.lock exists, names the suite at the pin
 #            hack/ociconformance.sh builds, and lists exactly the modules
 #            hack/ociconformance/go.sum.txt hashes the source of
-#   b1021.2  hack/verify-deps.sh screens that go.sum through that lock (its
+#   registry-oci-conformance.2  hack/verify-deps.sh screens that go.sum through that lock (its
 #            WRAPPERS table)
-#   b1021.3  the scripts are sane: both parse, the pin in hack/ociconformance.sh
+#   registry-oci-conformance.3  the scripts are sane: both parse, the pin in hack/ociconformance.sh
 #            is the one go.mod.txt requires, neither of those two names
 #            @latest, and neither script sets
 #            GOSUMDB, GOPROXY, GONOSUMDB, GOPRIVATE, GOINSECURE or GOFLAGS
-#   b1021.4  the shipped binaries link no Ginkgo, Gomega, reggie or conformance
+#   registry-oci-conformance.4  the shipped binaries link no Ginkgo, Gomega, reggie or conformance
 #            package (`go list -deps` of every cmd/ main); a self-check plants a
 #            Ginkgo package in a dependency list and requires the matcher to red
-#   b1021.5  no release-built binary links the conformance launcher
+#   registry-oci-conformance.5  no release-built binary links the conformance launcher
 #            (k3sm.io/k3sm/hack/ociconformance/...): `go list -deps` of every
 #            main hack/release/stage.sh builds, which must include ./cmd/k3sm,
 #            and of every cmd/ main. These text rules are an early warning; the
@@ -51,7 +51,7 @@
 #            read from them. Self-checks plant the launcher in a dependency
 #            list, an unparseable go build line in a copy of stage.sh, a
 #            launcher build and a ./hack/... pattern; each must red
-#   b1021.6  every EXPECTED_SKIPS entry is the skipped branch of an EITHER_OR
+#   registry-oci-conformance.6  every EXPECTED_SKIPS entry is the skipped branch of an EITHER_OR
 #            pair, and every pair's skipped branch is in EXPECTED_SKIPS
 #
 # Usage: hack/acceptance/registry-oci-conformance.sh --check | --run [--report <dir>]
@@ -203,24 +203,24 @@ release_verdict() {
 }
 
 check() {
-	# b1021.1
+	# registry-oci-conformance.1
 	local pin
 	pin="$(sed -n 's/^PIN=//p' "$TOOL")"
 	if [ -s "$LOCK" ] && [ -s "$SUM" ] && [ -n "$pin" ] &&
 		grep -qE "^${MODULE//./\\.} ${pin//./\\.} # " "$LOCK" &&
 		diff <(grep -v '^#' "$LOCK" | awk '{print $1, $2}' | LC_ALL=C sort -u) \
 			<(awk '$2 !~ /\/go\.mod$/ {print $1, $2}' "$SUM" | LC_ALL=C sort -u) >/dev/null; then
-		ladder ok "b1021.1 $LOCK names $MODULE $pin and every module $SUM hashes ($(grep -vc '^#' "$LOCK") lines)"
+		ladder ok "registry-oci-conformance.1 $LOCK names $MODULE $pin and every module $SUM hashes ($(grep -vc '^#' "$LOCK") lines)"
 	else
-		ladder fail "b1021.1 $LOCK is missing, lacks $MODULE ${pin:-<no PIN>}, or differs from $SUM's modules"
+		ladder fail "registry-oci-conformance.1 $LOCK is missing, lacks $MODULE ${pin:-<no PIN>}, or differs from $SUM's modules"
 	fi
-	# b1021.2
+	# registry-oci-conformance.2
 	if grep -qE "^ociconformance $SUM $LOCK(\"|$)" hack/verify-deps.sh; then
-		ladder ok "b1021.2 hack/verify-deps.sh screens $SUM through $LOCK"
+		ladder ok "registry-oci-conformance.2 hack/verify-deps.sh screens $SUM through $LOCK"
 	else
-		ladder fail "b1021.2 hack/verify-deps.sh WRAPPERS does not name ociconformance $SUM $LOCK"
+		ladder fail "registry-oci-conformance.2 hack/verify-deps.sh WRAPPERS does not name ociconformance $SUM $LOCK"
 	fi
-	# b1021.3
+	# registry-oci-conformance.3
 	local why=""
 	bash -n "$TOOL" || why="$why $TOOL does not parse;"
 	bash -n "$0" || why="$why $0 does not parse;"
@@ -229,32 +229,32 @@ check() {
 	! grep -nE '(^|[^A-Za-z_])(export[[:space:]]+)?(GOSUMDB|GOPROXY|GONOSUMDB|GONOSUMCHECK|GOPRIVATE|GOINSECURE|GOFLAGS)=' "$TOOL" "$0" >/dev/null ||
 		why="$why a script sets a Go verification variable;"
 	if [ -z "$why" ]; then
-		ladder ok "b1021.3 $TOOL and this script parse, pin $pin, no @latest, no verification override"
+		ladder ok "registry-oci-conformance.3 $TOOL and this script parse, pin $pin, no @latest, no verification override"
 	else
-		ladder fail "b1021.3$why"
+		ladder fail "registry-oci-conformance.3$why"
 	fi
-	# b1021.4
+	# registry-oci-conformance.4
 	local planted mains deps bad
 	planted="$(printf 'k3sm.io/k3sm/pkg/ociregistry/api\ngithub.com/onsi/ginkgo/v2/types\n' | forbidden_deps)"
 	mains="$(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./cmd/... 2>/dev/null)" || mains=""
 	if [ -z "$planted" ]; then
-		ladder fail "b1021.4 self-check: the matcher missed a planted Ginkgo package"
+		ladder fail "registry-oci-conformance.4 self-check: the matcher missed a planted Ginkgo package"
 	elif [ -z "$mains" ]; then
-		ladder fail "b1021.4 go list found no cmd/ main package"
+		ladder fail "registry-oci-conformance.4 go list found no cmd/ main package"
 	elif ! deps="$(go list -deps $mains)"; then
-		ladder fail "b1021.4 go list -deps of the shipped binaries failed"
+		ladder fail "registry-oci-conformance.4 go list -deps of the shipped binaries failed"
 	else
 		bad="$(forbidden_deps <<<"$deps")"
 		if [ -z "$bad" ]; then
-			ladder ok "b1021.4 the shipped binaries ($(wc -w <<<"$mains" | tr -d ' ') cmd/ mains) link no Ginkgo, Gomega, reggie or conformance package (self-check reds)"
+			ladder ok "registry-oci-conformance.4 the shipped binaries ($(wc -w <<<"$mains" | tr -d ' ') cmd/ mains) link no Ginkgo, Gomega, reggie or conformance package (self-check reds)"
 		else
-			ladder fail "b1021.4 a shipped binary links: $(paste -sd ' ' - <<<"$bad")"
+			ladder fail "registry-oci-conformance.4 a shipped binary links: $(paste -sd ' ' - <<<"$bad")"
 		fi
 	fi
-	# b1021.5
+	# registry-oci-conformance.5
 	local rv cv cmain cdeps cbad tmpd scripts unres lhits phits plant1 plant2
 	planted="$(printf 'k3sm.io/k3sm/pkg/ociregistry/api\nk3sm.io/k3sm/hack/ociconformance/serve\n' | launcher_deps)"
-	tmpd="$(mktemp -d "${TMPDIR:-/tmp}/b1021.XXXXXX")"
+	tmpd="$(mktemp -d "${TMPDIR:-/tmp}/registry-oci-conformance.XXXXXX")"
 	{ cat "$RELEASE_BUILDS"; printf '%s\n' '( cd "$REPO_ROOT" && go build -o "$OUT/x" "$PKG" )'; } >"$tmpd/stage.sh"
 	cv="$(release_verdict "$tmpd/stage.sh")"
 	printf '%s\n' '# a comment naming hack/ociconformance is fine' 'X=a; "$GO" -C "$REPO_ROOT" build -o "$OUT/s" ./hack/ociconformance/serve' >"$tmpd/launcher.sh"
@@ -272,37 +272,37 @@ check() {
 	rv="$(release_verdict "$RELEASE_BUILDS")"
 	cmain="$(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./cmd/... 2>/dev/null)" || cmain=""
 	if [ -z "$planted" ]; then
-		ladder fail "b1021.5 self-check: the matcher missed a planted launcher package"
+		ladder fail "registry-oci-conformance.5 self-check: the matcher missed a planted launcher package"
 	elif [ "${cv%% *}" != fail ]; then
-		ladder fail "b1021.5 self-check: a stage.sh with an unparseable go build line did not red"
+		ladder fail "registry-oci-conformance.5 self-check: a stage.sh with an unparseable go build line did not red"
 	elif [ "$(grep -c . <<<"$plant1" || true)" != 1 ]; then
-		ladder fail "b1021.5 self-check: a planted launcher build was not caught exactly once (comment lines must pass)"
+		ladder fail "registry-oci-conformance.5 self-check: a planted launcher build was not caught exactly once (comment lines must pass)"
 	elif [ "$(grep -c . <<<"$plant2" || true)" != 1 ]; then
-		ladder fail "b1021.5 self-check: a planted ./hack/... pattern was not caught exactly once (comment lines must pass)"
+		ladder fail "registry-oci-conformance.5 self-check: a planted ./hack/... pattern was not caught exactly once (comment lines must pass)"
 	elif [ -n "$unres" ]; then
-		ladder fail "b1021.5 a release script sources a file this check cannot resolve: $(paste -sd ';' - <<<"$unres")"
+		ladder fail "registry-oci-conformance.5 a release script sources a file this check cannot resolve: $(paste -sd ';' - <<<"$unres")"
 	elif ! grep -qx 'hack/release/stage.sh' <<<"$scripts" || ! grep -qx 'hack/release/build-cp.sh' <<<"$scripts"; then
-		ladder fail "b1021.5 the release script set lacks stage.sh or build-cp.sh: $(paste -sd ' ' - <<<"$scripts")"
+		ladder fail "registry-oci-conformance.5 the release script set lacks stage.sh or build-cp.sh: $(paste -sd ' ' - <<<"$scripts")"
 	elif [ -n "$lhits" ]; then
-		ladder fail "b1021.5 a release script names the launcher: $(paste -sd ';' - <<<"$lhits")"
+		ladder fail "registry-oci-conformance.5 a release script names the launcher: $(paste -sd ';' - <<<"$lhits")"
 	elif [ -n "$phits" ]; then
-		ladder fail "b1021.5 a release script passes a package pattern: $(paste -sd ';' - <<<"$phits")"
+		ladder fail "registry-oci-conformance.5 a release script passes a package pattern: $(paste -sd ';' - <<<"$phits")"
 	elif [ "${rv%% *}" != ok ]; then
-		ladder fail "b1021.5 ${rv#fail }"
+		ladder fail "registry-oci-conformance.5 ${rv#fail }"
 	elif [ -z "$cmain" ] || ! cdeps="$(go list -deps $cmain)"; then
-		ladder fail "b1021.5 go list -deps of the cmd/ mains failed"
+		ladder fail "registry-oci-conformance.5 go list -deps of the cmd/ mains failed"
 	elif cbad="$(launcher_deps <<<"$cdeps")" && [ -n "$cbad" ]; then
-		ladder fail "b1021.5 a cmd/ main links: $(paste -sd ' ' - <<<"$cbad")"
+		ladder fail "registry-oci-conformance.5 a cmd/ main links: $(paste -sd ' ' - <<<"$cbad")"
 	else
-		ladder ok "b1021.5 early warning (stage.sh checks the staged binaries): no release script ($(grep -c . <<<"$scripts")) names the launcher or a package pattern; every go build in $RELEASE_BUILDS is read (${rv#ok }), and neither they nor the cmd/ mains link a hack/ociconformance package (four self-checks red)"
+		ladder ok "registry-oci-conformance.5 early warning (stage.sh checks the staged binaries): no release script ($(grep -c . <<<"$scripts")) names the launcher or a package pattern; every go build in $RELEASE_BUILDS is read (${rv#ok }), and neither they nor the cmd/ mains link a hack/ociconformance package (four self-checks red)"
 	fi
-	# b1021.6
+	# registry-oci-conformance.6
 	local lefts
 	lefts="$(cut -d'|' -f1 <<<"$EITHER_OR" | LC_ALL=C sort)"
 	if [ "$lefts" = "$(LC_ALL=C sort <<<"$EXPECTED_SKIPS")" ]; then
-		ladder ok "b1021.6 EXPECTED_SKIPS ($(wc -l <<<"$EXPECTED_SKIPS" | tr -d ' ')) is exactly the skipped branches of EITHER_OR"
+		ladder ok "registry-oci-conformance.6 EXPECTED_SKIPS ($(wc -l <<<"$EXPECTED_SKIPS" | tr -d ' ')) is exactly the skipped branches of EITHER_OR"
 	else
-		ladder fail "b1021.6 EXPECTED_SKIPS and the skipped branches of EITHER_OR differ"
+		ladder fail "registry-oci-conformance.6 EXPECTED_SKIPS and the skipped branches of EITHER_OR differ"
 	fi
 	finish
 }
@@ -340,26 +340,26 @@ run_suite() {
 	mkdir -p "$report"
 	report="$(cd "$report" && pwd)"
 	local bin="$K3SM_ROOT/hack/.ociconformance/bin" rc=0
-	bash "$TOOL" build "$bin" || { ladder fail "b1021.run.1 the suite or the launcher did not build"; finish; return; }
+	bash "$TOOL" build "$bin" || { ladder fail "registry-oci-conformance.run.1 the suite or the launcher did not build"; finish; return; }
 	bash "$TOOL" run "$bin" "$report" || rc=$?
 	if [ ! -s "$report/junit.xml" ]; then
-		ladder fail "b1021.run.1 the run wrote no junit.xml (exit $rc)"
+		ladder fail "registry-oci-conformance.run.1 the run wrote no junit.xml (exit $rc)"
 		finish
 		return
 	fi
-	ladder ok "b1021.run.1 the suite ran all four areas against the server as k3sm, loopback only"
+	ladder ok "registry-oci-conformance.run.1 the suite ran all four areas against the server as k3sm, loopback only"
 	local specs
 	specs="$(tally "$report/junit.xml")"
-	# b1021.run.2
+	# registry-oci-conformance.run.2
 	local failed
 	failed="$(grep -c '^failed' <<<"$specs" || true)"
 	if [ "$rc" = 0 ] && [ "$failed" = 0 ]; then
-		ladder ok "b1021.run.2 no spec failed, suite exit 0"
+		ladder ok "registry-oci-conformance.run.2 no spec failed, suite exit 0"
 	else
-		ladder fail "b1021.run.2 $failed specs failed, suite exit $rc:"
+		ladder fail "registry-oci-conformance.run.2 $failed specs failed, suite exit $rc:"
 		grep '^failed' <<<"$specs" | sed 's/^failed\t/        /' || true
 	fi
-	# b1021.run.3
+	# registry-oci-conformance.run.3
 	local bad="" name partner pair skipset line
 	skipset="$(grep '^skipped' <<<"$specs" | cut -f2- | LC_ALL=C sort || true)"
 	if [ "$skipset" != "$(LC_ALL=C sort <<<"$EXPECTED_SKIPS")" ]; then
@@ -386,12 +386,12 @@ run_suite() {
 	local nskip
 	nskip="$(grep -c '^skipped' <<<"$specs" || true)"
 	if [ -z "$bad" ]; then
-		ladder ok "b1021.run.3 $nskip skips, exactly EXPECTED_SKIPS, each the other branch of an either-or pair whose partner passed"
+		ladder ok "registry-oci-conformance.run.3 $nskip skips, exactly EXPECTED_SKIPS, each the other branch of an either-or pair whose partner passed"
 		sed 's/^/        skipped: /' <<<"$skipset"
 	else
-		ladder fail "b1021.run.3 unexpected skips:$bad"
+		ladder fail "registry-oci-conformance.run.3 unexpected skips:$bad"
 	fi
-	# b1021.run.4
+	# registry-oci-conformance.run.4
 	local area passed skipped floor line summary="" under=""
 	for area in pull push discovery management; do
 		passed=0 skipped=0
@@ -411,9 +411,9 @@ run_suite() {
 		[ "$passed" -ge "$floor" ] || under="$under $area $passed<$floor"
 	done
 	if [ -z "$under" ]; then
-		ladder ok "b1021.run.4 passed/skipped per area:$summary (floors $MIN_PULL $MIN_PUSH $MIN_DISCOVERY $MIN_MANAGEMENT)"
+		ladder ok "registry-oci-conformance.run.4 passed/skipped per area:$summary (floors $MIN_PULL $MIN_PUSH $MIN_DISCOVERY $MIN_MANAGEMENT)"
 	else
-		ladder fail "b1021.run.4 under the floor:$under (passed/skipped:$summary)"
+		ladder fail "registry-oci-conformance.run.4 under the floor:$under (passed/skipped:$summary)"
 	fi
 	finish
 }

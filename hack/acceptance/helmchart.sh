@@ -24,7 +24,7 @@
 #   8. an http:// repo is refused: the apiserver rejects the plain form (the CRD
 #      rule), and a form the rule's prefix check misses (leading space) gets
 #      Failed/InsecureRepo from the controller and no install Job,
-#   9. (B96_ONLINE=1 only) a repo chart is fetched over https and installed:
+#   9. (K3SM_HELMCHART_ONLINE=1 only) a repo chart is fetched over https and installed:
 #      podinfo with replicaCount 0, so no Linux pod is ever scheduled.
 #
 # Nothing is pinned to a node: the Job's own nodeSelector and toleration decide.
@@ -62,11 +62,11 @@ kc() { kubectl "$@"; }
 kc get --raw /healthz >/dev/null || { echo "cluster at \$KUBECONFIG is not serving" >&2; exit 1; }
 
 RUN="$(date +%s)"
-CHART="b96-$RUN"
-CM="b96-cm-$RUN"
-INSECURE="b96-insecure-$RUN"
-ONLINE="b96-online-$RUN"
-MANIFEST="$MANIFEST_DIR/b96-$RUN.yaml"
+CHART="helmchart-$RUN"
+CM="helmchart-cm-$RUN"
+INSECURE="helmchart-insecure-$RUN"
+ONLINE="helmchart-online-$RUN"
+MANIFEST="$MANIFEST_DIR/helmchart-$RUN.yaml"
 WORK="$(mktemp -d)"
 cleanup() {
 	sudo rm -f "$MANIFEST" 2>/dev/null || true
@@ -120,9 +120,9 @@ gone() { ! kc get "$@" >/dev/null 2>&1; }
 CONTENT="$(python3 - <<'PY'
 import base64, io, tarfile
 files = {
-    "b96/Chart.yaml": "apiVersion: v2\nname: b96\nversion: 0.1.0\n",
-    "b96/values.yaml": "name: unset\nvalue: unset\n",
-    "b96/templates/cm.yaml": (
+    "helmchart/Chart.yaml": "apiVersion: v2\nname: helmchart\nversion: 0.1.0\n",
+    "helmchart/values.yaml": "name: unset\nvalue: unset\n",
+    "helmchart/templates/cm.yaml": (
         "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Values.name }}\n"
         "data:\n  value: {{ .Values.value | quote }}\n"
     ),
@@ -148,9 +148,9 @@ until kc get crd helmcharts.helm.k3sm.io >/dev/null 2>&1; do
 	[ "$n" -gt 40 ] && break
 done
 if kc wait --for=condition=Established crd/helmcharts.helm.k3sm.io --timeout=180s >/dev/null 2>&1; then
-	ladder ok "b96-1  the helmcharts.helm.k3sm.io CRD is Established"
+	ladder ok "helmchart-1  the helmcharts.helm.k3sm.io CRD is Established"
 else
-	ladder no "b96-1  the helmcharts.helm.k3sm.io CRD is Established"
+	ladder no "helmchart-1  the helmcharts.helm.k3sm.io CRD is Established"
 fi
 
 # 2. Drop the HelmChart in the root-owned manifest directory.
@@ -171,33 +171,33 @@ sudo install -d -m 0755 -o root -g wheel "$MANIFEST_DIR"
 sudo install -m 0644 -o root -g wheel "$WORK/chart.yaml" "$MANIFEST"
 # The manifest sweep runs on fsnotify and at least every 60 s.
 if wait_until 150 kc get helmchart "$CHART" -n "$NS"; then
-	ladder ok "b96-2  a HelmChart dropped in $MANIFEST_DIR is applied"
+	ladder ok "helmchart-2  a HelmChart dropped in $MANIFEST_DIR is applied"
 else
-	ladder no "b96-2  a HelmChart dropped in $MANIFEST_DIR is applied"
+	ladder no "helmchart-2  a HelmChart dropped in $MANIFEST_DIR is applied"
 fi
 
 # 3. The install Job completes.
 if wait_until 300 job_complete "helm-install-$CHART"; then
-	ladder ok "b96-3  helm-install-$CHART reaches Complete"
+	ladder ok "helmchart-3  helm-install-$CHART reaches Complete"
 else
-	ladder no "b96-3  helm-install-$CHART reaches Complete ($(kc get job "helm-install-$CHART" -n "$NS" -o jsonpath='{.status}' 2>/dev/null || echo absent))"
+	ladder no "helmchart-3  helm-install-$CHART reaches Complete ($(kc get job "helm-install-$CHART" -n "$NS" -o jsonpath='{.status}' 2>/dev/null || echo absent))"
 fi
 
 # 4. The release's ConfigMap, with the value from valuesContent.
 got="$(kc get configmap "$CM" -n "$TARGET" -o jsonpath='{.data.value}' 2>/dev/null || true)"
 if [ "$got" = "from-values-$RUN" ]; then
-	ladder ok "b96-4  the chart's ConfigMap exists with the valuesContent value"
+	ladder ok "helmchart-4  the chart's ConfigMap exists with the valuesContent value"
 else
-	ladder no "b96-4  the chart's ConfigMap exists with the valuesContent value (got '${got:-absent}')"
+	ladder no "helmchart-4  the chart's ConfigMap exists with the valuesContent value (got '${got:-absent}')"
 fi
 
 # 5. Status: jobName set, Failed not True.
 job_name="$(kc get helmchart "$CHART" -n "$NS" -o jsonpath='{.status.jobName}' 2>/dev/null || true)"
 failed="$(kc get helmchart "$CHART" -n "$NS" -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}' 2>/dev/null || true)"
 if [ "$job_name" = "helm-install-$CHART" ] && [ "$failed" != True ]; then
-	ladder ok "b96-5  status.jobName is the install Job and Failed is not True"
+	ladder ok "helmchart-5  status.jobName is the install Job and Failed is not True"
 else
-	ladder no "b96-5  status.jobName is the install Job and Failed is not True (jobName '$job_name', Failed '$failed')"
+	ladder no "helmchart-5  status.jobName is the install Job and Failed is not True (jobName '$job_name', Failed '$failed')"
 fi
 
 # 6. Delete: remove the file first (the manifest directory never deletes, and a
@@ -205,26 +205,26 @@ fi
 sudo rm -f "$MANIFEST"
 kc delete helmchart "$CHART" -n "$NS" --wait=false >/dev/null
 if wait_until 300 job_complete "helm-delete-$CHART"; then
-	ladder ok "b96-6  deleting the HelmChart runs helm-delete-$CHART to Complete"
+	ladder ok "helmchart-6  deleting the HelmChart runs helm-delete-$CHART to Complete"
 else
-	ladder no "b96-6  deleting the HelmChart runs helm-delete-$CHART to Complete"
+	ladder no "helmchart-6  deleting the HelmChart runs helm-delete-$CHART to Complete"
 fi
 
 # 7. The release, the cluster-admin binding and the chart are gone.
 if wait_until 60 gone configmap "$CM" -n "$TARGET"; then
-	ladder ok "b96-7a the release's ConfigMap is uninstalled"
+	ladder ok "helmchart-7a the release's ConfigMap is uninstalled"
 else
-	ladder no "b96-7a the release's ConfigMap is uninstalled"
+	ladder no "helmchart-7a the release's ConfigMap is uninstalled"
 fi
 if wait_until 60 gone clusterrolebinding "helm-$NS-$CHART"; then
-	ladder ok "b96-7b the chart's cluster-admin ClusterRoleBinding helm-$NS-$CHART is removed"
+	ladder ok "helmchart-7b the chart's cluster-admin ClusterRoleBinding helm-$NS-$CHART is removed"
 else
-	ladder no "b96-7b the chart's cluster-admin ClusterRoleBinding helm-$NS-$CHART is removed"
+	ladder no "helmchart-7b the chart's cluster-admin ClusterRoleBinding helm-$NS-$CHART is removed"
 fi
 if wait_until 60 gone helmchart "$CHART" -n "$NS"; then
-	ladder ok "b96-7c the HelmChart is gone (finalizer released)"
+	ladder ok "helmchart-7c the HelmChart is gone (finalizer released)"
 else
-	ladder no "b96-7c the HelmChart is gone (finalizer released)"
+	ladder no "helmchart-7c the HelmChart is gone (finalizer released)"
 fi
 
 # 8. An http:// repo is refused, at admission and by the controller.
@@ -241,13 +241,13 @@ spec:
 EOF2
 }
 if out="$(insecure "http://charts.example.invalid" | kc apply -f - 2>&1)"; then
-	ladder no "b96-8a the apiserver rejects an http:// repo (it was accepted)"
+	ladder no "helmchart-8a the apiserver rejects an http:// repo (it was accepted)"
 	kc delete helmchart "$INSECURE" -n "$NS" --wait=false >/dev/null 2>&1 || true
 else
 	if grep -q "must not be an http://" <<<"$out"; then
-		ladder ok "b96-8a the apiserver rejects an http:// repo"
+		ladder ok "helmchart-8a the apiserver rejects an http:// repo"
 	else
-		ladder no "b96-8a the apiserver rejects an http:// repo (error: $out)"
+		ladder no "helmchart-8a the apiserver rejects an http:// repo (error: $out)"
 	fi
 fi
 insecure " http://charts.example.invalid" | kc apply -f - >/dev/null
@@ -255,14 +255,14 @@ reason_is_insecure() {
 	[ "$(kc get helmchart "$INSECURE" -n "$NS" -o jsonpath='{.status.conditions[?(@.type=="Failed")].reason}' 2>/dev/null)" = InsecureRepo ]
 }
 if wait_until 60 reason_is_insecure && gone job "helm-install-$INSECURE" -n "$NS"; then
-	ladder ok "b96-8b the controller refuses a leading-space http:// repo: Failed/InsecureRepo, no install Job"
+	ladder ok "helmchart-8b the controller refuses a leading-space http:// repo: Failed/InsecureRepo, no install Job"
 else
-	ladder no "b96-8b the controller refuses a leading-space http:// repo: Failed/InsecureRepo, no install Job"
+	ladder no "helmchart-8b the controller refuses a leading-space http:// repo: Failed/InsecureRepo, no install Job"
 fi
 kc delete helmchart "$INSECURE" -n "$NS" --wait=false >/dev/null 2>&1 || true
 
 # 9. Online (opt-in): a repo chart fetched over https.
-if [ "${B96_ONLINE:-0}" = 1 ]; then
+if [ "${K3SM_HELMCHART_ONLINE:-0}" = 1 ]; then
 	kc apply -f - >/dev/null <<EOF2
 apiVersion: helm.k3sm.io/v1
 kind: HelmChart
@@ -277,14 +277,14 @@ spec:
     replicaCount: 0
 EOF2
 	if wait_until 300 job_complete "helm-install-$ONLINE"; then
-		ladder ok "b96-9  a repo chart is fetched over https and installed"
+		ladder ok "helmchart-9  a repo chart is fetched over https and installed"
 	else
-		ladder no "b96-9  a repo chart is fetched over https and installed"
+		ladder no "helmchart-9  a repo chart is fetched over https and installed"
 	fi
 	kc delete helmchart "$ONLINE" -n "$NS" --wait=false >/dev/null 2>&1 || true
 	wait_until 300 gone helmchart "$ONLINE" -n "$NS" || true
 else
-	echo "SKIP  b96-9  online repo leg (set B96_ONLINE=1)"
+	echo "SKIP  helmchart-9  online repo leg (set K3SM_HELMCHART_ONLINE=1)"
 fi
 
 finish

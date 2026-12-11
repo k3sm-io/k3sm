@@ -56,11 +56,11 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm CRI logs acceptance (container logs: CRI files on disk, rotated, served as the kubelet serves them)"
 
-# ---- b282.0 — the gate parses and both halves of the split exist -----------
+# ---- cri-logs.0 — the gate parses and both halves of the split exist -----------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -d "$K3SM_ROOT/pkg/provider/podlogs" ] || b0=no
-ladder "$b0" "b282.0  gate parses (bash -n) + k3sm pkg/provider/podlogs present"
+ladder "$b0" "cri-logs.0  gate parses (bash -n) + k3sm pkg/provider/podlogs present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "CRI logs: the gate or the reader package is missing/unparseable — nothing else can run" >&2
@@ -68,30 +68,30 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b282.pre — the cross-repo precondition --------------------------------
+# ---- cri-logs.pre — the cross-repo precondition --------------------------------
 # The split spans two repos: k3sm reads what runtimed writes. A k3sm-only
 # checkout cannot prove the writer half, and its absence is a hard FAIL rather
 # than a skip — "green" must never mean "half of CRI logs was not checked".
 pre=ok
 [ -f "$WS_ROOT/go.work" ] || pre=no
-ladder "$pre" "b282.pre  workspace go.work present ($WS_ROOT/go.work)"
+ladder "$pre" "cri-logs.pre  workspace go.work present ($WS_ROOT/go.work)"
 w=ok
 [ -d "$RUNTIMED_ROOT/pkg/crilog" ] || w=no
-ladder "$w" "b282.pre  sibling runtimed exports pkg/crilog (the CRI writer this reader reads)"
+ladder "$w" "cri-logs.pre  sibling runtimed exports pkg/crilog (the CRI writer this reader reads)"
 if [ "$FAIL" -ne 0 ]; then
 	echo "----------------------------------------"
 	echo "CRI logs: $PASS passed, $FAIL failed (cross-repo preconditions unmet)" >&2
 	exit 1
 fi
 
-# ---- b282.1 — the structural pins ------------------------------------------
+# ---- cri-logs.1 — the structural pins ------------------------------------------
 # The division of labour is the whole design, so it is asserted at the source
 # level as well as behaviourally: the provider must not go back to the GetLogs
 # RPC for a native pod's logs, and runtimed must not grow a reader.
 w=ok
 grep -qE 'podlogs\.ReadLogs\(' "$K3SM_ROOT/pkg/provider/runtimed_logs.go" || w=no
 grep -q 'r\.rt\.GetLogs(' "$K3SM_ROOT/pkg/provider/runtimed_logs.go" && w=no
-ladder "$w" "b282.1  the provider reads the FILE (podlogs.ReadLogs) and no longer calls the GetLogs RPC"
+ladder "$w" "cri-logs.1  the provider reads the FILE (podlogs.ReadLogs) and no longer calls the GetLogs RPC"
 
 w=ok
 grep -qE 'ExtraRoutes' "$K3SM_ROOT/pkg/provider/vkadapter/vkadapter.go" || w=no
@@ -101,22 +101,22 @@ grep -qE 'ExtraRoutes' "$K3SM_ROOT/pkg/provider/vkadapter/vkadapter.go" || w=no
 grep -qE 'ExtraRoutes:\s*(append\()?containerLogRoutes\(prov\)' "$K3SM_ROOT/cmd/k3sm/node.go" || w=no
 [ "$(grep -rhoE 'containerLogRoutes\(prov\)' --include='*.go' --exclude='*_test.go' "$K3SM_ROOT/cmd" | wc -l | tr -d ' ')" = 1 ] || w=no
 grep -qE 'HandlerPath\s*=\s*"/containerLogs/"' "$K3SM_ROOT/pkg/provider/podlogs/handler.go" || w=no
-ladder "$w" "b282.1  the kubelet /containerLogs handler is registered through the ONE vkadapter seam"
+ladder "$w" "cri-logs.1  the kubelet /containerLogs handler is registered through the ONE vkadapter seam"
 
 w=ok
 grep -qE 'EnsureContainerLogDir' "$K3SM_ROOT/pkg/install/install.go" || w=no
 grep -qE 'ContainerLogDirMode fs\.FileMode = 0o700' "$K3SM_ROOT/pkg/install/install.go" || w=no
-ladder "$w" "b282.1  install lays the log tree down root-equivalent (0700, group wheel)"
+ladder "$w" "cri-logs.1  install lays the log tree down root-equivalent (0700, group wheel)"
 
 w=ok
 grep -qE 'PodLogsDir:\s*podLogsDirOf\(cfg\)' "$K3SM_ROOT/pkg/provider/runtimed.go" || w=no
-ladder "$w" "b282.1  the pod-logs root is threaded into runtimed's sandbox posture (the deny is written against the REAL tree)"
+ladder "$w" "cri-logs.1  the pod-logs root is threaded into runtimed's sandbox posture (the deny is written against the REAL tree)"
 
 w=ok
 [ -f "$K3SM_ROOT/docs/user/logs.md" ] || w=no
 grep -q 'logs.md' "$K3SM_ROOT/docs/user/what-runs.md" || w=no
 grep -q 'logs.md' "$K3SM_ROOT/docs/user/vm-runtimeclass.md" || w=no
-ladder "$w" "b282.1  docs/user/logs.md exists and is linked from what-runs.md and vm-runtimeclass.md"
+ladder "$w" "cri-logs.1  docs/user/logs.md exists and is linked from what-runs.md and vm-runtimeclass.md"
 
 # ---- Go leg runner ----------------------------------------------------------
 # GOARCH is pinned to arm64: a Mac whose Go toolchain is itself x86_64-under-
@@ -154,46 +154,46 @@ run_test() {
 	fi
 }
 
-# ---- b282.2 — the READER half (k3sm) ---------------------------------------
+# ---- cri-logs.2 — the READER half (k3sm) ---------------------------------------
 # The ported cri-client semantics, the ported rotation manager, the deleter, the
 # termination-message tail, and the HTTP status/body table.
-run_test "b282.2" 15 TestReadLogsMatchesUpstream       ./pkg/provider/podlogs/
-run_test "b282.2" 4  TestFindTailLineStartIndex        ./pkg/provider/podlogs/
-run_test "b282.2" 6  TestContainerLogManagerRotates    ./pkg/provider/podlogs/
-run_test "b282.2" 5  TestPodLogDirLifecycle            ./pkg/provider/podlogs/
-run_test "b282.2" 5  TestTerminationMessageTailRing    ./pkg/provider/podlogs/
-run_test "b282.2" 20 TestContainerLogsHandlerMatchesKubelet ./pkg/provider/podlogs/
+run_test "cri-logs.2" 15 TestReadLogsMatchesUpstream       ./pkg/provider/podlogs/
+run_test "cri-logs.2" 4  TestFindTailLineStartIndex        ./pkg/provider/podlogs/
+run_test "cri-logs.2" 6  TestContainerLogManagerRotates    ./pkg/provider/podlogs/
+run_test "cri-logs.2" 5  TestPodLogDirLifecycle            ./pkg/provider/podlogs/
+run_test "cri-logs.2" 5  TestTerminationMessageTailRing    ./pkg/provider/podlogs/
+run_test "cri-logs.2" 20 TestContainerLogsHandlerMatchesKubelet ./pkg/provider/podlogs/
 
-# ---- b282.3 — the PROVIDER wiring (k3sm) -----------------------------------
+# ---- cri-logs.3 — the PROVIDER wiring (k3sm) -----------------------------------
 # TestContainerLogsReadFromLogPath SUPERSEDES the earlier TestContainerLogOptsForwarded:
 # that gate asserted the options reached the runtime as GetLogsRequest fields;
 # the contract is now that they are applied to the bytes on disk.
-run_test "b282.3" 8 TestContainerLogsReadFromLogPath ./pkg/provider/
-run_test "b282.3" 0 TestCreatePodSetsLogDirectory    ./pkg/provider/
-run_test "b282.3" 0 TestVKImportsConfinedToAdapter   ./pkg/provider/
+run_test "cri-logs.3" 8 TestContainerLogsReadFromLogPath ./pkg/provider/
+run_test "cri-logs.3" 0 TestCreatePodSetsLogDirectory    ./pkg/provider/
+run_test "cri-logs.3" 0 TestVKImportsConfinedToAdapter   ./pkg/provider/
 
-# ---- b282.4 — install + flags (k3sm) ---------------------------------------
-run_test "b282.4" 4 TestPodLogsDirsAreRootEquivalent      ./pkg/install/
-run_test "b282.4" 4 TestContainerLogFlagsMatchKubeletDefaults ./cmd/k3sm/
+# ---- cri-logs.4 — install + flags (k3sm) ---------------------------------------
+run_test "cri-logs.4" 4 TestPodLogsDirsAreRootEquivalent      ./pkg/install/
+run_test "cri-logs.4" 4 TestContainerLogFlagsMatchKubeletDefaults ./cmd/k3sm/
 
-# ---- b282.5 — the WRITER half (runtimed) -----------------------------------
+# ---- cri-logs.5 — the WRITER half (runtimed) -----------------------------------
 # Run in the SIBLING repo, resolved relative to this one. The writer is where a
 # lost line is actually lost, so its legs are named here rather than left to the
 # other repo's own gate.
-run_test "b282.5" 0 TestWriterRendersCRIFormat                       ./pkg/crilog/     "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestWriterChunksAt16KiB                          ./pkg/crilog/     "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestWriterReopenLosesNothingUnderConcurrentWrites ./pkg/crilog/    "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestWriterStopsOnPersistentWriteError            ./pkg/crilog/     "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestPumpLogsChunksOversizedLine                  ./pkg/supervisor/ "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestTwoStreamCaptureLabelsStderr                 ./pkg/supervisor/ "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestLogsDrainedWaitsForBothPumps                 ./pkg/supervisor/ "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestStartUnwindsBothPipesOnFailure               ./pkg/supervisor/ "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestPumpStopsStreamOnSinkError                   ./pkg/supervisor/ "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestContainerLogFileNumberingSurvivesDaemonRestart ./pkg/runtime/  "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestContainerStatusCarriesLogPaths               ./pkg/runtime/    "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestAttachIsLiveOnly                             ./pkg/runtime/    "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestVMGuestLogFollowerResumesBySinceTime         ./pkg/runtime/    "$RUNTIMED_ROOT"
-run_test "b282.5" 0 TestPodLogsRootDenied                            ./pkg/sandbox/    "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestWriterRendersCRIFormat                       ./pkg/crilog/     "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestWriterChunksAt16KiB                          ./pkg/crilog/     "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestWriterReopenLosesNothingUnderConcurrentWrites ./pkg/crilog/    "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestWriterStopsOnPersistentWriteError            ./pkg/crilog/     "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestPumpLogsChunksOversizedLine                  ./pkg/supervisor/ "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestTwoStreamCaptureLabelsStderr                 ./pkg/supervisor/ "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestLogsDrainedWaitsForBothPumps                 ./pkg/supervisor/ "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestStartUnwindsBothPipesOnFailure               ./pkg/supervisor/ "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestPumpStopsStreamOnSinkError                   ./pkg/supervisor/ "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestContainerLogFileNumberingSurvivesDaemonRestart ./pkg/runtime/  "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestContainerStatusCarriesLogPaths               ./pkg/runtime/    "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestAttachIsLiveOnly                             ./pkg/runtime/    "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestVMGuestLogFollowerResumesBySinceTime         ./pkg/runtime/    "$RUNTIMED_ROOT"
+run_test "cri-logs.5" 0 TestPodLogsRootDenied                            ./pkg/sandbox/    "$RUNTIMED_ROOT"
 
 # ============================================================================
 # INTEGRATION TIER — a live single-node control plane with its own log tree.
@@ -204,45 +204,45 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	echo "----------------------------------------"
 	echo "INTEGRATION tier (set K3SM_LAB=1 on a dev Mac to run; no root needed):"
-	lab_pending "b282.L0  \`k3sm server --pod-logs-dir <tmp>\` reaches a healthy apiserver"
-	lab_pending "b282.L1  a pod's output lands at <tree>/<ns>_<pod>_<uid>/<container>/0.log in CRI format"
-	lab_pending "b282.L2  a pod writing >10 MiB rotates: 0.log plus a timestamped .gz sibling"
-	lab_pending "b282.L3  --tail/--since/--timestamps/--limit-bytes match a golden"
-	lab_pending "b282.L4  \`kubectl logs -f\` on a silent container returns headers within 2s"
-	lab_pending "b282.L5  after a restart, \`kubectl logs --previous\` returns the first instance's output"
-	lab_pending "b282.L6  deleting the pod removes its log dir and its /var/log/containers symlink"
-	lab_pending "b282.L7  the log tree is 0700 directories / 0600 files"
+	lab_pending "cri-logs.L0  \`k3sm server --pod-logs-dir <tmp>\` reaches a healthy apiserver"
+	lab_pending "cri-logs.L1  a pod's output lands at <tree>/<ns>_<pod>_<uid>/<container>/0.log in CRI format"
+	lab_pending "cri-logs.L2  a pod writing >10 MiB rotates: 0.log plus a timestamped .gz sibling"
+	lab_pending "cri-logs.L3  --tail/--since/--timestamps/--limit-bytes match a golden"
+	lab_pending "cri-logs.L4  \`kubectl logs -f\` on a silent container returns headers within 2s"
+	lab_pending "cri-logs.L5  after a restart, \`kubectl logs --previous\` returns the first instance's output"
+	lab_pending "cri-logs.L6  deleting the pod removes its log dir and its /var/log/containers symlink"
+	lab_pending "cri-logs.L7  the log tree is 0700 directories / 0600 files"
 else
-	B282_WORK="${B282_WORK:-/tmp/k3sm-b282}"
-	K3SM_WORKDIR="$B282_WORK"
-	SERVER_WORKDIR="$B282_WORK/server"
-	LOGTREE="$B282_WORK/podlogs"
-	B282_API_PORT=6449
-	B282_KINE_PORT=2384
-	B282_KUBELET_PORT=10258
-	B282_SCHED_PORT=10272
-	B282_CM_PORT=10270
-	APISERVER_PORT="$B282_API_PORT"
-	KINE_PORT="$B282_KINE_PORT"
+	K3SM_CRI_LOGS_WORK="${K3SM_CRI_LOGS_WORK:-/tmp/k3sm-cri-logs}"
+	K3SM_WORKDIR="$K3SM_CRI_LOGS_WORK"
+	SERVER_WORKDIR="$K3SM_CRI_LOGS_WORK/server"
+	LOGTREE="$K3SM_CRI_LOGS_WORK/podlogs"
+	K3SM_CRI_LOGS_API_PORT=6449
+	K3SM_CRI_LOGS_KINE_PORT=2384
+	K3SM_CRI_LOGS_KUBELET_PORT=10258
+	K3SM_CRI_LOGS_SCHED_PORT=10272
+	K3SM_CRI_LOGS_CM_PORT=10270
+	APISERVER_PORT="$K3SM_CRI_LOGS_API_PORT"
+	KINE_PORT="$K3SM_CRI_LOGS_KINE_PORT"
 	SERVER_PID=""
 	LIB="$K3SM_ROOT/hack/lib/clusterup.sh"
 	if [ ! -f "$LIB" ]; then
-		ladder no "b282.L0  hack/lib/clusterup.sh present (required for the integration tier)"
+		ladder no "cri-logs.L0  hack/lib/clusterup.sh present (required for the integration tier)"
 		echo "----------------------------------------"
 		echo "CRI logs: $PASS passed, $FAIL failed" >&2
 		exit 1
 	fi
 	# shellcheck source=/dev/null
 	. "$LIB"
-	b282_down() {
+	cri_logs_down() {
 		[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
-		for port in "$B282_KUBELET_PORT" "$B282_SCHED_PORT" "$B282_CM_PORT" "$APISERVER_PORT" "$KINE_PORT"; do
+		for port in "$K3SM_CRI_LOGS_KUBELET_PORT" "$K3SM_CRI_LOGS_SCHED_PORT" "$K3SM_CRI_LOGS_CM_PORT" "$APISERVER_PORT" "$KINE_PORT"; do
 			reap_port "$port" warn || true
 		done
 	}
-	trap b282_down EXIT
+	trap cri_logs_down EXIT
 	if ! cluster_reset; then
-		ladder no "b282.L0  cluster_reset (free this gate's ports + drop the previous datastore)"
+		ladder no "cri-logs.L0  cluster_reset (free this gate's ports + drop the previous datastore)"
 		echo "----------------------------------------"
 		echo "CRI logs: $PASS passed, $FAIL failed" >&2
 		exit 1
@@ -252,24 +252,24 @@ else
 	# real one), so the gate creates its own at the mode install would use.
 	rm -rf "$LOGTREE"; mkdir -p "$LOGTREE"; chmod 0700 "$LOGTREE"
 	echo "----------------------------------------"
-	echo "INTEGRATION tier: booting a control plane in $B282_WORK with --pod-logs-dir $LOGTREE"
+	echo "INTEGRATION tier: booting a control plane in $K3SM_CRI_LOGS_WORK with --pod-logs-dir $LOGTREE"
 	# runtimed locates k3sm-execshim next to the k3sm executable or on PATH
 	# (sandbox.FindExecShim); a `go run` binary lives alone in a build cache dir,
 	# so build both into one bin dir and run the server from there.
-	mkdir -p "$B282_WORK/bin"
-	( cd "$K3SM_ROOT" && CGO_ENABLED=1 go build -o "$B282_WORK/bin/k3sm" ./cmd/k3sm \
-		&& CGO_ENABLED=1 go build -o "$B282_WORK/bin/k3sm-execshim" k3sm.io/runtimed/cmd/k3sm-execshim ) \
-		|| { echo "FAIL  b282.L0  building k3sm + k3sm-execshim into $B282_WORK/bin" >&2; exit 1; }
-	( cd "$K3SM_ROOT" && nohup env PATH="$B282_WORK/bin:$PATH" "$B282_WORK/bin/k3sm" server \
-		--work-dir "$SERVER_WORKDIR" --node-name b282-logs \
+	mkdir -p "$K3SM_CRI_LOGS_WORK/bin"
+	( cd "$K3SM_ROOT" && CGO_ENABLED=1 go build -o "$K3SM_CRI_LOGS_WORK/bin/k3sm" ./cmd/k3sm \
+		&& CGO_ENABLED=1 go build -o "$K3SM_CRI_LOGS_WORK/bin/k3sm-execshim" k3sm.io/runtimed/cmd/k3sm-execshim ) \
+		|| { echo "FAIL  cri-logs.L0  building k3sm + k3sm-execshim into $K3SM_CRI_LOGS_WORK/bin" >&2; exit 1; }
+	( cd "$K3SM_ROOT" && nohup env PATH="$K3SM_CRI_LOGS_WORK/bin:$PATH" "$K3SM_CRI_LOGS_WORK/bin/k3sm" server \
+		--work-dir "$SERVER_WORKDIR" --node-name cri-logs-logs \
 		--network none --runtime runtimed \
-		--pod-root "$B282_WORK/pods" --pod-logs-dir "$LOGTREE" \
-		--api-port "$B282_API_PORT" --kine-port "$B282_KINE_PORT" \
-		--kubelet-port "$B282_KUBELET_PORT" \
-		--scheduler-port "$B282_SCHED_PORT" --controller-manager-port "$B282_CM_PORT" \
+		--pod-root "$K3SM_CRI_LOGS_WORK/pods" --pod-logs-dir "$LOGTREE" \
+		--api-port "$K3SM_CRI_LOGS_API_PORT" --kine-port "$K3SM_CRI_LOGS_KINE_PORT" \
+		--kubelet-port "$K3SM_CRI_LOGS_KUBELET_PORT" \
+		--scheduler-port "$K3SM_CRI_LOGS_SCHED_PORT" --controller-manager-port "$K3SM_CRI_LOGS_CM_PORT" \
 		--ingress-http-port 0 --ingress-https-port 0 \
-		> "$B282_WORK/server.log" 2>&1 & echo $! > "$B282_WORK/server.pid" )
-	SERVER_PID="$(cat "$B282_WORK/server.pid")"
+		> "$K3SM_CRI_LOGS_WORK/server.log" 2>&1 & echo $! > "$K3SM_CRI_LOGS_WORK/server.pid" )
+	SERVER_PID="$(cat "$K3SM_CRI_LOGS_WORK/server.pid")"
 
 	KCFG="$SERVER_WORKDIR/k3sm.kubeconfig"
 	KUBECTL="$SERVER_WORKDIR/bin/kubectl"
@@ -292,16 +292,16 @@ else
 		fi
 		sleep 1; n=$((n+1))
 	done
-	ladder "$up" "b282.L0  \`k3sm server --pod-logs-dir $LOGTREE\` reached a healthy apiserver"
+	ladder "$up" "cri-logs.L0  \`k3sm server --pod-logs-dir $LOGTREE\` reached a healthy apiserver"
 	if [ "$up" != ok ]; then
-		tail -30 "$B282_WORK/server.log" >&2
+		tail -30 "$K3SM_CRI_LOGS_WORK/server.log" >&2
 	else
 		bkc() { "$KUBECTL" --kubeconfig "$KCFG" "$@"; }
 
 		# A pod that prints a known line, then more than 10 MiB, then keeps
 		# running. `native` is the host-binary convention, so no registry is
 		# needed and the tier stays hermetic.
-		cat > "$B282_WORK/chatty.yaml" <<-'YAML'
+		cat > "$K3SM_CRI_LOGS_WORK/chatty.yaml" <<-'YAML'
 			apiVersion: v1
 			kind: Pod
 			metadata:
@@ -334,13 +334,13 @@ else
 		# for both, the same readiness gate the release suite applies.
 		ready=0
 		for i in $(seq 1 60); do
-			if grep -q True <<<"$(bkc get node b282-logs -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" \
+			if grep -q True <<<"$(bkc get node cri-logs-logs -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" \
 				&& bkc get serviceaccount default >/dev/null 2>&1; then ready=1; break; fi
 			sleep 2
 		done
-		[ "$ready" = 1 ] || echo "WARN  b282.L1  node b282-logs or the default ServiceAccount not ready after 120s; applying anyway" >&2
-		if ! out="$(bkc apply -f "$B282_WORK/chatty.yaml" 2>&1)"; then
-			echo "WARN  b282.L1  apply chatty.yaml: $out" >&2
+		[ "$ready" = 1 ] || echo "WARN  cri-logs.L1  node cri-logs-logs or the default ServiceAccount not ready after 120s; applying anyway" >&2
+		if ! out="$(bkc apply -f "$K3SM_CRI_LOGS_WORK/chatty.yaml" 2>&1)"; then
+			echo "WARN  cri-logs.L1  apply chatty.yaml: $out" >&2
 		fi
 
 		# Wait for the log file to appear, then for the writer to finish.
@@ -351,10 +351,10 @@ else
 			sleep 1; n=$((n+1))
 		done
 		if [ -n "$dir" ] && [ -f "$dir/0.log" ]; then
-			ladder ok "b282.L1  the pod's output landed at $dir/0.log"
+			ladder ok "cri-logs.L1  the pod's output landed at $dir/0.log"
 		else
-			ladder no "b282.L1  a pod's output lands at <tree>/<ns>_<pod>_<uid>/<container>/0.log (RED before: the tree does not exist at all)"
-			tail -30 "$B282_WORK/server.log" >&2
+			ladder no "cri-logs.L1  a pod's output lands at <tree>/<ns>_<pod>_<uid>/<container>/0.log (RED before: the tree does not exist at all)"
+			tail -30 "$K3SM_CRI_LOGS_WORK/server.log" >&2
 		fi
 
 		# The format sample comes from whichever plain file is non-empty: after a
@@ -363,9 +363,9 @@ else
 		sample="$dir/0.log"
 		[ -s "$sample" ] || sample="$(ls "$dir"/0.log.[0-9]* 2>/dev/null | grep -v '\.gz$' | sed -n 1p)"
 		if [ -n "$dir" ] && grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z? (stdout|stderr) [FP] ' <<<"$(head -1 "$sample" 2>/dev/null)"; then
-			ladder ok "b282.L1  the file is in the CRI line format (<timestamp> <stream> <F|P> <content>)"
+			ladder ok "cri-logs.L1  the file is in the CRI line format (<timestamp> <stream> <F|P> <content>)"
 		else
-			ladder no "b282.L1  the file is in the CRI line format; first line: $(head -1 "$sample" 2>/dev/null | cut -c1-80)"
+			ladder no "cri-logs.L1  the file is in the CRI line format; first line: $(head -1 "$sample" 2>/dev/null | cut -c1-80)"
 		fi
 
 		# Rotation: the pod writes two >10 MiB bursts 15 s apart (the manager
@@ -377,7 +377,7 @@ else
 			if ls "$dir"/0.log.*.gz >/dev/null 2>&1; then rot=ok; break; fi
 			sleep 1; n=$((n+1))
 		done
-		ladder "$rot" "b282.L2  >10 MiB of output rotated: 0.log plus a timestamped .gz sibling ($(ls "$dir" 2>/dev/null | tr '\n' ' '))"
+		ladder "$rot" "cri-logs.L2  >10 MiB of output rotated: 0.log plus a timestamped .gz sibling ($(ls "$dir" 2>/dev/null | tr '\n' ' '))"
 
 		# The read options, against the file the node just wrote.
 		# The marker is printed 15 s after the second burst, so it lands in the
@@ -389,27 +389,27 @@ else
 			sleep 1; n=$((n+1))
 		done
 		if [ "$(bkc logs chatty --tail 1 2>/dev/null)" = "LASTLINE" ]; then
-			ladder ok "b282.L3  --tail 1 returns the final line"
+			ladder ok "cri-logs.L3  --tail 1 returns the final line"
 		else
-			ladder no "b282.L3  --tail 1 returns the final line (got: $(bkc logs chatty --tail 1 2>&1 | cut -c1-60))"
+			ladder no "cri-logs.L3  --tail 1 returns the final line (got: $(bkc logs chatty --tail 1 2>&1 | cut -c1-60))"
 		fi
 		if [ "$(bkc logs chatty --tail 1 --limit-bytes 4 2>/dev/null)" = "LAST" ]; then
-			ladder ok "b282.L3  --limit-bytes cuts mid-line on the rendered bytes"
+			ladder ok "cri-logs.L3  --limit-bytes cuts mid-line on the rendered bytes"
 		else
-			ladder no "b282.L3  --limit-bytes cuts mid-line (got: $(bkc logs chatty --tail 1 --limit-bytes 4 2>&1 | cut -c1-60))"
+			ladder no "cri-logs.L3  --limit-bytes cuts mid-line (got: $(bkc logs chatty --tail 1 --limit-bytes 4 2>&1 | cut -c1-60))"
 		fi
 		if grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z? LASTLINE$' <<<"$(bkc logs chatty --tail 1 --timestamps 2>/dev/null)"; then
-			ladder ok "b282.L3  --timestamps prefixes the line with its own timestamp"
+			ladder ok "cri-logs.L3  --timestamps prefixes the line with its own timestamp"
 		else
-			ladder no "b282.L3  --timestamps prefixes the line (got: $(bkc logs chatty --tail 1 --timestamps 2>&1 | cut -c1-60))"
+			ladder no "cri-logs.L3  --timestamps prefixes the line (got: $(bkc logs chatty --tail 1 --timestamps 2>&1 | cut -c1-60))"
 		fi
 		# The marker was written moments ago; since is strict-Before on the
 		# line's own timestamp, so let it age out of a 1 s window first.
 		sleep 2
 		if [ -z "$(bkc logs chatty --since 1s --tail 5 2>/dev/null)" ]; then
-			ladder ok "b282.L3  --since drops everything older than it"
+			ladder ok "cri-logs.L3  --since drops everything older than it"
 		else
-			ladder no "b282.L3  --since drops everything older than it"
+			ladder no "cri-logs.L3  --since drops everything older than it"
 		fi
 
 		# `-f` on a container that has stopped printing: headers must come back
@@ -418,22 +418,22 @@ else
 		( bkc logs chatty -f --tail 1 >/dev/null 2>&1 & sleep 2; kill %1 2>/dev/null ) >/dev/null 2>&1 || true
 		elapsed=$(( $(date +%s) - start ))
 		if [ "$elapsed" -le 5 ]; then
-			ladder ok "b282.L4  \`kubectl logs -f\` on a silent container returns promptly (${elapsed}s)"
+			ladder ok "cri-logs.L4  \`kubectl logs -f\` on a silent container returns promptly (${elapsed}s)"
 		else
-			ladder no "b282.L4  \`kubectl logs -f\` on a silent container returns promptly (took ${elapsed}s)"
+			ladder no "cri-logs.L4  \`kubectl logs -f\` on a silent container returns promptly (took ${elapsed}s)"
 		fi
 
 		# The tree's permissions: 0700 directories, 0600 files.
 		modes="$(find "$LOGTREE" -type d -exec stat -f '%Lp' {} \; 2>/dev/null | sort -u | tr '\n' ' ')"
 		fmodes="$(find "$LOGTREE" -type f -exec stat -f '%Lp' {} \; 2>/dev/null | sort -u | tr '\n' ' ')"
 		if [ "$(printf '%s' "$modes" | tr -d ' ')" = "700" ] && [ "$(printf '%s' "$fmodes" | tr -d ' ')" = "600" ]; then
-			ladder ok "b282.L7  the log tree is 0700 directories / 0600 files"
+			ladder ok "cri-logs.L7  the log tree is 0700 directories / 0600 files"
 		else
-			ladder no "b282.L7  the log tree is 0700/0600 (dirs: $modes files: $fmodes)"
+			ladder no "cri-logs.L7  the log tree is 0700/0600 (dirs: $modes files: $fmodes)"
 		fi
 
 		# A restart, so --previous has something to read.
-		cat > "$B282_WORK/restarter.yaml" <<-'YAML'
+		cat > "$K3SM_CRI_LOGS_WORK/restarter.yaml" <<-'YAML'
 			apiVersion: v1
 			kind: Pod
 			metadata:
@@ -452,13 +452,13 @@ else
 			      command: ["/bin/sh", "-c"]
 			      args: ["echo INSTANCE-$$; sleep 2; exit 1"]
 			YAML
-		bkc apply -f "$B282_WORK/restarter.yaml" >/dev/null 2>&1 || true
+		bkc apply -f "$K3SM_CRI_LOGS_WORK/restarter.yaml" >/dev/null 2>&1 || true
 		n=0; prev=no
 		while [ $n -lt 180 ]; do
 			if grep -q INSTANCE- <<<"$(bkc logs restarter --previous 2>/dev/null)"; then prev=ok; break; fi
 			sleep 2; n=$((n+2))
 		done
-		ladder "$prev" "b282.L5  after a restart, \`kubectl logs --previous\` returns the earlier instance's output"
+		ladder "$prev" "cri-logs.L5  after a restart, \`kubectl logs --previous\` returns the earlier instance's output"
 
 		# Deletion takes the tree and the symlink with it.
 		poddir="$(dirname "$dir")"
@@ -468,9 +468,9 @@ else
 			[ -d "$poddir" ] || { gone=ok; break; }
 			sleep 1; n=$((n+1))
 		done
-		ladder "$gone" "b282.L6  deleting the pod removed its log directory ($poddir)"
+		ladder "$gone" "cri-logs.L6  deleting the pod removed its log directory ($poddir)"
 	fi
-	b282_down
+	cri_logs_down
 	trap - EXIT
 fi
 

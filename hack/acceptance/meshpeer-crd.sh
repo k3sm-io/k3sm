@@ -21,7 +21,7 @@
 #   runServer calls ensureMeshPeerCRD before newMeshEnroller and startBootstrapServer
 #   and RETURNS on its error. Plus the mesh-regression legs below.
 #   RED BEFORE: on the unmodified tree ensureMeshPeerCRD does not exist, so the Go
-#   legs fail to build and the b224.2 structural pins fail.
+#   legs fail to build and the meshpeer-crd.2 structural pins fail.
 #
 #   INTEGRATION TIER (K3SM_LAB=1, a dev Mac; NO ROOT REQUIRED) — boots
 #   `k3sm server --mesh-ip 127.0.0.1 --network none` on non-default ports and asserts
@@ -39,9 +39,9 @@
 #             key is a declared property, so nothing is silently PRUNED; every
 #             required key is populated), and the enroller's own behaviour (index-1
 #             /24 assignment, create, and rejoin-updates-in-place) is unchanged when
-#             driven end to end through its real REST client (b224.3);
+#             driven end to end through its real REST client (meshpeer-crd.3);
 #           — against a LIVE apiserver, that the enroll-shaped write now lands where
-#             it previously 404'd (b224.L2/L3).
+#             it previously 404'd (meshpeer-crd.L2/L3).
 #   DOES NOT PROVE — a cross-node join. Two Macs, a live wireguard mesh and a real
 #             worker agent are the K3SM_LAB two-Mac slice, unchanged by this item.
 #             makes the CRD exist; it brings up no mesh (that is the server-mesh work).
@@ -62,12 +62,12 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm MeshPeer CRD acceptance (server bring-up ensures the MeshPeer CRD, fail-closed)"
 
-# ---- b224.0 — the gate parses and the wiring source exists -----------------
+# ---- meshpeer-crd.0 — the gate parses and the wiring source exists -----------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$SERVER_GO" ] || b0=no
 [ -f "$PHASES_GO" ] || b0=no
-ladder "$b0" "b224.0  gate parses (bash -n) + cmd/k3sm/server.go, cmd/k3sm/serverphases.go present"
+ladder "$b0" "meshpeer-crd.0  gate parses (bash -n) + cmd/k3sm/server.go, cmd/k3sm/serverphases.go present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "MeshPeer CRD: the gate or its wiring source is missing/unparseable — nothing else can run" >&2
@@ -75,28 +75,28 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b224.pre — the cross-repo precondition --------------------------------
+# ---- meshpeer-crd.pre — the cross-repo precondition --------------------------------
 # The ensure applies k3sm.io/apis' OWN bytes through its named accessor. The two
 # halves only meet through the workspace go.work, so a standalone k3sm clone cannot
 # prove this — its absence is a hard FAIL, never a skip, or "green" would mean
 # "MeshPeer CRD was not checked".
 if [ -f "$WS_ROOT/go.work" ]; then
-	ladder ok "b224.pre  workspace go.work present ($WS_ROOT/go.work)"
+	ladder ok "meshpeer-crd.pre  workspace go.work present ($WS_ROOT/go.work)"
 else
-	ladder no "b224.pre  workspace go.work present — applies apis' embedded manifest; a standalone k3sm checkout cannot prove it"
+	ladder no "meshpeer-crd.pre  workspace go.work present — applies apis' embedded manifest; a standalone k3sm checkout cannot prove it"
 fi
 pre=ok
 [ -f "$APIS_CRD" ] || pre=no
 grep -qE 'MeshPeerCRDName\s*=\s*"meshpeers\.net\.k3sm\.io"' "$APIS_CRD" 2>/dev/null || pre=no
 grep -qE 'func MeshPeerCRD\(\) \[\]byte' "$APIS_CRD" 2>/dev/null || pre=no
-ladder "$pre" "b224.pre  sibling apis exports MeshPeerCRDName + MeshPeerCRD() (the accessor the ensure consumes)"
+ladder "$pre" "meshpeer-crd.pre  sibling apis exports MeshPeerCRDName + MeshPeerCRD() (the accessor the ensure consumes)"
 if [ "$FAIL" -ne 0 ]; then
 	echo "----------------------------------------"
 	echo "MeshPeer CRD: $PASS passed, $FAIL failed (cross-repo preconditions unmet)" >&2
 	exit 1
 fi
 
-# ---- b224.1 — the ensure is wired, through the SHARED applier --------------
+# ---- meshpeer-crd.1 — the ensure is wired, through the SHARED applier --------------
 # Structural pins, so the gate reddens if the call is deleted or re-implemented as a
 # second, forked apply path. pkg/crdensure is the one applier (MLX uses it for
 # MLXModel); a hand-rolled Create here would skip the Established wait and hand the
@@ -104,9 +104,9 @@ fi
 w=ok
 grep -qE 'ensureMeshPeerCRD\(ctx, opts\.meshIP,' "$SERVER_GO" || w=no
 grep -qE 'crdensure\.Ensure\(ctx, c, crdconfig\.MeshPeerCRD\(\)' "$SERVER_GO" || w=no
-ladder "$w" "b224.1  runServer calls ensureMeshPeerCRD(opts.meshIP), applying crdconfig.MeshPeerCRD() via pkg/crdensure"
+ladder "$w" "meshpeer-crd.1  runServer calls ensureMeshPeerCRD(opts.meshIP), applying crdconfig.MeshPeerCRD() via pkg/crdensure"
 
-# ---- b224.2 — the ORDER, read straight out of the source -------------------
+# ---- meshpeer-crd.2 — the ORDER, read straight out of the source -------------------
 # The invariant that makes the fix worth anything: the CRD exists before anything can
 # write a MeshPeer. startBootstrapServer opens the join listener, so a CRD ensured
 # after it would still lose whichever worker won the race. Since the server
@@ -133,7 +133,7 @@ enr_sites="$(sites 'newMeshEnroller(restCfg')"
 sup_sites="$(sites 'startBootstrapServer(ctx, deps')"
 [ "$enr_sites" = "serverphases.go:1" ] || o=no
 [ "$sup_sites" = "serverphases.go:1" ] || o=no
-ladder "$o" "b224.2  newMeshEnroller only in enrollServerMesh ($enr_sites), startBootstrapServer only in startJoinSupervisor ($sup_sites)"
+ladder "$o" "meshpeer-crd.2  newMeshEnroller only in enrollServerMesh ($enr_sites), startBootstrapServer only in startJoinSupervisor ($sup_sites)"
 ens_ln="$(printf '%s\n' "$drive_body" | grep -n 'if err = ensureMeshPeerCRD(ctx, opts\.meshIP,' | sed -n 1p | cut -d: -f1 || true)"
 ret_ok=no
 if [ -n "$ens_ln" ]; then
@@ -144,9 +144,9 @@ fi
 enr_ln="$(printf '%s\n' "$drive_body" | grep -n 'enrollServerMesh(ctx, plan' | sed -n 1p | cut -d: -f1 || true)"
 sup_ln="$(printf '%s\n' "$drive_body" | grep -n 'startJoinSupervisor(ctx, plan' | sed -n 1p | cut -d: -f1 || true)"
 if [ "$ret_ok" = ok ] && [ -n "$enr_ln" ] && [ -n "$sup_ln" ] && [ "$ens_ln" -lt "$enr_ln" ] && [ "$enr_ln" -lt "$sup_ln" ]; then
-	ladder ok "b224.2  runServer: ensureMeshPeerCRD(+$ens_ln, returns on error) precedes enrollServerMesh(+$enr_ln) precedes startJoinSupervisor(+$sup_ln)"
+	ladder ok "meshpeer-crd.2  runServer: ensureMeshPeerCRD(+$ens_ln, returns on error) precedes enrollServerMesh(+$enr_ln) precedes startJoinSupervisor(+$sup_ln)"
 else
-	ladder no "b224.2  runServer: ensureMeshPeerCRD(+${ens_ln:-none}, returns-on-error=$ret_ok) must precede enrollServerMesh(+${enr_ln:-none}) and startJoinSupervisor(+${sup_ln:-none})"
+	ladder no "meshpeer-crd.2  runServer: ensureMeshPeerCRD(+${ens_ln:-none}, returns-on-error=$ret_ok) must precede enrollServerMesh(+${enr_ln:-none}) and startJoinSupervisor(+${sup_ln:-none})"
 fi
 
 # ---- Go leg runner (CGO_ENABLED=1) -----------------------------------------
@@ -183,18 +183,18 @@ run_test() {
 	fi
 }
 
-# ---- b224.3 — the unit tier -------------------------------------------------
+# ---- meshpeer-crd.3 — the unit tier -------------------------------------------------
 # mesh-path-vs-single-node (the client factory is called once / never), fail-closed on
 # both failure classes, and the source-level ordering + returns-on-error pin.
-run_test "b224.3" 2 TestEnsureMeshPeerCRDProvisionsOnlyOnTheMeshPath ./cmd/k3sm/
-run_test "b224.3" 2 TestEnsureMeshPeerCRDFailsClosed ./cmd/k3sm/
-run_test "b224.3" 0 TestRunServerEnsuresMeshPeerCRDBeforeTheJoinListener ./cmd/k3sm/
+run_test "meshpeer-crd.3" 2 TestEnsureMeshPeerCRDProvisionsOnlyOnTheMeshPath ./cmd/k3sm/
+run_test "meshpeer-crd.3" 2 TestEnsureMeshPeerCRDFailsClosed ./cmd/k3sm/
+run_test "meshpeer-crd.3" 0 TestRunServerEnsuresMeshPeerCRDBeforeTheJoinListener ./cmd/k3sm/
 
-# ---- b224.4 — the MESH-REGRESSION legs -------------------------------------
+# ---- meshpeer-crd.4 — the MESH-REGRESSION legs -------------------------------------
 # Green before AND after the adoption by design: they pin that the enroll path did not
 # move. See the header for exactly what they do and do not prove.
-run_test "b224.4" 0 TestMeshPeerCRDSchemaAcceptsTheEnrollWrite ./cmd/k3sm/
-run_test "b224.4" 0 TestMeshEnrollerCreatesAndRejoinsUnchanged ./cmd/k3sm/
+run_test "meshpeer-crd.4" 0 TestMeshPeerCRDSchemaAcceptsTheEnrollWrite ./cmd/k3sm/
+run_test "meshpeer-crd.4" 0 TestMeshEnrollerCreatesAndRejoinsUnchanged ./cmd/k3sm/
 
 # ============================================================================
 # INTEGRATION TIER — a live single-node mesh-path control plane (K3SM_LAB=1).
@@ -205,11 +205,11 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	echo "----------------------------------------"
 	echo "INTEGRATION tier (set K3SM_LAB=1 on a dev Mac to run; no root needed):"
-	lab_pending "b224.L0  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reaches a healthy apiserver"
-	lab_pending "b224.L1  the MeshPeer CRD reports Established (RED before: NotFound — nothing applied it)"
-	lab_pending "b224.L2  \`kubectl get meshpeers\` succeeds (RED before: the server has no such resource)"
-	lab_pending "b224.L3  an enroll-shaped MeshPeer is ACCEPTED and reads back intact (the live half of the mesh-regression leg)"
-	lab_pending "b224.L4  [two-Mac harness] a real worker join enrolls over the mesh — server-mesh work, NOT proven here"
+	lab_pending "meshpeer-crd.L0  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reaches a healthy apiserver"
+	lab_pending "meshpeer-crd.L1  the MeshPeer CRD reports Established (RED before: NotFound — nothing applied it)"
+	lab_pending "meshpeer-crd.L2  \`kubectl get meshpeers\` succeeds (RED before: the server has no such resource)"
+	lab_pending "meshpeer-crd.L3  an enroll-shaped MeshPeer is ACCEPTED and reads back intact (the live half of the mesh-regression leg)"
+	lab_pending "meshpeer-crd.L4  [two-Mac harness] a real worker join enrolls over the mesh — server-mesh work, NOT proven here"
 else
 	# This tier reuses hack/lib/clusterup.sh for RESET and TEARDOWN only — never for
 	# bring-up, because server_up cannot pass --mesh-ip and this gate is exactly about the
@@ -221,35 +221,35 @@ else
 	# The port variables are set BEFORE sourcing so cluster_reset reaps THIS gate's
 	# ports rather than the defaults. Every one of them is off-default so this tier can
 	# run beside another gate's cluster, and none is privileged.
-	B224_WORK="${B224_WORK:-/tmp/k3sm-b224}"
-	K3SM_WORKDIR="$B224_WORK"
-	SERVER_WORKDIR="$B224_WORK/server"
-	B224_API_PORT=6446
-	B224_KINE_PORT=2381
-	B224_KUBELET_PORT=10255
-	B224_SCHED_PORT=10269
-	B224_CM_PORT=10267
-	APISERVER_PORT="$B224_API_PORT"
-	KINE_PORT="$B224_KINE_PORT"
+	K3SM_MESHPEER_CRD_WORK="${K3SM_MESHPEER_CRD_WORK:-/tmp/k3sm-meshpeer-crd}"
+	K3SM_WORKDIR="$K3SM_MESHPEER_CRD_WORK"
+	SERVER_WORKDIR="$K3SM_MESHPEER_CRD_WORK/server"
+	K3SM_MESHPEER_CRD_API_PORT=6446
+	K3SM_MESHPEER_CRD_KINE_PORT=2381
+	K3SM_MESHPEER_CRD_KUBELET_PORT=10255
+	K3SM_MESHPEER_CRD_SCHED_PORT=10269
+	K3SM_MESHPEER_CRD_CM_PORT=10267
+	APISERVER_PORT="$K3SM_MESHPEER_CRD_API_PORT"
+	KINE_PORT="$K3SM_MESHPEER_CRD_KINE_PORT"
 	SERVER_PID=""
 	LIB="$K3SM_ROOT/hack/lib/clusterup.sh"
 	if [ ! -f "$LIB" ]; then
-		ladder no "b224.L0  hack/lib/clusterup.sh present (required for the integration tier)"
+		ladder no "meshpeer-crd.L0  hack/lib/clusterup.sh present (required for the integration tier)"
 		echo "----------------------------------------"
 		echo "MeshPeer CRD: $PASS passed, $FAIL failed" >&2
 		exit 1
 	fi
 	# shellcheck source=/dev/null
 	. "$LIB"
-	b224_down() {
+	meshpeer_crd_down() {
 		[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
-		for port in "$B224_KUBELET_PORT" "$B224_SCHED_PORT" "$B224_CM_PORT" "$APISERVER_PORT" "$KINE_PORT"; do
+		for port in "$K3SM_MESHPEER_CRD_KUBELET_PORT" "$K3SM_MESHPEER_CRD_SCHED_PORT" "$K3SM_MESHPEER_CRD_CM_PORT" "$APISERVER_PORT" "$KINE_PORT"; do
 			reap_port "$port" warn || true
 		done
 	}
-	trap b224_down EXIT
+	trap meshpeer_crd_down EXIT
 	if ! cluster_reset; then
-		ladder no "b224.L0  cluster_reset (free this gate's ports + drop the previous datastore)"
+		ladder no "meshpeer-crd.L0  cluster_reset (free this gate's ports + drop the previous datastore)"
 		echo "----------------------------------------"
 		echo "MeshPeer CRD: $PASS passed, $FAIL failed" >&2
 		exit 1
@@ -258,19 +258,19 @@ else
 	# and the next signing pass refuses to overwrite it.
 	rm -f "$SERVER_WORKDIR/bin"/*.cstemp
 	echo "----------------------------------------"
-	echo "INTEGRATION tier: booting a mesh-path control plane in $B224_WORK"
+	echo "INTEGRATION tier: booting a mesh-path control plane in $K3SM_MESHPEER_CRD_WORK"
 	# The ingress listeners are disabled outright so no privileged bind is attempted
 	# and the tier stays rootless; --network none means no datapath and no lo0 alias.
 	( cd "$K3SM_ROOT" && nohup env CGO_ENABLED=1 go run ./cmd/k3sm server \
-		--work-dir "$SERVER_WORKDIR" --node-name b224-mesh \
+		--work-dir "$SERVER_WORKDIR" --node-name meshpeer-crd-mesh \
 		--mesh-ip 127.0.0.1 --network none --runtime hostprocess \
-		--pod-root "$B224_WORK/pods" \
-		--api-port "$B224_API_PORT" --kine-port "$B224_KINE_PORT" \
-		--kubelet-port "$B224_KUBELET_PORT" \
-		--scheduler-port "$B224_SCHED_PORT" --controller-manager-port "$B224_CM_PORT" \
+		--pod-root "$K3SM_MESHPEER_CRD_WORK/pods" \
+		--api-port "$K3SM_MESHPEER_CRD_API_PORT" --kine-port "$K3SM_MESHPEER_CRD_KINE_PORT" \
+		--kubelet-port "$K3SM_MESHPEER_CRD_KUBELET_PORT" \
+		--scheduler-port "$K3SM_MESHPEER_CRD_SCHED_PORT" --controller-manager-port "$K3SM_MESHPEER_CRD_CM_PORT" \
 		--ingress-http-port 0 --ingress-https-port 0 \
-		> "$B224_WORK/server.log" 2>&1 & echo $! > "$B224_WORK/server.pid" )
-	SERVER_PID="$(cat "$B224_WORK/server.pid")"
+		> "$K3SM_MESHPEER_CRD_WORK/server.log" 2>&1 & echo $! > "$K3SM_MESHPEER_CRD_WORK/server.pid" )
+	SERVER_PID="$(cat "$K3SM_MESHPEER_CRD_WORK/server.pid")"
 
 	KCFG="$SERVER_WORKDIR/k3sm.kubeconfig"
 	KUBECTL="$SERVER_WORKDIR/bin/kubectl"
@@ -297,9 +297,9 @@ else
 		fi
 		sleep 1; n=$((n+1))
 	done
-	ladder "$up" "b224.L0  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reached a healthy apiserver"
+	ladder "$up" "meshpeer-crd.L0  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reached a healthy apiserver"
 	if [ "$up" != ok ]; then
-		tail -30 "$B224_WORK/server.log" >&2
+		tail -30 "$K3SM_MESHPEER_CRD_WORK/server.log" >&2
 		# Name the one known blocker rather than let it read as a failure. It is
 		# NOT one: it happens inside the executor's Start, strictly BEFORE any code
 		# this item added runs. Observed 2026-08-30 on the mesh path — the apiserver
@@ -307,8 +307,8 @@ else
 		# at an empty apiserver-certs/, so KCM exits and takes bring-up with it. The
 		# leg still FAILS (a named cause is not a pass); it goes green once the
 		# separate mesh-path --root-ca-file fix lands.
-		if grep -q 'root-ca-file.*apiserver-certs' "$B224_WORK/server.log" 2>/dev/null; then
-			echo "b224.L0: this is the known mesh-path --root-ca-file defect (kube-controller-manager cannot read apiserver-certs/apiserver.crt), NOT a regression — it fails before the CRD ensure is reached" >&2
+		if grep -q 'root-ca-file.*apiserver-certs' "$K3SM_MESHPEER_CRD_WORK/server.log" 2>/dev/null; then
+			echo "meshpeer-crd.L0: this is the known mesh-path --root-ca-file defect (kube-controller-manager cannot read apiserver-certs/apiserver.crt), NOT a regression — it fails before the CRD ensure is reached" >&2
 		fi
 	else
 		# NOT clusterup.sh's kc(): that one dials a fixed port with a static token.
@@ -327,30 +327,30 @@ else
 			sleep 1; n=$((n+1))
 		done
 		if [ "$est" = True ]; then
-			ladder ok "b224.L1  the MeshPeer CRD reports Established (after ${n}s)"
+			ladder ok "meshpeer-crd.L1  the MeshPeer CRD reports Established (after ${n}s)"
 		else
-			ladder no "b224.L1  the MeshPeer CRD reports Established (got '${est:-<absent>}' after ${n}s — RED-BEFORE looks exactly like this)"
-			tail -30 "$B224_WORK/server.log" >&2
+			ladder no "meshpeer-crd.L1  the MeshPeer CRD reports Established (got '${est:-<absent>}' after ${n}s — RED-BEFORE looks exactly like this)"
+			tail -30 "$K3SM_MESHPEER_CRD_WORK/server.log" >&2
 		fi
 
 		if bkc get meshpeers >/dev/null 2>&1; then
-			ladder ok "b224.L2  \`kubectl get meshpeers\` succeeds"
+			ladder ok "meshpeer-crd.L2  \`kubectl get meshpeers\` succeeds"
 		else
-			ladder no "b224.L2  \`kubectl get meshpeers\` succeeds"
+			ladder no "meshpeer-crd.L2  \`kubectl get meshpeers\` succeeds"
 		fi
 
 		# The live half of the mesh-regression leg: the object below is shaped exactly
 		# like bootstrap.BuildMeshPeer's output for node index 1 (schemaVersion +
 		# nodeName + publicKey + endpoint + podCIDR + symmetric allowedIPs + meshIP).
 		# On the unmodified tree this is the write that 404s.
-		cat > "$B224_WORK/peer.yaml" <<-'YAML'
+		cat > "$K3SM_MESHPEER_CRD_WORK/peer.yaml" <<-'YAML'
 			apiVersion: net.k3sm.io/v1
 			kind: MeshPeer
 			metadata:
-			  name: b224-worker
+			  name: meshpeer-crd-worker
 			spec:
 			  schemaVersion: 1
-			  nodeName: b224-worker
+			  nodeName: meshpeer-crd-worker
 			  publicKey: dGVzdC1wdWJsaWMta2V5LWJhc2U2NC0zMmJ5dGVzPT0=
 			  endpoint: 192.0.2.10:51820
 			  podCIDR: 100.64.1.0/24
@@ -359,17 +359,17 @@ else
 			  meshIP: 100.64.1.1
 			  persistentKeepaliveSeconds: 25
 		YAML
-		if bkc create -f "$B224_WORK/peer.yaml" >/dev/null 2>&1 && \
-			[ "$(bkc get meshpeer b224-worker -o jsonpath='{.spec.podCIDR}' 2>/dev/null)" = "100.64.1.0/24" ] && \
-			[ "$(bkc get meshpeer b224-worker -o jsonpath='{.spec.allowedIPs[0]}' 2>/dev/null)" = "100.64.1.0/24" ] && \
-			[ "$(bkc get meshpeer b224-worker -o jsonpath='{.spec.meshIP}' 2>/dev/null)" = "100.64.1.1" ]; then
-			ladder ok "b224.L3  an enroll-shaped MeshPeer is accepted and reads back intact (no field pruned)"
+		if bkc create -f "$K3SM_MESHPEER_CRD_WORK/peer.yaml" >/dev/null 2>&1 && \
+			[ "$(bkc get meshpeer meshpeer-crd-worker -o jsonpath='{.spec.podCIDR}' 2>/dev/null)" = "100.64.1.0/24" ] && \
+			[ "$(bkc get meshpeer meshpeer-crd-worker -o jsonpath='{.spec.allowedIPs[0]}' 2>/dev/null)" = "100.64.1.0/24" ] && \
+			[ "$(bkc get meshpeer meshpeer-crd-worker -o jsonpath='{.spec.meshIP}' 2>/dev/null)" = "100.64.1.1" ]; then
+			ladder ok "meshpeer-crd.L3  an enroll-shaped MeshPeer is accepted and reads back intact (no field pruned)"
 		else
-			ladder no "b224.L3  an enroll-shaped MeshPeer is accepted and reads back intact"
+			ladder no "meshpeer-crd.L3  an enroll-shaped MeshPeer is accepted and reads back intact"
 		fi
-		lab_pending "b224.L4  [two-Mac harness] a real worker join enrolls over the mesh — server-mesh work, NOT proven here"
+		lab_pending "meshpeer-crd.L4  [two-Mac harness] a real worker join enrolls over the mesh — server-mesh work, NOT proven here"
 	fi
-	b224_down
+	meshpeer_crd_down
 	trap - EXIT
 fi
 

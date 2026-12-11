@@ -45,7 +45,7 @@
 #
 # RED BEFORE: on the unmodified tree stage.go does not exist, the copy block
 # names cfg.installedBinary() and its siblings (the LIVE paths), and there is no
-# swap, lock or reap at all — so every b352.1 wiring rung fails and every Go leg
+# swap, lock or reap at all — so every install-publish.1 wiring rung fails and every Go leg
 # reports "no tests to run".
 #
 # Usage:  hack/acceptance/install-publish.sh            # CI tier only
@@ -67,17 +67,17 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 
 echo "==> k3sm install publish acceptance (the install root is staged and published in one step)"
 
-# ---- b352.0 — the gate parses and its sources exist -------------------------
+# ---- install-publish.0 — the gate parses and its sources exist -------------------------
 # stage.go is deliberately NOT required here: it is the file this item ADDS, so
 # asserting it at rung 0 would short-circuit the whole ladder on the unmodified
 # tree and report one uninformative line instead of naming what is missing.
-# b352.1 below asserts it, rung by rung.
+# install-publish.1 below asserts it, rung by rung.
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 for f in "$INSTALL_GO" "$DARWIN_GO" "$RESTART_GO" "$DATAVOL_GO" "$LOCK_GO"; do
 	[ -f "$f" ] || b0=no
 done
-ladder "$b0" "b352.0  gate parses (bash -n) + pkg/install/{install,install_darwin,restart,datavol,staginglock}.go present"
+ladder "$b0" "install-publish.0  gate parses (bash -n) + pkg/install/{install,install_darwin,restart,datavol,staginglock}.go present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "install publish: the gate or its sources are missing — nothing else can run" >&2
@@ -85,14 +85,14 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b352.1 — the WIRING, read straight out of the source ------------------
+# ---- install-publish.1 — the WIRING, read straight out of the source ------------------
 # Facts about WHERE a literal lives, which no unit test can pin.
 
 # The staging machinery has one home: stage.go. Asserted first, so a tree
 # without it names that fact rather than failing five greps in a row.
 p=ok
 [ -f "$STAGE_GO" ] || p=no
-ladder "$p" "b352.1  the staged-install-root machinery lives in pkg/install/stage.go"
+ladder "$p" "install-publish.1  the staged-install-root machinery lives in pkg/install/stage.go"
 
 # The publish primitive. renamex_np with RENAME_SWAP is the only darwin call
 # that puts a directory over an existing one in a single step; a
@@ -101,7 +101,7 @@ w=ok
 grep -q 'unix\.RenamexNp(staging, live, unix\.RENAME_SWAP)' "$DARWIN_GO" || w=no
 grep -q 'unix\.EXDEV' "$DARWIN_GO" || w=no
 grep -q 'ErrInstallRootCrossDevice' "$STAGE_GO" || w=no
-ladder "$w" "b352.1  the publish is unix.RenamexNp(...RENAME_SWAP) with EXDEV named as its own error"
+ladder "$w" "install-publish.1  the publish is unix.RenamexNp(...RENAME_SWAP) with EXDEV named as its own error"
 
 # The lock. flock, not an O_CREAT|O_EXCL sentinel: a sentinel outlives the
 # process that made it, so a ^C'd install would lock every later one out.
@@ -124,7 +124,7 @@ lfi="$(fbody "$LOCK_GO" lockForInstall)"
 grep -q 'sys\.LockInstall(cfg\.installLockPath())' <<<"$lfi" || l=no
 grep -q 'lockStagingThenInstall(sys, cfg, lockInstallFromStaging)' <<<"$lfi" || l=no
 grep -q 'sys\.LockInstall(cfg\.installLockPath())' <<<"$(fbody "$LOCK_GO" lockStagingThenInstall)" || l=no
-ladder "$l" "b352.1  the install-wide lock is a non-blocking flock and Install takes it"
+ladder "$l" "install-publish.1  the install-wide lock is a non-blocking flock and Install takes it"
 
 # The honesty clause: crash/power-loss atomicity is documented for plain
 # rename(2) and is NOT restated for the swap variant, so nothing may claim it as
@@ -134,7 +134,7 @@ h=ok
 grep -qi 'inference' "$STAGE_GO" || h=no
 grep -qiE 'guarantee[sd]? (crash|power|durab)' "$STAGE_GO" "$DARWIN_GO" && h=no
 grep -qiE '(crash|power)-?(loss)?.{0,40}(is|are) (documented|guaranteed)' "$STAGE_GO" "$DARWIN_GO" && h=no
-ladder "$h" "b352.1  the atomicity claim is stated as an inference, never as a documented guarantee"
+ladder "$h" "install-publish.1  the atomicity claim is stated as an inference, never as a documented guarantee"
 
 # The copy block writes STAGED paths and no live ones. A single
 # CopyToRootOwned(..., cfg.installed*) would be a hole straight back into the
@@ -165,7 +165,7 @@ grep -q 'sys\.CopyToRootOwned(filepath\.Join(cfg\.PayloadSource, m), cfg\.staged
 # classified.
 grep -qE 'sys\.CopyToRootOwned\([^)]*cfg\.installed' "${PKG_SRC[@]}" && c=no
 [ "$(cat "${PKG_SRC[@]}" | grep -c 'sys\.CopyToRootOwned(' || true)" = 10 ] || c=no
-ladder "$c" "b352.1  all 10 CopyToRootOwned calls in Install name a staged destination, none an installed one"
+ladder "$c" "install-publish.1  all 10 CopyToRootOwned calls in Install name a staged destination, none an installed one"
 
 # The ORDER, by line number: stage, publish, wire, reap. This is the single
 # choice that makes rollback possible — a reap before the verification would
@@ -185,7 +185,7 @@ for pair in "$prep_l $copy_l" "$copy_l $pub_l" "$pub_l $wire_l" "$wire_l $reap_l
 	set -- $pair
 	if [ -z "${1:-}" ] || [ -z "${2:-}" ] || [ "$1" -ge "$2" ]; then o=no; fi
 done
-ladder "$o" "b352.1  Install's order is stage($prep_l) -> copy($copy_l) -> publish($pub_l) -> wire($wire_l) -> reap($reap_l)"
+ladder "$o" "install-publish.1  Install's order is stage($prep_l) -> copy($copy_l) -> publish($pub_l) -> wire($wire_l) -> reap($reap_l)"
 
 # ...and inside the wiring, the link and the plists precede the restart, which
 # precedes the verification the reap waits on.
@@ -203,7 +203,7 @@ for pair in "$link_l $plist_l" "$plist_l $rest_l" "$rest_l $ver_l"; do
 	set -- $pair
 	if [ -z "${1:-}" ] || [ -z "${2:-}" ] || [ "$1" -ge "$2" ]; then i=no; fi
 done
-ladder "$i" "b352.1  inside the published wiring: link($link_l) -> plists($plist_l) -> restart($rest_l) -> verify($ver_l)"
+ladder "$i" "install-publish.1  inside the published wiring: link($link_l) -> plists($plist_l) -> restart($rest_l) -> verify($ver_l)"
 
 # The publish log line: emitted the instant the swap returns and BEFORE the plist
 # writes, because after an interrupted upgrade it is the only artifact that says
@@ -211,7 +211,7 @@ ladder "$i" "b352.1  inside the published wiring: link($link_l) -> plists($plist
 g=ok
 grep -q 'published the staged install root' "$STAGE_GO" || g=no
 grep -q 'previous-tree-pending-removal' "$STAGE_GO" || g=no
-ladder "$g" "b352.1  the publish logs which path is live and which holds the previous tree"
+ladder "$g" "install-publish.1  the publish logs which path is live and which holds the previous tree"
 
 # The rollback lives in restart.go and reuses its reporting shape rather than
 # inventing a second error vocabulary.
@@ -219,13 +219,13 @@ r=ok
 grep -q 'func revertInstallRoot(' "$RESTART_GO" || r=no
 grep -q 'daemonStates(sys, longRunningDaemonLabels(m))' "$RESTART_GO" || r=no
 grep -q 'revertInstallRoot(ctx, sys, cfg, m, previous, err)' "$INSTALL_GO" || r=no
-ladder "$r" "b352.1  the post-publish rollback is revertInstallRoot, in restart.go's own reporting shape"
+ladder "$r" "install-publish.1  the post-publish rollback is revertInstallRoot, in restart.go's own reporting shape"
 
 # The trust check before any privileged removal of the staging path.
 t=ok
 grep -q 'func stagingTrustVerdict(' "$STAGE_GO" || t=no
 grep -q 'trustedStagingPath(sys, staging)' "$STAGE_GO" || t=no
-ladder "$t" "b352.1  the staging path is trust-checked before root is asked to remove it"
+ladder "$t" "install-publish.1  the staging path is trust-checked before root is asked to remove it"
 
 # The data volume's own staging mount point is a real transient APFS mount
 # NESTED in the install root. It runs and tears down at step 0, before the
@@ -236,7 +236,7 @@ grep -q 'staging := cfg\.datavolStaging()' "$DATAVOL_GO" || d=no
 grep -q 'staged' "$DATAVOL_GO" && d=no
 dv_l="$(ln 'ensureDataVolume(ctx, sys, cfg, m, st)' "$INSTALL_GO")"
 if [ -z "$dv_l" ] || [ -z "$prep_l" ] || [ "$dv_l" -ge "$prep_l" ]; then d=no; fi
-ladder "$d" "b352.1  the data-volume mount point is not redirected and runs ($dv_l) before staging begins ($prep_l)"
+ladder "$d" "install-publish.1  the data-volume mount point is not redirected and runs ($dv_l) before staging begins ($prep_l)"
 
 # ---- Go leg runner ---------------------------------------------------------
 # GOARCH is pinned to arm64: a Mac whose Go toolchain is itself x86_64-under-
@@ -272,53 +272,53 @@ run_test() {
 	fi
 }
 
-# ---- b352.2 — the staged root, over the fake System ------------------------
+# ---- install-publish.2 — the staged root, over the fake System ------------------------
 # The spine: every artifact staged, the publish exactly once and after the last
 # staged write, the link and plists after it, the reap after the verification,
 # the lock held across the whole run.
-run_test "b352.2" 7 TestInstallStagesTheRootAndPublishesItOnce ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.2" 7 TestInstallStagesTheRootAndPublishesItOnce ./pkg/install/ "$K3SM_ROOT" 1
 # The defect itself: a copy that fails part-way leaves the live root untouched.
-run_test "b352.2" 0 TestInstallStagingFailureLeavesTheLiveRootUntouched ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.2" 0 TestInstallStagingFailureLeavesTheLiveRootUntouched ./pkg/install/ "$K3SM_ROOT" 1
 # The other publish branch: no install root on the Mac, so a plain rename and no reap.
-run_test "b352.2" 0 TestInstallFirstInstallRenamesTheStagedRootIntoPlace ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.2" 0 TestInstallFirstInstallRenamesTheStagedRootIntoPlace ./pkg/install/ "$K3SM_ROOT" 1
 # The rollback: a failure after the publish swaps the previous tree back.
-run_test "b352.2" 0 TestInstallRevertsTheSwapWhenTheWiringFails ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.2" 0 TestInstallRevertsTheSwapWhenTheWiringFails ./pkg/install/ "$K3SM_ROOT" 1
 
-# ---- b352.3 — the two refusals ---------------------------------------------
-run_test "b352.3" 0 TestInstallRefusesASecondConcurrentInstall ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b352.3" 4 TestInstallRefusesAnUntrustedStagingPath ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b352.3" 6 TestStagingTrustVerdict ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b352.3" 0 TestStaleStagingTreeIsRemovedBeforeStaging ./pkg/install/ "$K3SM_ROOT" 1
+# ---- install-publish.3 — the two refusals ---------------------------------------------
+run_test "install-publish.3" 0 TestInstallRefusesASecondConcurrentInstall ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.3" 4 TestInstallRefusesAnUntrustedStagingPath ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.3" 6 TestStagingTrustVerdict ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.3" 0 TestStaleStagingTreeIsRemovedBeforeStaging ./pkg/install/ "$K3SM_ROOT" 1
 
-# ---- b352.4 — the redirection and the free-space preflight -----------------
-run_test "b352.4" 0 TestStagedPath ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b352.4" 0 TestDataVolumeStagingIsNeverRedirected ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b352.4" 3 TestFreeSpacePreflight ./pkg/install/ "$K3SM_ROOT" 1
+# ---- install-publish.4 — the redirection and the free-space preflight -----------------
+run_test "install-publish.4" 0 TestStagedPath ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.4" 0 TestDataVolumeStagingIsNeverRedirected ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.4" 3 TestFreeSpacePreflight ./pkg/install/ "$K3SM_ROOT" 1
 
-# ---- b352.5 — the primitives, against a real filesystem --------------------
+# ---- install-publish.5 — the primitives, against a real filesystem --------------------
 # Unprivileged, in a t.TempDir() on the Data volume — the same filesystem
 # /Library is firmlinked onto, so the same-volume posture is the real one.
-run_test "b352.5" 3 TestSwapInstallRootOnDisk ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b352.5" 0 TestLockInstallOnDisk ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b352.5" 0 TestInstallSpaceOnDisk ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.5" 3 TestSwapInstallRootOnDisk ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.5" 0 TestLockInstallOnDisk ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.5" 0 TestInstallSpaceOnDisk ./pkg/install/ "$K3SM_ROOT" 1
 
-# ---- b352.6 — nothing the change was not allowed to break ------------------
+# ---- install-publish.6 — nothing the change was not allowed to break ------------------
 # The full call-sequence pin, the manifest-coverage gate (which now maps a
 # staged copy back through the publish), and the launcher link.
-run_test "b352.6" 0 TestInstallOrchestration ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b352.6" 7 TestUninstallManifestCoversInstall ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b352.6" 3 TestInstallLinksK3smOntoPath ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.6" 0 TestInstallOrchestration ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.6" 7 TestUninstallManifestCoversInstall ./pkg/install/ "$K3SM_ROOT" 1
+run_test "install-publish.6" 3 TestInstallLinksK3smOntoPath ./pkg/install/ "$K3SM_ROOT" 1
 
-# ---- b352.7 — the package is formatted and vet-clean -----------------------
+# ---- install-publish.7 — the package is formatted and vet-clean -----------------------
 f=ok
 unformatted="$(cd "$K3SM_ROOT" && gofmt -l pkg/install 2>&1 || true)"
 [ -z "$unformatted" ] || { printf '%s\n' "$unformatted"; f=no; }
-ladder "$f" "b352.7  gofmt -l is empty over pkg/install"
+ladder "$f" "install-publish.7  gofmt -l is empty over pkg/install"
 
 v=ok
 vetout="$(cd "$K3SM_ROOT" && env GOARCH=arm64 CGO_ENABLED=1 go vet ./pkg/install/ 2>&1)" || v=no
 [ "$v" = ok ] || printf '%s\n' "$vetout" | tail -20
-ladder "$v" "b352.7  go vet is clean over pkg/install (CGO_ENABLED=1)"
+ladder "$v" "install-publish.7  go vet is clean over pkg/install (CGO_ENABLED=1)"
 
 # ============================================================================
 # LAB TIER — ONE MAC, ROOT, A REAL INSTALL (K3SM_LAB=1).
@@ -329,11 +329,11 @@ ladder "$v" "b352.7  go vet is clean over pkg/install (CGO_ENABLED=1)"
 # gate that did it unattended would take a cluster down to prove a point.
 # ============================================================================
 echo "----------------------------------------"
-lab_pending "b352.L1  a live upgrade over RUNNING daemons: \`sudo k3sm install\` on a Mac with a healthy cluster publishes the new root, both daemons come back on the new binary, and /Library/k3sm.staging is gone afterwards"
-lab_pending "b352.L2  a running daemon survives the publish AND the reap: the server keeps serving across the swap and across the removal of the tree it was executing out of, including further code-page faults into that binary"
-lab_pending "b352.L3  /Library/k3sm and /Library/k3sm.staging report the same filesystem (statfs f_fsid): the same-volume premise EXDEV would violate, measured rather than assumed"
-lab_pending "b352.L4  a second \`sudo k3sm install\` started while the first is copying is refused immediately, naming the lock at /Library/k3sm.lock — never queued behind a run the operator cannot see"
-lab_pending "b352.L5  an install killed mid-copy (SIGKILL during the payload) leaves /Library/k3sm byte-identical and both daemons still running the previous build; the next install removes the abandoned staging tree and succeeds"
+lab_pending "install-publish.L1  a live upgrade over RUNNING daemons: \`sudo k3sm install\` on a Mac with a healthy cluster publishes the new root, both daemons come back on the new binary, and /Library/k3sm.staging is gone afterwards"
+lab_pending "install-publish.L2  a running daemon survives the publish AND the reap: the server keeps serving across the swap and across the removal of the tree it was executing out of, including further code-page faults into that binary"
+lab_pending "install-publish.L3  /Library/k3sm and /Library/k3sm.staging report the same filesystem (statfs f_fsid): the same-volume premise EXDEV would violate, measured rather than assumed"
+lab_pending "install-publish.L4  a second \`sudo k3sm install\` started while the first is copying is refused immediately, naming the lock at /Library/k3sm.lock — never queued behind a run the operator cannot see"
+lab_pending "install-publish.L5  an install killed mid-copy (SIGKILL during the payload) leaves /Library/k3sm byte-identical and both daemons still running the previous build; the next install removes the abandoned staging tree and succeeds"
 if [ "${K3SM_LAB:-}" = 1 ]; then
 	echo "install publish: K3SM_LAB=1 is set, but the lab rungs above are human-run by design (each one reinstalls or interrupts a real cluster). Nothing was executed." >&2
 fi

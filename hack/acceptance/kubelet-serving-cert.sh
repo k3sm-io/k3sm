@@ -82,13 +82,13 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 
 echo "==> k3sm kubelet serving cert acceptance (the kubelet serving cert chains to the cluster CA the apiserver verifies against)"
 
-# ---- b213.0 — the gate parses and every wiring source exists ----------------
+# ---- kubelet-serving-cert.0 — the gate parses and every wiring source exists ----------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 for f in "$NODE_GO" "$AGENT_GO" "$SERVER_GO" "$SERVING_GO" "$ROTATE_GO" "$DESIGN_MD"; do
 	[ -f "$f" ] || b0=no
 done
-ladder "$b0" "b213.0  gate parses (bash -n) + node.go, agent.go, server.go, certs/serving.go, executor/rotate.go, DESIGN.md present"
+ladder "$b0" "kubelet-serving-cert.0  gate parses (bash -n) + node.go, agent.go, server.go, certs/serving.go, executor/rotate.go, DESIGN.md present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "kubelet serving cert: the gate or a wiring source is missing/unparseable — nothing else can run" >&2
@@ -96,7 +96,7 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b213.1 — the serving cert is a PARAMETER, not always self-signed -------
+# ---- kubelet-serving-cert.1 — the serving cert is a PARAMETER, not always self-signed -------
 # The shipped bug was a single unconditional certs.SelfSignedServing call. It may
 # now appear only inside the fallback, and only in that one file: a second call site
 # in server.go or agent.go would be the defect re-entering through another door.
@@ -109,16 +109,16 @@ grep -qE 'errHalfKubeletServingPair' "$NODE_GO" || p=no
 [ "$(grep -c 'certs\.SelfSignedServing(' "$NODE_GO")" = 1 ] || p=no
 grep -q 'certs\.SelfSignedServing(' "$SERVER_GO" && p=no
 grep -q 'certs\.SelfSignedServing(' "$AGENT_GO" && p=no
-ladder "$p" "b213.1  kubeletServingTLS consumes an issued keypair; self-signing survives as the single dev fallback and nowhere else"
+ladder "$p" "kubelet-serving-cert.1  kubeletServingTLS consumes an issued keypair; self-signing survives as the single dev fallback and nowhere else"
 
-# ---- b213.2 — the worker hop (join response -> in-process node) -------------
+# ---- kubelet-serving-cert.2 — the worker hop (join response -> in-process node) -------------
 a=ok
 grep -qE 'kubeletServingCertPEM: res\.KubeletServingCertPEM' "$AGENT_GO" || a=no
 grep -qE 'kubeletServingKeyPEM:  res\.KubeletServingKeyPEM' "$AGENT_GO" || a=no
 grep -qE 'if err := requireJoinedServingPair\(res\); err != nil' "$AGENT_GO" || a=no
-ladder "$a" "b213.2  agentNodeOptions passes the join-delivered pair through, and runAgent refuses a join that carried none"
+ladder "$a" "kubelet-serving-cert.2  agentNodeOptions passes the join-delivered pair through, and runAgent refuses a join that carried none"
 
-# ---- b213.3 — the control-plane half (the observed defect) -----------------
+# ---- kubelet-serving-cert.3 — the control-plane half (the observed defect) -----------------
 s=ok
 # The CA it signs with is the hierarchy serverNodeOptions loads on EVERY topology
 # (nodeHierarchy), never plan.hierarchy, which is set on the mesh path only.
@@ -127,7 +127,7 @@ grep -qE 'if err := setServerKubeletServing\(&nodeOpts, nodeHierarchy, opts\.mes
 grep -qE 'hierarchy\.Cluster\.IssueServing\(' "$SERVER_GO" || s=no
 grep -qE 'kubeletServingValidFor = 365 \* 24 \* time\.Hour' "$SERVER_GO" || s=no
 grep -qE 'proxyableNodeIP\(advertised\)' "$SERVER_GO" || s=no
-ladder "$s" "b213.3  a mesh server mints its OWN cluster-CA serving cert (365d, SANs including the derived InternalIP)"
+ladder "$s" "kubelet-serving-cert.3  a mesh server mints its OWN cluster-CA serving cert (365d, SANs including the derived InternalIP)"
 
 # The ORDER: the mint reads the finished nodeOpts, so it must sit after the literal
 # and before the node starts. A mint placed earlier would compute its SAN set off
@@ -146,36 +146,36 @@ ret_ln="$(printf '%s\n' "$build_body" | grep -n 'return nodeOpts, nil' | sed -n 
 ret_n="$(printf '%s\n' "$build_body" | grep -c 'return nodeOpts' || true)"
 if [ -n "$lit_ln" ] && [ -n "$mint_ln" ] && [ -n "$ret_ln" ] && [ "$ret_n" = 1 ] &&
 	[ "$lit_ln" -lt "$mint_ln" ] && [ "$mint_ln" -lt "$ret_ln" ]; then
-	ladder ok "b213.3  serverNodeOptions: nodeOptions literal(+$lit_ln) < setServerKubeletServing(+$mint_ln) < its only success return(+$ret_ln)"
+	ladder ok "kubelet-serving-cert.3  serverNodeOptions: nodeOptions literal(+$lit_ln) < setServerKubeletServing(+$mint_ln) < its only success return(+$ret_ln)"
 else
-	ladder no "b213.3  serverNodeOptions ordering: literal(+${lit_ln:-none}) < setServerKubeletServing(+${mint_ln:-none}) < sole 'return nodeOpts, nil'(+${ret_ln:-none}, count=${ret_n:-0})"
+	ladder no "kubelet-serving-cert.3  serverNodeOptions ordering: literal(+${lit_ln:-none}) < setServerKubeletServing(+${mint_ln:-none}) < sole 'return nodeOpts, nil'(+${ret_ln:-none}, count=${ret_n:-0})"
 fi
 call_ln="$(printf '%s\n' "$drive_body" | grep -n 'nodeOpts, err := serverNodeOptions(' | sed -n 1p | cut -d: -f1 || true)"
 start_ln="$(printf '%s\n' "$drive_body" | grep -n 'return startNode(ctx, nodeOpts)' | sed -n 1p | cut -d: -f1 || true)"
 reassign="$(printf '%s\n' "$drive_body" | grep -cE '(^|[^.[:alnum:]_])nodeOpts(\.[[:alnum:]_]+)?(, [[:alnum:]_]+)?[[:space:]]*(=[^=]|:=)' || true)"
 if [ -n "$call_ln" ] && [ -n "$start_ln" ] && [ "$call_ln" -lt "$start_ln" ] && [ "$reassign" = 1 ]; then
-	ladder ok "b213.3  runServer: nodeOpts from serverNodeOptions(+$call_ln) reaches startNode(+$start_ln) unreassigned"
+	ladder ok "kubelet-serving-cert.3  runServer: nodeOpts from serverNodeOptions(+$call_ln) reaches startNode(+$start_ln) unreassigned"
 else
-	ladder no "b213.3  runServer: serverNodeOptions(+${call_ln:-none}) < startNode(ctx, nodeOpts)(+${start_ln:-none}), assignments to nodeOpts=${reassign:-0} (want 1)"
+	ladder no "kubelet-serving-cert.3  runServer: serverNodeOptions(+${call_ln:-none}) < startNode(ctx, nodeOpts)(+${start_ln:-none}), assignments to nodeOpts=${reassign:-0} (want 1)"
 fi
 
-# ---- b213.4 — the rotation report stays complete ---------------------------
+# ---- kubelet-serving-cert.4 — the rotation report stays complete ---------------------------
 # Every server topology mints the pair, so reissuedArtifacts lists it and reports
 # it present unconditionally (pinned inside each function's own body, so a call
 # elsewhere in the file cannot stand in for the listing).
 r=ok
 grep -qE '^[[:space:]]*kubeletServingArtifact\(\),' <<<"$(func_body "$ROTATE_GO" '^func reissuedArtifacts[(]')" || r=no
 grep -qE 'Present:[[:space:]]+true,' <<<"$(func_body "$ROTATE_GO" '^func kubeletServingArtifact[(][)] RotationArtifact')" || r=no
-ladder "$r" "b213.4  reissuedArtifacts lists the newly re-minted kubelet serving pair (the report's completeness contract)"
+ladder "$r" "kubelet-serving-cert.4  reissuedArtifacts lists the newly re-minted kubelet serving pair (the report's completeness contract)"
 
-# ---- b213.5 — the docs describe the mechanism, not the aspiration ----------
+# ---- kubelet-serving-cert.5 — the docs describe the mechanism, not the aspiration ----------
 d=ok
 grep -q 'two mint sites and one anchor' "$DESIGN_MD" || d=no
 grep -q 'setServerKubeletServing' "$DESIGN_MD" || d=no
 grep -q 'SCOPE — this is the standalone `k3sm node` and dev cert, and nothing else' "$SERVING_GO" || d=no
 grep -q 'No `k3sm server` cluster uses it, on any topology' "$SERVING_GO" || d=no
 grep -q 'kubelet-certificate-authority' "$SERVING_GO" || d=no   # the mechanism, not a backlog id (public code carries no ids since #319)
-ladder "$d" "b213.5  DESIGN §5c names both mint sites, and SelfSignedServing's doc scopes itself to the dev posture"
+ladder "$d" "kubelet-serving-cert.5  DESIGN §5c names both mint sites, and SelfSignedServing's doc scopes itself to the dev posture"
 
 # ---- Go leg runner (GOARCH=arm64 CGO_ENABLED=1) ----------------------------
 GOFLAGS_ENV=(env GOARCH=arm64 CGO_ENABLED=1)
@@ -208,31 +208,31 @@ run_test() {
 	fi
 }
 
-# ---- b213.6 — the serving half of :10250 (d1/d2) ---------------------------
-run_test "b213.6" 0 TestKubeletServingTLSUsesIssuedPair        ./cmd/k3sm/
-run_test "b213.6" 0 TestKubeletServingTLSSelfSignedDefault     ./cmd/k3sm/
-run_test "b213.6" 2 TestKubeletServingTLSRejectsHalfPair       ./cmd/k3sm/
+# ---- kubelet-serving-cert.6 — the serving half of :10250 (d1/d2) ---------------------------
+run_test "kubelet-serving-cert.6" 0 TestKubeletServingTLSUsesIssuedPair        ./cmd/k3sm/
+run_test "kubelet-serving-cert.6" 0 TestKubeletServingTLSSelfSignedDefault     ./cmd/k3sm/
+run_test "kubelet-serving-cert.6" 2 TestKubeletServingTLSRejectsHalfPair       ./cmd/k3sm/
 
-# ---- b213.7 — the worker path (d3) -----------------------------------------
-run_test "b213.7" 4 TestAgentNodeOptionsCarriesServingPair     ./cmd/k3sm/
+# ---- kubelet-serving-cert.7 — the worker path (d3) -----------------------------------------
+run_test "kubelet-serving-cert.7" 4 TestAgentNodeOptionsCarriesServingPair     ./cmd/k3sm/
 
-# ---- b213.8 — the control-plane path, incl. fail-closed (d4) ---------------
+# ---- kubelet-serving-cert.8 — the control-plane path, incl. fail-closed (d4) ---------------
 # The mesh mint (the mesh and no-datapath legs). The non-mesh leg is its own test
 # since every server topology mints: the single-node mint chains to the cluster CA,
 # its SANs equal the mesh SANs minus the mesh IP, and it fails closed too.
-run_test "b213.8" 2 TestServerMeshNodeOptionsMintFromClusterCA ./cmd/k3sm/
-run_test "b213.8" 4 TestSingleNodeKubeletServingCertChainsToClusterCA ./cmd/k3sm/
-run_test "b213.8" 3 TestServerMeshMintFailsClosedWithoutCA     ./cmd/k3sm/
+run_test "kubelet-serving-cert.8" 2 TestServerMeshNodeOptionsMintFromClusterCA ./cmd/k3sm/
+run_test "kubelet-serving-cert.8" 4 TestSingleNodeKubeletServingCertChainsToClusterCA ./cmd/k3sm/
+run_test "kubelet-serving-cert.8" 3 TestServerMeshMintFailsClosedWithoutCA     ./cmd/k3sm/
 
-# ---- b213.9 — the apiserver flag pin + the rotation report (d5) ------------
-run_test "b213.9" 2 TestApiserverKubeletCAFlagIffConfigured    ./pkg/executor/
-run_test "b213.9" 2 TestRotationReportsTheKubeletServingPair   ./pkg/executor/
+# ---- kubelet-serving-cert.9 — the apiserver flag pin + the rotation report (d5) ------------
+run_test "kubelet-serving-cert.9" 2 TestApiserverKubeletCAFlagIffConfigured    ./pkg/executor/
+run_test "kubelet-serving-cert.9" 2 TestRotationReportsTheKubeletServingPair   ./pkg/executor/
 
-# ---- b213.10 — the client-cert neighbour, unchanged -------------------------------
+# ---- kubelet-serving-cert.10 — the client-cert neighbour, unchanged -------------------------------
 # This change edits the function that carries the CLIENT half. Presenting a
 # verifiable serving cert while losing tls.RequireAndVerifyClientCert would trade
 # this defect for a worse one, so the end-to-end authn proof runs here too.
-run_test "b213.10" 5 TestKubeletEndpointRequiresClientCert     ./pkg/provider/ -race
+run_test "kubelet-serving-cert.10" 5 TestKubeletEndpointRequiresClientCert     ./pkg/provider/ -race
 
 # ============================================================================
 # LAB TIER — live TLS against a real :10250 (K3SM_LAB=1, a dev Mac; no root).
@@ -240,14 +240,14 @@ run_test "b213.10" 5 TestKubeletEndpointRequiresClientCert     ./pkg/provider/ -
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	echo "----------------------------------------"
 	echo "LAB tier (set K3SM_LAB=1 on a dev Mac to run; no root needed, ~5 min on a cold payload cache):"
-	lab_pending "b213.L1  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reaches apiserver healthz AND registers a node serving :10250"
-	lab_pending "b213.L2  the cert :10250 presents VERIFIES against <workDir>/tls/cluster-ca.crt (RED before: self-signed certificate — the client-cert requirement does not hide this, the server cert is sent before client auth completes)"
-	lab_pending "b213.L3  that leaf's SANs cover the address the node REGISTERED as its InternalIP"
-	lab_pending "b213.L4  kubectl logs on a Running pod completes the apiserver->:10250 round trip (RED before: x509: certificate signed by unknown authority — the exact lab symptom)"
-	lab_pending "b213.L5  a SINGLE-NODE boot's :10250 cert VERIFIES against its own <workDir>/tls/cluster-ca.crt and its IP SANs are the node's own (registered InternalIP + 127.0.0.1), no mesh address"
-	lab_pending "b213.L6  [two-Mac harness] the same round trip against a JOINED WORKER — hack/lab/m3.sh at the two-Mac session, NOT provable on one Mac"
+	lab_pending "kubelet-serving-cert.L1  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reaches apiserver healthz AND registers a node serving :10250"
+	lab_pending "kubelet-serving-cert.L2  the cert :10250 presents VERIFIES against <workDir>/tls/cluster-ca.crt (RED before: self-signed certificate — the client-cert requirement does not hide this, the server cert is sent before client auth completes)"
+	lab_pending "kubelet-serving-cert.L3  that leaf's SANs cover the address the node REGISTERED as its InternalIP"
+	lab_pending "kubelet-serving-cert.L4  kubectl logs on a Running pod completes the apiserver->:10250 round trip (RED before: x509: certificate signed by unknown authority — the exact lab symptom)"
+	lab_pending "kubelet-serving-cert.L5  a SINGLE-NODE boot's :10250 cert VERIFIES against its own <workDir>/tls/cluster-ca.crt and its IP SANs are the node's own (registered InternalIP + 127.0.0.1), no mesh address"
+	lab_pending "kubelet-serving-cert.L6  [two-Mac harness] the same round trip against a JOINED WORKER — hack/lab/m3.sh at the two-Mac session, NOT provable on one Mac"
 else
-	LAB_ROOT="${K3SM_B213_LAB_ROOT:-/tmp/k3sm-b213}"
+	LAB_ROOT="${K3SM_KUBELET_SERVING_CERT_LAB_ROOT:-/tmp/k3sm-kubelet-serving-cert}"
 	LAB_BIN="$LAB_ROOT/k3sm"
 	LAB_API_PORT=6457; LAB_KINE_PORT=2397; LAB_KUBELET_PORT=10267
 	LAB_SCHED_PORT=11271; LAB_KCM_PORT=11269
@@ -267,9 +267,9 @@ else
 
 	mkdir -p "$LAB_ROOT" "$LAB_ROOT/pod-logs"
 	if (cd "$K3SM_ROOT" && "${GOFLAGS_ENV[@]}" go build -o "$LAB_BIN" ./cmd/k3sm); then
-		ladder ok "b213.L0  built the k3sm binary under test"
+		ladder ok "kubelet-serving-cert.L0  built the k3sm binary under test"
 	else
-		ladder no "b213.L0  built the k3sm binary under test"
+		ladder no "kubelet-serving-cert.L0  built the k3sm binary under test"
 	fi
 
 	# lab_boot <workdir> <node-name> [extra flags...] — boots a control plane and
@@ -340,19 +340,19 @@ else
 		echo "----------------------------------------"
 		echo "LAB tier: booting a MESH-PATH control plane (mutates this Mac's :$LAB_API_PORT/:$LAB_KINE_PORT/:$LAB_KUBELET_PORT listeners)"
 		if lab_boot "$MESH_WD" b213mesh --mesh-ip 127.0.0.1; then
-			ladder ok "b213.L1  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reached healthz and registered a Ready node serving :$LAB_KUBELET_PORT"
+			ladder ok "kubelet-serving-cert.L1  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reached healthz and registered a Ready node serving :$LAB_KUBELET_PORT"
 		else
 			tail -25 "$MESH_WD.log" >&2
-			ladder no "b213.L1  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reached healthz and registered a Ready node serving :$LAB_KUBELET_PORT"
+			ladder no "kubelet-serving-cert.L1  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reached healthz and registered a Ready node serving :$LAB_KUBELET_PORT"
 		fi
 
 		LEAF="$LAB_ROOT/kubelet-leaf.pem"
 		CLUSTER_CA="$MESH_WD/tls/cluster-ca.crt"
 		if [ -n "$LAB_PID" ] && presented_leaf "$LEAF" && [ -s "$CLUSTER_CA" ]; then
 			if openssl verify -CAfile "$CLUSTER_CA" "$LEAF" >/dev/null 2>&1; then
-				ladder ok "b213.L2  the cert :10250 presents VERIFIES against $CLUSTER_CA"
+				ladder ok "kubelet-serving-cert.L2  the cert :10250 presents VERIFIES against $CLUSTER_CA"
 			else
-				ladder no "b213.L2  the cert :10250 presents VERIFIES against $CLUSTER_CA — $(openssl verify -CAfile "$CLUSTER_CA" "$LEAF" 2>&1 | tail -1)"
+				ladder no "kubelet-serving-cert.L2  the cert :10250 presents VERIFIES against $CLUSTER_CA — $(openssl verify -CAfile "$CLUSTER_CA" "$LEAF" 2>&1 | tail -1)"
 			fi
 			# The address the node told the apiserver to dial. The apiserver runs
 			# --kubelet-preferred-address-types=InternalIP, so a SAN that misses it is
@@ -360,13 +360,13 @@ else
 			KC="$MESH_WD/bin/kubectl"
 			internal="$("$KC" --kubeconfig "$MESH_WD/k3sm.kubeconfig" get node b213mesh -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
 			if [ -n "$internal" ] && grep -qE "IP Address:${internal}\$" <<<"$(openssl x509 -in "$LEAF" -noout -text | tr ',' '\n')"; then
-				ladder ok "b213.L3  the presented leaf's SANs cover the registered InternalIP $internal"
+				ladder ok "kubelet-serving-cert.L3  the presented leaf's SANs cover the registered InternalIP $internal"
 			else
-				ladder no "b213.L3  the presented leaf's SANs cover the registered InternalIP ${internal:-<unread>} — SANs: $(openssl x509 -in "$LEAF" -noout -ext subjectAltName 2>/dev/null | tail -1)"
+				ladder no "kubelet-serving-cert.L3  the presented leaf's SANs cover the registered InternalIP ${internal:-<unread>} — SANs: $(openssl x509 -in "$LEAF" -noout -ext subjectAltName 2>/dev/null | tail -1)"
 			fi
 		else
-			ladder no "b213.L2  read the certificate :10250 presents (no leaf on the wire)"
-			ladder no "b213.L3  the presented leaf's SANs cover the registered InternalIP"
+			ladder no "kubelet-serving-cert.L2  read the certificate :10250 presents (no leaf on the wire)"
+			ladder no "kubelet-serving-cert.L3  the presented leaf's SANs cover the registered InternalIP"
 		fi
 
 		# L4 — the END-TO-END round trip, and the one rung that speaks the language of
@@ -386,15 +386,15 @@ else
 			fi
 			case "$logs_out" in
 			*"hello from a k3sm native pod"*)
-				ladder ok "b213.L4  kubectl logs completed the apiserver->:10250 round trip on the mesh path" ;;
+				ladder ok "kubelet-serving-cert.L4  kubectl logs completed the apiserver->:10250 round trip on the mesh path" ;;
 			*"unknown authority"*)
-				ladder no "b213.L4  kubectl logs: $logs_out — this IS the symptom; the node's serving cert does not chain to the CA the apiserver verifies against" ;;
+				ladder no "kubelet-serving-cert.L4  kubectl logs: $logs_out — this IS the symptom; the node's serving cert does not chain to the CA the apiserver verifies against" ;;
 			*)
-				ladder no "b213.L4  kubectl logs completed the apiserver->:10250 round trip — got: ${logs_out:-<no output>}" ;;
+				ladder no "kubelet-serving-cert.L4  kubectl logs completed the apiserver->:10250 round trip — got: ${logs_out:-<no output>}" ;;
 			esac
 			kcm delete pod hello-native --wait=false >/dev/null 2>&1 || true
 		else
-			ladder no "b213.L4  kubectl logs completed the apiserver->:10250 round trip (no live server)"
+			ladder no "kubelet-serving-cert.L4  kubectl logs completed the apiserver->:10250 round trip (no live server)"
 		fi
 		lab_down
 
@@ -417,22 +417,22 @@ else
 				solo_sans="$(openssl x509 -in "$SOLO_LEAF" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^[[:space:]]*IP Address:[[:space:]]*//p' | sort -u)"
 				want_sans="$(printf '%s\n' "$solo_internal" 127.0.0.1 | sort -u)"
 				if ! openssl verify -CAfile "$SOLO_CA" "$SOLO_LEAF" >/dev/null 2>&1; then
-					ladder no "b213.L5  the single-node boot's :10250 cert VERIFIES against $SOLO_CA, openssl says: $(openssl verify -CAfile "$SOLO_CA" "$SOLO_LEAF" 2>&1 | tail -1)"
+					ladder no "kubelet-serving-cert.L5  the single-node boot's :10250 cert VERIFIES against $SOLO_CA, openssl says: $(openssl verify -CAfile "$SOLO_CA" "$SOLO_LEAF" 2>&1 | tail -1)"
 				elif [ "$solo_sans" != "$want_sans" ]; then
-					ladder no "b213.L5  the single-node leaf's IP SANs are the node's own (InternalIP $solo_internal + 127.0.0.1), no mesh address; got: $(printf '%s ' $solo_sans)"
+					ladder no "kubelet-serving-cert.L5  the single-node leaf's IP SANs are the node's own (InternalIP $solo_internal + 127.0.0.1), no mesh address; got: $(printf '%s ' $solo_sans)"
 				else
-					ladder ok "b213.L5  the single-node boot's :10250 cert VERIFIES against $SOLO_CA and its IP SANs are the node's own ($(printf '%s ' $want_sans)), no mesh address"
+					ladder ok "kubelet-serving-cert.L5  the single-node boot's :10250 cert VERIFIES against $SOLO_CA and its IP SANs are the node's own ($(printf '%s ' $want_sans)), no mesh address"
 				fi
 			else
-				ladder no "b213.L5  read the single-node leaf, its cluster CA and its registered InternalIP (leaf on the wire, $SOLO_CA, InternalIP=${solo_internal:-<unread>})"
+				ladder no "kubelet-serving-cert.L5  read the single-node leaf, its cluster CA and its registered InternalIP (leaf on the wire, $SOLO_CA, InternalIP=${solo_internal:-<unread>})"
 			fi
 		else
 			tail -25 "$SOLO_WD.log" >&2
-			ladder no "b213.L5  the single-node boot reached healthz and registered a Ready node"
+			ladder no "kubelet-serving-cert.L5  the single-node boot reached healthz and registered a Ready node"
 		fi
 		lab_down
 	fi
-	lab_pending "b213.L6  [two-Mac harness] the same round trip against a JOINED WORKER — the two-Mac session, NOT provable on one Mac"
+	lab_pending "kubelet-serving-cert.L6  [two-Mac harness] the same round trip against a JOINED WORKER — the two-Mac session, NOT provable on one Mac"
 fi
 
 echo "----------------------------------------"

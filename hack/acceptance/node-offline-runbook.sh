@@ -32,12 +32,12 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm node runbook acceptance (offline-node stuck-terminating runbook)"
 
-# ---- b365.0 — the gate parses and its sources exist -------------------------
+# ---- node-offline-runbook.0 — the gate parses and its sources exist -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$DOC" ] || b0=no
 [ -f "$MULTINODE_DOC" ] || b0=no
-ladder "$b0" "b365.0  gate parses (bash -n) + both docs present"
+ladder "$b0" "node-offline-runbook.0  gate parses (bash -n) + both docs present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "node runbook: the gate or its sources are missing/unparseable — nothing else can run" >&2
@@ -45,10 +45,10 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b365.1 — the section heading exists -------------------------------------
+# ---- node-offline-runbook.1 — the section heading exists -------------------------------------
 h=ok
 grep -qE '^## .*Node Went Offline.*Stuck Terminating' "$DOC" || h=no
-ladder "$h" "b365.1  troubleshooting.md has an offline-node/stuck-terminating heading"
+ladder "$h" "node-offline-runbook.1  troubleshooting.md has an offline-node/stuck-terminating heading"
 
 # Scope every remaining troubleshooting.md rung to the section body, from that
 # heading to the next H2 (or EOF) — never the whole file, or a coincidental hit
@@ -62,7 +62,7 @@ else
 	SECTION=""
 fi
 
-# ---- b365.2 — asleep-vs-actually-off comes FIRST, before any escape ----------
+# ---- node-offline-runbook.2 — asleep-vs-actually-off comes FIRST, before any escape ----------
 a=ok
 if [ -z "$SECTION" ]; then
 	a=no
@@ -76,9 +76,9 @@ else
 		a=no
 	fi
 fi
-ladder "$a" "b365.2  the asleep/off-network check precedes the taint escape, with the LAN-ping check named"
+ladder "$a" "node-offline-runbook.2  the asleep/off-network check precedes the taint escape, with the LAN-ping check named"
 
-# ---- b365.3 — the branch: a Mac coming back stops after the taint -----------
+# ---- node-offline-runbook.3 — the branch: a Mac coming back stops after the taint -----------
 br=ok
 if [ -z "$SECTION" ]; then
 	br=no
@@ -88,9 +88,9 @@ else
 	grep -qi 'leaving the cluster' <<<"$SECTION" || br=no
 	grep -q 'multi-node.md#removing-a-worker' <<<"$SECTION" || br=no
 fi
-ladder "$br" "b365.3  the section names the coming-back-vs-leaving branch and cross-links the removal flow"
+ladder "$br" "node-offline-runbook.3  the section names the coming-back-vs-leaving branch and cross-links the removal flow"
 
-# ---- b365.4 — the exact taint key and NoExecute effect ----------------------
+# ---- node-offline-runbook.4 — the exact taint key and NoExecute effect ----------------------
 t=ok
 if [ -z "$SECTION" ]; then
 	t=no
@@ -98,9 +98,9 @@ else
 	grep -qF 'kubectl taint node <name> node.kubernetes.io/out-of-service=nodeshutdown:NoExecute' <<<"$SECTION" || t=no
 	grep -qF 'kubectl taint node <name> node.kubernetes.io/out-of-service:NoExecute-' <<<"$SECTION" || t=no
 fi
-ladder "$t" "b365.4  the section gives the exact apply and remove out-of-service NoExecute taint commands"
+ladder "$t" "node-offline-runbook.4  the section gives the exact apply and remove out-of-service NoExecute taint commands"
 
-# ---- b365.5 — the force-delete fallback, in the split-brain-safe form -------
+# ---- node-offline-runbook.5 — the force-delete fallback, in the split-brain-safe form -------
 f=ok
 if [ -z "$SECTION" ]; then
 	f=no
@@ -113,18 +113,18 @@ else
 	# literal byte match (not -P, absent from BSD grep) is portable to macOS.
 	grep -qF $'\xe2\x80\x94' <<<"$SECTION" && f=no
 fi
-ladder "$f" "b365.5  the force-delete escape names --grace-period=0 and the split-brain caveat without an em dash"
+ladder "$f" "node-offline-runbook.5  the force-delete escape names --grace-period=0 and the split-brain caveat without an em dash"
 
-# ---- b365.6 — the k3sm status pointer ---------------------------------------
+# ---- node-offline-runbook.6 — the k3sm status pointer ---------------------------------------
 s=ok
 if [ -z "$SECTION" ]; then
 	s=no
 else
 	grep -qi 'k3sm status' <<<"$SECTION" || s=no
 fi
-ladder "$s" "b365.6  the section points at the k3sm status workloads-row pointer"
+ladder "$s" "node-offline-runbook.6  the section points at the k3sm status workloads-row pointer"
 
-# ---- b365.7 — the DaemonSet rollout prevention advice -----------------------
+# ---- node-offline-runbook.7 — the DaemonSet rollout prevention advice -----------------------
 d=ok
 if [ -z "$SECTION" ]; then
 	d=no
@@ -133,29 +133,29 @@ else
 	grep -qi 'maxUnavailable' <<<"$SECTION" || d=no
 	grep -qi 'DaemonSet' <<<"$SECTION" || d=no
 fi
-ladder "$d" "b365.7  the section covers DaemonSet surge settings so one offline node cannot freeze a rollout"
+ladder "$d" "node-offline-runbook.7  the section covers DaemonSet surge settings so one offline node cannot freeze a rollout"
 
-# ---- b365.8 — multi-node.md carries the cross-link back ---------------------
+# ---- node-offline-runbook.8 — multi-node.md carries the cross-link back ---------------------
 m=ok
 grep -q 'troubleshooting.md#a-node-went-offline-and-pods-are-stuck-terminating' "$MULTINODE_DOC" || m=no
-ladder "$m" "b365.8  multi-node.md cross-links the new troubleshooting section"
+ladder "$m" "node-offline-runbook.8  multi-node.md cross-links the new troubleshooting section"
 
-# ---- b365.9 — the workspace voice lint, fatal-only --------------------------
+# ---- node-offline-runbook.9 — the workspace voice lint, fatal-only --------------------------
 v=ok
 if [ -z "$VOICE_LINT" ] || [ ! -f "$VOICE_LINT" ]; then
-	echo "SKIP  b365.9  voice lint not named (set K3SM_VOICE_LINT); the workspace ci owns it at publish"
+	echo "SKIP  node-offline-runbook.9  voice lint not named (set K3SM_VOICE_LINT); the workspace ci owns it at publish"
 	v=skip
 else
-	if ! bash "$VOICE_LINT" --stdin --tier source --as docs/user/troubleshooting.md < "$DOC" >/tmp/b365-voice.$$ 2>&1; then
+	if ! bash "$VOICE_LINT" --stdin --tier source --as docs/user/troubleshooting.md < "$DOC" >/tmp/node-offline-runbook-voice.$$ 2>&1; then
 		v=no
 		echo "  ---- voice lint output ----"
-		sed 's/^/  /' /tmp/b365-voice.$$
+		sed 's/^/  /' /tmp/node-offline-runbook-voice.$$
 		echo "  ----------------------------"
 	fi
-	rm -f /tmp/b365-voice.$$
+	rm -f /tmp/node-offline-runbook-voice.$$
 fi
 if [ "$v" != skip ]; then
-	ladder "$v" "b365.9  the voice lint reports no fatal finding over the changed file"
+	ladder "$v" "node-offline-runbook.9  the voice lint reports no fatal finding over the changed file"
 fi
 
 echo "----------------------------------------"

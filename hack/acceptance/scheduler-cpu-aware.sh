@@ -33,7 +33,7 @@
 #   K3SM_LAB=1 hack/acceptance/scheduler-cpu-aware.sh --lab --place 6 --expect-on mac-b
 #   K3SM_LAB=1 hack/acceptance/scheduler-cpu-aware.sh --lab --place 6 --expect-spread
 #   hack/acceptance/scheduler-cpu-aware.sh --plan
-# Env: KUBECTL (default kubectl), B1855_CONTEXT (a kubeconfig context, default the
+# Env: KUBECTL (default kubectl), K3SM_SCHEDULER_CPU_AWARE_CONTEXT (a kubeconfig context, default the
 # current one), K3SM_LAB_TOLERATE_KEYS (hack/lab/lib/tolerations.sh).
 set -euo pipefail
 
@@ -71,8 +71,8 @@ usage() {
 say() { printf '%s %s %s\n' "$(date -u +%H:%M:%SZ)" "$GATE" "$*"; }
 
 kc() {
-	if [ -n "${B1855_CONTEXT:-}" ]; then
-		"${KUBECTL:-kubectl}" --context "$B1855_CONTEXT" "$@"
+	if [ -n "${K3SM_SCHEDULER_CPU_AWARE_CONTEXT:-}" ]; then
+		"${KUBECTL:-kubectl}" --context "$K3SM_SCHEDULER_CPU_AWARE_CONTEXT" "$@"
 	else
 		"${KUBECTL:-kubectl}" "$@"
 	fi
@@ -138,7 +138,7 @@ cleanup() {
 
 place_leg() {
 	local n="$1" expect="$2" target="$3" tol deadline sched dist
-	NS="b1855-lab-$$"
+	NS="scheduler-cpu-aware-lab-$$"
 	trap cleanup EXIT
 	tol="$(lab_tolerations_json NoSchedule)"
 	res='{}'
@@ -150,9 +150,9 @@ place_leg() {
 	for i in $(seq 1 "$n"); do
 		kc -n "$NS" apply -f - >/dev/null <<EOF
 {"apiVersion": "apps/v1", "kind": "Deployment",
- "metadata": {"name": "solo-$i", "labels": {"b1855": "lab"}},
- "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "b1855-solo-$i"}},
-  "template": {"metadata": {"labels": {"app": "b1855-solo-$i", "b1855": "lab"}},
+ "metadata": {"name": "solo-$i", "labels": {"scheduler-cpu-aware": "lab"}},
+ "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "scheduler-cpu-aware-solo-$i"}},
+  "template": {"metadata": {"labels": {"app": "scheduler-cpu-aware-solo-$i", "scheduler-cpu-aware": "lab"}},
    "spec": {"nodeSelector": {"kubernetes.io/os": "darwin"},
     "tolerations": [$tol],
     "terminationGracePeriodSeconds": 1,
@@ -164,7 +164,7 @@ EOF
 	taints_line
 	deadline=$(($(date +%s) + 180))
 	while :; do
-		sched="$(kc -n "$NS" get pods -l b1855=lab -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | grep -c . || true)"
+		sched="$(kc -n "$NS" get pods -l scheduler-cpu-aware=lab -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | grep -c . || true)"
 		[ "$sched" -ge "$n" ] && break
 		if [ "$(date +%s)" -ge "$deadline" ]; then
 			say "FAIL only $sched of $n replicas scheduled within 180s"
@@ -174,7 +174,7 @@ EOF
 		sleep 3
 	done
 	kc -n "$NS" get pods -o wide
-	dist="$(kc -n "$NS" get pods -l b1855=lab -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort | uniq -c | awk '{print $2"="$1}' | tr '\n' ' ')"
+	dist="$(kc -n "$NS" get pods -l scheduler-cpu-aware=lab -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort | uniq -c | awk '{print $2"="$1}' | tr '\n' ' ')"
 	say "distribution: $dist"
 	case "$expect" in
 	on)

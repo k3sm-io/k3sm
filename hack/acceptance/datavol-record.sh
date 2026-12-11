@@ -12,15 +12,15 @@
 #
 # THREE RUNGS, each strictly stronger than the last:
 #
-#   b375.1  the record section exists and names the three subcommands (a heading with no
+#   datavol-record.1  the record section exists and names the three subcommands (a heading with no
 #           content would pass a naive grep for the section title alone).
 #
-#   b375.2  every `TestXxx` name the section CITES as evidence is extracted from the
+#   datavol-record.2  every `TestXxx` name the section CITES as evidence is extracted from the
 #           section text itself (never hard-coded here) and checked against the real
 #           source: a `func <Name>(` in a datavol-adjacent _test.go. A citation that names
 #           a renamed, deleted, or never-existed test FAILS this rung.
 #
-#   b375.3  every cited name that rung 2 located is then RUN LIVE, grouped by the package
+#   datavol-record.3  every cited name that rung 2 located is then RUN LIVE, grouped by the package
 #           it lives in (`go test -run '^(Name1|Name2|...)$'` per package), and the rung
 #           fails on any red or on a zero-match filter (a renamed test reading as a false
 #           PASS).
@@ -31,7 +31,7 @@
 # section carries).
 #
 # RED BEFORE: on the unmodified docs/PHASES.md there is no "## Retroactive record" section
-# at all, so b375.1 fails immediately and the ladder halts before b375.2/b375.3 ever run.
+# at all, so datavol-record.1 fails immediately and the ladder halts before datavol-record.2/datavol-record.3 ever run.
 #
 # Usage:  hack/acceptance/datavol-record.sh
 set -euo pipefail
@@ -45,12 +45,12 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm datavol record acceptance (docs/PHASES.md: the retroactive datavol record is truthful)"
 
-# ---- b375.0 — the gate parses and its source exists -------------------------
+# ---- datavol-record.0 — the gate parses and its source exists -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$DOC" ] || b0=no
 [ -d "$K3SM_ROOT/pkg/datavol" ] || b0=no
-ladder "$b0" "b375.0  gate parses (bash -n) + docs/PHASES.md and pkg/datavol present"
+ladder "$b0" "datavol-record.0  gate parses (bash -n) + docs/PHASES.md and pkg/datavol present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "datavol record: the gate or its source is missing/unparseable — nothing else can run" >&2
@@ -67,7 +67,7 @@ SECTION_FILE="$WORKDIR/section.md"
 CITED_FILE="$WORKDIR/cited.txt"
 PAIRS_FILE="$WORKDIR/pairs.txt"
 
-# ---- b375.1 — the record section exists and names the three subcommands ----
+# ---- datavol-record.1 — the record section exists and names the three subcommands ----
 # Bounded from the section's own heading to the next top-level "## " heading (or EOF), so
 # a later, unrelated section can never leak into the citation/test extraction below.
 awk '
@@ -87,7 +87,7 @@ if [ -s "$SECTION_FILE" ]; then
 	grep -qi 'unit-tier' "$SECTION_FILE" || b1=no
 	grep -qi 'storage.md' "$SECTION_FILE" || b1=no
 fi
-ladder "$b1" "b375.1  the retroactive record section exists, names datavol mount/status/delete, and states unit-tier + the storage.md cross-link"
+ladder "$b1" "datavol-record.1  the retroactive record section exists, names datavol mount/status/delete, and states unit-tier + the storage.md cross-link"
 if [ "$b1" != ok ]; then
 	echo "----------------------------------------"
 	echo "datavol record: the record section is missing or incomplete — nothing else can be checked" >&2
@@ -95,7 +95,7 @@ if [ "$b1" != ok ]; then
 	exit 1
 fi
 
-# ---- b375.2 — every cited TestXxx name exists as `func Name(` in real source -----------
+# ---- datavol-record.2 — every cited TestXxx name exists as `func Name(` in real source -----------
 # Names are extracted from the SECTION TEXT ITSELF, never hard-coded here, so a future edit
 # that adds, removes or renames a citation is checked against whatever it actually says.
 grep -oE '`Test[A-Za-z0-9_]+`' "$SECTION_FILE" | tr -d '`' | sort -u > "$CITED_FILE"
@@ -120,7 +120,7 @@ while IFS= read -r name; do
 	pkgrel="./${pkgdir#"$K3SM_ROOT"/}"
 	echo "${name} ${pkgrel}" >> "$PAIRS_FILE"
 done < "$CITED_FILE"
-ladder "$b2" "b375.2  every cited test name ($CITED_COUNT) exists as \`func Name(\` in a datavol-adjacent _test.go"
+ladder "$b2" "datavol-record.2  every cited test name ($CITED_COUNT) exists as \`func Name(\` in a datavol-adjacent _test.go"
 if [ "$b2" != ok ]; then
 	echo "----------------------------------------"
 	echo "datavol record: at least one cited test does not exist in source — the record is not truthful" >&2
@@ -128,7 +128,7 @@ if [ "$b2" != ok ]; then
 	exit 1
 fi
 
-# ---- b375.3 — every cited, located test actually passes, run live ----------------------
+# ---- datavol-record.3 — every cited, located test actually passes, run live ----------------------
 # Grouped per package: one `go test -run '^(Name1|Name2|...)$'` per distinct package the
 # citations resolved to in rung 2, so each named test is exercised by its own real `go test`
 # rather than trusted on the strength of grep alone.
@@ -154,7 +154,7 @@ while IFS= read -r pkgrel; do
 	ran="$(printf '%s\n' "$out" | grep -cE '^--- PASS: Test' || true)"
 	echo "  $pkgrel: $ran named test(s) passed (filter $filter)"
 done < "$WORKDIR/pkgs.txt"
-ladder "$b3" "b375.3  every cited test passes live (per-package go test -run alternation)"
+ladder "$b3" "datavol-record.3  every cited test passes live (per-package go test -run alternation)"
 
 echo "----------------------------------------"
 echo "datavol record: $PASS passed, $FAIL failed"

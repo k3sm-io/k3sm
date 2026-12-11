@@ -5,17 +5,17 @@
 # Models as OCI artifacts: the ModelPack layout, `k3sm model push` and `rm`,
 # and MLXModel.spec.artifact rendered as an image volume.
 #
-#   b1370.1  pkg/modelpack: one raw layer per file, typed and annotated with
+#   model-oci-artifacts.1  pkg/modelpack: one raw layer per file, typed and annotated with
 #            its path (org.cncf.model.filepath and the OCI title); the
 #            ModelPack artifactType and config.
-#   b1370.2  pkg/modelpack: split safetensors and split GGUF are one layer per
+#   model-oci-artifacts.2  pkg/modelpack: split safetensors and split GGUF are one layer per
 #            split in one artifact, refused when incomplete.
-#   b1370.3  pkg/modelpack: the same files make the same manifest digest.
-#   b1370.4  pkg/modelpack: case-colliding paths are refused, and code files
+#   model-oci-artifacts.3  pkg/modelpack: the same files make the same manifest digest.
+#   model-oci-artifacts.4  pkg/modelpack: case-colliding paths are refused, and code files
 #            are refused by name before any byte is read.
-#   b1370.5  cmd/k3sm: model push round-trips through the registry over the
+#   model-oci-artifacts.5  cmd/k3sm: model push round-trips through the registry over the
 #            push gate; a second push uploads no blob.
-#   b1370.6  pkg/mlx, pkg/mlx/operator: the render of spec.artifact (an image
+#   model-oci-artifacts.6  pkg/mlx, pkg/mlx/operator: the render of spec.artifact (an image
 #            volume by digest, no cache PVC, no egress; an unresolved digest
 #            or a reference off the cluster registry refused; the digest
 #            resolved once per generation).
@@ -57,19 +57,19 @@ echo "==> B1370 acceptance (models as OCI artifacts)"
 b0=ok
 bash -n "$SELF" || b0=no
 for f in pkg/modelpack/modelpack.go cmd/k3sm/model.go; do [ -f "$K3SM_ROOT/$f" ] || b0=no; done
-ladder "$b0" "b1370.0  gate parses (bash -n) + pkg/modelpack and cmd/k3sm/model.go exist"
+ladder "$b0" "model-oci-artifacts.0  gate parses (bash -n) + pkg/modelpack and cmd/k3sm/model.go exist"
 if [ "$b0" != ok ]; then
 	echo "B1370: $PASS passed, $FAIL failed, $PENDING pending" >&2
 	exit 1
 fi
 
-ladder "$(run ./pkg/modelpack/ TestManifestOneRawLayerPerFile)" "b1370.1  modelpack: one raw layer per file, ModelPack types and annotations"
-ladder "$(run ./pkg/modelpack/ TestSplitSafetensorsIsNLayers TestSplitGGUFIsNLayers)" "b1370.2  modelpack: split safetensors and split GGUF are N layers"
-ladder "$(run ./pkg/modelpack/ TestManifestIsDeterministic)" "b1370.3  modelpack: deterministic manifest"
-ladder "$(run ./pkg/modelpack/ TestRefusesCaseCollidingPaths TestRefusesCodeFilesBeforeReading)" "b1370.4  modelpack: case collisions and code files refused before reading"
-ladder "$(run ./cmd/k3sm/ TestModelPushRoundTripsThroughTheRegistry)" "b1370.5  model push round-trips through the registry; a second push uploads no blob"
-ladder "$(run ./pkg/mlx/ TestRenderArtifactModelAsImageVolume TestRenderArtifactModelHasNoCachePVCOrEgress TestRenderRefusesUnresolvedOrForeignArtifact)" "b1370.6a mlx: spec.artifact renders an image volume, no cache PVC, no egress; unresolved or foreign refused"
-ladder "$(run ./pkg/mlx/operator/ TestResolvesArtifactDigestOncePerGeneration)" "b1370.6b mlx operator: the artifact digest is resolved once per generation"
+ladder "$(run ./pkg/modelpack/ TestManifestOneRawLayerPerFile)" "model-oci-artifacts.1  modelpack: one raw layer per file, ModelPack types and annotations"
+ladder "$(run ./pkg/modelpack/ TestSplitSafetensorsIsNLayers TestSplitGGUFIsNLayers)" "model-oci-artifacts.2  modelpack: split safetensors and split GGUF are N layers"
+ladder "$(run ./pkg/modelpack/ TestManifestIsDeterministic)" "model-oci-artifacts.3  modelpack: deterministic manifest"
+ladder "$(run ./pkg/modelpack/ TestRefusesCaseCollidingPaths TestRefusesCodeFilesBeforeReading)" "model-oci-artifacts.4  modelpack: case collisions and code files refused before reading"
+ladder "$(run ./cmd/k3sm/ TestModelPushRoundTripsThroughTheRegistry)" "model-oci-artifacts.5  model push round-trips through the registry; a second push uploads no blob"
+ladder "$(run ./pkg/mlx/ TestRenderArtifactModelAsImageVolume TestRenderArtifactModelHasNoCachePVCOrEgress TestRenderRefusesUnresolvedOrForeignArtifact)" "model-oci-artifacts.6a mlx: spec.artifact renders an image volume, no cache PVC, no egress; unresolved or foreign refused"
+ladder "$(run ./pkg/mlx/operator/ TestResolvesArtifactDigestOncePerGeneration)" "model-oci-artifacts.6b mlx operator: the artifact digest is resolved once per generation"
 
 echo "----------------------------------------"
 echo "B1370: $PASS passed, $FAIL failed, $PENDING pending"

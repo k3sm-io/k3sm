@@ -52,8 +52,8 @@ import (
 // live kube-apiserver on a test environment. Run by the request-header trust acceptance gate under K3SM_LAB=1 on
 // the server Mac, which sets:
 //
-//	B411_WORK_DIR     the server's work dir (default /var/lib/k3sm/server)
-//	B411_SERVER_NODE  the server's node name; the backend is pinned there so the
+//	K3SM_REQUEST_HEADER_CA_WORK_DIR     the server's work dir (default /var/lib/k3sm/server)
+//	K3SM_REQUEST_HEADER_CA_SERVER_NODE  the server's node name; the backend is pinned there so the
 //	                  aggregator's dial never crosses the server-to-worker Service
 //	                  path (recorded RED separately), which would read as a request-header trust defect.
 //
@@ -62,14 +62,14 @@ import (
 // written anywhere, and the forged certificates below live only in this process.
 
 const (
-	b411Group   = "b411.test.k3sm.io"
-	b411Version = "v1alpha1"
-	b411Port    = 8443
+	requestHeaderCAGroup   = "request-header-ca.test.k3sm.io"
+	requestHeaderCAVersion = "v1alpha1"
+	requestHeaderCAPort    = 8443
 )
 
-// b411WorkDir is the server work dir the assertions read the PKI from.
-func b411WorkDir() string {
-	if d := os.Getenv("B411_WORK_DIR"); d != "" {
+// requestHeaderCAWorkDir is the server work dir the assertions read the PKI from.
+func requestHeaderCAWorkDir() string {
+	if d := os.Getenv("K3SM_REQUEST_HEADER_CA_WORK_DIR"); d != "" {
 		return d
 	}
 	return "/var/lib/k3sm/server"
@@ -114,14 +114,14 @@ func pemPins(t *testing.T, bundle []byte) []string {
 	}
 }
 
-// TestB411_ExtensionAPIServerAuthenticationCarriesRequestHeaderCA proves the
+// TestRequestHeaderCA_ExtensionAPIServerAuthenticationCarriesRequestHeaderCA proves the
 // apiserver publishes the request-header trust k3s publishes: exactly one CA in
 // requestheader-client-ca-file, and it is this server's (a second one would be a
 // second impersonation root, a finding to investigate, never noise); the one allowed
 // name; and the three header names.
-func TestB411_ExtensionAPIServerAuthenticationCarriesRequestHeaderCA(t *testing.T) {
+func TestRequestHeaderCA_ExtensionAPIServerAuthenticationCarriesRequestHeaderCA(t *testing.T) {
 	c := Up(t)
-	localPin, err := certs.CertPin(readHostFile(t, certs.RequestHeaderCACertPath(b411WorkDir())))
+	localPin, err := certs.CertPin(readHostFile(t, certs.RequestHeaderCACertPath(requestHeaderCAWorkDir())))
 	if err != nil {
 		t.Fatalf("this server's request-header CA: %v", err)
 	}
@@ -164,24 +164,24 @@ func TestB411_ExtensionAPIServerAuthenticationCarriesRequestHeaderCA(t *testing.
 	}
 }
 
-// b411Backend is the native echo backend behind a ClusterIP Service.
-type b411Backend struct {
+// requestHeaderCABackend is the native echo backend behind a ClusterIP Service.
+type requestHeaderCABackend struct {
 	webhookBackend
 }
 
-// startB411Backend runs request-header-echo as a native pod pinned to the server node, behind
+// startRequestHeaderCABackend runs request-header-echo as a native pod pinned to the server node, behind
 // a ClusterIP Service, and returns it only once the TEST PROCESS has reached it
 // through the ClusterIP: a failure there is the native-pod Service proxy path, and is
 // reported as that rather than as the aggregation layer.
-func startB411Backend(t *testing.T, c *Cluster) *b411Backend {
+func startRequestHeaderCABackend(t *testing.T, c *Cluster) *requestHeaderCABackend {
 	t.Helper()
 	ctx := context.Background()
-	node := os.Getenv("B411_SERVER_NODE")
+	node := os.Getenv("K3SM_REQUEST_HEADER_CA_SERVER_NODE")
 	if node == "" {
-		t.Fatal("B411_SERVER_NODE is unset: run via the request-header trust acceptance gate, which pins the backend to the server node")
+		t.Fatal("K3SM_REQUEST_HEADER_CA_SERVER_NODE is unset: run via the request-header trust acceptance gate, which pins the backend to the server node")
 	}
 	suffix := runSuffix(t)
-	b := &b411Backend{webhookBackend{suffix: suffix, ns: "b411-" + suffix, svc: "echo-" + suffix}}
+	b := &requestHeaderCABackend{webhookBackend{suffix: suffix, ns: "request-header-ca-" + suffix, svc: "echo-" + suffix}}
 	t.Cleanup(func() {
 		policy := metav1.DeletePropagationForeground
 		if err := c.Client.CoreV1().Namespaces().Delete(context.Background(), b.ns, metav1.DeleteOptions{PropagationPolicy: &policy}); err != nil && !apierrors.IsNotFound(err) {
@@ -196,7 +196,7 @@ func startB411Backend(t *testing.T, c *Cluster) *b411Backend {
 		Spec: corev1.ServiceSpec{
 			Type:     corev1.ServiceTypeClusterIP,
 			Selector: map[string]string{"app": b.svc},
-			Ports:    []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromInt32(b411Port), Protocol: corev1.ProtocolTCP}},
+			Ports:    []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromInt32(requestHeaderCAPort), Protocol: corev1.ProtocolTCP}},
 		},
 	}, metav1.CreateOptions{})
 	if err != nil {
@@ -221,8 +221,8 @@ func startB411Backend(t *testing.T, c *Cluster) *b411Backend {
 			Containers: []corev1.Container{{
 				Name:         "echo",
 				Image:        "native",
-				Command:      []string{helperBin(t, "request-header-echo"), "-addr", fmt.Sprintf(":%d", b411Port), "-cert", "/tls/tls.crt", "-key", "/tls/tls.key", "-group-version", b411Group + "/" + b411Version},
-				Ports:        []corev1.ContainerPort{{Name: "https", ContainerPort: b411Port}},
+				Command:      []string{helperBin(t, "request-header-echo"), "-addr", fmt.Sprintf(":%d", requestHeaderCAPort), "-cert", "/tls/tls.crt", "-key", "/tls/tls.key", "-group-version", requestHeaderCAGroup + "/" + requestHeaderCAVersion},
+				Ports:        []corev1.ContainerPort{{Name: "https", ContainerPort: requestHeaderCAPort}},
 				VolumeMounts: []corev1.VolumeMount{{Name: "tls", MountPath: "/tls", ReadOnly: true}},
 			}},
 			Volumes: []corev1.Volume{{Name: "tls", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "tls-" + suffix}}}},
@@ -257,19 +257,19 @@ func startB411Backend(t *testing.T, c *Cluster) *b411Backend {
 	return b
 }
 
-// TestB411_AggregatorPresentsProxyClientCert registers an APIService for a native
+// TestRequestHeaderCA_AggregatorPresentsProxyClientCert registers an APIService for a native
 // backend and proves the aggregator calls it with the front-proxy client cert (CN
 // system:auth-proxy, chaining to the request-header CA) and the caller's identity in
 // X-Remote-User.
-func TestB411_AggregatorPresentsProxyClientCert(t *testing.T) {
+func TestRequestHeaderCA_AggregatorPresentsProxyClientCert(t *testing.T) {
 	c := Up(t)
 	ctx := context.Background()
-	rhCA := readHostFile(t, certs.RequestHeaderCACertPath(b411WorkDir()))
-	b := startB411Backend(t, c)
+	rhCA := readHostFile(t, certs.RequestHeaderCACertPath(requestHeaderCAWorkDir()))
+	b := startRequestHeaderCABackend(t, c)
 
 	dyn := dynamicClient(t, c)
 	gvr := schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"}
-	name := b411Version + "." + b411Group
+	name := requestHeaderCAVersion + "." + requestHeaderCAGroup
 	// Registered AFTER the namespace cleanup, so it runs FIRST: a failed run never
 	// leaves an APIService that degrades discovery.
 	cleanupClusterScoped(t, "APIService", name,
@@ -284,8 +284,8 @@ func TestB411_AggregatorPresentsProxyClientCert(t *testing.T) {
 		"kind":       "APIService",
 		"metadata":   map[string]any{"name": name},
 		"spec": map[string]any{
-			"group":                b411Group,
-			"version":              b411Version,
+			"group":                requestHeaderCAGroup,
+			"version":              requestHeaderCAVersion,
 			"service":              map[string]any{"namespace": b.ns, "name": b.svc, "port": int64(443)},
 			"caBundle":             b.caPEM,
 			"groupPriorityMinimum": int64(1000),
@@ -321,7 +321,7 @@ func TestB411_AggregatorPresentsProxyClientCert(t *testing.T) {
 		t.Fatalf("SelfSubjectReview as the admin: %v", err)
 	}
 	caller := review.Status.UserInfo.Username
-	body, err := c.Client.Discovery().RESTClient().Get().AbsPath("/apis/" + b411Group + "/" + b411Version + "/whoami").DoRaw(ctx)
+	body, err := c.Client.Discovery().RESTClient().Get().AbsPath("/apis/" + requestHeaderCAGroup + "/" + requestHeaderCAVersion + "/whoami").DoRaw(ctx)
 	if err != nil {
 		t.Fatalf("GET through the aggregator: %v", err)
 	}
@@ -390,7 +390,7 @@ func whoAmI(t *testing.T, cfg *rest.Config) (string, string) {
 	return r.Status.UserInfo.Username, ""
 }
 
-// TestB411_ForgedFrontProxyRejected is the live negative at the component that
+// TestRequestHeaderCA_ForgedFrontProxyRejected is the live negative at the component that
 // enforces the boundary: kube-apiserver's request-header authenticator. A
 // CN=system:auth-proxy cert from the signing CA or the cluster CA, sent with forged
 // X-Remote-User/X-Remote-Group headers, is not authenticated as the forged user; the
@@ -398,9 +398,9 @@ func whoAmI(t *testing.T, cfg *rest.Config) (string, string) {
 // real proxy cert WITH headers is authenticated as the forged user, which pins in a
 // test what the plan states in prose: the proxy key is an impersonation credential.
 // A --requestheader-client-ca-file pointing at the signing CA turns (a) red.
-func TestB411_ForgedFrontProxyRejected(t *testing.T) {
+func TestRequestHeaderCA_ForgedFrontProxyRejected(t *testing.T) {
 	c := Up(t)
-	wd := b411WorkDir()
+	wd := requestHeaderCAWorkDir()
 	load := func(cert, key string) *certs.CA {
 		ca, err := certs.LoadCA(readHostFile(t, cert), readHostFile(t, key))
 		if err != nil {
@@ -408,7 +408,7 @@ func TestB411_ForgedFrontProxyRejected(t *testing.T) {
 		}
 		return ca
 	}
-	forged := http.Header{"X-Remote-User": {"b411-probe"}, "X-Remote-Group": {"system:masters"}}
+	forged := http.Header{"X-Remote-User": {"request-header-ca-probe"}, "X-Remote-Group": {"system:masters"}}
 
 	for _, tc := range []struct {
 		name string
@@ -423,8 +423,8 @@ func TestB411_ForgedFrontProxyRejected(t *testing.T) {
 				t.Fatal(err)
 			}
 			user, why := whoAmI(t, probeConfig(c.Config, certPEM, keyPEM, forged))
-			if user == "b411-probe" {
-				t.Fatalf("a %s cert with forged headers was authenticated as b411-probe: the request-header trust accepts a CA other than the request-header CA", tc.name)
+			if user == "request-header-ca-probe" {
+				t.Fatalf("a %s cert with forged headers was authenticated as request-header-ca-probe: the request-header trust accepts a CA other than the request-header CA", tc.name)
 			}
 			t.Logf("authenticated as %q %s (the cert's own identity, or none)", user, why)
 		})
@@ -441,8 +441,8 @@ func TestB411_ForgedFrontProxyRejected(t *testing.T) {
 	})
 	t.Run("(d) the real proxy cert with headers impersonates", func(t *testing.T) {
 		user, why := whoAmI(t, probeConfig(c.Config, proxyCert, proxyKey, forged))
-		if user != "b411-probe" {
-			t.Fatalf("the proxy cert with X-Remote-User was authenticated as %q (%s), want b411-probe: the request-header authenticator is not wired", user, why)
+		if user != "request-header-ca-probe" {
+			t.Fatalf("the proxy cert with X-Remote-User was authenticated as %q (%s), want request-header-ca-probe: the request-header authenticator is not wired", user, why)
 		}
 	})
 }

@@ -33,18 +33,18 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm harness cleanup acceptance (exit-side host cleanup: clusterup.sh cluster_down)"
 
-# ---- b157.0 — the library exists and parses --------------------------------
+# ---- harness-cleanup.0 — the library exists and parses --------------------------------
 if [ -f "$LIB" ] && bash -n "$LIB"; then
-	ladder ok "b157.0  hack/lib/clusterup.sh present + parses (bash -n)"
+	ladder ok "harness-cleanup.0  hack/lib/clusterup.sh present + parses (bash -n)"
 else
-	ladder no "b157.0  hack/lib/clusterup.sh present + parses (bash -n)"
+	ladder no "harness-cleanup.0  hack/lib/clusterup.sh present + parses (bash -n)"
 	echo "----------------------------------------"
 	echo "harness cleanup: clusterup.sh missing or unparseable — nothing else can run" >&2
 	echo "harness cleanup: $PASS passed, $((FAIL)) failed" >&2
 	exit 1
 fi
 
-WORK="$(mktemp -d /tmp/b157.XXXXXX)"
+WORK="$(mktemp -d /tmp/harness-cleanup.XXXXXX)"
 LISTENER_PIDS=()
 cleanup() {
 	for p in "${LISTENER_PIDS[@]:-}"; do kill -9 "$p" 2>/dev/null || true; done
@@ -57,22 +57,22 @@ trap cleanup EXIT INT TERM
 #   ifconfig — so the lo0 sweep runs against a synthetic alias table and can
 #     never remove a real alias (an operator's own `k3sm dev` VIPs) even if this
 #     gate is run as root.
-#   pkill    — a no-op, which is what makes b157.2/b157.3 sharp: with the
+#   pkill    — a no-op, which is what makes harness-cleanup.2/harness-cleanup.3 sharp: with the
 #     path-anchored pkills disabled, the ONLY thing left in cluster_down that can
 #     free a port is the new reap loop.
 STUBS="$WORK/stubs"; mkdir -p "$STUBS"
 cat > "$STUBS/ifconfig" <<'STUB'
 #!/bin/bash
-printf '%s\n' "$*" >> "${B157_IFCONFIG_LOG:?}"
+printf '%s\n' "$*" >> "${K3SM_HARNESS_CLEANUP_IFCONFIG_LOG:?}"
 # `ifconfig lo0` (no further args) is the enumeration lo0_flush parses.
-if [ "$#" -eq 1 ] && [ "$1" = lo0 ] && [ -n "${B157_LO0_ALIASES:-}" ]; then
-	cat "$B157_LO0_ALIASES"
+if [ "$#" -eq 1 ] && [ "$1" = lo0 ] && [ -n "${K3SM_HARNESS_CLEANUP_LO0_ALIASES:-}" ]; then
+	cat "$K3SM_HARNESS_CLEANUP_LO0_ALIASES"
 fi
 exit 0
 STUB
 cat > "$STUBS/pkill" <<'STUB'
 #!/bin/bash
-printf 'pkill %s\n' "$*" >> "${B157_PKILL_LOG:-/dev/null}"
+printf 'pkill %s\n' "$*" >> "${K3SM_HARNESS_CLEANUP_PKILL_LOG:-/dev/null}"
 exit 0
 STUB
 chmod +x "$STUBS"/*
@@ -98,12 +98,12 @@ ALIASES
 down() {
 	local wd="$1" pre="${2:-}"
 	env -u KUBECONFIG K3SM_WORKDIR="$wd" \
-		APISERVER_PORT="${B157_APISERVER_PORT:-6444}" KINE_PORT="${B157_KINE_PORT:-2379}" \
+		APISERVER_PORT="${K3SM_HARNESS_CLEANUP_APISERVER_PORT:-6444}" KINE_PORT="${K3SM_HARNESS_CLEANUP_KINE_PORT:-2379}" \
 		PATH="$STUBS:$PATH" \
-		B157_IFCONFIG_LOG="${B157_IFCONFIG_LOG:-/dev/null}" \
-		B157_PKILL_LOG="${B157_PKILL_LOG:-/dev/null}" \
-		B157_LO0_ALIASES="${B157_LO0_ALIASES:-}" \
-		B157_FIXTURE_PORT="${B157_FIXTURE_PORT:-}" \
+		K3SM_HARNESS_CLEANUP_IFCONFIG_LOG="${K3SM_HARNESS_CLEANUP_IFCONFIG_LOG:-/dev/null}" \
+		K3SM_HARNESS_CLEANUP_PKILL_LOG="${K3SM_HARNESS_CLEANUP_PKILL_LOG:-/dev/null}" \
+		K3SM_HARNESS_CLEANUP_LO0_ALIASES="${K3SM_HARNESS_CLEANUP_LO0_ALIASES:-}" \
+		K3SM_HARNESS_CLEANUP_FIXTURE_PORT="${K3SM_HARNESS_CLEANUP_FIXTURE_PORT:-}" \
 		bash -c "set -euo pipefail
 			. '$LIB'
 			$pre
@@ -119,7 +119,7 @@ down() {
 NODE_PORT_REDIRECT='
 _port_listeners() {
 	local p="$1"
-	if [ "$p" = 10250 ] && [ -n "${B157_FIXTURE_PORT:-}" ]; then p="$B157_FIXTURE_PORT"; fi
+	if [ "$p" = 10250 ] && [ -n "${K3SM_HARNESS_CLEANUP_FIXTURE_PORT:-}" ]; then p="$K3SM_HARNESS_CLEANUP_FIXTURE_PORT"; fi
 	lsof -nP -iTCP:"$p" -sTCP:LISTEN -t 2>/dev/null | sort -u || true
 }'
 
@@ -163,9 +163,9 @@ free_port() { python3 -c 'import socket
 s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'; }
 
 QUIET_A="$(free_port)"; QUIET_B="$(free_port)"
-export B157_APISERVER_PORT="$QUIET_A" B157_KINE_PORT="$QUIET_B"
+export K3SM_HARNESS_CLEANUP_APISERVER_PORT="$QUIET_A" K3SM_HARNESS_CLEANUP_KINE_PORT="$QUIET_B"
 
-# ---- b157.1 — cluster_down is safe on a quiet host, and reaps no state ------
+# ---- harness-cleanup.1 — cluster_down is safe on a quiet host, and reaps no state ------
 # It runs from an EXIT trap under `set -e`, so a non-zero return could only
 # corrupt an already-decided verdict; and it must not take the work dir with it,
 # because a failed gate's logs have to stay findable (the fixed-path rationale).
@@ -180,46 +180,46 @@ for f in "$QUIET/bin/kube-apiserver" "$QUIET/server.log" "$QUIET/server/db/state
 	if [ ! -e "$f" ]; then echo "  cluster_down removed work-dir state: $f" >&2; kept=false; fi
 done
 if [ "$quiet_rc" -eq 0 ] && $kept; then
-	ladder ok "b157.1  cluster_down returns 0 on a quiet host and removes no work-dir state (logs stay findable)"
+	ladder ok "harness-cleanup.1  cluster_down returns 0 on a quiet host and removes no work-dir state (logs stay findable)"
 else
-	ladder no "b157.1  cluster_down returns 0 on a quiet host and removes no work-dir state (rc=$quiet_rc kept=$kept)"
+	ladder no "harness-cleanup.1  cluster_down returns 0 on a quiet host and removes no work-dir state (rc=$quiet_rc kept=$kept)"
 fi
 
-# ---- b157.2 — THE CONTRACT: teardown reaps the lab host's node holding :10250 ----
+# ---- harness-cleanup.2 — THE CONTRACT: teardown reaps the lab host's node holding :10250 ----
 # The observed leak, reproduced: a process this rig launched is still listening on
 # the kubelet port after the gate is done. It must not survive cluster_down. This
 # is the check that goes red if the exit-side reap is reverted.
 REAP="$WORK/reap"; mkdir -p "$REAP"
 start_listener "$REAP/pods" node.port     # argv names the lab host's work dir — attributable
-export B157_FIXTURE_PORT="$LISTEN_PORT"
+export K3SM_HARNESS_CLEANUP_FIXTURE_PORT="$LISTEN_PORT"
 node_rc=0
 down "$REAP" "$NODE_PORT_REDIRECT" >/dev/null 2>&1 || node_rc=$?
 # The assertion is on the PORT, not on `kill -0` of the pid: a killed child of
 # this shell is a zombie until reaped, and kill -0 succeeds on a zombie.
-if [ "$node_rc" -eq 0 ] && [ -z "$(lsof -nP -iTCP:"$B157_FIXTURE_PORT" -sTCP:LISTEN -t 2>/dev/null)" ]; then
-	ladder ok "b157.2  cluster_down reaps THIS rig's leftover node/server still holding :10250 (the contract)"
+if [ "$node_rc" -eq 0 ] && [ -z "$(lsof -nP -iTCP:"$K3SM_HARNESS_CLEANUP_FIXTURE_PORT" -sTCP:LISTEN -t 2>/dev/null)" ]; then
+	ladder ok "harness-cleanup.2  cluster_down reaps THIS rig's leftover node/server still holding :10250 (the contract)"
 else
-	ladder no "b157.2  cluster_down reaps THIS rig's leftover node/server still holding :10250 (rc=$node_rc, port still held)"
+	ladder no "harness-cleanup.2  cluster_down reaps THIS rig's leftover node/server still holding :10250 (rc=$node_rc, port still held)"
 fi
 
-# ---- b157.3 — it never kills a listener it cannot attribute -----------------
+# ---- harness-cleanup.3 — it never kills a listener it cannot attribute -----------------
 # Nothing in this fixture's argv names this harness. Teardown must leave it alone AND
 # still return 0: on the way out, a foreign listener is a fact to report, not a
 # teardown failure.
-start_listener "/tmp/b157-unrelated-process" foreign.port
-export B157_FIXTURE_PORT="$LISTEN_PORT"
+start_listener "/tmp/harness-cleanup-unrelated-process" foreign.port
+export K3SM_HARNESS_CLEANUP_FIXTURE_PORT="$LISTEN_PORT"
 foreign_rc=0
 down "$REAP" "$NODE_PORT_REDIRECT" >/dev/null 2>&1 || foreign_rc=$?
 foreign_alive=false
-if [ -n "$(lsof -nP -iTCP:"$B157_FIXTURE_PORT" -sTCP:LISTEN -t 2>/dev/null)" ]; then foreign_alive=true; fi
+if [ -n "$(lsof -nP -iTCP:"$K3SM_HARNESS_CLEANUP_FIXTURE_PORT" -sTCP:LISTEN -t 2>/dev/null)" ]; then foreign_alive=true; fi
 if [ "$foreign_rc" -eq 0 ] && $foreign_alive; then
-	ladder ok "b157.3  cluster_down never kills an unattributable :10250 listener, and still returns 0"
+	ladder ok "harness-cleanup.3  cluster_down never kills an unattributable :10250 listener, and still returns 0"
 else
-	ladder no "b157.3  cluster_down never kills an unattributable :10250 listener (rc=$foreign_rc alive=$foreign_alive)"
+	ladder no "harness-cleanup.3  cluster_down never kills an unattributable :10250 listener (rc=$foreign_rc alive=$foreign_alive)"
 fi
-unset B157_FIXTURE_PORT
+unset K3SM_HARNESS_CLEANUP_FIXTURE_PORT
 
-# ---- b157.4 — the swept port set, and the mode ------------------------------
+# ---- harness-cleanup.4 — the swept port set, and the mode ------------------------------
 # reap_port is replaced with a recorder, so this reads the ports teardown asks
 # about rather than grepping for them. 10250 is the node/kubelet port the leak was
 # on; 10259/10257 are scheduler/CM; $APISERVER_PORT/$KINE_PORT are the CP pair a
@@ -227,10 +227,10 @@ unset B157_FIXTURE_PORT
 # would turn a foreign listener into a failed gate.
 RECORD="$WORK/reapcalls"; : > "$RECORD"
 env -u KUBECONFIG K3SM_WORKDIR="$WORK/record" APISERVER_PORT="$QUIET_A" KINE_PORT="$QUIET_B" \
-	PATH="$STUBS:$PATH" B157_REAP_LOG="$RECORD" \
+	PATH="$STUBS:$PATH" K3SM_HARNESS_CLEANUP_REAP_LOG="$RECORD" \
 	bash -c "set -euo pipefail
 		. '$LIB'
-		reap_port() { printf '%s %s\n' \"\$1\" \"\${2:-fatal}\" >> \"\$B157_REAP_LOG\"; return 0; }
+		reap_port() { printf '%s %s\n' \"\$1\" \"\${2:-fatal}\" >> \"\$K3SM_HARNESS_CLEANUP_REAP_LOG\"; return 0; }
 		cluster_down" >/dev/null 2>&1 || true
 ports_ok=true
 for want in "10250 warn" "10259 warn" "10257 warn" "$QUIET_A warn" "$QUIET_B warn"; do
@@ -250,32 +250,32 @@ if [ "$(head -1 "$RECORD" 2>/dev/null | cut -d' ' -f1)" != 10250 ]; then
 	ports_ok=false
 fi
 if $ports_ok; then
-	ladder ok "b157.4  teardown reaps :10250 first, then 10259/10257/apiserver/kine — all in warn mode, never fatal"
+	ladder ok "harness-cleanup.4  teardown reaps :10250 first, then 10259/10257/apiserver/kine — all in warn mode, never fatal"
 else
-	ladder no "b157.4  teardown reaps :10250 first, then 10259/10257/apiserver/kine — all in warn mode, never fatal"
+	ladder no "harness-cleanup.4  teardown reaps :10250 first, then 10259/10257/apiserver/kine — all in warn mode, never fatal"
 fi
 
-# ---- b157.5 — the lo0 sweep, and its CIDR scope -----------------------------
+# ---- harness-cleanup.5 — the lo0 sweep, and its CIDR scope -----------------------------
 # lo0 aliases are kernel-global and outlive every process reaped above, so this is
 # the half of the residue no amount of killing removes. The scope is the sharp
 # part: an address outside the cluster CIDRs — a neighbour /16, the LAN, the
 # loopback address itself — must never be flushed.
 IFLOG="$WORK/ifconfig.log"; : > "$IFLOG"
-B157_IFCONFIG_LOG="$IFLOG" B157_LO0_ALIASES="$WORK/lo0.txt" \
+K3SM_HARNESS_CLEANUP_IFCONFIG_LOG="$IFLOG" K3SM_HARNESS_CLEANUP_LO0_ALIASES="$WORK/lo0.txt" \
 	down "$WORK/lo0" >/dev/null 2>&1 || true
 flushed="$(awk '/-alias/{print $3}' "$IFLOG" | sort -u | tr '\n' ' ')"
 if [ "$flushed" = "10.43.0.10 100.64.0.1 " ]; then
-	ladder ok "b157.5  cluster_down flushes exactly the cluster-CIDR lo0 aliases (10.43.0.10, 100.64.0.1) and nothing else"
+	ladder ok "harness-cleanup.5  cluster_down flushes exactly the cluster-CIDR lo0 aliases (10.43.0.10, 100.64.0.1) and nothing else"
 else
-	ladder no "b157.5  cluster_down flushes exactly the cluster-CIDR lo0 aliases — it flushed: [$flushed]"
+	ladder no "harness-cleanup.5  cluster_down flushes exactly the cluster-CIDR lo0 aliases — it flushed: [$flushed]"
 fi
 if grep -q '^lo0$' "$IFLOG"; then
-	ladder ok "b157.5b cluster_down enumerates lo0 on teardown (the flush is wired, not dead code)"
+	ladder ok "harness-cleanup.5b cluster_down enumerates lo0 on teardown (the flush is wired, not dead code)"
 else
-	ladder no "b157.5b cluster_down enumerates lo0 on teardown (the flush is wired, not dead code)"
+	ladder no "harness-cleanup.5b cluster_down enumerates lo0 on teardown (the flush is wired, not dead code)"
 fi
 
-# ---- b157.6 — the attribution rule is not loosened --------------------------
+# ---- harness-cleanup.6 — the attribution rule is not loosened --------------------------
 # A broad `pkill -f k3sm` would reap the leak in one line and would also kill a
 # human's unrelated `k3sm dev` cluster on this machine. Every kill in the library
 # stays behind a path-anchored pattern or reap_port's _proc_is_ours witnesses.
@@ -287,21 +287,21 @@ grep -qF 'case "$comm" in' "$LIB" || witnesses=false
 grep -qF '"$K3SM_WORKDIR"/*|"$SERVER_WORKDIR"/*|"$STAGE_DIR"/*) return 0 ;;' "$LIB" || witnesses=false
 grep -qF '*"$K3SM_WORKDIR"/*|*"$SERVER_WORKDIR"/*|*"$STAGE_DIR"/*) return 0 ;;' "$LIB" || witnesses=false
 if [ -z "$broad" ] && $witnesses; then
-	ladder ok "b157.6  no unanchored pkill in the library; _proc_is_ours keeps both attribution witnesses"
+	ladder ok "harness-cleanup.6  no unanchored pkill in the library; _proc_is_ours keeps both attribution witnesses"
 else
-	ladder no "b157.6  attribution loosened (unanchored pkill: ${broad:-none}; witnesses=$witnesses)"
+	ladder no "harness-cleanup.6  attribution loosened (unanchored pkill: ${broad:-none}; witnesses=$witnesses)"
 fi
 
-# ---- b157.7 — the gate-sequence bring-up contract is still wired -----------------------
+# ---- harness-cleanup.7 — the gate-sequence bring-up contract is still wired -----------------------
 # This item extends TEARDOWN. The bring-up reap it depends on (and must not
 # regress) belongs to the gate-sequence gate; assert the entry points still reset first, so a green harness-cleanup gate
 # can never coexist with a silently-unwired cluster_reset.
 if grep -qF 'cluster_reset || return 1' "$LIB" \
 	&& [ "$(grep -cF 'cluster_reset || return 1' "$LIB")" -ge 2 ] \
 	&& grep -qF 'stage_dir_ok && rm -rf /Library/k3sm-acceptance' "$LIB"; then
-	ladder ok "b157.7  the gate-sequence bring-up reset is still wired into both entry points, STAGE_DIR removal still guarded"
+	ladder ok "harness-cleanup.7  the gate-sequence bring-up reset is still wired into both entry points, STAGE_DIR removal still guarded"
 else
-	ladder no "b157.7  the gate-sequence bring-up reset is still wired into both entry points, STAGE_DIR removal still guarded"
+	ladder no "harness-cleanup.7  the gate-sequence bring-up reset is still wired into both entry points, STAGE_DIR removal still guarded"
 fi
 
 echo "----------------------------------------"

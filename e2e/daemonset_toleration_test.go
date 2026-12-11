@@ -54,7 +54,7 @@ func TestDaemonSetTolerationReachesTheController(t *testing.T) {
 
 	create := func(t *testing.T, name string, tolerations []corev1.Toleration) *appsv1.DaemonSet {
 		t.Helper()
-		got, err := dss.Create(ctx, b566DaemonSet(name, tolerations), metav1.CreateOptions{})
+		got, err := dss.Create(ctx, tolerationDaemonSet(name, tolerations), metav1.CreateOptions{})
 		if err != nil {
 			t.Fatalf("create daemonset %s: %v", name, err)
 		}
@@ -66,11 +66,11 @@ func TestDaemonSetTolerationReachesTheController(t *testing.T) {
 	}
 
 	t.Run("no tolerations: scheduled on every eligible darwin node", func(t *testing.T) {
-		want := b566EligibleNodes(t, c)
+		want := tolerationEligibleNodes(t, c)
 		if want == 0 {
 			t.Fatal("no Ready darwin node without a foreign NoSchedule/NoExecute taint; the leg cannot be judged")
 		}
-		name := fmt.Sprintf("b566-bare-%d", suffix)
+		name := fmt.Sprintf("daemonset-toleration-bare-%d", suffix)
 		stored := create(t, name, nil)
 		if n := countProvider(stored.Spec.Template.Spec.Tolerations); n != 1 || len(stored.Spec.Template.Spec.Tolerations) != 1 {
 			t.Errorf("stored template tolerations = %+v, want exactly one provider toleration", stored.Spec.Template.Spec.Tolerations)
@@ -94,7 +94,7 @@ func TestDaemonSetTolerationReachesTheController(t *testing.T) {
 	})
 
 	t.Run("already tolerating: stored unchanged, no-op UPDATE keeps generation 1", func(t *testing.T) {
-		name := fmt.Sprintf("b566-tolerating-%d", suffix)
+		name := fmt.Sprintf("daemonset-toleration-tolerating-%d", suffix)
 		in := []corev1.Toleration{{Key: policy.ProviderTaintKey, Operator: corev1.TolerationOpExists}}
 		stored := create(t, name, in)
 		if !reflect.DeepEqual(stored.Spec.Template.Spec.Tolerations, in) {
@@ -126,8 +126,8 @@ func TestDaemonSetTolerationReachesTheController(t *testing.T) {
 	})
 
 	t.Run("different-key toleration: kept, provider appended", func(t *testing.T) {
-		name := fmt.Sprintf("b566-otherkey-%d", suffix)
-		other := corev1.Toleration{Key: "example.com/b566", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}
+		name := fmt.Sprintf("daemonset-toleration-otherkey-%d", suffix)
+		other := corev1.Toleration{Key: "example.com/daemonset-toleration", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}
 		stored := create(t, name, []corev1.Toleration{other})
 		want := []corev1.Toleration{other, provider}
 		if !reflect.DeepEqual(stored.Spec.Template.Spec.Tolerations, want) {
@@ -136,9 +136,9 @@ func TestDaemonSetTolerationReachesTheController(t *testing.T) {
 	})
 }
 
-// b566DaemonSet is a native sleep DaemonSet on darwin nodes with the given template
+// tolerationDaemonSet is a native sleep DaemonSet on darwin nodes with the given template
 // tolerations (nil: none).
-func b566DaemonSet(name string, tolerations []corev1.Toleration) *appsv1.DaemonSet {
+func tolerationDaemonSet(name string, tolerations []corev1.Toleration) *appsv1.DaemonSet {
 	labels := map[string]string{"app": name}
 	return &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: conformanceNS},
@@ -160,10 +160,10 @@ func b566DaemonSet(name string, tolerations []corev1.Toleration) *appsv1.DaemonS
 	}
 }
 
-// b566EligibleNodes counts the Ready darwin nodes the DaemonSet controller should
+// tolerationEligibleNodes counts the Ready darwin nodes the DaemonSet controller should
 // place a daemon pod on: no NoSchedule/NoExecute taint other than the provider one
 // and the node.kubernetes.io/* taints a DaemonSet tolerates on its own.
-func b566EligibleNodes(t *testing.T, c *Cluster) int {
+func tolerationEligibleNodes(t *testing.T, c *Cluster) int {
 	t.Helper()
 	nodes, err := c.Client.CoreV1().Nodes().List(context.Background(), metav1.ListOptions{LabelSelector: "kubernetes.io/os=darwin"})
 	if err != nil {

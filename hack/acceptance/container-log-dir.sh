@@ -13,23 +13,23 @@
 # Hermetic: boots nothing, builds nothing. Each check reads ONE function body,
 # extracted by a scoped range (`/^name() {/,/^}/`), never a file-wide grep.
 #
-#   b401.0    hack/lib/clusterup.sh and this gate parse (bash -n); the three
+#   container-log-dir.0    hack/lib/clusterup.sh and this gate parse (bash -n); the three
 #             helpers are present.
-#   b401.1-3  server_up / node_up / agent_up: the launch statement (the `nohup`
+#   container-log-dir.1-3  server_up / node_up / agent_up: the launch statement (the `nohup`
 #             line plus its `\` continuations) carries --pod-logs-dir, and its
 #             value is exactly the same statement's --pod-root value + /log/pods.
-#   b401.4    server_up: the --pod-logs-dir flag sits on the launch statement
+#   container-log-dir.4    server_up: the --pod-logs-dir flag sits on the launch statement
 #             that follows the `fi` closing `if [ "$runtime" = runtimed ]`, and no
 #             --pod-logs-dir appears inside that block. Pins: the flag is on the
 #             one launch both runtimes reach, so hostprocess gets it too.
-#   b401.5-7  per body, a `mkdir -p` naming the log dir comes AFTER the body's
+#   container-log-dir.5-7  per body, a `mkdir -p` naming the log dir comes AFTER the body's
 #             reset (server_up: cluster_reset; node_up: rm -rf of the pod root;
 #             agent_up: the AGENT_POD_ROOT assignment, the body having no reset of
 #             its own, since server_up's cluster_reset owns it) and BEFORE the
 #             launch statement.
 #
-# RED BEFORE: on main no helper passes --pod-logs-dir, so b401.1-3 fail (and
-# b401.4-7 with them, having no flag or log-dir mkdir to place).
+# RED BEFORE: on main no helper passes --pod-logs-dir, so container-log-dir.1-3 fail (and
+# container-log-dir.4-7 with them, having no flag or log-dir mkdir to place).
 #
 # Usage:  hack/acceptance/container-log-dir.sh [--help]
 set -euo pipefail
@@ -72,20 +72,20 @@ launch() {
 # flagval <stmt> <flag> prints the double-quoted value following <flag>.
 flagval() { printf '%s\n' "$1" | sed -n "s/.*$2 \"\\([^\"]*\\)\".*/\\1/p"; }
 
-# ---- b401.0 — parse + presence ---------------------------------------------
+# ---- container-log-dir.0 — parse + presence ---------------------------------------------
 b0=ok
 bash -n "$SELF" || b0=no
 bash -n "$LIB" || b0=no
 for fn in server_up node_up agent_up; do
 	[ -n "$(body "$fn")" ] || { b0=no; echo "  $fn() not found in $LIB"; }
 done
-ladder "$b0" "b401.0  clusterup.sh and the gate parse; server_up/node_up/agent_up present"
+ladder "$b0" "container-log-dir.0  clusterup.sh and the gate parse; server_up/node_up/agent_up present"
 if [ "$b0" != ok ]; then
 	echo "container log dir: $PASS passed, $FAIL failed" >&2
 	exit 1
 fi
 
-# ---- b401.1-3 — launch carries --pod-logs-dir = <pod-root>/log/pods ---------
+# ---- container-log-dir.1-3 — launch carries --pod-logs-dir = <pod-root>/log/pods ---------
 n=1
 for fn in server_up node_up agent_up; do
 	b=ok
@@ -100,11 +100,11 @@ for fn in server_up node_up agent_up; do
 	elif [ -z "$root" ] || [ "$logs" != "$root/log/pods" ]; then
 		b=no; echo "  $fn: --pod-logs-dir \"$logs\" is not --pod-root \"$root\" + /log/pods"
 	fi
-	ladder "$b" "b401.$n  $fn launch passes --pod-logs-dir ${logs:-<none>} (= pod root + /log/pods)"
+	ladder "$b" "container-log-dir.$n  $fn launch passes --pod-logs-dir ${logs:-<none>} (= pod root + /log/pods)"
 	n=$((n+1))
 done
 
-# ---- b401.4 — server_up: flag on the common launch, not in the runtimed block
+# ---- container-log-dir.4 — server_up: flag on the common launch, not in the runtimed block
 b4=ok
 sb="$(body server_up)"
 if_ln="$(printf '%s\n' "$sb" | awk -F'\037' '$2 ~ /^\tif \[ "\$runtime" = runtimed \]; then$/ { print $1; exit }')"
@@ -123,9 +123,9 @@ else
 	fi
 	case "${l#*$'\t'}" in *--pod-logs-dir*) ;; *) b4=no; echo "  server_up: the common launch lacks --pod-logs-dir" ;; esac
 fi
-ladder "$b4" "b401.4  server_up: --pod-logs-dir is on the launch after the runtimed block's fi (both runtimes)"
+ladder "$b4" "container-log-dir.4  server_up: --pod-logs-dir is on the launch after the runtimed block's fi (both runtimes)"
 
-# ---- b401.5-7 — mkdir of the log dir after the reset, before the launch ----
+# ---- container-log-dir.5-7 — mkdir of the log dir after the reset, before the launch ----
 n=5
 # The anchors reach awk via ENVIRON, not -v, which would eat the \$ escape.
 # shellcheck disable=SC2016 # the $ in these anchors is literal source text
@@ -151,7 +151,7 @@ for spec in 'server_up|^[[:space:]]*cluster_reset( |$)' \
 		b=no; echo "  $fn: mkdir (line $mk_ln) not between reset (line $reset_ln) and launch (line $launch_ln)"
 	fi
 	anchor="the reset"; [ "$fn" = agent_up ] && anchor="the pod-root assignment (agent_up has no reset of its own)"
-	ladder "$b" "b401.$n  $fn: mkdir -p of the log dir after $anchor (body line ${reset_ln:-?}) and before the launch (${launch_ln:-?}), at ${mk_ln:-<none>}"
+	ladder "$b" "container-log-dir.$n  $fn: mkdir -p of the log dir after $anchor (body line ${reset_ln:-?}) and before the launch (${launch_ln:-?}), at ${mk_ln:-<none>}"
 	n=$((n+1))
 done
 

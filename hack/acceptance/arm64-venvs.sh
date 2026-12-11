@@ -34,7 +34,7 @@
 #
 # RED BEFORE: on the unmodified tree spike_venv/spike_pip do not exist in
 # lib.sh's LAB_PREAMBLE and s0.sh/s1.sh/s3.sh call `uv venv`/`uv pip install`
-# directly, so b330.1's wiring rungs and every b330.2+ behavioural rung fail.
+# directly, so arm64-venvs.1's wiring rungs and every arm64-venvs.2+ behavioural rung fail.
 #
 # Usage:  hack/acceptance/arm64-venvs.sh
 set -euo pipefail
@@ -51,7 +51,7 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm spike venv acceptance (the M16 spike venvs are pinned to an arm64 interpreter)"
 
-# ---- b330.0 — the gate parses and its sources exist -------------------------
+# ---- arm64-venvs.0 — the gate parses and its sources exist -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 for f in "$LIB" "$S0" "$S1" "$S3"; do
@@ -59,7 +59,7 @@ for f in "$LIB" "$S0" "$S1" "$S3"; do
 done
 grep -q 'spike_venv()' "$LIB" || b0=no
 grep -q 'spike_pip()' "$LIB" || b0=no
-ladder "$b0" "b330.0  gate parses (bash -n) + lib.sh/s0.sh/s1.sh/s3.sh present + spike_venv/spike_pip defined"
+ladder "$b0" "arm64-venvs.0  gate parses (bash -n) + lib.sh/s0.sh/s1.sh/s3.sh present + spike_venv/spike_pip defined"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "spike venv: the gate or its wiring source is missing/unparseable — nothing else can run" >&2
@@ -67,7 +67,7 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b330.1 — the helpers live INSIDE LAB_PREAMBLE, not driver-side --------
+# ---- arm64-venvs.1 — the helpers live INSIDE LAB_PREAMBLE, not driver-side --------
 # lib.sh's lab() prepends ONLY $LAB_PREAMBLE ahead of a payload before shipping it
 # over ssh (see lib.sh's `lab()`); a helper defined outside that heredoc is a
 # function the lab host's bash never sees, and every s<N>.sh call site would fail
@@ -75,9 +75,9 @@ fi
 p=ok
 grep -q 'spike_venv()' <<<"$(awk '/^read -r -d .. LAB_PREAMBLE <<.PREEOF./,/^PREEOF$/' "$LIB")" || p=no
 grep -q 'spike_pip()' <<<"$(awk '/^read -r -d .. LAB_PREAMBLE <<.PREEOF./,/^PREEOF$/' "$LIB")" || p=no
-ladder "$p" "b330.1  spike_venv/spike_pip are defined inside LAB_PREAMBLE (the text lab() actually ships to the lab host)"
+ladder "$p" "arm64-venvs.1  spike_venv/spike_pip are defined inside LAB_PREAMBLE (the text lab() actually ships to the lab host)"
 
-# ---- b330.2 — the WIRING: s0/s1/s3 call the helpers, never a raw uv call ---
+# ---- arm64-venvs.2 — the WIRING: s0/s1/s3 call the helpers, never a raw uv call ---
 w=ok
 for f in "$S0" "$S1" "$S3"; do
 	grep -qE '(^|[^a-zA-Z_])uv venv ' "$f" && w=no
@@ -93,7 +93,7 @@ grep -q 'spike_pip "\$V" ai-dynamo' "$S1" || w=no
 # s3.sh pins the alternative engine to an exact version ("vllm-metal==<ver>"),
 # so the rung matches the quoted, version-pinned spec without naming the version.
 grep -qE 'spike_pip "\$VM" "vllm-metal==[0-9][^"]*"' "$S3" || w=no
-ladder "$w" "b330.2  s0.sh/s1.sh/s3.sh create every venv and install every wheel through spike_venv/spike_pip (no raw uv venv/pip install left)"
+ladder "$w" "arm64-venvs.2  s0.sh/s1.sh/s3.sh create every venv and install every wheel through spike_venv/spike_pip (no raw uv venv/pip install left)"
 
 # s3.5's alternative-engine control is RECORDED, never gating — it must still be
 # routed through the helpers (an arch mismatch is a tooling bug worth naming), but
@@ -102,20 +102,20 @@ ladder "$w" "b330.2  s0.sh/s1.sh/s3.sh create every venv and install every wheel
 c=ok
 grep -qE '^if ! spike_pip "\$VM" "vllm-metal==[0-9][^"]*"; then$' "$S3" || c=no
 grep -qF 'recorded "s3.5 control  the alternative engine did not install' "$S3" || c=no
-ladder "$c" "b330.2  s3.5's alternative-engine install stays RECORDED-not-gating through spike_pip's non-zero return"
+ladder "$c" "arm64-venvs.2  s3.5's alternative-engine install stays RECORDED-not-gating through spike_pip's non-zero return"
 
 # s0.sh's install-failure verdict must quote the pip log's own last line, not a
 # generic "did not install" — the whole point of naming the failure.
 q=ok
 grep -qF 'vllm-mlx==$ENGINE_VERSION did not install: $(tail -1 "$PREFIX/logs/pip-venv-vllm-mlx.log"' "$S0" || q=no
-ladder "$q" "b330.2  s0.sh's FAIL verdict quotes the pip log's own last line (pip-venv-vllm-mlx.log)"
+ladder "$q" "arm64-venvs.2  s0.sh's FAIL verdict quotes the pip log's own last line (pip-venv-vllm-mlx.log)"
 
 # ---- fixtures ---------------------------------------------------------------
 # Every behavioural rung below runs the helpers EXACTLY as the lab host will: source
 # lib.sh (defines $LAB_PREAMBLE and never touches a network), then eval that
 # text in a throwaway bash -c so spike_venv/spike_pip become real functions in a
 # process whose PATH is shadowed with fakes — never the real `uv`.
-SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/k3sm-b330.XXXXXX")"
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/k3sm-arm64-venvs.XXXXXX")"
 trap 'rm -rf "$SCRATCH"' EXIT
 FAKEBIN="$SCRATCH/fakebin"
 mkdir -p "$FAKEBIN"
@@ -164,7 +164,7 @@ run_helper() {
 	# "${arr[@]}" on a truly EMPTY array as an unbound-variable error under
 	# `set -u`, even though the array was declared — so a call with no extra
 	# env vars must never leave the array with zero elements.
-	local env_assigns=(K3SM_B330_NOOP=1) rest=() seen_dashdash=no arg
+	local env_assigns=(K3SM_ARM64_VENVS_NOOP=1) rest=() seen_dashdash=no arg
 	for arg in "$@"; do
 		if [ "$seen_dashdash" = no ] && [ "$arg" = "--" ]; then seen_dashdash=yes; continue; fi
 		if [ "$seen_dashdash" = no ]; then env_assigns+=("$arg"); else rest+=("$arg"); fi
@@ -184,7 +184,7 @@ run_helper() {
 	' 2>&1
 }
 
-# ---- b330.3 — spike_venv asks uv for the EXACT aarch64 cpython spec --------
+# ---- arm64-venvs.3 — spike_venv asks uv for the EXACT aarch64 cpython spec --------
 rm -rf "$SCRATCH/prefix"; mkdir -p "$SCRATCH/prefix"
 ARGV_LOG="$SCRATCH/uv-argv-1.log"; : > "$ARGV_LOG"
 OUT="$(run_helper UV_ARGV_LOG="$ARGV_LOG" FAKE_PY_MACH=arm64 -- 'spike_venv "$PREFIX/newvenv" "test-label"')"
@@ -193,38 +193,38 @@ grep -qF 'python install cpython-3.12-macos-aarch64-none' "$ARGV_LOG" || v1=no
 grep -qF 'venv --python cpython-3.12-macos-aarch64-none' "$ARGV_LOG" || v1=no
 [ -x "$SCRATCH/prefix/newvenv/bin/python" ] || v1=no
 grep -q '^REACHED-AFTER$' <<<"$OUT" || v1=no
-ladder "$v1" "b330.3  spike_venv asks uv for the exact cpython-3.12-macos-aarch64-none spec, never a bare 3.12 version match"
+ladder "$v1" "arm64-venvs.3  spike_venv asks uv for the exact cpython-3.12-macos-aarch64-none spec, never a bare 3.12 version match"
 
-# ---- b330.4 — an x86_64-reporting interpreter FAILs, naming the machine ----
+# ---- arm64-venvs.4 — an x86_64-reporting interpreter FAILs, naming the machine ----
 rm -rf "$SCRATCH/prefix"; mkdir -p "$SCRATCH/prefix/badvenv/bin"
 cat > "$SCRATCH/prefix/badvenv/bin/python" <<'PY'
 #!/usr/bin/env bash
 echo "x86_64"
 PY
 chmod +x "$SCRATCH/prefix/badvenv/bin/python"
-OUT="$(run_helper FAKE_PY_MACH=x86_64 -- 'spike_venv "$PREFIX/badvenv" "b330.4-label"')"
+OUT="$(run_helper FAKE_PY_MACH=x86_64 -- 'spike_venv "$PREFIX/badvenv" "arm64-venvs.4-label"')"
 v2=ok
 grep -q 'VERDICT FAIL' <<<"$OUT" || v2=no
-grep -qF 'b330.4-label' <<<"$OUT" || v2=no
+grep -qF 'arm64-venvs.4-label' <<<"$OUT" || v2=no
 grep -qF 'x86_64' <<<"$OUT" || v2=no
 grep -qF "$SCRATCH/prefix/badvenv/bin/python" <<<"$OUT" || v2=no
 grep -q '^REACHED-AFTER$' <<<"$OUT" && v2=no   # must NOT reach past the FAIL
-ladder "$v2" "b330.4  an x86_64-reporting interpreter FAILs the rung by name, naming the label, the interpreter path and the machine"
+ladder "$v2" "arm64-venvs.4  an x86_64-reporting interpreter FAILs the rung by name, naming the label, the interpreter path and the machine"
 
-# ---- b330.5 — an arm64-reporting interpreter PASSes silently ---------------
+# ---- arm64-venvs.5 — an arm64-reporting interpreter PASSes silently ---------------
 rm -rf "$SCRATCH/prefix"; mkdir -p "$SCRATCH/prefix/goodvenv/bin"
 cat > "$SCRATCH/prefix/goodvenv/bin/python" <<'PY'
 #!/usr/bin/env bash
 echo "arm64"
 PY
 chmod +x "$SCRATCH/prefix/goodvenv/bin/python"
-OUT="$(run_helper FAKE_PY_MACH=arm64 -- 'spike_venv "$PREFIX/goodvenv" "b330.5-label"')"
+OUT="$(run_helper FAKE_PY_MACH=arm64 -- 'spike_venv "$PREFIX/goodvenv" "arm64-venvs.5-label"')"
 v3=ok
 grep -q 'VERDICT FAIL' <<<"$OUT" && v3=no
 grep -q '^REACHED-AFTER$' <<<"$OUT" || v3=no
-ladder "$v3" "b330.5  an arm64-reporting interpreter passes with no FAIL verdict and execution continues past the call"
+ladder "$v3" "arm64-venvs.5  an arm64-reporting interpreter passes with no FAIL verdict and execution continues past the call"
 
-# ---- b330.6 — a failing uv pip install surfaces the log's last line -------
+# ---- arm64-venvs.6 — a failing uv pip install surfaces the log's last line -------
 rm -rf "$SCRATCH/prefix"; mkdir -p "$SCRATCH/prefix/venv/bin"
 cat > "$SCRATCH/prefix/venv/bin/python" <<'PY'
 #!/usr/bin/env bash
@@ -237,9 +237,9 @@ grep -qF 'HELPER-RC=1' <<<"$OUT" || v4=no
 grep -qF 'macosx_26_0_x86_64' <<<"$OUT" || v4=no
 grep -qF 'LASTLINE=error: mlx>=0.29.0 has no wheels with a matching platform tag (macosx_26_0_x86_64)' <<<"$OUT" || v4=no
 [ -f "$SCRATCH/prefix/logs/pip-venv-vllm-mlx.log" ] || v4=no
-ladder "$v4" "b330.6  a failing uv pip install prints the log's last 8 lines and leaves pip-<venv>-<pkg>.log for the caller to quote"
+ladder "$v4" "arm64-venvs.6  a failing uv pip install prints the log's last 8 lines and leaves pip-<venv>-<pkg>.log for the caller to quote"
 
-# ---- b330.7 — the derived log name carries BOTH the venv and the package --
+# ---- arm64-venvs.7 — the derived log name carries BOTH the venv and the package --
 rm -rf "$SCRATCH/prefix"; mkdir -p "$SCRATCH/prefix/venv-s1/bin"
 cat > "$SCRATCH/prefix/venv-s1/bin/python" <<'PY'
 #!/usr/bin/env bash
@@ -249,10 +249,10 @@ chmod +x "$SCRATCH/prefix/venv-s1/bin/python"
 OUT="$(run_helper -- 'spike_pip "$PREFIX/venv-s1/bin/python" "maturin>=1.7.0"')"
 v5=ok
 [ -f "$SCRATCH/prefix/logs/pip-venv-s1-maturin.log" ] || v5=no
-ladder "$v5" "b330.7  the pip log name derives from BOTH the venv dir (venv-s1) and the package (maturin), never the package alone"
+ladder "$v5" "arm64-venvs.7  the pip log name derives from BOTH the venv dir (venv-s1) and the package (maturin), never the package alone"
 
 
-# ---- b330.8 — load.py resolves the model id from /v1/models, never "m" ----
+# ---- arm64-venvs.8 — load.py resolves the model id from /v1/models, never "m" ----
 # The regression this closes: hack/spike/m16/s0.sh's load.py posted a hardcoded
 # "model": "m", and vllm-mlx 0.4.1 answers /v1/chat/completions with a 404 "The
 # model `m` does not exist" for anything but the model it was launched with — a
@@ -265,7 +265,7 @@ ladder "$v5" "b330.7  the pip log name derives from BOTH the venv dir (venv-s1) 
 l8=ok
 if ! command -v python3 >/dev/null; then
 	l8=no
-	echo "    python3 is not on PATH — b330.8 needs it to run load.py and the fake server"
+	echo "    python3 is not on PATH — arm64-venvs.8 needs it to run load.py and the fake server"
 else
 	LOAD_PY="$SCRATCH/load.py"
 	start_line="$(grep -nF 'cat > "$W/load.py"' "$S0" | sed -n 1p | cut -d: -f1)"
@@ -291,7 +291,7 @@ if [ "$l8" = ok ]; then
 	cat > "$FAKESRV" <<'PYSRV'
 import http.server, json, sys
 
-MODEL_ID = "b330-mock-model"
+MODEL_ID = "arm64-venvs-mock-model"
 
 class Handler(http.server.BaseHTTPRequestHandler):
 	def log_message(self, *a):
@@ -367,7 +367,7 @@ if d.get("ok") != 1 or d.get("failed") != 0:
     print("    load.py reported ok=%r failed=%r errors=%r (want ok=1 failed=0)" % (d.get("ok"), d.get("failed"), d.get("errors"))); sys.exit(1)
 ' || l8=no
 fi
-ladder "$l8" "b330.8  load.py resolves the model id from GET /v1/models and the fake engine answers it: one ok request, zero failures"
+ladder "$l8" "arm64-venvs.8  load.py resolves the model id from GET /v1/models and the fake engine answers it: one ok request, zero failures"
 echo "----------------------------------------"
 echo "spike venv: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

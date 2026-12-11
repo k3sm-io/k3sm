@@ -36,14 +36,14 @@ echo "==> k3sm Rosetta capability acceptance (Rosetta node-capability advertisem
 # `go build ./...` there — every Go leg below cd's into a repo and uses
 # repo-relative package paths.
 if [ -f "$WS_ROOT/go.work" ]; then
-	ladder ok "b103.pre  workspace go.work present ($WS_ROOT/go.work)"
+	ladder ok "rosetta-capability.pre  workspace go.work present ($WS_ROOT/go.work)"
 else
-	ladder no "b103.pre  workspace go.work present — spans two repos; a standalone k3sm checkout cannot prove it"
+	ladder no "rosetta-capability.pre  workspace go.work present — spans two repos; a standalone k3sm checkout cannot prove it"
 fi
 if [ -f "$RUNTIMED_ROOT/go.mod" ]; then
-	ladder ok "b103.pre  sibling runtimed module present ($RUNTIMED_ROOT)"
+	ladder ok "rosetta-capability.pre  sibling runtimed module present ($RUNTIMED_ROOT)"
 else
-	ladder no "b103.pre  sibling runtimed module present — the producer half is unreachable"
+	ladder no "rosetta-capability.pre  sibling runtimed module present — the producer half is unreachable"
 fi
 if [ "$FAIL" -ne 0 ]; then
 	echo "----------------------------------------"
@@ -86,24 +86,24 @@ run_test() {
 	fi
 }
 
-# ---- b103.0a — the producer's new Obj-C entry point compiles under cgo -------
+# ---- rosetta-capability.0a — the producer's new Obj-C entry point compiles under cgo -------
 # SCOPED to the two packages the Rosetta probe lives in, on purpose (see 0b).
 if (cd "$RUNTIMED_ROOT" && "${GOFLAGS_ENV[@]}" go build ./pkg/sandbox/ ./pkg/runtime/); then
-	ladder ok "b103.0a runtimed pkg/sandbox + pkg/runtime build arm64/cgo (the Obj-C entry point links under the arch guard)"
+	ladder ok "rosetta-capability.0a runtimed pkg/sandbox + pkg/runtime build arm64/cgo (the Obj-C entry point links under the arch guard)"
 else
-	ladder no "b103.0a runtimed pkg/sandbox + pkg/runtime build arm64/cgo"
+	ladder no "rosetta-capability.0a runtimed pkg/sandbox + pkg/runtime build arm64/cgo"
 fi
 
-# ---- b103.0b — pure-Go stub parity ------------------------------------------
+# ---- rosetta-capability.0b — pure-Go stub parity ------------------------------------------
 # SCOPED to those same two packages: they are the ones the Rosetta probe lives in, and
 # the stub-parity question is about them, not about the whole module.
 if (cd "$RUNTIMED_ROOT" && CGO_ENABLED=0 go build ./pkg/sandbox/ ./pkg/runtime/); then
-	ladder ok "b103.0b runtimed pkg/sandbox + pkg/runtime build CGO_ENABLED=0 (pure-Go stub parity)"
+	ladder ok "rosetta-capability.0b runtimed pkg/sandbox + pkg/runtime build CGO_ENABLED=0 (pure-Go stub parity)"
 else
-	ladder no "b103.0b runtimed pkg/sandbox + pkg/runtime build CGO_ENABLED=0 (pure-Go stub parity)"
+	ladder no "rosetta-capability.0b runtimed pkg/sandbox + pkg/runtime build CGO_ENABLED=0 (pure-Go stub parity)"
 fi
 
-# ---- b103.0c — no vz in the DAEMON binary -----------------------------------
+# ---- rosetta-capability.0c — no vz in the DAEMON binary -----------------------------------
 # The Rosetta GUEST probe must stay a pure capability inference: it may NOT pull
 # Code-Hex/vz (the Virtualization.framework binding) into the closure of the runtimed
 # DAEMON, or the daemon — which parses tenant images and serves the provider's gRPC
@@ -148,29 +148,29 @@ VZ_LIST="$( (cd "$RUNTIMED_ROOT" && "${GOFLAGS_ENV[@]}" go list -deps ./cmd/k3sm
 VZ_HOST_RC=0
 VZ_HOST_LIST="$( (cd "$RUNTIMED_ROOT" && "${GOFLAGS_ENV[@]}" go list -deps ./cmd/k3sm-vmhost) )" || VZ_HOST_RC=$?
 if [ "$VZ_LIST_RC" -ne 0 ] || [ "$VZ_HOST_RC" -ne 0 ]; then
-	ladder no "b103.0c runtimed daemon/vmhost dependency closures enumerable — go list -deps exited $VZ_LIST_RC/$VZ_HOST_RC (see the error above); the vz canary MEASURED NOTHING, so it fails closed"
+	ladder no "rosetta-capability.0c runtimed daemon/vmhost dependency closures enumerable — go list -deps exited $VZ_LIST_RC/$VZ_HOST_RC (see the error above); the vz canary MEASURED NOTHING, so it fails closed"
 elif ! grep -qx 'k3sm.io/runtimed/pkg/sandbox' <<<"$VZ_LIST"; then
-	ladder no "b103.0c vz canary positive control — the daemon closure must list k3sm.io/runtimed/pkg/sandbox (the probe's own package); an empty/garbage listing must not read as vz-clean"
+	ladder no "rosetta-capability.0c vz canary positive control — the daemon closure must list k3sm.io/runtimed/pkg/sandbox (the probe's own package); an empty/garbage listing must not read as vz-clean"
 elif ! grep -q "$VZ_PATTERN" <<<"$VZ_HOST_LIST"; then
-	ladder no "b103.0c vz canary negative control — cmd/k3sm-vmhost's closure must MATCH '$VZ_PATTERN' (it is the binary that links Virtualization); a pattern that matches nothing anywhere cannot prove the daemon clean"
+	ladder no "rosetta-capability.0c vz canary negative control — cmd/k3sm-vmhost's closure must MATCH '$VZ_PATTERN' (it is the binary that links Virtualization); a pattern that matches nothing anywhere cannot prove the daemon clean"
 else
 	VZ_DEPS="$(printf '%s\n' "$VZ_LIST" | grep -c "$VZ_PATTERN" || true)"
 	VZ_PKGS="$(printf '%s\n' "$VZ_LIST" | grep -c . || true)"
 	if [ "$VZ_DEPS" -eq 0 ]; then
-		ladder ok "b103.0c runtimed DAEMON closure (cmd/k3sm-runtimed) contains no $VZ_PATTERN package (0 found across $VZ_PKGS enumerated packages; positive + negative controls armed)"
+		ladder ok "rosetta-capability.0c runtimed DAEMON closure (cmd/k3sm-runtimed) contains no $VZ_PATTERN package (0 found across $VZ_PKGS enumerated packages; positive + negative controls armed)"
 	else
-		ladder no "b103.0c runtimed DAEMON closure (cmd/k3sm-runtimed) contains no $VZ_PATTERN package (found $VZ_DEPS) — the entitlement split is broken: only cmd/k3sm-vmhost may link Virtualization"
+		ladder no "rosetta-capability.0c runtimed DAEMON closure (cmd/k3sm-runtimed) contains no $VZ_PATTERN package (found $VZ_DEPS) — the entitlement split is broken: only cmd/k3sm-vmhost may link Virtualization"
 	fi
 fi
 
-# ---- b103.1 — the producer: four additive conditions + reason vocabulary ----
-run_test "b103.1" "$RUNTIMED_ROOT" 14 TestGetRuntimeInfo_RosettaAvailability ./pkg/runtime/
+# ---- rosetta-capability.1 — the producer: four additive conditions + reason vocabulary ----
+run_test "rosetta-capability.1" "$RUNTIMED_ROOT" 14 TestGetRuntimeInfo_RosettaAvailability ./pkg/runtime/
 
-# ---- b103.2 — the consumer mapper: ONE RPC -> ONE capability value ----------
-run_test "b103.2" "$K3SM_ROOT" 10 TestRosettaCapabilitiesFromInfo ./pkg/provider/
+# ---- rosetta-capability.2 — the consumer mapper: ONE RPC -> ONE capability value ----------
+run_test "rosetta-capability.2" "$K3SM_ROOT" 10 TestRosettaCapabilitiesFromInfo ./pkg/provider/
 
-# ---- b103.3 — the consumer labels: presence-only, delete() on loss ----------
-run_test "b103.3" "$K3SM_ROOT" 11 TestRosettaLabelDeleteOnLoss ./cmd/k3sm/
+# ---- rosetta-capability.3 — the consumer labels: presence-only, delete() on loss ----------
+run_test "rosetta-capability.3" "$K3SM_ROOT" 11 TestRosettaLabelDeleteOnLoss ./cmd/k3sm/
 
 echo "----------------------------------------"
 cat <<'UNPROVEN'

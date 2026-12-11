@@ -55,7 +55,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 GATE_NAME=B1028
 USER_NAME=k3sm
-PASSWORD="b1028-$$-bench"
+PASSWORD="registry-baseline-$$-bench"
 LOAD_MAX=4
 CONC=5
 
@@ -125,7 +125,7 @@ case "$LAYER_MIB$LOAD_WAIT$PASS_WAIT" in *[!0-9]* | "") usage ;; esac
 for t in curl python3 shasum htpasswd awk ps; do command -v "$t" >/dev/null || { echo "$GATE_NAME: $t is required" >&2; exit 2; }; done
 
 WORK="$(cd "$WORK" && pwd)"
-RUN="$(mktemp -d "$WORK/b1028.XXXXXX")"
+RUN="$(mktemp -d "$WORK/registry-baseline.XXXXXX")"
 PIDS=()
 cleanup() {
 	local p

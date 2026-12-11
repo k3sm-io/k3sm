@@ -48,7 +48,7 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 
 echo "==> k3sm data volume acceptance (the data root on a k3sm-owned APFS volume)"
 
-# ---- b248.0 — the gate parses and its sources exist -------------------------
+# ---- data-volume.0 — the gate parses and its sources exist -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$K3SM_ROOT/pkg/datavol/seams.go" ] || b0=no
@@ -56,7 +56,7 @@ b0=ok
 [ -f "$K3SM_ROOT/pkg/install/plist.go" ] || b0=no
 [ -f "$K3SM_ROOT/pkg/install/manifest.go" ] || b0=no
 [ -f "$K3SM_ROOT/hack/acceptance/data-volume-helper/main.go" ] || b0=no
-ladder "$b0" "b248.0  gate parses (bash -n) + pkg/datavol/seams.go + cmd/k3sm/datavol.go + pkg/install/{plist,manifest}.go + data-volume-helper present"
+ladder "$b0" "data-volume.0  gate parses (bash -n) + pkg/datavol/seams.go + cmd/k3sm/datavol.go + pkg/install/{plist,manifest}.go + data-volume-helper present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "data volume: the gate or its wiring source is missing/unparseable — nothing else can run" >&2
@@ -64,14 +64,14 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b248.1 — the WIRING, read straight out of the source ------------------
+# ---- data-volume.1 — the WIRING, read straight out of the source ------------------
 # Six properties no unit test can pin, because each is a fact about where a
 # literal or a line lives rather than about a function's behaviour.
 w=ok
 grep -qE 'DatavolLabel[[:space:]]*=[[:space:]]*"io\.k3sm\.datavol"' "$K3SM_ROOT/pkg/install/install.go" || w=no
 grep -qE '^[[:space:]]*case DatavolLabel:' "$K3SM_ROOT/pkg/install/plist.go" || w=no
 grep -q 'SuccessfulExit' "$K3SM_ROOT/pkg/install/plist.go" || w=no
-ladder "$w" "b248.1  io.k3sm.datavol is a labelled daemon with a plistContent case and a KeepAlive SuccessfulExit dict"
+ladder "$w" "data-volume.1  io.k3sm.datavol is a labelled daemon with a plistContent case and a KeepAlive SuccessfulExit dict"
 
 # The mount daemon must be TORN DOWN LAST and BROUGHT UP FIRST, which the
 # manifest expresses as an ordering: the data volume carries everything netd and
@@ -81,24 +81,24 @@ o=ok
 dv_line="$(grep -nE 'label: DatavolLabel' "$K3SM_ROOT/pkg/install/manifest.go" | sed -n 1p | cut -d: -f1)"
 nd_line="$(grep -nE 'label: NetdLabel' "$K3SM_ROOT/pkg/install/manifest.go" | sed -n 1p | cut -d: -f1)"
 if [ -z "$dv_line" ] || [ -z "$nd_line" ] || [ "$dv_line" -ge "$nd_line" ]; then o=no; fi
-ladder "$o" "b248.1  the datavol artifact precedes the netd artifact in artifactManifest (lines ${dv_line:-?} < ${nd_line:-?})"
+ladder "$o" "data-volume.1  the datavol artifact precedes the netd artifact in artifactManifest (lines ${dv_line:-?} < ${nd_line:-?})"
 
 r=ok
 grep -q 'k3sm datavol mount' <<<"$(grep -A4 'func Refusal' "$K3SM_ROOT/pkg/dataroot/dataroot.go")" || r=no
 grep -q '/Library/Preferences/io\.k3sm\.datavol\.json' "$K3SM_ROOT/pkg/dataroot/record.go" || r=no
-ladder "$r" "b248.1  the shadowed-root refusal names \`sudo k3sm datavol mount\` + the record path literal is pkg/dataroot's"
+ladder "$r" "data-volume.1  the shadowed-root refusal names \`sudo k3sm datavol mount\` + the record path literal is pkg/dataroot's"
 
 # The helper is a `go run` tool in hack/, deliberately NOT hidden verbs on the
 # shipped binary: a privileged create/migrate primitive reachable from the
 # product's argv is a primitive an operator can reach by accident.
 h=ok
 if grep -rq '_ensure\|_migrate' "$K3SM_ROOT/cmd/"; then h=no; fi
-ladder "$h" "b248.1  no hidden _ensure/_migrate verb leaked into cmd/ (the gate drives pkg/datavol through hack/acceptance/data-volume-helper)"
+ladder "$h" "data-volume.1  no hidden _ensure/_migrate verb leaked into cmd/ (the gate drives pkg/datavol through hack/acceptance/data-volume-helper)"
 
 m=ok
 grep -q 'nobrowse,nosuid,nodev' "$K3SM_ROOT/pkg/datavol/seams.go" || m=no
 grep -q '"crypto/rand"' "$K3SM_ROOT/pkg/datavol/ensure.go" || m=no
-ladder "$m" "b248.1  MountOptions is the one nobrowse,nosuid,nodev literal + the passphrase comes from crypto/rand"
+ladder "$m" "data-volume.1  MountOptions is the one nobrowse,nosuid,nodev literal + the passphrase comes from crypto/rand"
 
 # ---- Go leg runner ---------------------------------------------------------
 # GOARCH is pinned to arm64: a Mac whose Go toolchain is itself x86_64-under-
@@ -134,47 +134,47 @@ run_test() {
 	fi
 }
 
-# ---- b248.2 — the declaration: the record and its precedence ---------------
-run_test "b248.2" 7 TestReadDeclaresFromRecord ./pkg/dataroot/ "$K3SM_ROOT" 1
+# ---- data-volume.2 — the declaration: the record and its precedence ---------------
+run_test "data-volume.2" 7 TestReadDeclaresFromRecord ./pkg/dataroot/ "$K3SM_ROOT" 1
 
-# ---- b248.3 — pkg/datavol: the volume lifecycle ----------------------------
+# ---- data-volume.3 — pkg/datavol: the volume lifecycle ----------------------------
 # TestEnsureCreatesOrAdopts is the leg that matters most: it is the decision
 # table for "is this volume k3sm's", and every wrong answer in it either adopts
 # a stranger's volume or creates a second one over a live data root.
-run_test "b248.3" 17 TestEnsureCreatesOrAdopts ./pkg/datavol/ "$K3SM_ROOT" 1
-run_test "b248.3" 7 TestMountRecordedIsIdempotent ./pkg/datavol/ "$K3SM_ROOT" 1
-run_test "b248.3" 3 TestMountRecordedRefuses ./pkg/datavol/ "$K3SM_ROOT" 1
-run_test "b248.3" 9 TestMigrateFailsSafe ./pkg/datavol/ "$K3SM_ROOT" 1
-run_test "b248.3" 5 TestEnsureFstabLine ./pkg/datavol/ "$K3SM_ROOT" 1
-run_test "b248.3" 4 TestRemoveFstabLine ./pkg/datavol/ "$K3SM_ROOT" 1
-run_test "b248.3" 8 TestDeleteRefuses ./pkg/datavol/ "$K3SM_ROOT" 1
-run_test "b248.3" 6 TestDeleteSequence ./pkg/datavol/ "$K3SM_ROOT" 1
-run_test "b248.3" 14 TestParseSize ./pkg/datavol/ "$K3SM_ROOT" 1
-run_test "b248.3" 7 TestPlistDictReader ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 17 TestEnsureCreatesOrAdopts ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 7 TestMountRecordedIsIdempotent ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 3 TestMountRecordedRefuses ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 9 TestMigrateFailsSafe ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 5 TestEnsureFstabLine ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 4 TestRemoveFstabLine ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 8 TestDeleteRefuses ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 6 TestDeleteSequence ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 14 TestParseSize ./pkg/datavol/ "$K3SM_ROOT" 1
+run_test "data-volume.3" 7 TestPlistDictReader ./pkg/datavol/ "$K3SM_ROOT" 1
 
-# ---- b248.4 — pkg/install: the sequencing -----------------------------------
-run_test "b248.4" 6 TestInstallWithDataVolumeSequencing ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b248.4" 0 TestDatavolPlist ./pkg/install/ "$K3SM_ROOT" 1
+# ---- data-volume.4 — pkg/install: the sequencing -----------------------------------
+run_test "data-volume.4" 6 TestInstallWithDataVolumeSequencing ./pkg/install/ "$K3SM_ROOT" 1
+run_test "data-volume.4" 0 TestDatavolPlist ./pkg/install/ "$K3SM_ROOT" 1
 
-# ---- b248.5 — pkg/status and the CLI ---------------------------------------
-run_test "b248.5" 8 TestDataRootRowNamesVolume ./pkg/status/ "$K3SM_ROOT" 1
-run_test "b248.5" 4 TestInstallRowCountsDatavolPlist ./pkg/status/ "$K3SM_ROOT" 1
-run_test "b248.5" 5 TestOneshotRow ./pkg/status/ "$K3SM_ROOT" 1
-run_test "b248.5" 6 TestInstallFlagsDataVolume ./cmd/k3sm/ "$K3SM_ROOT" 1
-run_test "b248.5" 3 TestDatavolStatusJSONShape ./cmd/k3sm/ "$K3SM_ROOT" 1
-run_test "b248.5" 4 TestDatavolStatusUsedSource ./cmd/k3sm/ "$K3SM_ROOT" 1
+# ---- data-volume.5 — pkg/status and the CLI ---------------------------------------
+run_test "data-volume.5" 8 TestDataRootRowNamesVolume ./pkg/status/ "$K3SM_ROOT" 1
+run_test "data-volume.5" 4 TestInstallRowCountsDatavolPlist ./pkg/status/ "$K3SM_ROOT" 1
+run_test "data-volume.5" 5 TestOneshotRow ./pkg/status/ "$K3SM_ROOT" 1
+run_test "data-volume.5" 6 TestInstallFlagsDataVolume ./cmd/k3sm/ "$K3SM_ROOT" 1
+run_test "data-volume.5" 3 TestDatavolStatusJSONShape ./cmd/k3sm/ "$K3SM_ROOT" 1
+run_test "data-volume.5" 4 TestDatavolStatusUsedSource ./cmd/k3sm/ "$K3SM_ROOT" 1
 
-# ---- b248.6 — the packages are formatted and vet-clean ---------------------
+# ---- data-volume.6 — the packages are formatted and vet-clean ---------------------
 DATAVOL_PKGS="./pkg/dataroot/... ./pkg/datavol/... ./pkg/install/... ./pkg/status/... ./cmd/k3sm/... ./hack/acceptance/data-volume-helper/..."
 f=ok
 unformatted="$(cd "$K3SM_ROOT" && gofmt -l pkg/dataroot pkg/datavol pkg/install pkg/status cmd/k3sm hack/acceptance/data-volume-helper 2>&1 || true)"
 [ -z "$unformatted" ] || { printf '%s\n' "$unformatted"; f=no; }
-ladder "$f" "b248.6  gofmt -l is empty over the data-volume packages"
+ladder "$f" "data-volume.6  gofmt -l is empty over the data-volume packages"
 
 v=ok
 vetout="$(cd "$K3SM_ROOT" && env GOARCH=arm64 CGO_ENABLED=1 go vet $DATAVOL_PKGS 2>&1)" || v=no
 [ "$v" = ok ] || printf '%s\n' "$vetout" | tail -20
-ladder "$v" "b248.6  go vet is clean over the data-volume packages (CGO_ENABLED=1)"
+ladder "$v" "data-volume.6  go vet is clean over the data-volume packages (CGO_ENABLED=1)"
 
 # ============================================================================
 # LAB TIER — ONE MAC, ROOT, REAL APFS VOLUMES (K3SM_LAB=1).
@@ -184,17 +184,17 @@ SCRATCH_ROOT=/Library/k3sm-acceptance-datavol
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	echo "----------------------------------------"
 	echo "LAB tier (ONE Mac, root; set K3SM_LAB=1 to run — it creates and destroys real APFS volumes under $SCRATCH_ROOT):"
-	lab_pending "b248.L0  the boot APFS container is discoverable and has >= 4 GiB free"
-	lab_pending "b248.L1  a created volume is case-sensitive APFS, quota-capped, mounted nobrowse,nosuid,nodev, un-indexed and Time-Machine-excluded"
-	lab_pending "b248.L2  statfs reports the quota, a 1 GiB write lands on the volume, and a write past the cap fails with ENOSPC"
-	lab_pending "b248.L3  after an unmount, \`k3sm datavol mount --record\` remounts it and hands it to _k3sm"
-	lab_pending "b248.L4  an encrypted volume's passphrase is in the System keychain and \`datavol mount\` unlocks a locked volume"
-	lab_pending "b248.L5  \`k3sm datavol delete --yes\` destroys the volume, the record, the mount point and the keychain item"
-	lab_pending "b248.L6  a plain data root migrates onto a volume with every file and the datastore's bytes intact, leaving .pre-volume behind"
-	lab_pending "b248.L7  the scratch oneshot plist carries the key fields of pkg/install's DatavolPlist template and parses as a plist"
-	lab_pending "b248.L8  a real oneshot under a PID-suffixed scratch label exits 0 and \`k3sm status --datavol-label/--datavol-record\` reports its datavol row ok from that exit"
-	lab_pending "b248.L9  the same label re-bootstrapped onto a failing invocation exits non-zero and the datavol row renders failed with that exit"
-	lab_pending "b248.L10 after cleanup no scratch launchd job, no scratch volume and no scratch tree remains"
+	lab_pending "data-volume.L0  the boot APFS container is discoverable and has >= 4 GiB free"
+	lab_pending "data-volume.L1  a created volume is case-sensitive APFS, quota-capped, mounted nobrowse,nosuid,nodev, un-indexed and Time-Machine-excluded"
+	lab_pending "data-volume.L2  statfs reports the quota, a 1 GiB write lands on the volume, and a write past the cap fails with ENOSPC"
+	lab_pending "data-volume.L3  after an unmount, \`k3sm datavol mount --record\` remounts it and hands it to _k3sm"
+	lab_pending "data-volume.L4  an encrypted volume's passphrase is in the System keychain and \`datavol mount\` unlocks a locked volume"
+	lab_pending "data-volume.L5  \`k3sm datavol delete --yes\` destroys the volume, the record, the mount point and the keychain item"
+	lab_pending "data-volume.L6  a plain data root migrates onto a volume with every file and the datastore's bytes intact, leaving .pre-volume behind"
+	lab_pending "data-volume.L7  the scratch oneshot plist carries the key fields of pkg/install's DatavolPlist template and parses as a plist"
+	lab_pending "data-volume.L8  a real oneshot under a PID-suffixed scratch label exits 0 and \`k3sm status --datavol-label/--datavol-record\` reports its datavol row ok from that exit"
+	lab_pending "data-volume.L9  the same label re-bootstrapped onto a failing invocation exits non-zero and the datavol row renders failed with that exit"
+	lab_pending "data-volume.L10 after cleanup no scratch launchd job, no scratch volume and no scratch tree remains"
 	echo
 	echo "  It runs on ONE Mac and needs root. Nothing it touches is the lab host's: every"
 	echo "  path lives under $SCRATCH_ROOT, and /var/lib/k3sm, /Library/k3sm and"
@@ -233,7 +233,7 @@ else
 	# but whose UUID never reached us), drops the keychain items, and removes
 	# the scratch tree. It never names a path outside $SCRATCH_ROOT.
 	cleanup() {
-		echo "--- b248 cleanup: removing this run's launchd job, volumes, records and directories"
+		echo "--- data-volume cleanup: removing this run's launchd job, volumes, records and directories"
 		# The scratch oneshot goes FIRST: a loaded job with KeepAlive-on-failure
 		# would otherwise respawn into the volumes being destroyed below. bootout
 		# of a label that was never bootstrapped is a harmless error.
@@ -295,7 +295,7 @@ for k in sys.argv[1].split("."):
     d = d.get(k) if isinstance(d, dict) else None
 print(d if isinstance(d, int) else 0)' "$1"; }
 
-	# ---- b248.L0 — the lab host can host the tier at all ------------------------
+	# ---- data-volume.L0 — the lab host can host the tier at all ------------------------
 	# A missing diskutil or a full container is a HARD FAIL, never a skip: a
 	# green that quietly ran no lab rung would mean "data volume was not checked".
 	CONTAINER=""
@@ -311,7 +311,7 @@ print(d if isinstance(d, int) else 0)' "$1"; }
 		FREE="$(diskutil apfs list -plist "$CONTAINER" | plutil -extract Containers.0.CapacityFree raw -o - - 2>/dev/null || echo 0)"
 		[ "$FREE" -ge $((4 * 1024 * 1024 * 1024)) ] || l0=no
 	fi
-	ladder "$l0" "b248.L0  boot APFS container ${CONTAINER:-<unknown>} has $FREE bytes free (>= 4 GiB) and diskutil/python3 are present"
+	ladder "$l0" "data-volume.L0  boot APFS container ${CONTAINER:-<unknown>} has $FREE bytes free (>= 4 GiB) and diskutil/python3 are present"
 	if [ "$l0" != ok ]; then
 		echo "----------------------------------------"
 		echo "data volume: the lab tier cannot run on this Mac (no diskutil/python3, or < 4 GiB free) — nothing below was checked" >&2
@@ -328,9 +328,9 @@ print(d if isinstance(d, int) else 0)' "$1"; }
 	(cd "$K3SM_ROOT" && env GOARCH=arm64 CGO_ENABLED=1 go build -o "$BUILD_TMP/k3sm" ./cmd/k3sm) || b=no
 	if [ "$b" = ok ]; then sudo cp "$BUILD_TMP/k3sm" "$K3SM_BIN" || b=no; fi
 	rm -rf "$BUILD_TMP"
-	ladder "$b" "b248.Lb  the lane's cmd/k3sm builds and is staged at $K3SM_BIN"
+	ladder "$b" "data-volume.Lb  the lane's cmd/k3sm builds and is staged at $K3SM_BIN"
 
-	# ---- b248.L1 — a created volume has every property k3sm claims ---------
+	# ---- data-volume.L1 — a created volume has every property k3sm claims ---------
 	QUOTA=$((2 * 1024 * 1024 * 1024))
 	l1=ok
 	helper ensure --name "$VOL" --size 2g --mountpoint "$MP" --record "$REC" || l1=no
@@ -356,9 +356,9 @@ print(d if isinstance(d, int) else 0)' "$1"; }
 		tm="$(sudo tmutil isexcluded "$MP" 2>&1 || true)"
 		grep -q '\[Excluded\]' <<<"$tm" || { echo "    tmutil isexcluded: $tm"; l1=no; }
 	fi
-	ladder "$l1" "b248.L1  $VOL is case-sensitive APFS, quota $QUOTA, mounted nobrowse/nosuid/nodev at $MP, un-indexed and TM-excluded"
+	ladder "$l1" "data-volume.L1  $VOL is case-sensitive APFS, quota $QUOTA, mounted nobrowse/nosuid/nodev at $MP, un-indexed and TM-excluded"
 
-	# ---- b248.L2 — the quota is real, and it bounds THIS volume ------------
+	# ---- data-volume.L2 — the quota is real, and it bounds THIS volume ------------
 	l2=ok
 	st_json="$(sudo "$K3SM_BIN" datavol status --record "$REC" -o json 2>&1)" || l2=no
 	if [ "$l2" = ok ]; then
@@ -388,9 +388,9 @@ print(d if isinstance(d, int) else 0)' "$1"; }
 		grep -q 'No space left on device' <<<"$dd_err" || { echo "    a write past the cap did not report ENOSPC: $dd_err"; l2=no; }
 		sudo rm -f "$MP/fill" "$MP/overflow"
 	fi
-	ladder "$l2" "b248.L2  statfs reports the quota, a 1 GiB write lands on the volume, and a write past the cap fails with ENOSPC"
+	ladder "$l2" "data-volume.L2  statfs reports the quota, a 1 GiB write lands on the volume, and a write past the cap fails with ENOSPC"
 
-	# ---- b248.L3 — the mount verb is the boot path -------------------------
+	# ---- data-volume.L3 — the mount verb is the boot path -------------------------
 	l3=ok
 	sudo diskutil unmount "$MP" >/dev/null 2>&1 || { echo "    could not unmount $MP"; l3=no; }
 	if mountedAt "$MP"; then echo "    $MP is still a mount point after the unmount"; l3=no; fi
@@ -402,9 +402,9 @@ print(d if isinstance(d, int) else 0)' "$1"; }
 	else
 		echo "    NOTE  the _k3sm service user does not exist on this Mac; the ownership assertion is skipped"
 	fi
-	ladder "$l3" "b248.L3  after an unmount, \`k3sm datavol mount --record\` remounts $MP by device id and hands it to _k3sm"
+	ladder "$l3" "data-volume.L3  after an unmount, \`k3sm datavol mount --record\` remounts $MP by device id and hands it to _k3sm"
 
-	# ---- b248.L4 — encryption: the keychain holds the only copy ------------
+	# ---- data-volume.L4 — encryption: the keychain holds the only copy ------------
 	l4=ok
 	helper ensure --name "$VOL_E" --size 2g --mountpoint "$MP_E" --record "$REC_E" --encrypt || l4=no
 	UUID_E="$HELPER_UUID"
@@ -421,9 +421,9 @@ print(d if isinstance(d, int) else 0)' "$1"; }
 		sudo "$K3SM_BIN" datavol mount --record "$REC_E" || { echo "    k3sm datavol mount did not unlock and mount $UUID_E"; l4=no; }
 		mountedAt "$MP_E" || { echo "    $MP_E is not a mount point after the unlock"; l4=no; }
 	fi
-	ladder "$l4" "b248.L4  an encrypted volume's passphrase lives in the System keychain and \`datavol mount\` unlocks a locked volume"
+	ladder "$l4" "data-volume.L4  an encrypted volume's passphrase lives in the System keychain and \`datavol mount\` unlocks a locked volume"
 
-	# ---- b248.L5 — delete removes every trace ------------------------------
+	# ---- data-volume.L5 — delete removes every trace ------------------------------
 	l5=ok
 	sudo "$K3SM_BIN" datavol delete --yes --record "$REC" || { echo "    delete failed for $REC"; l5=no; }
 	sudo "$K3SM_BIN" datavol delete --yes --record "$REC_E" || { echo "    delete failed for $REC_E"; l5=no; }
@@ -439,15 +439,15 @@ print(d if isinstance(d, int) else 0)' "$1"; }
 	if sudo security find-generic-password -s "$UUID_E" /Library/Keychains/System.keychain >/dev/null 2>&1; then
 		echo "    the keychain item for $UUID_E survived the delete"; l5=no
 	fi
-	ladder "$l5" "b248.L5  \`k3sm datavol delete --yes\` destroyed both volumes, their records, their mount points and the keychain item"
+	ladder "$l5" "data-volume.L5  \`k3sm datavol delete --yes\` destroyed both volumes, their records, their mount points and the keychain item"
 
-	# ---- b248.L6 — the migration carries the datastore across --------------
+	# ---- data-volume.L6 — the migration carries the datastore across --------------
 	# 200 files, one of them the kine datastore: Migrate verifies counts, sizes,
 	# modes and ownership for the tree and the sha256 of server/db/state.db, so
 	# the rung asserts the same two facts from outside the code under test.
 	l6=ok
 	sudo /bin/bash -c 'set -e; src="$1"; mkdir -p "$src/server/db"
-		for i in $(seq 1 199); do printf "b248 fixture file %s\n" "$i" > "$src/f$i.txt"; done
+		for i in $(seq 1 199); do printf "data-volume fixture file %s\n" "$i" > "$src/f$i.txt"; done
 		dd if=/dev/urandom of="$src/server/db/state.db" bs=1024 count=64 status=none' _ "$SRC" || l6=no
 	want_sha="$(sudo shasum -a 256 "$SRC/server/db/state.db" | awk '{print $1}')"
 	want_files="$(sudo find "$SRC" -type f | wc -l | tr -d ' ')"
@@ -467,9 +467,9 @@ print(d if isinstance(d, int) else 0)' "$1"; }
 		grep -q 'copy=' <<<"$stats_line" || { echo "    the stats line does not name a copy duration: $stats_line"; l6=no; }
 		grep -q 'verify=' <<<"$stats_line" || { echo "    the stats line does not name a verify duration: $stats_line"; l6=no; }
 	fi
-	ladder "$l6" "b248.L6  $want_files files and the datastore's bytes migrated onto $VOL_M, .pre-volume preserved ($stats_line)"
+	ladder "$l6" "data-volume.L6  $want_files files and the datastore's bytes migrated onto $VOL_M, .pre-volume preserved ($stats_line)"
 
-	# ---- b248.L7..L10 — the datavol row against a REAL launchd oneshot -----
+	# ---- data-volume.L7..L10 — the datavol row against a REAL launchd oneshot -----
 	# Every rung above drives the CLI directly. These load the mount oneshot
 	# into launchd — rendered as pkg/install renders io.k3sm.datavol, but under
 	# $ONESHOT_LABEL, running the staged tree build, mounting the L6 volume from
@@ -581,7 +581,7 @@ print(d)' "$1"; }
 		sudo "$K3SM_BIN" status --datavol-label "$ONESHOT_LABEL" --datavol-record "$REC_M" --datavol-root "$SRC" -o json 2>/dev/null || true
 	}
 
-	# ---- b248.L7 — the scratch plist IS the product's template -------------
+	# ---- data-volume.L7 — the scratch plist IS the product's template -------------
 	# The product has no standalone render path for a relabelled plist
 	# (DatavolPlist fixes the label and the log path), so the plist above is
 	# hand-written. Its parity with the product is asserted from both sides:
@@ -611,9 +611,9 @@ print(d)' "$1"; }
 	p_label="$(printf '%s' "$rendered" | plutil -extract Label raw -o - - 2>/dev/null || true)"
 	p_keep="$(printf '%s' "$rendered" | plutil -extract KeepAlive.SuccessfulExit raw -o - - 2>/dev/null || true)"
 	[ "$p_label" = "$ONESHOT_LABEL" ] && [ "$p_keep" = false ] || { echo "    plutil reads Label=$p_label KeepAlive.SuccessfulExit=$p_keep"; l7=no; }
-	ladder "$l7" "b248.L7  the scratch oneshot plist carries DatavolPlist's key fields (root, datavol mount, RunAtLoad, KeepAlive{SuccessfulExit:false}, throttle 10) and parses as a plist"
+	ladder "$l7" "data-volume.L7  the scratch oneshot plist carries DatavolPlist's key fields (root, datavol mount, RunAtLoad, KeepAlive{SuccessfulExit:false}, throttle 10) and parses as a plist"
 
-	# ---- b248.L8 — a clean oneshot exit is the row's ok ---------------------
+	# ---- data-volume.L8 — a clean oneshot exit is the row's ok ---------------------
 	l8=ok
 	if sudo launchctl print "system/$ONESHOT_LABEL" >/dev/null 2>&1; then
 		echo "    $ONESHOT_LABEL is already loaded before this run bootstrapped it"; l8=no
@@ -640,9 +640,9 @@ print(d)' "$1"; }
 		[ "$r_exit" = 0 ] || { echo "    the datavol row's last-exit is $r_exit, want 0"; l8=no; }
 		[ "${r_runs:-0}" -ge 1 ] 2>/dev/null || { echo "    the datavol row counts $r_runs runs, want >= 1"; l8=no; }
 	fi
-	ladder "$l8" "b248.L8  $ONESHOT_LABEL ran \`datavol mount\` to exit 0 under launchd and \`k3sm status --datavol-label\` reports the datavol row ok, \"last run exit 0\""
+	ladder "$l8" "data-volume.L8  $ONESHOT_LABEL ran \`datavol mount\` to exit 0 under launchd and \`k3sm status --datavol-label\` reports the datavol row ok, \"last run exit 0\""
 
-	# ---- b248.L9 — a failing oneshot exit is the row's failure --------------
+	# ---- data-volume.L9 — a failing oneshot exit is the row's failure --------------
 	# The same label, re-bootstrapped onto a record that does not parse:
 	# `datavol mount` refuses it before any disk work, so the job exits
 	# non-zero and launchd keeps it (KeepAlive on failure) at the throttle.
@@ -667,12 +667,12 @@ print(d)' "$1"; }
 		[ "$r_exit" = "$code" ] || { echo "    the datavol row's last-exit is $r_exit, launchctl says $code"; l9=no; }
 		[ "$r_remedy" = "sudo k3sm datavol mount" ] || { echo "    the datavol row's remedy is \"$r_remedy\""; l9=no; }
 	fi
-	ladder "$l9" "b248.L9  $ONESHOT_LABEL re-bootstrapped onto an unparseable record exits ${code:-?} and the datavol row renders failed with that exit"
+	ladder "$l9" "data-volume.L9  $ONESHOT_LABEL re-bootstrapped onto an unparseable record exits ${code:-?} and the datavol row renders failed with that exit"
 
 	trap - EXIT
 	cleanup
 
-	# ---- b248.L10 — cleanup left nothing behind -----------------------------
+	# ---- data-volume.L10 — cleanup left nothing behind -----------------------------
 	l10=ok
 	if sudo launchctl print "system/$ONESHOT_LABEL" >/dev/null 2>&1; then
 		echo "    $ONESHOT_LABEL is still loaded in the system domain"; l10=no
@@ -681,7 +681,7 @@ print(d)' "$1"; }
 		if diskutil info "$n" >/dev/null 2>&1; then echo "    volume $n survived cleanup"; l10=no; fi
 	done
 	if sudo test -e "$GATE_DIR"; then echo "    $GATE_DIR survived cleanup"; l10=no; fi
-	ladder "$l10" "b248.L10 after cleanup no job $ONESHOT_LABEL, no volume $VOL/$VOL_E/$VOL_M and no $GATE_DIR remain"
+	ladder "$l10" "data-volume.L10 after cleanup no job $ONESHOT_LABEL, no volume $VOL/$VOL_E/$VOL_M and no $GATE_DIR remain"
 fi
 
 echo "----------------------------------------"

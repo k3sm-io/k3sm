@@ -25,37 +25,37 @@ echo "==> k3sm installer acceptance (gen-1 curl|sh installer, fully mocked e2e)"
 
 # ---- static checks ----------------------------------------------------------
 
-# b137.0 — the script exists and parses.
+# installer-mocked.0 — the script exists and parses.
 if [ -f "$SCRIPT" ] && sh -n "$SCRIPT"; then
-	ladder ok "b137.0  install.sh present + parses (sh -n)"
+	ladder ok "installer-mocked.0  install.sh present + parses (sh -n)"
 else
-	ladder no "b137.0  install.sh present + parses (sh -n)"
+	ladder no "installer-mocked.0  install.sh present + parses (sh -n)"
 	echo "----------------------------------------"
 	echo "installer: install.sh missing or unparseable — nothing else can run" >&2
 	echo "installer: $PASS passed, $((FAIL)) failed" >&2
 	exit 1
 fi
 
-# b137.1 — shellcheck-clean. Tool absence is a HARD FAIL (no fail-open skip).
+# installer-mocked.1 — shellcheck-clean. Tool absence is a HARD FAIL (no fail-open skip).
 if ! command -v shellcheck >/dev/null 2>&1; then
-	ladder no "b137.1  shellcheck clean (shellcheck NOT ON THIS HOST — it runs in a k3sm pod, never installed on the host)"
+	ladder no "installer-mocked.1  shellcheck clean (shellcheck NOT ON THIS HOST — it runs in a k3sm pod, never installed on the host)"
 elif shellcheck -s sh "$SCRIPT"; then
-	ladder ok "b137.1  shellcheck -s sh clean"
+	ladder ok "installer-mocked.1  shellcheck -s sh clean"
 else
-	ladder no "b137.1  shellcheck -s sh clean"
+	ladder no "installer-mocked.1  shellcheck -s sh clean"
 fi
 
-# b137.2 — the truncation invariant, structurally: the last non-blank,
+# installer-mocked.2 — the truncation invariant, structurally: the last non-blank,
 # non-comment line is exactly `main "$@"`. A curl|sh stream cut anywhere
 # before the end then executes nothing.
 last_code_line="$(grep -Ev '^[[:space:]]*(#|$)' "$SCRIPT" | tail -1)"
 if [ "$last_code_line" = 'main "$@"' ]; then
-	ladder ok "b137.2  last code line is exactly: main \"\$@\""
+	ladder ok "installer-mocked.2  last code line is exactly: main \"\$@\""
 else
-	ladder no "b137.2  last code line is exactly: main \"\$@\" (got: $last_code_line)"
+	ladder no "installer-mocked.2  last code line is exactly: main \"\$@\" (got: $last_code_line)"
 fi
 
-# b137.3 — asset-name cross-check: the goreleaser name templates are a frozen
+# installer-mocked.3 — asset-name cross-check: the goreleaser name templates are a frozen
 # public contract (they are also the install script's download URLs). If either
 # template changes, this goes red instead of every future release silently
 # 404ing for the live script.
@@ -63,12 +63,12 @@ if grep -qF 'name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arc
 	&& grep -qF 'name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"' "$CONFIG" \
 	&& grep -qF 'ARCHIVE="k3sm_${VERSION}_darwin_arm64.tar.gz"' "$SCRIPT" \
 	&& grep -qF 'CHECKSUMS="k3sm_${VERSION}_checksums.txt"' "$SCRIPT"; then
-	ladder ok "b137.3  asset names match the .goreleaser.yaml templates (frozen contract)"
+	ladder ok "installer-mocked.3  asset names match the .goreleaser.yaml templates (frozen contract)"
 else
-	ladder no "b137.3  asset names match the .goreleaser.yaml templates (frozen contract)"
+	ladder no "installer-mocked.3  asset names match the .goreleaser.yaml templates (frozen contract)"
 fi
 
-# b137.4 — the install line passes no flag. install.sh's own
+# installer-mocked.4 — the install line passes no flag. install.sh's own
 # `"$STAGE/k3sm" install` must end at `install`, so the published one-liner
 # installs with k3sm's built-in defaults, the same ones the k3sm.app install
 # uses (the app adds only --from-staging and --user). A default added here and
@@ -92,29 +92,29 @@ install_line_problems() { # <script> — prints each offending line, non-zero on
 	return "$rc"
 }
 if problems="$(install_line_problems "$SCRIPT")"; then
-	ladder ok "b137.4  install.sh's \"\$STAGE/k3sm\" install line passes no flag"
+	ladder ok "installer-mocked.4  install.sh's \"\$STAGE/k3sm\" install line passes no flag"
 else
-	ladder no "b137.4  install.sh's \"\$STAGE/k3sm\" install line passes no flag ($problems)"
+	ladder no "installer-mocked.4  install.sh's \"\$STAGE/k3sm\" install line passes no flag ($problems)"
 fi
-FLAGCOPY="$(mktemp /tmp/b137-flag.XXXXXX)"
+FLAGCOPY="$(mktemp /tmp/installer-mocked-flag.XXXXXX)"
 sed 's|"$STAGE/k3sm" install;|"$STAGE/k3sm" install --lan-access;|' "$SCRIPT" >"$FLAGCOPY"
 if cmp -s "$SCRIPT" "$FLAGCOPY"; then
-	ladder no "b137.4r the flag-appended copy differs from install.sh (the sed matched nothing)"
+	ladder no "installer-mocked.4r the flag-appended copy differs from install.sh (the sed matched nothing)"
 elif install_line_problems "$FLAGCOPY" >/dev/null; then
-	ladder no "b137.4r a copy of install.sh with a flag appended is rejected"
+	ladder no "installer-mocked.4r a copy of install.sh with a flag appended is rejected"
 else
-	ladder ok "b137.4r a copy of install.sh with a flag appended is rejected"
+	ladder ok "installer-mocked.4r a copy of install.sh with a flag appended is rejected"
 fi
 rm -f "$FLAGCOPY"
 
 # ---- python3 presence (the mock server needs it) ----------------------------
 if ! command -v python3 >/dev/null 2>&1; then
-	echo "FAIL  b137  python3 not found — the loopback mock server requires it" >&2
+	echo "FAIL  installer-mocked  python3 not found — the loopback mock server requires it" >&2
 	exit 1
 fi
 
 # ---- fixtures ---------------------------------------------------------------
-WORK="$(mktemp -d /tmp/b137.XXXXXX)"
+WORK="$(mktemp -d /tmp/installer-mocked.XXXXXX)"
 # The pids go to FILES, not an array: start_server is called in a command
 # substitution, so its subshell's `$!` never reaches this scope — the array
 # stayed empty and every mock server outlived the run. A leaked server also
@@ -318,25 +318,25 @@ banner_before_sudo() {
 # T1 — happy path, pinned version.
 run_case t1 K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v9.9.9
 if [ "$CASE_RC" -eq 0 ] && sudo_ran && k3sm_ran && banner_before_sudo && staging_gone; then
-	ladder ok "b137.T1  happy pinned: exit 0, banner→sudo→k3sm install, staging cleaned"
+	ladder ok "installer-mocked.T1  happy pinned: exit 0, banner→sudo→k3sm install, staging cleaned"
 else
-	ladder no "b137.T1  happy pinned: exit 0, banner→sudo→k3sm install, staging cleaned (rc=$CASE_RC)"
+	ladder no "installer-mocked.T1  happy pinned: exit 0, banner→sudo→k3sm install, staging cleaned (rc=$CASE_RC)"
 fi
 
 # T2 — happy path via the releases/latest 302.
 run_case t2 K3SM_INSTALL_BASE_URL="$BASE_OK"
 if [ "$CASE_RC" -eq 0 ] && sudo_ran && k3sm_ran && has 'v9.9.9'; then
-	ladder ok "b137.T2  happy latest: 302 resolves v9.9.9, install runs"
+	ladder ok "installer-mocked.T2  happy latest: 302 resolves v9.9.9, install runs"
 else
-	ladder no "b137.T2  happy latest: 302 resolves v9.9.9, install runs (rc=$CASE_RC)"
+	ladder no "installer-mocked.T2  happy latest: 302 resolves v9.9.9, install runs (rc=$CASE_RC)"
 fi
 
 # T3 — corrupted checksum: abort, NOTHING executes.
 run_case t3 K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v6.6.6
 if [ "$CASE_RC" -ne 0 ] && has 'sha256 verification FAILED' && no_exec; then
-	ladder ok "b137.T3  corrupted checksum: non-zero, nothing executed"
+	ladder ok "installer-mocked.T3  corrupted checksum: non-zero, nothing executed"
 else
-	ladder no "b137.T3  corrupted checksum: non-zero, nothing executed (rc=$CASE_RC)"
+	ladder no "installer-mocked.T3  corrupted checksum: non-zero, nothing executed (rc=$CASE_RC)"
 fi
 
 # T4 — wrong arch (sysctl says 0) and Intel shape (key missing): fail closed.
@@ -344,25 +344,25 @@ run_case t4a K3SM_INSTALL_BASE_URL="$BASE_OK" STUB_SYSCTL_MODE=zero
 rc_a=$CASE_RC; msg_a=false; has 'Apple silicon' && msg_a=true
 run_case t4b K3SM_INSTALL_BASE_URL="$BASE_OK" STUB_SYSCTL_MODE=missing
 if [ "$rc_a" -ne 0 ] && $msg_a && [ "$CASE_RC" -ne 0 ] && has 'Apple silicon'; then
-	ladder ok "b137.T4  non-arm64: sysctl=0 AND missing-key both fail closed"
+	ladder ok "installer-mocked.T4  non-arm64: sysctl=0 AND missing-key both fail closed"
 else
-	ladder no "b137.T4  non-arm64: sysctl=0 AND missing-key both fail closed"
+	ladder no "installer-mocked.T4  non-arm64: sysctl=0 AND missing-key both fail closed"
 fi
 
 # T5 — non-Darwin.
 run_case t5 K3SM_INSTALL_BASE_URL="$BASE_OK" STUB_UNAME_S=Linux
 if [ "$CASE_RC" -ne 0 ] && has 'macOS-only'; then
-	ladder ok "b137.T5  non-Darwin uname aborts"
+	ladder ok "installer-mocked.T5  non-Darwin uname aborts"
 else
-	ladder no "b137.T5  non-Darwin uname aborts (rc=$CASE_RC)"
+	ladder no "installer-mocked.T5  non-Darwin uname aborts (rc=$CASE_RC)"
 fi
 
 # T6 — macOS too old.
 run_case t6 K3SM_INSTALL_BASE_URL="$BASE_OK" STUB_SWVERS=15.6
 if [ "$CASE_RC" -ne 0 ] && has 'macOS 26 or newer'; then
-	ladder ok "b137.T6  macOS < 26 aborts"
+	ladder ok "installer-mocked.T6  macOS < 26 aborts"
 else
-	ladder no "b137.T6  macOS < 26 aborts (rc=$CASE_RC)"
+	ladder no "installer-mocked.T6  macOS < 26 aborts (rc=$CASE_RC)"
 fi
 
 # T7 — non-tty + no cached sudo creds: abort naming the download-only escape.
@@ -381,42 +381,42 @@ sys.exit(p.returncode)' "$SCRIPT" "$t7_out")
 t7_rc=$?
 set -e
 if [ "$t7_rc" -ne 0 ] && grep -qF 'K3SM_INSTALL_DOWNLOAD_ONLY=1' "$t7_out" && [ ! -s "$t7_klog" ]; then
-	ladder ok "b137.T7  non-tty + no cached creds: abort names the download-only escape"
+	ladder ok "installer-mocked.T7  non-tty + no cached creds: abort names the download-only escape"
 else
-	ladder no "b137.T7  non-tty + no cached creds: abort names the download-only escape (rc=$t7_rc)"
+	ladder no "installer-mocked.T7  non-tty + no cached creds: abort names the download-only escape (rc=$t7_rc)"
 fi
 
 # T8 — download-only: verified artifacts land in the cwd, sudo never runs.
 run_case t8 K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v9.9.9 K3SM_INSTALL_DOWNLOAD_ONLY=1
 if [ "$CASE_RC" -eq 0 ] && [ -f "$CASE_DIR/k3sm_9.9.9_darwin_arm64.tar.gz" ] \
 	&& [ -f "$CASE_DIR/k3sm_9.9.9_checksums.txt" ] && no_exec; then
-	ladder ok "b137.T8  download-only: artifacts in cwd, no sudo"
+	ladder ok "installer-mocked.T8  download-only: artifacts in cwd, no sudo"
 else
-	ladder no "b137.T8  download-only: artifacts in cwd, no sudo (rc=$CASE_RC)"
+	ladder no "installer-mocked.T8  download-only: artifacts in cwd, no sudo (rc=$CASE_RC)"
 fi
 
 # T9 — zero-release latest shape (a channel with no published release yet).
 run_case t9 K3SM_INSTALL_BASE_URL="$BASE_ZERO"
 if [ "$CASE_RC" -ne 0 ] && has 'published yet' && no_exec; then
-	ladder ok "b137.T9  zero-release latest: friendly 'published yet?' abort"
+	ladder ok "installer-mocked.T9  zero-release latest: friendly 'published yet?' abort"
 else
-	ladder no "b137.T9  zero-release latest: friendly 'published yet?' abort (rc=$CASE_RC)"
+	ladder no "installer-mocked.T9  zero-release latest: friendly 'published yet?' abort (rc=$CASE_RC)"
 fi
 
 # T10 — pinned version that does not exist: friendly 404 message.
 run_case t10 K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v0.0.404
 if [ "$CASE_RC" -ne 0 ] && has 'published yet' && no_exec; then
-	ladder ok "b137.T10 pinned 404: friendly 'published yet?' abort"
+	ladder ok "installer-mocked.T10 pinned 404: friendly 'published yet?' abort"
 else
-	ladder no "b137.T10 pinned 404: friendly 'published yet?' abort (rc=$CASE_RC)"
+	ladder no "installer-mocked.T10 pinned 404: friendly 'published yet?' abort (rc=$CASE_RC)"
 fi
 
 # T11 — checksums file lacks the archive's entry: abort BEFORE shasum.
 run_case t11 K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v5.5.5
 if [ "$CASE_RC" -ne 0 ] && has 'no entry for' && no_exec; then
-	ladder ok "b137.T11 missing checksum entry: hard-fail before shasum, nothing executed"
+	ladder ok "installer-mocked.T11 missing checksum entry: hard-fail before shasum, nothing executed"
 else
-	ladder no "b137.T11 missing checksum entry: hard-fail before shasum, nothing executed (rc=$CASE_RC)"
+	ladder no "installer-mocked.T11 missing checksum entry: hard-fail before shasum, nothing executed (rc=$CASE_RC)"
 fi
 
 # T12 — truncated stream executes nothing (last line dropped + mid-file cut).
@@ -439,26 +439,26 @@ for n in $((total - 1)) $((total / 2)); do
 	fi
 done
 if $t12_ok; then
-	ladder ok "b137.T12 truncated stream (last-line + mid-file cuts): zero side effects"
+	ladder ok "installer-mocked.T12 truncated stream (last-line + mid-file cuts): zero side effects"
 else
-	ladder no "b137.T12 truncated stream (last-line + mid-file cuts): zero side effects"
+	ladder no "installer-mocked.T12 truncated stream (last-line + mid-file cuts): zero side effects"
 fi
 
 # T13 — version normalization: the unprefixed form resolves the v-tag + assets.
 run_case t13 K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=9.9.9
 if [ "$CASE_RC" -eq 0 ] && sudo_ran && k3sm_ran && has 'k3sm_9.9.9_darwin_arm64.tar.gz'; then
-	ladder ok "b137.T13 unprefixed version normalizes to the v-tag and installs"
+	ladder ok "installer-mocked.T13 unprefixed version normalizes to the v-tag and installs"
 else
-	ladder no "b137.T13 unprefixed version normalizes to the v-tag and installs (rc=$CASE_RC)"
+	ladder no "installer-mocked.T13 unprefixed version normalizes to the v-tag and installs (rc=$CASE_RC)"
 fi
 
 # T14 — cached sudo timestamp (sudo -n succeeds): the banner STILL precedes
 # the first sudo invocation — consent never depends on the password prompt.
 run_case t14 K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v9.9.9 SUDO_N_EXIT=0
 if [ "$CASE_RC" -eq 0 ] && banner_before_sudo && sudo_ran; then
-	ladder ok "b137.T14 cached-sudo path: pre-escalation banner precedes every sudo line"
+	ladder ok "installer-mocked.T14 cached-sudo path: pre-escalation banner precedes every sudo line"
 else
-	ladder no "b137.T14 cached-sudo path: pre-escalation banner precedes every sudo line (rc=$CASE_RC)"
+	ladder no "installer-mocked.T14 cached-sudo path: pre-escalation banner precedes every sudo line (rc=$CASE_RC)"
 fi
 
 # T15 — the pre-stable channel: no stable release, so releases/latest resolves
@@ -467,18 +467,18 @@ fi
 run_case t15 K3SM_INSTALL_BASE_URL="$BASE_PRE"
 if [ "$CASE_RC" -eq 0 ] && sudo_ran && k3sm_ran \
 	&& has 'k3sm_7.7.7_darwin_arm64.tar.gz' && ! has '4.4.4'; then
-	ladder ok "b137.T15 pre-stable fallback: newest prerelease by published_at, not by position"
+	ladder ok "installer-mocked.T15 pre-stable fallback: newest prerelease by published_at, not by position"
 else
-	ladder no "b137.T15 pre-stable fallback: newest prerelease by published_at, not by position (rc=$CASE_RC)"
+	ladder no "installer-mocked.T15 pre-stable fallback: newest prerelease by published_at, not by position (rc=$CASE_RC)"
 fi
 
 # T16 — a path-traversing tag from the releases API is refused outright; it is
 # never quoted into a download URL or an asset name.
 run_case t16 K3SM_INSTALL_BASE_URL="$BASE_BADTAG"
 if [ "$CASE_RC" -ne 0 ] && has 'refusing an unusable release tag' && no_exec; then
-	ladder ok "b137.T16 hostile resolved tag: refused before any fetch, nothing executed"
+	ladder ok "installer-mocked.T16 hostile resolved tag: refused before any fetch, nothing executed"
 else
-	ladder no "b137.T16 hostile resolved tag: refused before any fetch, nothing executed (rc=$CASE_RC)"
+	ladder no "installer-mocked.T16 hostile resolved tag: refused before any fetch, nothing executed (rc=$CASE_RC)"
 fi
 
 # T17/T18 — the CLOSING HINT, which no other case asserts on. The old script
@@ -500,9 +500,9 @@ run_case t17 PATH="$HINT_PATH" \
 if [ "$CASE_RC" -eq 0 ] && sudo_ran && k3sm_ran \
 	&& has 'installed to /Library/k3sm; /usr/local/bin/k3sm is the launcher' \
 	&& ! has 'installed. Try:'; then
-	ladder ok "b137.T17 k3sm NOT on PATH: closing hint names the launcher + the PATH remedy"
+	ladder ok "installer-mocked.T17 k3sm NOT on PATH: closing hint names the launcher + the PATH remedy"
 else
-	ladder no "b137.T17 k3sm NOT on PATH: closing hint names the launcher + the PATH remedy (rc=$CASE_RC)"
+	ladder no "installer-mocked.T17 k3sm NOT on PATH: closing hint names the launcher + the PATH remedy (rc=$CASE_RC)"
 fi
 
 # T18 — k3sm resolvable on PATH (the post-install steady state the symlink
@@ -519,9 +519,9 @@ run_case t18 PATH="$STUBS:$HINT_STUBS:/usr/bin:/bin" \
 if [ "$CASE_RC" -eq 0 ] && sudo_ran && k3sm_ran \
 	&& has 'installed. Try: k3sm status, then k3sm kubectl get nodes' \
 	&& ! has 'is the launcher'; then
-	ladder ok "b137.T18 k3sm ON PATH: closing hint is the runnable one"
+	ladder ok "installer-mocked.T18 k3sm ON PATH: closing hint is the runnable one"
 else
-	ladder no "b137.T18 k3sm ON PATH: closing hint is the runnable one (rc=$CASE_RC)"
+	ladder no "installer-mocked.T18 k3sm ON PATH: closing hint is the runnable one (rc=$CASE_RC)"
 fi
 
 # T19 — k3sm install exits non-zero: recovery hint on stderr never names the
@@ -544,9 +544,9 @@ if [ "$t19_rc" -ne 0 ] \
 	&& grep -qF 'uninstall' "$t19_err" \
 	&& ! grep -qF 'k3sm-install.' "$t19_err" \
 	&& [ -z "$t19_stage_left" ]; then
-	ladder ok "b137.T19 failed k3sm install: recovery hint omits \$STAGE and \$STAGE is cleaned"
+	ladder ok "installer-mocked.T19 failed k3sm install: recovery hint omits \$STAGE and \$STAGE is cleaned"
 else
-	ladder no "b137.T19 failed k3sm install: recovery hint omits \$STAGE and \$STAGE is cleaned (rc=$t19_rc)"
+	ladder no "installer-mocked.T19 failed k3sm install: recovery hint omits \$STAGE and \$STAGE is cleaned (rc=$t19_rc)"
 fi
 
 # T20 — `curl ... | sudo sh` (uid 0 with non-root SUDO_USER=alice): runs
@@ -556,9 +556,9 @@ run_case t20 STUB_ID_U=0 SUDO_USER=alice K3SM_STUB_ENV_LOG="$t20_env" \
 	K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v9.9.9
 if [ "$CASE_RC" -eq 0 ] && ! grep -qE '^sudo ' "$OUT" && k3sm_ran \
 	&& grep -qxF 'SUDO_USER=alice' "$t20_env" && staging_gone; then
-	ladder ok "b137.T20 uid 0 + SUDO_USER=alice: skips inner sudo and preserves SUDO_USER=alice"
+	ladder ok "installer-mocked.T20 uid 0 + SUDO_USER=alice: skips inner sudo and preserves SUDO_USER=alice"
 else
-	ladder no "b137.T20 uid 0 + SUDO_USER=alice: skips inner sudo and preserves SUDO_USER=alice (rc=$CASE_RC)"
+	ladder no "installer-mocked.T20 uid 0 + SUDO_USER=alice: skips inner sudo and preserves SUDO_USER=alice (rc=$CASE_RC)"
 fi
 
 # T21 — uid 0 from a root shell (SUDO_USER=root or empty/unset): fails fast
@@ -570,9 +570,9 @@ if [ "$rc_21a" -ne 0 ] && has 'root shell' && no_exec && staging_gone; then ok_2
 run_case t21b STUB_ID_U=0 SUDO_USER="" \
 	K3SM_INSTALL_BASE_URL="$BASE_OK" K3SM_INSTALL_VERSION=v9.9.9
 if $ok_21a && [ "$CASE_RC" -ne 0 ] && has 'root shell' && no_exec && staging_gone; then
-	ladder ok "b137.T21 uid 0 + SUDO_USER=root or unset: fails fast before k3sm install"
+	ladder ok "installer-mocked.T21 uid 0 + SUDO_USER=root or unset: fails fast before k3sm install"
 else
-	ladder no "b137.T21 uid 0 + SUDO_USER=root or unset: fails fast before k3sm install (rc_root=$rc_21a, rc_unset=$CASE_RC)"
+	ladder no "installer-mocked.T21 uid 0 + SUDO_USER=root or unset: fails fast before k3sm install (rc_root=$rc_21a, rc_unset=$CASE_RC)"
 fi
 
 # T22 — HTTPS BASE_URL pins curl to --proto '=https' --proto-redir '=https'.
@@ -602,9 +602,9 @@ run_case t22 PATH="$CURL_STUBS:$STUBS:/usr/bin:/bin" \
 if [ "$CASE_RC" -eq 0 ] \
 	&& grep -qF -- '--proto =https --proto-redir =https' "$CURL_LOG" \
 	&& no_exec; then
-	ladder ok "b137.T22 https BASE_URL: curl pinned with --proto '=https' --proto-redir '=https'"
+	ladder ok "installer-mocked.T22 https BASE_URL: curl pinned with --proto '=https' --proto-redir '=https'"
 else
-	ladder no "b137.T22 https BASE_URL: curl pinned with --proto '=https' --proto-redir '=https' (rc=$CASE_RC)"
+	ladder no "installer-mocked.T22 https BASE_URL: curl pinned with --proto '=https' --proto-redir '=https' (rc=$CASE_RC)"
 fi
 
 echo "----------------------------------------"

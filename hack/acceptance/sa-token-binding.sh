@@ -58,12 +58,12 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm SA token binding acceptance (projected SA tokens bound to their Pod object)"
 
-# ---- b226.0 — the gate parses and both wiring sources exist -----------------
+# ---- sa-token-binding.0 — the gate parses and both wiring sources exist -----------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$RESOLVER" ] || b0=no
 [ -f "$RUNTIMED" ] || b0=no
-ladder "$b0" "b226.0  gate parses (bash -n) + pkg/provider/{resolver,runtimed}.go present"
+ladder "$b0" "sa-token-binding.0  gate parses (bash -n) + pkg/provider/{resolver,runtimed}.go present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "SA token binding: the gate or its wiring source is missing/unparseable — nothing else can run" >&2
@@ -71,7 +71,7 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b226.1 — the EXACT pod-object reference -------------------------------
+# ---- sa-token-binding.1 — the EXACT pod-object reference -------------------------------
 # All four fields, pinned individually. Dropping any ONE of them is the shape of
 # the near-miss this item exists to prevent, so a single grep over the whole
 # literal would not distinguish "bound to the pod" from "bound to something".
@@ -81,9 +81,9 @@ grep -qE 'Kind:[[:space:]]+"Pod",' "$RESOLVER" || ref=no
 grep -qE 'APIVersion:[[:space:]]+"v1",' "$RESOLVER" || ref=no
 grep -qE 'Name:[[:space:]]+id\.name,' "$RESOLVER" || ref=no
 grep -qE 'UID:[[:space:]]+id\.uid,' "$RESOLVER" || ref=no
-ladder "$ref" "b226.1  ServiceAccountToken sets BoundObjectRef{Kind:Pod, APIVersion:v1, Name:<pod>, UID:<pod>}"
+ladder "$ref" "sa-token-binding.1  ServiceAccountToken sets BoundObjectRef{Kind:Pod, APIVersion:v1, Name:<pod>, UID:<pod>}"
 
-# ---- b226.2 — fail-closed, on the ONLY pod-identity mint path --------------
+# ---- sa-token-binding.2 — fail-closed, on the ONLY pod-identity mint path --------------
 # The sentinel plus its early return, and the CreateToken call sites in the shipped
 # (non-test) tree. A second POD-identity mint site would be a second chance to emit
 # an unbound token, invisible to every assertion above. Exactly three sites ship, and
@@ -104,12 +104,12 @@ grep -qE 'errNoPodIdentity = errors\.New\(' "$RESOLVER" || fc=no
 grep -qE 'return "", fmt\.Errorf\("mint token in namespace %s: %w", namespace, errNoPodIdentity\)' "$RESOLVER" || fc=no
 # `|| true` on the pipeline, not laziness: under `set -o pipefail` a grep that
 # matches NOTHING exits 1 and would abort the gate mid-ladder — and zero matches is
-# a verdict here (b226.3 asserts exactly that), not an error.
+# a verdict here (sa-token-binding.3 asserts exactly that), not an error.
 mint_sites="$( { grep -rn --include='*.go' '\.CreateToken(' "$K3SM_ROOT/pkg" "$K3SM_ROOT/cmd" 2>/dev/null || true; } | { grep -v '_test\.go:' || true; } | cut -d: -f1 | sed "s|^$K3SM_ROOT/||" | sort | tr '\n' ' ' | sed 's/ $//')"
 [ "$mint_sites" = "cmd/k3sm/registrybuilder.go pkg/addons/manifestidentity.go pkg/provider/resolver.go" ] || fc=no
-ladder "$fc" "b226.2  errNoPodIdentity fails the mint closed; the ONLY CreateToken sites are the pod-bound mint + the manifest reconciler's own identity + the registry builder token (found: ${mint_sites:-none})"
+ladder "$fc" "sa-token-binding.2  errNoPodIdentity fails the mint closed; the ONLY CreateToken sites are the pod-bound mint + the manifest reconciler's own identity + the registry builder token (found: ${mint_sites:-none})"
 
-# ---- b226.3 — the identity is threaded at BOTH provider seams ---------------
+# ---- sa-token-binding.3 — the identity is threaded at BOTH provider seams ---------------
 # CreatePod and UpdatePod both bind it; the earlier name-only carrier
 # (withServiceAccount / serviceAccountFromContext) must be GONE, since leaving it
 # reachable leaves a route to a mint with no pod object in scope.
@@ -119,15 +119,15 @@ grep -qE 'func withPodIdentity\(ctx context\.Context, pod \*corev1\.Pod\) contex
 grep -qE 'func podIdentityFromContext\(ctx context\.Context\) \(podIdentity, bool\)' "$RESOLVER" || thread=no
 stale="$( { grep -rn --include='*.go' -e 'withServiceAccount' -e 'serviceAccountFromContext' "$K3SM_ROOT/pkg" "$K3SM_ROOT/cmd" 2>/dev/null || true; } | wc -l | tr -d ' ')"
 [ "$stale" = 0 ] || thread=no
-ladder "$thread" "b226.3  CreatePod+UpdatePod both bind withPodIdentity; the name-only carrier is gone (stale refs: $stale)"
+ladder "$thread" "sa-token-binding.3  CreatePod+UpdatePod both bind withPodIdentity; the name-only carrier is gone (stale refs: $stale)"
 
-# ---- b226.4 — the partial-reference guard is not a silent fallback ----------
+# ---- sa-token-binding.4 — the partial-reference guard is not a silent fallback ----------
 # podIdentityFromContext reports NOT-ok for an identity missing either half of the
 # reference. Were it to fall back to a name-only identity, the resolver would mint
 # a ref with an empty UID — the exact weaker binding this item rejects.
 guard=ok
 grep -qE 'if !ok \|\| id\.name == "" \|\| id\.uid == "" \{' "$RESOLVER" || guard=no
-ladder "$guard" "b226.4  a partial pod identity (missing name or UID) fails closed, never degrades to a weaker ref"
+ladder "$guard" "sa-token-binding.4  a partial pod identity (missing name or UID) fails closed, never degrades to a weaker ref"
 
 # ---- Go leg runner (GOARCH=arm64 CGO_ENABLED=1) ----------------------------
 GOFLAGS_ENV=(env GOARCH=arm64 CGO_ENABLED=1)
@@ -157,15 +157,15 @@ run_test() {
 	fi
 }
 
-# ---- b226.5 — the binding matrix -------------------------------------------
+# ---- sa-token-binding.5 — the binding matrix -------------------------------------------
 # CreatePod and UpdatePod each bind the exact ref, an SA-less pod still binds to
 # its pod object, and the no-identity call errors having minted nothing.
-run_test "b226.5" 4 TestProjectedTokenBoundToPod ./pkg/provider/
+run_test "sa-token-binding.5" 4 TestProjectedTokenBoundToPod ./pkg/provider/
 
-# ---- b226.6 — the in-pod-API surface is not regressed ------------------
+# ---- sa-token-binding.6 — the in-pod-API surface is not regressed ------------------
 # The binding rides the same carrier that selects the pod's ServiceAccount; this
 # leg is what keeps the SA-selection half honest while the pod-object half lands.
-run_test "b226.6" 4 TestM2_InPodKubectl ./pkg/provider/
+run_test "sa-token-binding.6" 4 TestM2_InPodKubectl ./pkg/provider/
 
 # ============================================================================
 # LAB TIER — the live apiserver semantics (K3SM_LAB=1, a dev Mac).
@@ -175,10 +175,10 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	echo "----------------------------------------"
 	echo "LAB tier (set K3SM_LAB=1 on a dev Mac to run):"
-	lab_pending "b226.L1  a Running pod's projected token authenticates (kubectl auth whoami / TokenReview says authenticated)"
-	lab_pending "b226.L2  after the pod is deleted the SAME token is REJECTED well before its TTL (RED before: it still authenticates on origin/main)"
-	lab_pending "b226.L3  a TokenReview of the live token reports the authentication.kubernetes.io/pod-name and pod-uid extras (RED before: absent)"
-	lab_pending "b226.L4  the pod-uid extra equals the creating pod's metadata.uid (the exact binding, not merely a bound-ness flag)"
+	lab_pending "sa-token-binding.L1  a Running pod's projected token authenticates (kubectl auth whoami / TokenReview says authenticated)"
+	lab_pending "sa-token-binding.L2  after the pod is deleted the SAME token is REJECTED well before its TTL (RED before: it still authenticates on origin/main)"
+	lab_pending "sa-token-binding.L3  a TokenReview of the live token reports the authentication.kubernetes.io/pod-name and pod-uid extras (RED before: absent)"
+	lab_pending "sa-token-binding.L4  the pod-uid extra equals the creating pod's metadata.uid (the exact binding, not merely a bound-ness flag)"
 else
 	# The live datapath. Boots `k3sm server` via the shared clusterup library; the
 	# operator applies a projected-token pod, reads its in-pod token, and runs the
@@ -187,18 +187,18 @@ else
 	# never exercised in hack/ci.sh.
 	LIB="$K3SM_ROOT/hack/lib/clusterup.sh"
 	if [ ! -f "$LIB" ]; then
-		ladder no "b226.L0  hack/lib/clusterup.sh present (required for the live tier)"
+		ladder no "sa-token-binding.L0  hack/lib/clusterup.sh present (required for the live tier)"
 	else
 		# shellcheck source=/dev/null
 		. "$LIB"
 		echo "----------------------------------------"
 		echo "LAB tier: booting a single-node cluster (this mutates lo0/datastore on this Mac)"
 		if cluster_up; then
-			ladder ok "b226.L0  single-node cluster up"
-			lab_pending "b226.L1-L4  apply a projected-SA-token pod, read /var/run/secrets/kubernetes.io/serviceaccount/token, TokenReview it before and after deleting the pod (operator step; see the header)"
+			ladder ok "sa-token-binding.L0  single-node cluster up"
+			lab_pending "sa-token-binding.L1-L4  apply a projected-SA-token pod, read /var/run/secrets/kubernetes.io/serviceaccount/token, TokenReview it before and after deleting the pod (operator step; see the header)"
 			cluster_down || true
 		else
-			ladder no "b226.L0  single-node cluster up (cluster_up failed — see output above)"
+			ladder no "sa-token-binding.L0  single-node cluster up (cluster_up failed — see output above)"
 			cluster_down || true
 		fi
 	fi

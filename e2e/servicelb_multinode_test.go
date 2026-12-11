@@ -54,21 +54,21 @@ import (
 func TestNodePoolSelection(t *testing.T) {
 	c := Up(t)
 	ctx := context.Background()
-	node := b416ServerNode(t, c)
+	node := servicelbServerNode(t, c)
 
 	t.Run("report channel: own Node patch allowed, other Node denied, heartbeat keeps it", func(t *testing.T) {
 		cfg, ok := nodeIdentityConfig(t, node)
 		if !ok {
 			t.Fatalf("no signing CA under K3SM_WORK_DIR=%q; this leg mints the node identity from it", serverWorkDir())
 		}
-		cfg.UserAgent = "k3sm-e2e-b416"
+		cfg.UserAgent = "k3sm-e2e-servicelb-multinode-pools"
 		ncs, err := kubernetes.NewForConfig(cfg)
 		if err != nil {
 			t.Fatalf("build the node identity client: %v", err)
 		}
 
 		// Another Node, created as admin, for the cross-node denial.
-		other := fmt.Sprintf("b416-other-%d", time.Now().Unix())
+		other := fmt.Sprintf("servicelb-multinode-pools-other-%d", time.Now().Unix())
 		if _, err := c.Client.CoreV1().Nodes().Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: other}}, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("create node %s: %v", other, err)
 		}
@@ -78,7 +78,7 @@ func TestNodePoolSelection(t *testing.T) {
 			_, _ = c.Client.CoreV1().Nodes().Patch(context.Background(), node, types.MergePatchType, patch, metav1.PatchOptions{})
 		})
 
-		value := fmt.Sprintf("e2e-%d;default/b416:uid-1", time.Now().UnixNano())
+		value := fmt.Sprintf("e2e-%d;default/servicelb-multinode-pools:uid-1", time.Now().UnixNano())
 		if err := svclb.PatchBoundReport(ctx, ncs, node, value); err != nil {
 			t.Fatalf("as system:node:%s, patch %s on its OWN Node: %v (want allowed: the Node authorizer and NodeRestriction admit a node's annotation patch on itself)", node, svclb.BoundAnnotation, err)
 		}
@@ -95,13 +95,13 @@ func TestNodePoolSelection(t *testing.T) {
 		}
 
 		// The node never writes a Service: neither the stamp nor the status.
-		svcName := fmt.Sprintf("b416-%d", time.Now().Unix())
+		svcName := fmt.Sprintf("servicelb-multinode-pools-%d", time.Now().Unix())
 		svc := &corev1.Service{
 			ObjectMeta: metav1.ObjectMeta{Name: svcName, Namespace: conformanceNS},
 			Spec: corev1.ServiceSpec{
 				Type:     corev1.ServiceTypeClusterIP,
 				Ports:    []corev1.ServicePort{{Port: 18080, Protocol: corev1.ProtocolTCP}},
-				Selector: map[string]string{"app": "b416-none"},
+				Selector: map[string]string{"app": "servicelb-multinode-pools-none"},
 			},
 		}
 		if _, err := c.Client.CoreV1().Services(conformanceNS).Create(ctx, svc, metav1.CreateOptions{}); err != nil {
@@ -141,11 +141,11 @@ func TestNodePoolSelection(t *testing.T) {
 	})
 }
 
-// b416ServerNode is the server node under test: $K3SM_B416_NODE, or the
+// servicelbServerNode is the server node under test: $K3SM_SERVICELB_MULTINODE_POOLS_NODE, or the
 // cluster's only node when it has exactly one.
-func b416ServerNode(t *testing.T, c *Cluster) string {
+func servicelbServerNode(t *testing.T, c *Cluster) string {
 	t.Helper()
-	if n := os.Getenv("K3SM_B416_NODE"); n != "" {
+	if n := os.Getenv("K3SM_SERVICELB_MULTINODE_POOLS_NODE"); n != "" {
 		return n
 	}
 	nodes, err := c.Client.CoreV1().Nodes().List(context.Background(), metav1.ListOptions{})
@@ -153,7 +153,7 @@ func b416ServerNode(t *testing.T, c *Cluster) string {
 		t.Fatalf("list nodes: %v", err)
 	}
 	if len(nodes.Items) != 1 {
-		t.Fatalf("set K3SM_B416_NODE: the cluster has %d nodes, so the server node is ambiguous", len(nodes.Items))
+		t.Fatalf("set K3SM_SERVICELB_MULTINODE_POOLS_NODE: the cluster has %d nodes, so the server node is ambiguous", len(nodes.Items))
 	}
 	return nodes.Items[0].Name
 }

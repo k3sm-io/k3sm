@@ -75,9 +75,9 @@ if [ "${1:-}" = "--after-uninstall" ]; then
 	echo "==> resolver floor acceptance, after uninstall"
 	if ! grep -q "nameserver\[[0-9]*\] : $DNS_VIP\$" <<<"$(scutil --dns)" \
 		&& grep -q "No such key" <<<"$(printf 'show %s\n' "$STORE_KEY" | scutil)"; then
-		ladder ok "b243-6  scutil --dns clean after uninstall (no resolver at $DNS_VIP, $STORE_KEY gone)"
+		ladder ok "resolver-floor-6  scutil --dns clean after uninstall (no resolver at $DNS_VIP, $STORE_KEY gone)"
 	else
-		ladder no "b243-6  scutil --dns clean after uninstall (a resolver at $DNS_VIP or $STORE_KEY remains)"
+		ladder no "resolver-floor-6  scutil --dns clean after uninstall (a resolver at $DNS_VIP or $STORE_KEY remains)"
 	fi
 	finish
 	exit 0
@@ -98,12 +98,12 @@ kc get --raw /healthz >/dev/null || { echo "cluster at \$KUBECONFIG is not servi
 # deleted can never match this run's checks. The cleanup and the port table
 # below use the same names.
 RUN="$(date +%s)"
-POD_SH="b243-sh-$RUN"
-POD_SCRIPT="b243-script-$RUN"
-POD_ENV="b243-env-$RUN"
-POD_PY="b243-py-$RUN"
+POD_SH="resolver-floor-sh-$RUN"
+POD_SCRIPT="resolver-floor-script-$RUN"
+POD_ENV="resolver-floor-env-$RUN"
+POD_PY="resolver-floor-py-$RUN"
 PODS=("$POD_SH" "$POD_SCRIPT" "$POD_ENV" "$POD_PY")
-ENTRYPOINT_CM="b243-entrypoint-$RUN"
+ENTRYPOINT_CM="resolver-floor-entrypoint-$RUN"
 cleanup() {
 	for p in "${PODS[@]}"; do
 		kc delete pod "$p" -n "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -159,11 +159,11 @@ data:
 EOF
 
 # native_pod <name> <json argv> [<configmap>] - a host-binary pod in $NS on
-# $NODE_NAME; with a ConfigMap, it is mounted at /b243 with mode 0755.
+# $NODE_NAME; with a ConfigMap, it is mounted at /resolver-floor with mode 0755.
 native_pod() {
 	local mount=""
 	if [ -n "${3:-}" ]; then
-		mount="    volumeMounts: [{name: entry, mountPath: /b243}]
+		mount="    volumeMounts: [{name: entry, mountPath: /resolver-floor}]
   volumes: [{name: entry, configMap: {name: $3, defaultMode: 0755}}]"
 	fi
 	kc apply -f - >/dev/null <<EOF
@@ -183,7 +183,7 @@ $mount
 EOF
 }
 native_pod "$POD_SH" "[\"/bin/sh\", \"-c\", \"$(body "$POD_SH" 18431)\"]"
-native_pod "$POD_SCRIPT" '["/b243/entrypoint.sh"]' "$ENTRYPOINT_CM"
+native_pod "$POD_SCRIPT" '["/resolver-floor/entrypoint.sh"]' "$ENTRYPOINT_CM"
 native_pod "$POD_ENV" "[\"/usr/bin/env\", \"B243=1\", \"/bin/sh\", \"-c\", \"$(body "$POD_ENV" 18433)\"]"
 native_pod "$POD_PY" '["/usr/bin/python3", "-c", "import time; time.sleep(3600)"]'
 
@@ -211,9 +211,9 @@ for spec in "$POD_SH:18431" "$POD_SCRIPT:18432" "$POD_ENV:18433"; do
 		sleep 2
 	done
 	if [ "$ready" = yes ] && resolved "$logs"; then
-		ladder ok "b243-1a $pod resolves kubernetes.default.svc and the single-label kubernetes"
+		ladder ok "resolver-floor-1a $pod resolves kubernetes.default.svc and the single-label kubernetes"
 	else
-		ladder no "b243-1a $pod resolves kubernetes.default.svc and the single-label kubernetes (ready=$ready, logs: $(tr '\n' ' ' <<<"$logs" | cut -c1-200))"
+		ladder no "resolver-floor-1a $pod resolves kubernetes.default.svc and the single-label kubernetes (ready=$ready, logs: $(tr '\n' ' ' <<<"$logs" | cut -c1-200))"
 	fi
 	pod_ip="$(kc get pod "$pod" -n "$NS" -o jsonpath='{.status.podIP}' 2>/dev/null || true)"
 	bound=no
@@ -224,9 +224,9 @@ for spec in "$POD_SH:18431" "$POD_SCRIPT:18432" "$POD_ENV:18433"; do
 		done
 	fi
 	if [ "$bound" = yes ]; then
-		ladder ok "b243-1b $pod listener bound to its own pod IP $pod_ip:$port"
+		ladder ok "resolver-floor-1b $pod listener bound to its own pod IP $pod_ip:$port"
 	else
-		ladder no "b243-1b $pod listener bound to its own pod IP ${pod_ip:-?}:$port (listeners on :$port: $(netstat -an -p tcp | awk '$NF=="LISTEN"{print $4}' | grep "\.$port\$" | tr '\n' ' '))"
+		ladder no "resolver-floor-1b $pod listener bound to its own pod IP ${pod_ip:-?}:$port (listeners on :$port: $(netstat -an -p tcp | awk '$NF=="LISTEN"{print $4}' | grep "\.$port\$" | tr '\n' ' '))"
 	fi
 done
 
@@ -241,9 +241,9 @@ for _ in $(seq 1 30); do
 	sleep 2
 done
 if [ "$ev" = "Warning" ]; then
-	ladder ok "b243-2  /usr/bin/python3 pod has one ShimInactive Warning Event"
+	ladder ok "resolver-floor-2  /usr/bin/python3 pod has one ShimInactive Warning Event"
 else
-	ladder no "b243-2  /usr/bin/python3 pod has one ShimInactive Warning Event (got types: '${ev:-none}')"
+	ladder no "resolver-floor-2  /usr/bin/python3 pod has one ShimInactive Warning Event (got types: '${ev:-none}')"
 fi
 
 # 3. The host resolves the apiserver FQDN with no shim at all.
@@ -253,30 +253,30 @@ fi
 api_ip="$(kc get svc kubernetes -n default -o jsonpath='{.spec.clusterIP}')"
 curl_out="$(PATH="/opt/homebrew/bin:$PATH" curl -sv --connect-timeout 3 -m 5 -k "https://kubernetes.default.svc.$CLUSTER_DOMAIN/" 2>&1 || true)"
 if grep -qF "Trying $api_ip:" <<<"$curl_out" || grep -qF "($api_ip)" <<<"$(grep 'Connected to' <<<"$curl_out")"; then
-	ladder ok "b243-3  host curl resolves kubernetes.default.svc.$CLUSTER_DOMAIN -> $api_ip"
+	ladder ok "resolver-floor-3  host curl resolves kubernetes.default.svc.$CLUSTER_DOMAIN -> $api_ip"
 else
-	ladder no "b243-3  host curl resolves kubernetes.default.svc.$CLUSTER_DOMAIN -> $api_ip"
+	ladder no "resolver-floor-3  host curl resolves kubernetes.default.svc.$CLUSTER_DOMAIN -> $api_ip"
 fi
 
 # 4. The entry is in the host resolver configuration and adds no search list.
 if supplemental_at_vip svc && supplemental_at_vip "$CLUSTER_DOMAIN"; then
-	ladder ok "b243-4a scutil --dns: supplemental resolvers for svc and $CLUSTER_DOMAIN at $DNS_VIP"
+	ladder ok "resolver-floor-4a scutil --dns: supplemental resolvers for svc and $CLUSTER_DOMAIN at $DNS_VIP"
 else
-	ladder no "b243-4a scutil --dns: supplemental resolvers for svc and $CLUSTER_DOMAIN at $DNS_VIP"
+	ladder no "resolver-floor-4a scutil --dns: supplemental resolvers for svc and $CLUSTER_DOMAIN at $DNS_VIP"
 fi
 if ! grep -Eq "^(search|domain).*(svc|$CLUSTER_DOMAIN)" /etc/resolv.conf; then
-	ladder ok "b243-4b /etc/resolv.conf gains no cluster search domain"
+	ladder ok "resolver-floor-4b /etc/resolv.conf gains no cluster search domain"
 else
-	ladder no "b243-4b /etc/resolv.conf gains no cluster search domain ($(grep -E '^(search|domain)' /etc/resolv.conf))"
+	ladder no "resolver-floor-4b /etc/resolv.conf gains no cluster search domain ($(grep -E '^(search|domain)' /etc/resolv.conf))"
 fi
 
 # 5. k3sm status sees both.
 status_json="$(k3sm status -o json 2>/dev/null || true)"
 for row in node-resolver shadow-shells; do
 	if python3 -c 'import json,sys; r={x["name"]:x for x in json.load(sys.stdin)["rows"]}; sys.exit(0 if r.get(sys.argv[1],{}).get("severity")=="ok" else 1)' "$row" <<<"$status_json" 2>/dev/null; then
-		ladder ok "b243-5  k3sm status: $row ok"
+		ladder ok "resolver-floor-5  k3sm status: $row ok"
 	else
-		ladder no "b243-5  k3sm status: $row ok"
+		ladder no "resolver-floor-5  k3sm status: $row ok"
 	fi
 done
 

@@ -31,11 +31,11 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm privilege-model doc acceptance (privilege-model.md: uninstall flushes the mesh pf anchor)"
 
-# ---- b374.0 — the gate parses and its source exists -------------------------
+# ---- privilege-model-doc.0 — the gate parses and its source exists -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$DOC" ] || b0=no
-ladder "$b0" "b374.0  gate parses (bash -n) + docs/privilege-model.md present"
+ladder "$b0" "privilege-model-doc.0  gate parses (bash -n) + docs/privilege-model.md present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "privilege-model doc: the gate or its source is missing/unparseable — nothing else can run" >&2
@@ -43,23 +43,23 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b374.1 — the stale "anchor is not removed" claim is gone ---------------
+# ---- privilege-model-doc.1 — the stale "anchor is not removed" claim is gone ---------------
 stale=ok
 grep -qi 'anchor is not removed' "$DOC" && stale=no
 grep -qi 'does .\{0,4\}not\* flush all privileged state' "$DOC" && stale=no
 grep -qi 'flush the anchor by hand' "$DOC" && stale=no
-ladder "$stale" "b374.1  the stale not-removed / does-not-flush claim is gone"
+ladder "$stale" "privilege-model-doc.1  the stale not-removed / does-not-flush claim is gone"
 
-# ---- b374.2 — the corrected sentence: uninstall flushes the anchor ----------
+# ---- privilege-model-doc.2 — the corrected sentence: uninstall flushes the anchor ----------
 fixed=ok
 grep -qi 'flushes the mesh' "$DOC" || fixed=no
 grep -qF 'io.k3sm.mesh' "$DOC" || fixed=no
 grep -qi 'best-effort backstop' "$DOC" || fixed=no
 grep -qi 'pfctl.*failure is reported' "$DOC" || fixed=no
 grep -qi 'never stops the rest of uninstall' "$DOC" || fixed=no
-ladder "$fixed" "b374.2  the corrected sentence names the best-effort pfctl flush and its failure handling"
+ladder "$fixed" "privilege-model-doc.2  the corrected sentence names the best-effort pfctl flush and its failure handling"
 
-# ---- b374.3: the doc states who owns pf's enable state --------------------
+# ---- privilege-model-doc.3: the doc states who owns pf's enable state --------------------
 # Joined into one line first: the sentence legitimately wraps across the
 # markdown source's soft line breaks, and a per-line grep would be fooled by
 # reflowing prose that says nothing at all. The resolved sentence: k3sm never
@@ -68,24 +68,24 @@ deferred=ok
 JOINED="$(tr '\n' ' ' < "$DOC" | tr -s ' ')"
 grep -qi 'never enables, disables or configures' <<<"$JOINED" || deferred=no
 grep -qi 'whatever the Mac.s owner set' <<<"$JOINED" || deferred=no
-ladder "$deferred" "b374.3  the doc states k3sm never enables or configures pf"
+ladder "$deferred" "privilege-model-doc.3  the doc states k3sm never enables or configures pf"
 
-# ---- b374.4 — the workspace voice lint, fatal-only --------------------------
+# ---- privilege-model-doc.4 — the workspace voice lint, fatal-only --------------------------
 v=ok
 if [ -z "$VOICE_LINT" ] || [ ! -f "$VOICE_LINT" ]; then
-	echo "SKIP  b374.4  voice lint not named (set K3SM_VOICE_LINT); the workspace ci owns it at publish"
+	echo "SKIP  privilege-model-doc.4  voice lint not named (set K3SM_VOICE_LINT); the workspace ci owns it at publish"
 	v=skip
 else
-	if ! bash "$VOICE_LINT" --stdin --tier source --as docs/privilege-model.md < "$DOC" >/tmp/b374-voice.$$ 2>&1; then
+	if ! bash "$VOICE_LINT" --stdin --tier source --as docs/privilege-model.md < "$DOC" >/tmp/privilege-model-doc-voice.$$ 2>&1; then
 		v=no
 		echo "  ---- voice lint output ----"
-		sed 's/^/  /' /tmp/b374-voice.$$
+		sed 's/^/  /' /tmp/privilege-model-doc-voice.$$
 		echo "  ----------------------------"
 	fi
-	rm -f /tmp/b374-voice.$$
+	rm -f /tmp/privilege-model-doc-voice.$$
 fi
 if [ "$v" != skip ]; then
-	ladder "$v" "b374.4  the voice lint reports no fatal finding over the changed file"
+	ladder "$v" "privilege-model-doc.4  the voice lint reports no fatal finding over the changed file"
 fi
 
 echo "----------------------------------------"

@@ -7,10 +7,10 @@
 # through runtimed's PullArtifact, and a wasm artifact carrying any other
 # layer type is refused.
 #
-#   b1381.1  runtimed pkg/artifact: a wasm module is accepted, with or without
+#   wasm-oci-artifacts.1  runtimed pkg/artifact: a wasm module is accepted, with or without
 #            an artifactType, and recorded under the wasm config type; the
 #            model allow-set is unchanged beside it.
-#   b1381.2  runtimed pkg/artifact: a non-wasm layer in a wasm artifact,
+#   wasm-oci-artifacts.2  runtimed pkg/artifact: a non-wasm layer in a wasm artifact,
 #            alone or beside a module, is refused with a typed error before
 #            any blob is fetched; a wasm manifest with no layer is refused.
 #
@@ -70,14 +70,14 @@ runtimed=""
 bash -n "$SELF" || b0=no
 runtimed="$(sibling_dir "$K3SM_ROOT" k3sm.io/runtimed)" || { echo "    k3sm.io/runtimed does not resolve to a workspace checkout; run with GOWORK naming a go.work that uses ../runtimed" >&2; b0=no; }
 [ -z "$runtimed" ] || [ -f "$runtimed/pkg/artifact/artifact.go" ] || b0=no
-ladder "$b0" "b1381.0  gate parses (bash -n), runtimed resolves through go.work, pkg/artifact exists${runtimed:+ ($runtimed)}"
+ladder "$b0" "wasm-oci-artifacts.0  gate parses (bash -n), runtimed resolves through go.work, pkg/artifact exists${runtimed:+ ($runtimed)}"
 if [ "$b0" != ok ]; then
 	echo "B1381: $PASS passed, $FAIL failed, $PENDING pending" >&2
 	exit 1
 fi
 
-ladder "$(run "$runtimed" ./pkg/artifact/ TestPullArtifactAcceptsWasmModule)" "b1381.1  runtimed artifact: a wasm module is accepted; the model allow-set is unchanged"
-ladder "$(run "$runtimed" ./pkg/artifact/ TestWasmArtifactRefusesNonWasmLayer)" "b1381.2  runtimed artifact: a non-wasm layer in a wasm artifact is refused, typed"
+ladder "$(run "$runtimed" ./pkg/artifact/ TestPullArtifactAcceptsWasmModule)" "wasm-oci-artifacts.1  runtimed artifact: a wasm module is accepted; the model allow-set is unchanged"
+ladder "$(run "$runtimed" ./pkg/artifact/ TestWasmArtifactRefusesNonWasmLayer)" "wasm-oci-artifacts.2  runtimed artifact: a non-wasm layer in a wasm artifact is refused, typed"
 
 echo "----------------------------------------"
 echo "B1381: $PASS passed, $FAIL failed, $PENDING pending"

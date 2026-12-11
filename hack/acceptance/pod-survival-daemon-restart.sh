@@ -95,13 +95,13 @@ echo "==> pod survival acceptance (node $NODE_NAME, daemon $LABEL)"
 # Per-run pod names, so a previous run's leftover Event or a pod still being
 # deleted can never match this run's checks.
 RUN="$(date +%s)"
-POD="b124-web-$RUN"
-POD_U="b124-uninstall-$RUN"
-POD_2="b124-pair-$RUN"
-NS_BE="b124-be-$RUN"
-POD_BE="b124-besteffort-$RUN"
-ID_A="b124-paira-$RUN"
-ID_B="b124-pairb-$RUN"
+POD="pod-survival-daemon-restart-web-$RUN"
+POD_U="pod-survival-daemon-restart-uninstall-$RUN"
+POD_2="pod-survival-daemon-restart-pair-$RUN"
+NS_BE="pod-survival-daemon-restart-be-$RUN"
+POD_BE="pod-survival-daemon-restart-besteffort-$RUN"
+ID_A="pod-survival-daemon-restart-paira-$RUN"
+ID_B="pod-survival-daemon-restart-pairb-$RUN"
 PORT=18441
 PORT_U=18442
 PORT_A=18443
@@ -192,9 +192,9 @@ for _ in $(seq 1 15); do
 	sleep 2
 done
 if [ "$ready" = yes ] && [ "$bound" = yes ]; then
-	ladder ok "b124-1  $POD Running, listener bound to its pod IP $POD_IP:$PORT"
+	ladder ok "pod-survival-daemon-restart-1  $POD Running, listener bound to its pod IP $POD_IP:$PORT"
 else
-	ladder no "b124-1  $POD Running, listener bound to its pod IP (ready=$ready, bound=$bound, ip=${POD_IP:-?})"
+	ladder no "pod-survival-daemon-restart-1  $POD Running, listener bound to its pod IP (ready=$ready, bound=$bound, ip=${POD_IP:-?})"
 	finish
 fi
 UID_="$(jp "$POD" '{.metadata.uid}')"
@@ -239,15 +239,15 @@ be_exec() {
 	done
 }
 if [ -z "$LR_BE" ] && [ "$QOS_BE" = BestEffort ]; then
-	ladder ok "b124-2g0 $NS_BE has no LimitRange and $POD_BE is BestEffort"
+	ladder ok "pod-survival-daemon-restart-2g0 $NS_BE has no LimitRange and $POD_BE is BestEffort"
 else
-	ladder no "b124-2g0 $NS_BE has no LimitRange and $POD_BE is BestEffort (limitrange='$LR_BE' qosClass='${QOS_BE:-?}')"
+	ladder no "pod-survival-daemon-restart-2g0 $NS_BE has no LimitRange and $POD_BE is BestEffort (limitrange='$LR_BE' qosClass='${QOS_BE:-?}')"
 fi
 be_exec
 if [ "$BE_RC" -eq 0 ] && [ "$BE_OUT" = ok ]; then
-	ladder ok "b124-2g1 kubectl exec into BestEffort $POD_BE before the restart prints ok, exit 0"
+	ladder ok "pod-survival-daemon-restart-2g1 kubectl exec into BestEffort $POD_BE before the restart prints ok, exit 0"
 else
-	ladder no "b124-2g1 kubectl exec into BestEffort $POD_BE before the restart prints ok, exit 0 (exit $BE_RC, output '$BE_OUT')"
+	ladder no "pod-survival-daemon-restart-2g1 kubectl exec into BestEffort $POD_BE before the restart prints ok, exit 0 (exit $BE_RC, output '$BE_OUT')"
 fi
 
 # 2. Restart the node daemon under the live pod.
@@ -271,27 +271,27 @@ while [ $(( $(date +%s) - T_KICK )) -lt 60 ]; do
 	sleep 2
 done
 if [ "$running" = yes ] && [ "$same_rc" = yes ] && [ "$same_cid" = yes ]; then
-	ladder ok "b124-2a $POD Running with restartCount $RC0 and containerID unchanged"
+	ladder ok "pod-survival-daemon-restart-2a $POD Running with restartCount $RC0 and containerID unchanged"
 else
-	ladder no "b124-2a $POD Running with restartCount $RC0 and containerID unchanged (running=$running rc=$(jp "$POD" '{.status.containerStatuses[0].restartCount}') cid-same=$same_cid)"
+	ladder no "pod-survival-daemon-restart-2a $POD Running with restartCount $RC0 and containerID unchanged (running=$running rc=$(jp "$POD" '{.status.containerStatuses[0].restartCount}') cid-same=$same_cid)"
 fi
 if [ "$event" = yes ]; then
-	ladder ok "b124-2b PodReattached Event recorded for $POD"
+	ladder ok "pod-survival-daemon-restart-2b PodReattached Event recorded for $POD"
 else
-	ladder no "b124-2b PodReattached Event recorded for $POD"
+	ladder no "pod-survival-daemon-restart-2b PodReattached Event recorded for $POD"
 fi
 if [ "$still_bound" = yes ] && [ "$answers" = yes ]; then
-	ladder ok "b124-2c listener still bound to $POD_IP:$PORT and answering"
+	ladder ok "pod-survival-daemon-restart-2c listener still bound to $POD_IP:$PORT and answering"
 else
-	ladder no "b124-2c listener still bound to $POD_IP:$PORT and answering (bound=$still_bound answers=$answers)"
+	ladder no "pod-survival-daemon-restart-2c listener still bound to $POD_IP:$PORT and answering (bound=$still_bound answers=$answers)"
 fi
 if [ "$continued" = yes ]; then
-	ladder ok "b124-2d log continues past the restart (tick > $((TICK0 + 3)))"
+	ladder ok "pod-survival-daemon-restart-2d log continues past the restart (tick > $((TICK0 + 3)))"
 else
-	ladder no "b124-2d log continues past the restart (max tick $(max_tick "$POD"), was $TICK0)"
+	ladder no "pod-survival-daemon-restart-2d log continues past the restart (max tick $(max_tick "$POD"), was $TICK0)"
 fi
 # e. Exec into the re-attached pod: its container's shim serves the session.
-EXEC_WANT="b124-exec-$RUN"
+EXEC_WANT="pod-survival-daemon-restart-exec-$RUN"
 exec_out=""; exec_rc=1
 for _ in $(seq 1 15); do
 	exec_rc=0
@@ -300,17 +300,17 @@ for _ in $(seq 1 15); do
 	sleep 2
 done
 if [ "$exec_rc" -eq 0 ] && [ "$exec_out" = "$EXEC_WANT" ]; then
-	ladder ok "b124-2e kubectl exec into the re-attached $POD returns its output, exit 0"
+	ladder ok "pod-survival-daemon-restart-2e kubectl exec into the re-attached $POD returns its output, exit 0"
 else
-	ladder no "b124-2e kubectl exec into the re-attached $POD returns its output, exit 0 (exit $exec_rc, output '$exec_out')"
+	ladder no "pod-survival-daemon-restart-2e kubectl exec into the re-attached $POD returns its output, exit 0 (exit $exec_rc, output '$exec_out')"
 fi
 
 # g. The same BestEffort exec after the restart.
 be_exec
 if [ "$BE_RC" -eq 0 ] && [ "$BE_OUT" = ok ]; then
-	ladder ok "b124-2g  kubectl exec into BestEffort $POD_BE after the restart prints ok, exit 0"
+	ladder ok "pod-survival-daemon-restart-2g  kubectl exec into BestEffort $POD_BE after the restart prints ok, exit 0"
 else
-	ladder no "b124-2g  kubectl exec into BestEffort $POD_BE after the restart prints ok, exit 0 (exit $BE_RC, output '$BE_OUT')"
+	ladder no "pod-survival-daemon-restart-2g  kubectl exec into BestEffort $POD_BE after the restart prints ok, exit 0 (exit $BE_RC, output '$BE_OUT')"
 fi
 kc delete namespace "$NS_BE" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 
@@ -324,9 +324,9 @@ for _ in $(seq 1 15); do
 	sleep 2
 done
 if [ "$reattached" = yes ]; then
-	ladder ok "b124-3a $POD_2 re-attached by the restart (PodReattached Event)"
+	ladder ok "pod-survival-daemon-restart-3a $POD_2 re-attached by the restart (PodReattached Event)"
 else
-	ladder no "b124-3a $POD_2 re-attached by the restart (no PodReattached Event for uid ${UID_2:-?})"
+	ladder no "pod-survival-daemon-restart-3a $POD_2 re-attached by the restart (no PodReattached Event for uid ${UID_2:-?})"
 fi
 IP_2="$(jp "$POD_2" '{.status.podIP}')"
 RC0_A="$(cs "$POD_2" a restartCount)"
@@ -364,34 +364,34 @@ while [ $(( $(date +%s) - T_KILL )) -lt 90 ]; do
 done
 recreates="$(kc get events -n "$NS" --field-selector "involvedObject.name=$POD_2,reason=PodRecreatedAfterReattach" -o jsonpath='{.items[*].type}' 2>/dev/null || true)"
 if [ "$same_pod" = yes ]; then
-	ladder ok "b124-3b $POD_2 kept its uid $UID_2 and pod IP $IP_2"
+	ladder ok "pod-survival-daemon-restart-3b $POD_2 kept its uid $UID_2 and pod IP $IP_2"
 else
-	ladder no "b124-3b $POD_2 kept its uid and pod IP (uid $(jp "$POD_2" '{.metadata.uid}') was ${UID_2:-?}, ip $(jp "$POD_2" '{.status.podIP}') was ${IP_2:-?})"
+	ladder no "pod-survival-daemon-restart-3b $POD_2 kept its uid and pod IP (uid $(jp "$POD_2" '{.metadata.uid}') was ${UID_2:-?}, ip $(jp "$POD_2" '{.status.podIP}') was ${IP_2:-?})"
 fi
 if [ "$a_bumped" = yes ] && [ "$b_same" = yes ]; then
-	ladder ok "b124-3c only a restarted (a restartCount $((RC0_A + 1)); b restartCount $RC0_B and pid $PID_B0 unchanged)"
+	ladder ok "pod-survival-daemon-restart-3c only a restarted (a restartCount $((RC0_A + 1)); b restartCount $RC0_B and pid $PID_B0 unchanged)"
 else
-	ladder no "b124-3c only a restarted (a restartCount $(cs "$POD_2" a restartCount), was ${RC0_A:-?}; b restartCount $(cs "$POD_2" b restartCount), was ${RC0_B:-?}; b pid $(fixture_pid "$ID_B"), was ${PID_B0:-?})"
+	ladder no "pod-survival-daemon-restart-3c only a restarted (a restartCount $(cs "$POD_2" a restartCount), was ${RC0_A:-?}; b restartCount $(cs "$POD_2" b restartCount), was ${RC0_B:-?}; b pid $(fixture_pid "$ID_B"), was ${PID_B0:-?})"
 fi
 if [ "$back" = yes ]; then
-	ladder ok "b124-3d a's listener back on $IP_2:$PORT_A and answering"
+	ladder ok "pod-survival-daemon-restart-3d a's listener back on $IP_2:$PORT_A and answering"
 else
-	ladder no "b124-3d a's listener back on ${IP_2:-?}:$PORT_A and answering"
+	ladder no "pod-survival-daemon-restart-3d a's listener back on ${IP_2:-?}:$PORT_A and answering"
 fi
 if [ "$previous" = yes ]; then
-	ladder ok "b124-3e kubectl logs --previous -c a serves the pre-kill tick $TICK_A"
+	ladder ok "pod-survival-daemon-restart-3e kubectl logs --previous -c a serves the pre-kill tick $TICK_A"
 else
-	ladder no "b124-3e kubectl logs --previous -c a serves the pre-kill tick $TICK_A"
+	ladder no "pod-survival-daemon-restart-3e kubectl logs --previous -c a serves the pre-kill tick $TICK_A"
 fi
 if [ "$real_exit" = yes ]; then
-	ladder ok "b124-3f a's lastState.terminated is the real SIGKILL status (exitCode 137, reason Error)"
+	ladder ok "pod-survival-daemon-restart-3f a's lastState.terminated is the real SIGKILL status (exitCode 137, reason Error)"
 else
-	ladder no "b124-3f a's lastState.terminated is the real SIGKILL status (got exitCode '$(cs "$POD_2" a lastState.terminated.exitCode)', reason '$(cs "$POD_2" a lastState.terminated.reason)')"
+	ladder no "pod-survival-daemon-restart-3f a's lastState.terminated is the real SIGKILL status (got exitCode '$(cs "$POD_2" a lastState.terminated.exitCode)', reason '$(cs "$POD_2" a lastState.terminated.reason)')"
 fi
 if [ -z "$recreates" ]; then
-	ladder ok "b124-3g no PodRecreatedAfterReattach Event for $POD_2"
+	ladder ok "pod-survival-daemon-restart-3g no PodRecreatedAfterReattach Event for $POD_2"
 else
-	ladder no "b124-3g no PodRecreatedAfterReattach Event for $POD_2 (got: $recreates)"
+	ladder no "pod-survival-daemon-restart-3g no PodRecreatedAfterReattach Event for $POD_2 (got: $recreates)"
 fi
 kc delete pod "$POD_2" -n "$NS" --wait=true --timeout=90s >/dev/null 2>&1 || true
 
@@ -403,9 +403,9 @@ for _ in $(seq 1 30); do
 	sleep 2
 done
 if [ "$gone" = yes ]; then
-	ladder ok "b124-4  deleting $POD ended process group $PGID"
+	ladder ok "pod-survival-daemon-restart-4  deleting $POD ended process group $PGID"
 else
-	ladder no "b124-4  deleting $POD ended process group ${PGID:-?} (members: $(pgrep -g "${PGID:-0}" 2>/dev/null | tr '\n' ' '))"
+	ladder no "pod-survival-daemon-restart-4  deleting $POD ended process group ${PGID:-?} (members: $(pgrep -g "${PGID:-0}" 2>/dev/null | tr '\n' ' '))"
 fi
 
 # 5. Uninstall with a pod still running leaves no pod process behind.
@@ -418,16 +418,16 @@ for _ in $(seq 1 15); do
 	sleep 2
 done
 if [ -z "$PGID_U" ]; then
-	ladder no "b124-5  a running pod to uninstall under ($POD_U never started a process)"
+	ladder no "pod-survival-daemon-restart-5  a running pod to uninstall under ($POD_U never started a process)"
 	finish
 fi
 echo "==> sudo k3sm uninstall (pod $POD_U, pgid $PGID_U)"
 sudo k3sm uninstall
 trap - EXIT
-if ! pgrep -g "$PGID_U" >/dev/null 2>&1 && ! pgrep -f "hello-http --id b124-[a-z]*-$RUN " >/dev/null 2>&1; then
-	ladder ok "b124-5  uninstall left no pod process (group $PGID_U and every b124-*-$RUN fixture gone)"
+if ! pgrep -g "$PGID_U" >/dev/null 2>&1 && ! pgrep -f "hello-http --id pod-survival-daemon-restart-[a-z]*-$RUN " >/dev/null 2>&1; then
+	ladder ok "pod-survival-daemon-restart-5  uninstall left no pod process (group $PGID_U and every pod-survival-daemon-restart-*-$RUN fixture gone)"
 else
-	ladder no "b124-5  uninstall left no pod process (still running: $(pgrep -lf "hello-http --id b124-[a-z]*-$RUN " 2>/dev/null | tr '\n' ' ') group: $(pgrep -g "$PGID_U" 2>/dev/null | tr '\n' ' '))"
+	ladder no "pod-survival-daemon-restart-5  uninstall left no pod process (still running: $(pgrep -lf "hello-http --id pod-survival-daemon-restart-[a-z]*-$RUN " 2>/dev/null | tr '\n' ' ') group: $(pgrep -g "$PGID_U" 2>/dev/null | tr '\n' ' '))"
 fi
 echo "==> this node is uninstalled; the driver rejoins it"
 

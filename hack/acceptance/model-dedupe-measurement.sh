@@ -6,11 +6,11 @@
 # quantizations and fine-tunes. A measurement, not a behaviour: the gate
 # proves the measurement ran and is not vacuous, and gates on no number.
 #
-#   b1383.0  the gate parses (bash -n) and the spike command builds.
-#   b1383.1  hack/spike/dedupe: the chunkers and the tensor method detect
+#   model-dedupe-measurement.0  the gate parses (bash -n) and the spike command builds.
+#   model-dedupe-measurement.1  hack/spike/dedupe: the chunkers and the tensor method detect
 #            what they claim to (fixed chunks lose a shifted buffer, CDC
 #            resyncs; a LoRA fine-tune adds only its q and v tensors).
-#   b1383.2  the spike runs on the generated family and writes report.md
+#   model-dedupe-measurement.2  the spike runs on the generated family and writes report.md
 #            and report.json to the evidence directory.
 #
 # Inputs are generated from a fixed seed: no download, no network, no
@@ -24,7 +24,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 SELF="$HERE/model-dedupe-measurement.sh"
-GATE=b1383
+GATE=model-dedupe-measurement
 
 [ "${1:-}" = "--measure" ] || { echo "usage: $0 --measure [--evidence DIR]" >&2; exit 2; }
 shift

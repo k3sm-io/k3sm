@@ -6,14 +6,14 @@
 # joined by an OCI image index, each entry annotated io.k3sm.model.variant,
 # and an MLXModel's spec.quantization selects one.
 #
-#   b1380.1  runtimed pkg/artifact: a pull with a variant selects the matching
+#   model-variants.1  runtimed pkg/artifact: a pull with a variant selects the matching
 #            index entry.
-#   b1380.2  runtimed pkg/artifact: zero or two matching entries are refused.
-#   b1380.3  apis config/crd: spec.quantization is admitted with
+#   model-variants.2  runtimed pkg/artifact: zero or two matching entries are refused.
+#   model-variants.3  apis config/crd: spec.quantization is admitted with
 #            spec.artifact.
-#   b1380.4  pkg/modelpack: a variant push adds or replaces its index entry
+#   model-variants.4  pkg/modelpack: a variant push adds or replaces its index entry
 #            and keeps the others; a plain manifest at the tag is refused.
-#   b1380.5  pkg/mlx/operator: spec.quantization records the selected
+#   model-variants.5  pkg/mlx/operator: spec.quantization records the selected
 #            manifest's digest; zero or two matches, a single manifest with
 #            quantization and an index without it are InvalidSpec.
 #
@@ -81,17 +81,17 @@ check() {
 	[ -f "$K3SM_ROOT/pkg/modelpack/variant.go" ] || b0=no
 	runtimed="$(sibling_dir "$K3SM_ROOT" k3sm.io/runtimed)" || { echo "    k3sm.io/runtimed does not resolve to a workspace checkout; run with GOWORK naming a go.work that uses ../runtimed" >&2; b0=no; }
 	apis="$(sibling_dir "$K3SM_ROOT" k3sm.io/apis)" || { echo "    k3sm.io/apis does not resolve to a workspace checkout; run with GOWORK naming a go.work that uses ../apis" >&2; b0=no; }
-	ladder "$b0" "b1380.0  gate parses (bash -n), pkg/modelpack/variant.go exists, runtimed and apis resolve through go.work"
+	ladder "$b0" "model-variants.0  gate parses (bash -n), pkg/modelpack/variant.go exists, runtimed and apis resolve through go.work"
 	if [ "$b0" != ok ]; then
 		echo "B1380: $PASS passed, $FAIL failed, $PENDING pending" >&2
 		exit 1
 	fi
 
-	ladder "$(run "$runtimed" ./pkg/artifact/ TestPullArtifactSelectsVariant)" "b1380.1  runtimed artifact: a variant pull selects the matching index entry"
-	ladder "$(run "$runtimed" ./pkg/artifact/ TestVariantSelectorZeroOrTwoMatchesRefused)" "b1380.2  runtimed artifact: zero or two matching entries are refused"
-	ladder "$(run "$apis" ./config/crd/ TestQuantizationAllowedWithArtifact)" "b1380.3  apis crd: spec.quantization is admitted with spec.artifact"
-	ladder "$(run "$K3SM_ROOT" ./pkg/modelpack/ TestPushVariantUpdatesIndex)" "b1380.4  modelpack: a variant push updates the index; a plain manifest is refused"
-	ladder "$(run "$K3SM_ROOT" ./pkg/mlx/operator/ TestResolveArtifactVariant)" "b1380.5  mlx operator: spec.quantization records the selected manifest; refusals are InvalidSpec"
+	ladder "$(run "$runtimed" ./pkg/artifact/ TestPullArtifactSelectsVariant)" "model-variants.1  runtimed artifact: a variant pull selects the matching index entry"
+	ladder "$(run "$runtimed" ./pkg/artifact/ TestVariantSelectorZeroOrTwoMatchesRefused)" "model-variants.2  runtimed artifact: zero or two matching entries are refused"
+	ladder "$(run "$apis" ./config/crd/ TestQuantizationAllowedWithArtifact)" "model-variants.3  apis crd: spec.quantization is admitted with spec.artifact"
+	ladder "$(run "$K3SM_ROOT" ./pkg/modelpack/ TestPushVariantUpdatesIndex)" "model-variants.4  modelpack: a variant push updates the index; a plain manifest is refused"
+	ladder "$(run "$K3SM_ROOT" ./pkg/mlx/operator/ TestResolveArtifactVariant)" "model-variants.5  mlx operator: spec.quantization records the selected manifest; refusals are InvalidSpec"
 
 	echo "----------------------------------------"
 	echo "B1380: $PASS passed, $FAIL failed, $PENDING pending"

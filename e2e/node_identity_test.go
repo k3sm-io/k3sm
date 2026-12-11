@@ -48,31 +48,31 @@ import (
 // NodeRestriction, and that the identity reaches no secret or configmap it is not
 // referenced to.
 //
-// TestB4_InProcessNodeIdentityScoped is the integration tier (a single-node server,
+// TestNodeIdentity_InProcessNodeIdentityScoped is the integration tier (a single-node server,
 // no root; hack/acceptance/node-identity.sh). Its first leg is the one that is red on a server
 // whose node still rides the admin identity; the policy legs are tripwires that are
 // green on either build and go red only if a later change widens a grant.
-// TestB4_ServerNodeResolvesReferencedSecret is the lab tier: pods on a real node
+// TestNodeIdentity_ServerNodeResolvesReferencedSecret is the lab tier: pods on a real node
 // (runtimed) still resolve their Secret and ConfigMap references.
 
 const (
-	// b4TripwireUA marks the requests this test itself makes AS the node identity,
+	// nodeIdentityTripwireUA marks the requests this test itself makes AS the node identity,
 	// so the audit legs can tell them from the node's own traffic.
-	b4TripwireUA = "k3sm-e2e-b4-tripwire"
-	// b4StatusInterval is the Virtual Kubelet node status update interval at the
+	nodeIdentityTripwireUA = "k3sm-e2e-node-identity-tripwire"
+	// nodeIdentityStatusInterval is the Virtual Kubelet node status update interval at the
 	// pinned module version (node.DefaultStatusUpdateInterval).
-	b4StatusInterval = time.Minute
+	nodeIdentityStatusInterval = time.Minute
 	// vkLastAppliedObjectMeta is the annotation Virtual Kubelet keeps its last
 	// applied Node metadata in; its three-way status patch diffs against it.
-	vkLastAppliedObjectMeta = "virtual-kubelet.io/last-applied-object-meta"
-	b4OperatorTaintKey      = "k3sm.io/b4-operator"
-	b4ControlPlaneLabel     = "node-role.kubernetes.io/control-plane"
-	b4RestrictedRoleLabel   = "kubernetes.io/role"
-	b4ManagedLabel          = "k3sm.io/managed"
+	vkLastAppliedObjectMeta         = "virtual-kubelet.io/last-applied-object-meta"
+	nodeIdentityOperatorTaintKey    = "k3sm.io/node-identity-operator"
+	nodeIdentityControlPlaneLabel   = "node-role.kubernetes.io/control-plane"
+	nodeIdentityRestrictedRoleLabel = "kubernetes.io/role"
+	nodeIdentityManagedLabel        = "k3sm.io/managed"
 )
 
-// b4AuditEvent is the audit.k8s.io/v1 Event subset the B4 legs read.
-type b4AuditEvent struct {
+// nodeIdentityAuditEvent is the audit.k8s.io/v1 Event subset the B4 legs read.
+type nodeIdentityAuditEvent struct {
 	Stage     string `json:"stage"`
 	Verb      string `json:"verb"`
 	UserAgent string `json:"userAgent"`
@@ -93,38 +93,38 @@ type b4AuditEvent struct {
 	StageTimestamp time.Time `json:"stageTimestamp"`
 }
 
-func (e b4AuditEvent) code() int {
+func (e nodeIdentityAuditEvent) code() int {
 	if e.ResponseStatus == nil {
 		return 0
 	}
 	return e.ResponseStatus.Code
 }
 
-func (e b4AuditEvent) ok() bool { return e.code() >= 200 && e.code() < 300 }
+func (e nodeIdentityAuditEvent) ok() bool { return e.code() >= 200 && e.code() < 300 }
 
-func (e b4AuditEvent) isWrite() bool { return e.Verb == "update" || e.Verb == "patch" }
+func (e nodeIdentityAuditEvent) isWrite() bool { return e.Verb == "update" || e.Verb == "patch" }
 
-func (e b4AuditEvent) completed() bool { return e.Stage == "ResponseComplete" }
+func (e nodeIdentityAuditEvent) completed() bool { return e.Stage == "ResponseComplete" }
 
 // isNodeUser reports an event authenticated as exactly system:node:<node> in the
 // system:nodes group, excluding this test's own requests made as that identity.
-func (e b4AuditEvent) isNodeUser(node string) bool {
-	return e.User.Username == "system:node:"+node && slices.Contains(e.User.Groups, "system:nodes") && e.UserAgent != b4TripwireUA
+func (e nodeIdentityAuditEvent) isNodeUser(node string) bool {
+	return e.User.Username == "system:node:"+node && slices.Contains(e.User.Groups, "system:nodes") && e.UserAgent != nodeIdentityTripwireUA
 }
 
-func (e b4AuditEvent) isLeaseWrite(node string) bool {
+func (e nodeIdentityAuditEvent) isLeaseWrite(node string) bool {
 	r := e.ObjectRef
 	return r != nil && e.isWrite() && e.completed() && r.Resource == "leases" && r.APIGroup == "coordination.k8s.io" &&
 		r.Namespace == "kube-node-lease" && r.Name == node && r.Subresource == ""
 }
 
-func (e b4AuditEvent) isNodeStatusWrite(node string) bool {
+func (e nodeIdentityAuditEvent) isNodeStatusWrite(node string) bool {
 	r := e.ObjectRef
 	return r != nil && e.isWrite() && e.completed() && r.Resource == "nodes" && r.APIGroup == "" && r.Subresource == "status" && r.Name == node
 }
 
-// readB4Audit parses every complete line of the audit log.
-func readB4Audit(t *testing.T) []b4AuditEvent {
+// readNodeIdentityAudit parses every complete line of the audit log.
+func readNodeIdentityAudit(t *testing.T) []nodeIdentityAuditEvent {
 	t.Helper()
 	path := executor.AuditLogPath(serverWorkDir())
 	f, err := os.Open(path)
@@ -132,11 +132,11 @@ func readB4Audit(t *testing.T) []b4AuditEvent {
 		t.Fatalf("open audit log %s (set K3SM_WORK_DIR to the server work dir): %v", path, err)
 	}
 	defer f.Close()
-	var out []b4AuditEvent
+	var out []nodeIdentityAuditEvent
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	for sc.Scan() {
-		var ev b4AuditEvent
+		var ev nodeIdentityAuditEvent
 		if json.Unmarshal(sc.Bytes(), &ev) != nil {
 			continue // a partial trailing write
 		}
@@ -148,11 +148,11 @@ func readB4Audit(t *testing.T) []b4AuditEvent {
 	return out
 }
 
-// b4ServerNode is the server node under test: $K3SM_B4_NODE, or the cluster's only
+// nodeIdentityServerNode is the server node under test: $K3SM_NODE_IDENTITY_NODE, or the cluster's only
 // node when it has exactly one.
-func b4ServerNode(t *testing.T, c *Cluster) string {
+func nodeIdentityServerNode(t *testing.T, c *Cluster) string {
 	t.Helper()
-	if n := os.Getenv("K3SM_B4_NODE"); n != "" {
+	if n := os.Getenv("K3SM_NODE_IDENTITY_NODE"); n != "" {
 		return n
 	}
 	nodes, err := c.Client.CoreV1().Nodes().List(context.Background(), metav1.ListOptions{})
@@ -160,14 +160,14 @@ func b4ServerNode(t *testing.T, c *Cluster) string {
 		t.Fatalf("list nodes: %v", err)
 	}
 	if len(nodes.Items) != 1 {
-		t.Fatalf("set K3SM_B4_NODE: the cluster has %d nodes, so the server node is ambiguous", len(nodes.Items))
+		t.Fatalf("set K3SM_NODE_IDENTITY_NODE: the cluster has %d nodes, so the server node is ambiguous", len(nodes.Items))
 	}
 	return nodes.Items[0].Name
 }
 
-// b4PinnedPod is a native pod pinned to node by nodeName AND the darwin
+// nodeIdentityPinnedPod is a native pod pinned to node by nodeName AND the darwin
 // nodeSelector, tolerating only the provider taint.
-func b4PinnedPod(name, node string, policy corev1.RestartPolicy, command ...string) *corev1.Pod {
+func nodeIdentityPinnedPod(name, node string, policy corev1.RestartPolicy, command ...string) *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: conformanceNS},
 		Spec: corev1.PodSpec{
@@ -180,7 +180,7 @@ func b4PinnedPod(name, node string, policy corev1.RestartPolicy, command ...stri
 	}
 }
 
-// TestB4_InProcessNodeIdentityScoped is the integration gate for the server node's
+// TestNodeIdentity_InProcessNodeIdentityScoped is the integration gate for the server node's
 // identity. Legs, in order:
 //
 //  1. identity (the red witness): the node's own Lease and nodes/status are written
@@ -194,57 +194,57 @@ func b4PinnedPod(name, node string, policy corev1.RestartPolicy, command ...stri
 //     server, the boot clears it, status writes succeed as the node, and operator
 //     labels and taints survive.
 //  3. no attempt: the node never tried a cluster-wide secret/configmap list/watch.
-func TestB4_InProcessNodeIdentityScoped(t *testing.T) {
+func TestNodeIdentity_InProcessNodeIdentityScoped(t *testing.T) {
 	c := Up(t)
-	node := b4ServerNode(t, c)
+	node := nodeIdentityServerNode(t, c)
 	nodeUser := "system:node:" + node
 	t.Logf("server node %q, audit log %s", node, executor.AuditLogPath(serverWorkDir()))
 
 	anchored := t.Run("leg1 identity: the node's Lease and status are written as system:node", func(t *testing.T) {
-		b4LegIdentity(t, node)
+		nodeIdentityLegIdentity(t, node)
 	})
 
 	t.Run("leg4 no new grant: node-reachable bindings are the golden plus the upstream allowlist", func(t *testing.T) {
-		b4LegNoNewGrant(t, c)
+		nodeIdentityLegNoNewGrant(t, c)
 	})
 
 	t.Run("leg2 tripwire: no cluster-wide secret/configmap read; referenced Secret readable", func(t *testing.T) {
-		b4LegPolicy(t, c, node, nodeUser)
+		nodeIdentityLegPolicy(t, c, node, nodeUser)
 	})
 
 	t.Run("leg5 upgrade: a stale restricted label does not break status writes after a restart", func(t *testing.T) {
 		if !anchored {
 			t.Fatal("leg 1 found no write by the node identity, so this leg's absences would be vacuous")
 		}
-		b4LegUpgrade(t, c, node)
+		nodeIdentityLegUpgrade(t, c, node)
 	})
 
 	t.Run("leg3 no attempt: zero cluster-wide secret/configmap list/watch by the node", func(t *testing.T) {
 		if !anchored {
 			t.Fatal("leg 1 found no write by the node identity, so this leg's absences would be vacuous")
 		}
-		b4LegNoAttempt(t, node)
+		nodeIdentityLegNoAttempt(t, node)
 	})
 }
 
-// b4LegIdentity is leg 1. When the gate restarted the server (K3SM_B4_BOOTED_AT),
+// nodeIdentityLegIdentity is leg 1. When the gate restarted the server (K3SM_NODE_IDENTITY_BOOTED_AT),
 // only the current boot counts: while the node was down the node lifecycle
 // controller may legitimately have marked its status Unknown, and that is not a
 // second heartbeat writer.
-func b4LegIdentity(t *testing.T, node string) {
+func nodeIdentityLegIdentity(t *testing.T, node string) {
 	var since time.Time
-	if raw := os.Getenv("K3SM_B4_BOOTED_AT"); raw != "" {
+	if raw := os.Getenv("K3SM_NODE_IDENTITY_BOOTED_AT"); raw != "" {
 		var err error
 		if since, err = time.Parse(time.RFC3339, raw); err != nil {
-			t.Fatalf("parse K3SM_B4_BOOTED_AT %q: %v", raw, err)
+			t.Fatalf("parse K3SM_NODE_IDENTITY_BOOTED_AT %q: %v", raw, err)
 		}
 	}
 	var lease, status int
 	var first time.Time
-	deadline := time.Now().Add(3 * b4StatusInterval)
+	deadline := time.Now().Add(3 * nodeIdentityStatusInterval)
 	for {
 		lease, status, first = 0, 0, time.Time{}
-		for _, ev := range readB4Audit(t) {
+		for _, ev := range readNodeIdentityAudit(t) {
 			if !ev.isNodeUser(node) || !ev.ok() || ev.StageTimestamp.Before(since) {
 				continue
 			}
@@ -263,13 +263,13 @@ func b4LegIdentity(t *testing.T, node string) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("within %s: %d Lease writes and %d nodes/status writes by system:node:%s (system:nodes); want at least one of each — the server node is not running on its node identity", 3*b4StatusInterval, lease, status, node)
+			t.Fatalf("within %s: %d Lease writes and %d nodes/status writes by system:node:%s (system:nodes); want at least one of each — the server node is not running on its node identity", 3*nodeIdentityStatusInterval, lease, status, node)
 		}
 		time.Sleep(5 * time.Second)
 	}
 	t.Logf("node identity wrote its Lease %d times and its status %d times; first at %s", lease, status, first.Format(time.RFC3339Nano))
 
-	for _, ev := range readB4Audit(t) {
+	for _, ev := range readNodeIdentityAudit(t) {
 		if ev.User.Username == "system:node:"+node || !ev.ok() || !ev.StageTimestamp.After(first) {
 			continue
 		}
@@ -280,14 +280,14 @@ func b4LegIdentity(t *testing.T, node string) {
 	}
 }
 
-// b4Binding is the comparable shape of a binding for leg 4.
-type b4Binding struct {
+// nodeIdentityBinding is the comparable shape of a binding for leg 4.
+type nodeIdentityBinding struct {
 	Kind, Namespace, Name string
 	RoleRef               rbacv1.RoleRef
 	Subjects              []rbacv1.Subject
 }
 
-func (b b4Binding) key() string {
+func (b nodeIdentityBinding) key() string {
 	ns := b.Namespace
 	if ns == "" {
 		ns = "-"
@@ -295,7 +295,7 @@ func (b b4Binding) key() string {
 	return fmt.Sprintf("%s %s %s %s/%s", b.Kind, ns, b.Name, b.RoleRef.Kind, b.RoleRef.Name)
 }
 
-func (b b4Binding) subjects() string {
+func (b nodeIdentityBinding) subjects() string {
 	var s []string
 	for _, x := range b.Subjects {
 		s = append(s, x.Kind+"/"+x.Namespace+"/"+x.Name)
@@ -304,9 +304,9 @@ func (b b4Binding) subjects() string {
 	return strings.Join(s, ",")
 }
 
-// b4ReachesNode reports whether subjects include a subject a node identity is
+// nodeIdentityReachesNode reports whether subjects include a subject a node identity is
 // authorized through.
-func b4ReachesNode(subjects []rbacv1.Subject) bool {
+func nodeIdentityReachesNode(subjects []rbacv1.Subject) bool {
 	for _, s := range subjects {
 		switch {
 		case s.Kind == "Group" && (s.Name == "system:nodes" || s.Name == "system:authenticated" || s.Name == "system:unauthenticated"):
@@ -318,8 +318,8 @@ func b4ReachesNode(subjects []rbacv1.Subject) bool {
 	return false
 }
 
-// b4LegNoNewGrant is leg 4.
-func b4LegNoNewGrant(t *testing.T, c *Cluster) {
+// nodeIdentityLegNoNewGrant is leg 4.
+func nodeIdentityLegNoNewGrant(t *testing.T, c *Cluster) {
 	ctx := context.Background()
 	golden, err := os.ReadFile(filepath.Join("..", "pkg", "rbac", "testdata", "rbac-graph.golden"))
 	if err != nil {
@@ -337,10 +337,10 @@ func b4LegNoNewGrant(t *testing.T, c *Cluster) {
 	}
 	wantManaged := map[string]string{}
 	for _, o := range objs {
-		if o.RoleRef == nil || !b4ReachesNode(o.Subjects) {
+		if o.RoleRef == nil || !nodeIdentityReachesNode(o.Subjects) {
 			continue
 		}
-		b := b4Binding{Kind: o.Kind, Namespace: o.Namespace, Name: o.Name, RoleRef: *o.RoleRef, Subjects: o.Subjects}
+		b := nodeIdentityBinding{Kind: o.Kind, Namespace: o.Namespace, Name: o.Name, RoleRef: *o.RoleRef, Subjects: o.Subjects}
 		wantManaged[b.key()] = b.subjects()
 	}
 	if len(wantManaged) == 0 {
@@ -360,29 +360,29 @@ func b4LegNoNewGrant(t *testing.T, c *Cluster) {
 		allow[strings.Join(strings.Fields(line), " ")] = true
 	}
 
-	var live []b4Binding
+	var live []nodeIdentityBinding
 	crbs, err := c.Client.RbacV1().ClusterRoleBindings().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("list clusterrolebindings: %v", err)
 	}
 	managed := map[string]bool{}
 	for _, b := range crbs.Items {
-		live = append(live, b4Binding{Kind: "ClusterRoleBinding", Name: b.Name, RoleRef: b.RoleRef, Subjects: b.Subjects})
-		managed[live[len(live)-1].key()] = b.Labels[b4ManagedLabel] == "true"
+		live = append(live, nodeIdentityBinding{Kind: "ClusterRoleBinding", Name: b.Name, RoleRef: b.RoleRef, Subjects: b.Subjects})
+		managed[live[len(live)-1].key()] = b.Labels[nodeIdentityManagedLabel] == "true"
 	}
 	rbs, err := c.Client.RbacV1().RoleBindings("").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("list rolebindings: %v", err)
 	}
 	for _, b := range rbs.Items {
-		live = append(live, b4Binding{Kind: "RoleBinding", Namespace: b.Namespace, Name: b.Name, RoleRef: b.RoleRef, Subjects: b.Subjects})
-		managed[live[len(live)-1].key()] = b.Labels[b4ManagedLabel] == "true"
+		live = append(live, nodeIdentityBinding{Kind: "RoleBinding", Namespace: b.Namespace, Name: b.Name, RoleRef: b.RoleRef, Subjects: b.Subjects})
+		managed[live[len(live)-1].key()] = b.Labels[nodeIdentityManagedLabel] == "true"
 	}
 
 	gotManaged := map[string]string{}
 	upstream := 0
 	for _, b := range live {
-		if !b4ReachesNode(b.Subjects) {
+		if !nodeIdentityReachesNode(b.Subjects) {
 			continue
 		}
 		if managed[b.key()] {
@@ -412,13 +412,13 @@ func b4LegNoNewGrant(t *testing.T, c *Cluster) {
 	t.Logf("node-reachable bindings: %d managed (== golden), %d upstream (all allowlisted)", len(gotManaged), upstream)
 }
 
-// b4LegPolicy is leg 2.
-func b4LegPolicy(t *testing.T, c *Cluster, node, nodeUser string) {
+// nodeIdentityLegPolicy is leg 2.
+func nodeIdentityLegPolicy(t *testing.T, c *Cluster, node, nodeUser string) {
 	ctx := context.Background()
 	run := fmt.Sprintf("%d", time.Now().Unix())
-	refName, unrefName, podName := "b4-referenced-"+run, "b4-unreferenced-"+run, "b4-ref-"+run
+	refName, unrefName, podName := "node-identity-referenced-"+run, "node-identity-unreferenced-"+run, "node-identity-ref-"+run
 	for _, name := range []string{refName, unrefName} {
-		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: conformanceNS}, StringData: map[string]string{"key": "b4"}}
+		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: conformanceNS}, StringData: map[string]string{"key": "node-identity"}}
 		if _, err := c.Client.CoreV1().Secrets(conformanceNS).Create(ctx, sec, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("create secret %s: %v", name, err)
 		}
@@ -426,8 +426,8 @@ func b4LegPolicy(t *testing.T, c *Cluster, node, nodeUser string) {
 			_ = c.Client.CoreV1().Secrets(conformanceNS).Delete(context.Background(), name, metav1.DeleteOptions{})
 		})
 	}
-	pod := b4PinnedPod(podName, node, corev1.RestartPolicyNever, "/bin/sh", "-c", "exec /usr/bin/tail -f /dev/null")
-	pod.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "B4_SECRET", ValueFrom: &corev1.EnvVarSource{
+	pod := nodeIdentityPinnedPod(podName, node, corev1.RestartPolicyNever, "/bin/sh", "-c", "exec /usr/bin/tail -f /dev/null")
+	pod.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "K3SM_NODE_IDENTITY_SECRET", ValueFrom: &corev1.EnvVarSource{
 		SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: refName}, Key: "key"},
 	}}}
 	if _, err := c.Client.CoreV1().Pods(conformanceNS).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
@@ -463,7 +463,7 @@ func b4LegPolicy(t *testing.T, c *Cluster, node, nodeUser string) {
 	// Positive control: the Node authorizer's graph learns the pod->secret edge
 	// asynchronously, so poll; a timeout is a failure, never a skip.
 	refGet := authzv1.ResourceAttributes{Verb: "get", Resource: "secrets", Namespace: conformanceNS, Name: refName}
-	if !b4Poll(90*time.Second, func() bool { return sar(refGet) }) {
+	if !nodeIdentityPoll(90*time.Second, func() bool { return sar(refGet) }) {
 		t.Fatalf("SAR as %s: get of the referenced secret %s/%s never became allowed within 90s (positive control)", nodeUser, conformanceNS, refName)
 	}
 
@@ -473,7 +473,7 @@ func b4LegPolicy(t *testing.T, c *Cluster, node, nodeUser string) {
 	if !ok {
 		t.Fatalf("no signing CA under K3SM_WORK_DIR=%q; this leg mints the node identity from it", serverWorkDir())
 	}
-	cfg.UserAgent = b4TripwireUA
+	cfg.UserAgent = nodeIdentityTripwireUA
 	ncs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		t.Fatalf("build the node identity client: %v", err)
@@ -500,7 +500,7 @@ func b4LegPolicy(t *testing.T, c *Cluster, node, nodeUser string) {
 		t.Errorf("as %s, GET the unreferenced secret: err = %v, want Forbidden", nodeUser, err)
 	}
 	var lastErr error
-	if !b4Poll(90*time.Second, func() bool {
+	if !nodeIdentityPoll(90*time.Second, func() bool {
 		_, lastErr = ncs.CoreV1().Secrets(conformanceNS).Get(ctx, refName, metav1.GetOptions{})
 		return lastErr == nil
 	}) {
@@ -509,29 +509,29 @@ func b4LegPolicy(t *testing.T, c *Cluster, node, nodeUser string) {
 
 	// The pod the reference hangs off is bound and running on the node. (Under the
 	// hostprocess runtime the node does not itself read the Secret; the lab tier's
-	// TestB4_ServerNodeResolvesReferencedSecret proves the node's own reads.)
+	// TestNodeIdentity_ServerNodeResolvesReferencedSecret proves the node's own reads.)
 	c.WaitPodPhase(t, conformanceNS, podName, corev1.PodRunning, 120*time.Second)
 }
 
-// b4LegUpgrade is leg 5, the upgrade case. A server Node registered while the
+// nodeIdentityLegUpgrade is leg 5, the upgrade case. A server Node registered while the
 // in-process node ran as the admin identity can carry kubernetes.io/role both as a
 // live label and in the Virtual Kubelet last-applied annotation; under its node
 // identity the node may not remove it (NodeRestriction), so its status patch would
 // be refused on every interval. hack/acceptance/node-identity.sh reproduces that Node as admin
 // (plus an operator control-plane label and taint), then RESTARTS the server on the
-// same work dir, and exports the restart time as K3SM_B4_BOOTED_AT. This leg checks
+// same work dir, and exports the restart time as K3SM_NODE_IDENTITY_BOOTED_AT. This leg checks
 // that boot: the stale label is gone from both places, the operator's label and
 // taint survive, the node stays Ready, writes its status as itself, and is refused
 // nothing on nodes.
-func b4LegUpgrade(t *testing.T, c *Cluster, node string) {
+func nodeIdentityLegUpgrade(t *testing.T, c *Cluster, node string) {
 	ctx := context.Background()
-	raw := os.Getenv("K3SM_B4_BOOTED_AT")
+	raw := os.Getenv("K3SM_NODE_IDENTITY_BOOTED_AT")
 	if raw == "" {
-		t.Fatal("K3SM_B4_BOOTED_AT is unset: this leg checks the boot after hack/acceptance/node-identity.sh seeds the upgrade state and restarts the server")
+		t.Fatal("K3SM_NODE_IDENTITY_BOOTED_AT is unset: this leg checks the boot after hack/acceptance/node-identity.sh seeds the upgrade state and restarts the server")
 	}
 	booted, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
-		t.Fatalf("parse K3SM_B4_BOOTED_AT %q: %v", raw, err)
+		t.Fatalf("parse K3SM_NODE_IDENTITY_BOOTED_AT %q: %v", raw, err)
 	}
 	nodes := c.Client.CoreV1().Nodes()
 	t.Cleanup(func() {
@@ -542,7 +542,7 @@ func b4LegUpgrade(t *testing.T, c *Cluster, node string) {
 			}
 			// The control-plane label stays: the server sets it on its own
 			// Node at every start, so it is k3sm's, not the seed's.
-			n.Spec.Taints = slices.DeleteFunc(n.Spec.Taints, func(x corev1.Taint) bool { return x.Key == b4OperatorTaintKey })
+			n.Spec.Taints = slices.DeleteFunc(n.Spec.Taints, func(x corev1.Taint) bool { return x.Key == nodeIdentityOperatorTaintKey })
 			_, err = nodes.Update(context.Background(), n, metav1.UpdateOptions{})
 			return err
 		})
@@ -552,21 +552,21 @@ func b4LegUpgrade(t *testing.T, c *Cluster, node string) {
 	if err != nil {
 		t.Fatalf("get node %s: %v", node, err)
 	}
-	if _, ok := n.Labels[b4ControlPlaneLabel]; !ok {
-		t.Fatalf("the seeded operator label %s is absent: node-identity.sh's upgrade seed did not run (or was lost), so this leg would prove nothing", b4ControlPlaneLabel)
+	if _, ok := n.Labels[nodeIdentityControlPlaneLabel]; !ok {
+		t.Fatalf("the seeded operator label %s is absent: node-identity.sh's upgrade seed did not run (or was lost), so this leg would prove nothing", nodeIdentityControlPlaneLabel)
 	}
-	if v, ok := n.Labels[b4RestrictedRoleLabel]; ok {
-		t.Errorf("the stale %s=%s label survived the boot; the node cannot remove it under NodeRestriction", b4RestrictedRoleLabel, v)
+	if v, ok := n.Labels[nodeIdentityRestrictedRoleLabel]; ok {
+		t.Errorf("the stale %s=%s label survived the boot; the node cannot remove it under NodeRestriction", nodeIdentityRestrictedRoleLabel, v)
 	}
 	var meta metav1.ObjectMeta
 	if err := json.Unmarshal([]byte(n.Annotations[vkLastAppliedObjectMeta]), &meta); err != nil {
 		t.Fatalf("parse %s: %v", vkLastAppliedObjectMeta, err)
 	}
-	if _, ok := meta.Labels[b4RestrictedRoleLabel]; ok {
-		t.Errorf("the stale %s label is still in %s, so the node's status patch keeps trying to remove it", b4RestrictedRoleLabel, vkLastAppliedObjectMeta)
+	if _, ok := meta.Labels[nodeIdentityRestrictedRoleLabel]; ok {
+		t.Errorf("the stale %s label is still in %s, so the node's status patch keeps trying to remove it", nodeIdentityRestrictedRoleLabel, vkLastAppliedObjectMeta)
 	}
 
-	window := 3*b4StatusInterval + 15*time.Second
+	window := 3*nodeIdentityStatusInterval + 15*time.Second
 	end := time.Now().Add(window)
 	var notReady, lostLabel, lostTaint int
 	for time.Now().Before(end) {
@@ -583,10 +583,10 @@ func b4LegUpgrade(t *testing.T, c *Cluster, node string) {
 		if !ready {
 			notReady++
 		}
-		if _, ok := n.Labels[b4ControlPlaneLabel]; !ok {
+		if _, ok := n.Labels[nodeIdentityControlPlaneLabel]; !ok {
 			lostLabel++
 		}
-		if !slices.ContainsFunc(n.Spec.Taints, func(x corev1.Taint) bool { return x.Key == b4OperatorTaintKey }) {
+		if !slices.ContainsFunc(n.Spec.Taints, func(x corev1.Taint) bool { return x.Key == nodeIdentityOperatorTaintKey }) {
 			lostTaint++
 		}
 		time.Sleep(10 * time.Second)
@@ -595,14 +595,14 @@ func b4LegUpgrade(t *testing.T, c *Cluster, node string) {
 		t.Errorf("node %s was not Ready in %d samples over %s", node, notReady, window)
 	}
 	if lostLabel > 0 {
-		t.Errorf("the operator label %s was gone in %d samples; the node must not delete labels it does not own", b4ControlPlaneLabel, lostLabel)
+		t.Errorf("the operator label %s was gone in %d samples; the node must not delete labels it does not own", nodeIdentityControlPlaneLabel, lostLabel)
 	}
 	if lostTaint > 0 {
-		t.Errorf("the operator taint %s was gone in %d samples", b4OperatorTaintKey, lostTaint)
+		t.Errorf("the operator taint %s was gone in %d samples", nodeIdentityOperatorTaintKey, lostTaint)
 	}
 
 	writes, forbidden := 0, 0
-	for _, ev := range readB4Audit(t) {
+	for _, ev := range readNodeIdentityAudit(t) {
 		if !ev.isNodeUser(node) || !ev.StageTimestamp.After(booted) {
 			continue
 		}
@@ -620,10 +620,10 @@ func b4LegUpgrade(t *testing.T, c *Cluster, node string) {
 	t.Logf("since the boot at %s: %d node-identity status writes, %d 403s on nodes", raw, writes, forbidden)
 }
 
-// b4LegNoAttempt is leg 3.
-func b4LegNoAttempt(t *testing.T, node string) {
+// nodeIdentityLegNoAttempt is leg 3.
+func nodeIdentityLegNoAttempt(t *testing.T, node string) {
 	var events int
-	for _, ev := range readB4Audit(t) {
+	for _, ev := range readNodeIdentityAudit(t) {
 		if !ev.isNodeUser(node) {
 			continue
 		}
@@ -645,8 +645,8 @@ func b4LegNoAttempt(t *testing.T, node string) {
 	t.Logf("scanned %d audit events by the node identity", events)
 }
 
-// b4Poll calls cond every 2s until it is true or timeout passes.
-func b4Poll(timeout time.Duration, cond func() bool) bool {
+// nodeIdentityPoll calls cond every 2s until it is true or timeout passes.
+func nodeIdentityPoll(timeout time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(timeout)
 	for {
 		if cond() {
@@ -659,8 +659,8 @@ func b4Poll(timeout time.Duration, cond func() bool) bool {
 	}
 }
 
-// TestB4_ServerNodeResolvesReferencedSecret is the lab-tier regression pin: pods
-// pinned to $K3SM_B4_NODE (the runtimed runtime on a real node) resolve a
+// TestNodeIdentity_ServerNodeResolvesReferencedSecret is the lab-tier regression pin: pods
+// pinned to $K3SM_NODE_IDENTITY_NODE (the runtimed runtime on a real node) resolve a
 // secretKeyRef env, a Secret volume and a ConfigMap volume; a restartPolicy Never
 // pod with the same references Succeeds (a transient authorization race must never
 // fail it); and a Secret update reaches the running pod's volume within two
@@ -668,15 +668,15 @@ func b4Poll(timeout time.Duration, cond func() bool) bool {
 //
 // The pods read their mounts with shell builtins only: a platform binary such as
 // /bin/cat, run as a child, does not see the pod's volume paths.
-func TestB4_ServerNodeResolvesReferencedSecret(t *testing.T) {
+func TestNodeIdentity_ServerNodeResolvesReferencedSecret(t *testing.T) {
 	c := Up(t)
-	node := os.Getenv("K3SM_B4_NODE")
+	node := os.Getenv("K3SM_NODE_IDENTITY_NODE")
 	if node == "" {
-		t.Fatal("set K3SM_B4_NODE to the node the pods are pinned to")
+		t.Fatal("set K3SM_NODE_IDENTITY_NODE to the node the pods are pinned to")
 	}
 	ctx := context.Background()
 	run := fmt.Sprintf("%d", time.Now().Unix())
-	secName, cmName := "b4-rig-sec-"+run, "b4-rig-cm-"+run
+	secName, cmName := "node-identity-rig-sec-"+run, "node-identity-rig-cm-"+run
 	v1, v2, cv := "b4v1"+run, "b4v2"+run, "b4cm"+run
 
 	if _, err := c.Client.CoreV1().Secrets(conformanceNS).Create(ctx, &corev1.Secret{
@@ -697,7 +697,7 @@ func TestB4_ServerNodeResolvesReferencedSecret(t *testing.T) {
 	})
 
 	withRefs := func(p *corev1.Pod) *corev1.Pod {
-		p.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "B4_ENV", ValueFrom: &corev1.EnvVarSource{
+		p.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "K3SM_NODE_IDENTITY_ENV", ValueFrom: &corev1.EnvVarSource{
 			SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secName}, Key: "key"},
 		}}}
 		p.Spec.Volumes = []corev1.Volume{
@@ -705,23 +705,23 @@ func TestB4_ServerNodeResolvesReferencedSecret(t *testing.T) {
 			{Name: "cm", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: cmName}}}},
 		}
 		p.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{
-			{Name: "sec", MountPath: "/b4/sec", ReadOnly: true},
-			{Name: "cm", MountPath: "/b4/cm", ReadOnly: true},
+			{Name: "sec", MountPath: "/node-identity/sec", ReadOnly: true},
+			{Name: "cm", MountPath: "/node-identity/cm", ReadOnly: true},
 		}
 		return p
 	}
 
-	reader := "b4-rig-reader-" + run
-	readerPod := withRefs(b4PinnedPod(reader, node, corev1.RestartPolicyAlways, "/bin/sh", "-c",
-		`while :; do s=; m=; read -r s < /b4/sec/key; read -r m < /b4/cm/key; echo "B4 env=$B4_ENV sec=$s cm=$m"; sleep 5; done`))
+	reader := "node-identity-rig-reader-" + run
+	readerPod := withRefs(nodeIdentityPinnedPod(reader, node, corev1.RestartPolicyAlways, "/bin/sh", "-c",
+		`while :; do s=; m=; read -r s < /node-identity/sec/key; read -r m < /node-identity/cm/key; echo "B4 env=$K3SM_NODE_IDENTITY_ENV sec=$s cm=$m"; sleep 5; done`))
 	if _, err := c.Client.CoreV1().Pods(conformanceNS).Create(ctx, readerPod, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create reader pod: %v", err)
 	}
 	t.Cleanup(func() { deletePod(context.Background(), c.Client, reader) })
 
-	once := "b4-rig-never-" + run
-	oncePod := withRefs(b4PinnedPod(once, node, corev1.RestartPolicyNever, "/bin/sh", "-c",
-		fmt.Sprintf(`s=; m=; read -r s < /b4/sec/key; read -r m < /b4/cm/key; [ "$B4_ENV" = %q ] && [ "$s" = %q ] && [ "$m" = %q ]`, v1, v1, cv)))
+	once := "node-identity-rig-never-" + run
+	oncePod := withRefs(nodeIdentityPinnedPod(once, node, corev1.RestartPolicyNever, "/bin/sh", "-c",
+		fmt.Sprintf(`s=; m=; read -r s < /node-identity/sec/key; read -r m < /node-identity/cm/key; [ "$K3SM_NODE_IDENTITY_ENV" = %q ] && [ "$s" = %q ] && [ "$m" = %q ]`, v1, v1, cv)))
 	if _, err := c.Client.CoreV1().Pods(conformanceNS).Create(ctx, oncePod, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create Never pod: %v", err)
 	}
@@ -729,7 +729,7 @@ func TestB4_ServerNodeResolvesReferencedSecret(t *testing.T) {
 
 	c.WaitPodPhase(t, conformanceNS, reader, corev1.PodRunning, 120*time.Second)
 	want := fmt.Sprintf("B4 env=%s sec=%s cm=%s", v1, v1, cv)
-	if line := b4WaitLog(t, c, reader, want, 90*time.Second); line == "" {
+	if line := nodeIdentityWaitLog(t, c, reader, want, 90*time.Second); line == "" {
 		t.Fatalf("reader pod never printed %q", want)
 	}
 	c.WaitPodPhase(t, conformanceNS, once, corev1.PodSucceeded, 120*time.Second)
@@ -746,17 +746,17 @@ func TestB4_ServerNodeResolvesReferencedSecret(t *testing.T) {
 		t.Fatalf("update secret: %v", err)
 	}
 	updated := fmt.Sprintf("sec=%s ", v2)
-	if line := b4WaitLog(t, c, reader, updated, 2*time.Minute+30*time.Second); line == "" {
+	if line := nodeIdentityWaitLog(t, c, reader, updated, 2*time.Minute+30*time.Second); line == "" {
 		t.Fatalf("the Secret update never reached the running pod's volume within two refresh ticks (want a line containing %q)", updated)
 	}
 }
 
-// b4WaitLog polls the pod's recent log lines for one containing want.
-func b4WaitLog(t *testing.T, c *Cluster, pod, want string, timeout time.Duration) string {
+// nodeIdentityWaitLog polls the pod's recent log lines for one containing want.
+func nodeIdentityWaitLog(t *testing.T, c *Cluster, pod, want string, timeout time.Duration) string {
 	t.Helper()
 	tail := int64(20)
 	var found string
-	b4Poll(timeout, func() bool {
+	nodeIdentityPoll(timeout, func() bool {
 		raw, err := c.Client.CoreV1().Pods(conformanceNS).GetLogs(pod, &corev1.PodLogOptions{TailLines: &tail}).DoRaw(context.Background())
 		if err != nil {
 			return false

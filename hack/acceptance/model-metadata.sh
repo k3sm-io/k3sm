@@ -6,19 +6,19 @@
 # file and shard counts, quantization and parameter size from its manifest
 # and ModelPack config, which push fills from the model's own config.json.
 #
-#   b1382.1  cmd/k3sm: model ls lists the ModelPack tags under models/ with
+#   model-metadata.1  cmd/k3sm: model ls lists the ModelPack tags under models/ with
 #            their metadata, from the manifest and config alone (no file
 #            fetched); a non-model is not listed, and a model whose config
 #            does not decode is listed without metadata.
-#   b1382.2  cmd/k3sm: model ls -o json is a versioned document, pinned key
+#   model-metadata.2  cmd/k3sm: model ls -o json is a versioned document, pinned key
 #            for key.
-#   b1382.3  pkg/modelpack: config.json is read bounded and fail-closed (a
+#   model-metadata.3  pkg/modelpack: config.json is read bounded and fail-closed (a
 #            malformed or oversized one gives no metadata, not a failed
 #            push; a value outside the closed set is dropped), and the
 #            listing's metadata comes from the manifest and config.
-#   b1382.4  pkg/modelpack: the config.json reader's fuzz target over its
+#   model-metadata.4  pkg/modelpack: the config.json reader's fuzz target over its
 #            committed seed corpus.
-#   b1382.5  cmd/k3sm: registry text cannot drive the terminal (a bad layer
+#   model-metadata.5  cmd/k3sm: registry text cannot drive the terminal (a bad layer
 #            digest is refused by index, every printed string is stripped of
 #            control characters), and the listing stops at its tag cap,
 #            saying so.
@@ -61,17 +61,17 @@ b0=ok
 bash -n "$SELF" || b0=no
 for f in pkg/modelpack/modelpack.go cmd/k3sm/model.go; do [ -f "$K3SM_ROOT/$f" ] || b0=no; done
 [ -n "$(ls -A "$K3SM_ROOT/pkg/modelpack/testdata/fuzz/FuzzReadModelConfig" 2>/dev/null)" ] || b0=no
-ladder "$b0" "b1382.0  gate parses (bash -n), the sources exist, the fuzz seeds are committed"
+ladder "$b0" "model-metadata.0  gate parses (bash -n), the sources exist, the fuzz seeds are committed"
 if [ "$b0" != ok ]; then
 	echo "B1382: $PASS passed, $FAIL failed, $PENDING pending" >&2
 	exit 1
 fi
 
-ladder "$(run ./cmd/k3sm/ TestModelLsReadsManifestAndConfig)" "b1382.1  model ls reads the manifest and config"
-ladder "$(run ./cmd/k3sm/ TestModelLsJSONShape)" "b1382.2  model ls -o json shape"
-ladder "$(run ./pkg/modelpack/ TestModelConfigJSONMetadata TestMalformedConfigJSONGivesNoMetadata TestDescribeReadsManifestAndConfig)" "b1382.3  modelpack: bounded, fail-closed config.json; metadata from manifest and config"
-ladder "$(run ./pkg/modelpack/ FuzzReadModelConfig)" "b1382.4  modelpack: config.json reader fuzz seeds"
-ladder "$(run ./cmd/k3sm/ TestModelLsPrintsNoControlBytes TestModelLsStopsAtTheCap)" "b1382.5  model ls: no control bytes printed; the listing is bounded"
+ladder "$(run ./cmd/k3sm/ TestModelLsReadsManifestAndConfig)" "model-metadata.1  model ls reads the manifest and config"
+ladder "$(run ./cmd/k3sm/ TestModelLsJSONShape)" "model-metadata.2  model ls -o json shape"
+ladder "$(run ./pkg/modelpack/ TestModelConfigJSONMetadata TestMalformedConfigJSONGivesNoMetadata TestDescribeReadsManifestAndConfig)" "model-metadata.3  modelpack: bounded, fail-closed config.json; metadata from manifest and config"
+ladder "$(run ./pkg/modelpack/ FuzzReadModelConfig)" "model-metadata.4  modelpack: config.json reader fuzz seeds"
+ladder "$(run ./cmd/k3sm/ TestModelLsPrintsNoControlBytes TestModelLsStopsAtTheCap)" "model-metadata.5  model ls: no control bytes printed; the listing is bounded"
 
 echo "----------------------------------------"
 echo "B1382: $PASS passed, $FAIL failed, $PENDING pending"

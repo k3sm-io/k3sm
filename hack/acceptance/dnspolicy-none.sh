@@ -26,8 +26,8 @@
 # which is not a pass).
 #
 # Usage:
-#   K3SM_LAB=1 B20B_VM_IMAGE=<linux image with getent> hack/acceptance/dnspolicy-none.sh
-# Env: DNS_VIP (10.43.0.10), CLUSTER_DOMAIN (cluster.local), B20B_DEAD_NS
+#   K3SM_LAB=1 K3SM_DNSPOLICY_NONE_VM_IMAGE=<linux image with getent> hack/acceptance/dnspolicy-none.sh
+# Env: DNS_VIP (10.43.0.10), CLUSTER_DOMAIN (cluster.local), K3SM_DNSPOLICY_NONE_DEAD_NS
 # (192.0.2.53, TEST-NET-1), K3SM_NODE_NAME (k3sm-<short hostname>).
 # Requires: go, kubectl, codesign.
 set -euo pipefail
@@ -63,15 +63,15 @@ if [ "${K3SM_LAB:-}" != 1 ]; then
 	echo "B20b: LAB-PENDING: the rig tier needs K3SM_LAB=1; the unit tier alone is not a pass"
 	exit 3
 fi
-: "${B20B_VM_IMAGE:?K3SM_LAB=1 needs B20B_VM_IMAGE=<a linux image with getent>}"
+: "${K3SM_DNSPOLICY_NONE_VM_IMAGE:?K3SM_LAB=1 needs K3SM_DNSPOLICY_NONE_VM_IMAGE=<a linux image with getent>}"
 
 DNS_VIP="${DNS_VIP:-10.43.0.10}"
 CLUSTER_DOMAIN="${CLUSTER_DOMAIN:-cluster.local}"
-DEAD_NS="${B20B_DEAD_NS:-192.0.2.53}"
+DEAD_NS="${K3SM_DNSPOLICY_NONE_DEAD_NS:-192.0.2.53}"
 NODE_NAME="${K3SM_NODE_NAME:-k3sm-$(hostname -s | tr '[:upper:]' '[:lower:]')}"
 NS=default
 FQDN="kubernetes.default.svc.$CLUSTER_DOMAIN"
-PODS="b20b-native-1 b20b-native-2 b20b-vm-1 b20b-vm-2"
+PODS="dnspolicy-none-native-1 dnspolicy-none-native-2 dnspolicy-none-vm-1 dnspolicy-none-vm-2"
 
 FAIL=0
 ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; else echo "FAIL  $2"; FAIL=1; fi; }
@@ -118,10 +118,10 @@ EOF
 probe() { # <name>
 	echo "if $FIXTURE_BIN/conftool resolve -name $1; then echo B20B-RESOLVED; else echo B20B-NO-RESOLVE; fi; exec sleep 3600"
 }
-none_pod b20b-native-1 "$DNS_VIP" native "" "[\"/bin/sh\", \"-c\", \"$(probe kubernetes)\"]"
-none_pod b20b-native-2 "$DEAD_NS" native "" "[\"/bin/sh\", \"-c\", \"$(probe "$FQDN")\"]"
-none_pod b20b-vm-1 "$DNS_VIP" "$B20B_VM_IMAGE" vm '["/bin/sleep", "3600"]'
-none_pod b20b-vm-2 "$DEAD_NS" "$B20B_VM_IMAGE" vm '["/bin/sleep", "3600"]'
+none_pod dnspolicy-none-native-1 "$DNS_VIP" native "" "[\"/bin/sh\", \"-c\", \"$(probe kubernetes)\"]"
+none_pod dnspolicy-none-native-2 "$DEAD_NS" native "" "[\"/bin/sh\", \"-c\", \"$(probe "$FQDN")\"]"
+none_pod dnspolicy-none-vm-1 "$DNS_VIP" "$K3SM_DNSPOLICY_NONE_VM_IMAGE" vm '["/bin/sleep", "3600"]'
+none_pod dnspolicy-none-vm-2 "$DEAD_NS" "$K3SM_DNSPOLICY_NONE_VM_IMAGE" vm '["/bin/sleep", "3600"]'
 
 native_verdict() { # <pod> -> RESOLVED | NO-RESOLVE | "" (none yet)
 	local logs
@@ -139,29 +139,29 @@ vm_lookup() { # <pod> <name> -> getent's status in the guest; 100 when the Pod n
 	kubectl exec "$1" -n "$NS" -- getent hosts "$2" >/dev/null 2>&1
 }
 
-v="$(native_verdict b20b-native-1)"
+v="$(native_verdict dnspolicy-none-native-1)"
 if [ "$v" = RESOLVED ]; then
-	ladder ok "b20b-1 native: kubernetes resolves through the Pod's own nameserver and search"
+	ladder ok "dnspolicy-none-1 native: kubernetes resolves through the Pod's own nameserver and search"
 else
-	ladder no "b20b-1 native: kubernetes resolves through the Pod's own nameserver and search (verdict '${v:-none}')"
+	ladder no "dnspolicy-none-1 native: kubernetes resolves through the Pod's own nameserver and search (verdict '${v:-none}')"
 fi
-v="$(native_verdict b20b-native-2)"
+v="$(native_verdict dnspolicy-none-native-2)"
 if [ "$v" = NO-RESOLVE ]; then
-	ladder ok "b20b-2 native: $FQDN does not resolve with an unanswered nameserver (no host fallback)"
+	ladder ok "dnspolicy-none-2 native: $FQDN does not resolve with an unanswered nameserver (no host fallback)"
 else
-	ladder no "b20b-2 native: $FQDN does not resolve with an unanswered nameserver (verdict '${v:-none}')"
+	ladder no "dnspolicy-none-2 native: $FQDN does not resolve with an unanswered nameserver (verdict '${v:-none}')"
 fi
-rc=0; vm_lookup b20b-vm-1 kubernetes || rc=$?
+rc=0; vm_lookup dnspolicy-none-vm-1 kubernetes || rc=$?
 if [ "$rc" = 0 ]; then
-	ladder ok "b20b-1 vm: kubernetes resolves through the Pod's own nameserver and search"
+	ladder ok "dnspolicy-none-1 vm: kubernetes resolves through the Pod's own nameserver and search"
 else
-	ladder no "b20b-1 vm: kubernetes resolves through the Pod's own nameserver and search (rc $rc, 100 = not Ready; resolv.conf: $(kubectl exec b20b-vm-1 -n "$NS" -- cat /etc/resolv.conf 2>&1 | tr '\n' ' '))"
+	ladder no "dnspolicy-none-1 vm: kubernetes resolves through the Pod's own nameserver and search (rc $rc, 100 = not Ready; resolv.conf: $(kubectl exec dnspolicy-none-vm-1 -n "$NS" -- cat /etc/resolv.conf 2>&1 | tr '\n' ' '))"
 fi
-rc=0; vm_lookup b20b-vm-2 "$FQDN" || rc=$?
+rc=0; vm_lookup dnspolicy-none-vm-2 "$FQDN" || rc=$?
 if [ "$rc" != 0 ] && [ "$rc" != 100 ]; then
-	ladder ok "b20b-2 vm: $FQDN does not resolve with an unanswered nameserver (getent rc $rc)"
+	ladder ok "dnspolicy-none-2 vm: $FQDN does not resolve with an unanswered nameserver (getent rc $rc)"
 else
-	ladder no "b20b-2 vm: $FQDN does not resolve with an unanswered nameserver (rc $rc, 0 = it resolved, 100 = not Ready)"
+	ladder no "dnspolicy-none-2 vm: $FQDN does not resolve with an unanswered nameserver (rc $rc, 0 = it resolved, 100 = not Ready)"
 fi
 
 [ "$FAIL" -eq 0 ] || { echo "B20b: FAIL"; exit 1; }

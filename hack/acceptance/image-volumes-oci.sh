@@ -5,17 +5,17 @@
 # Pod image volumes: an OCI artifact from the cluster registry mounted
 # read-only into a Pod.
 #
-#   b1369.1  pkg/provider: a corev1 image volume maps onto the runtime's
+#   image-volumes-oci.1  pkg/provider: a corev1 image volume maps onto the runtime's
 #            image source (reference, pull policy, no paths).
-#   b1369.2  pkg/provider: an image volume that does not name the cluster
+#   image-volumes-oci.2  pkg/provider: an image volume that does not name the cluster
 #            registry is refused before the runtime call, with the
 #            ArtifactPullRefused Event.
-#   b1369.3  pkg/provider: a mounted volume of an unmodeled source is refused
+#   image-volumes-oci.3  pkg/provider: a mounted volume of an unmodeled source is refused
 #            with the FailedVolumeSource Event instead of being dropped.
-#   b1369.4  runtimed pkg/mount: an image volume links the read-only view.
-#   b1369.5  runtimed pkg/sandbox: the view is readable, not writable, not
+#   image-volumes-oci.4  runtimed pkg/mount: an image volume links the read-only view.
+#   image-volumes-oci.5  runtimed pkg/sandbox: the view is readable, not writable, not
 #            executable, and the blob cache stays denied.
-#   b1369.6  runtimed pkg/mount: a vm pod's image volume is a read-only share.
+#   image-volumes-oci.6  runtimed pkg/mount: a vm pod's image volume is a read-only share.
 #
 # Unit tests only, under -race: no cluster, no network, no privilege. A
 # listed test that does not exist yet is PENDING, not a pass. The runtimed
@@ -79,18 +79,18 @@ check() {
 	bash -n "$SELF" || b0=no
 	[ -f "$K3SM_ROOT/pkg/provider/translate.go" ] || b0=no
 	runtimed="$(sibling_dir "$K3SM_ROOT" k3sm.io/runtimed)" || { echo "    k3sm.io/runtimed does not resolve to a workspace checkout; run with GOWORK naming a go.work that uses ../runtimed" >&2; b0=no; }
-	ladder "$b0" "b1369.0  gate parses (bash -n), pkg/provider exists, runtimed resolves through go.work${runtimed:+ ($runtimed)}"
+	ladder "$b0" "image-volumes-oci.0  gate parses (bash -n), pkg/provider exists, runtimed resolves through go.work${runtimed:+ ($runtimed)}"
 	if [ "$b0" != ok ]; then
 		echo "B1369: $PASS passed, $FAIL failed, $PENDING pending" >&2
 		exit 1
 	fi
 
-	ladder "$(run "$K3SM_ROOT" ./pkg/provider/ TestToPodBoxMapsImageVolume)" "b1369.1  provider: an image volume maps onto the runtime image source"
-	ladder "$(run "$K3SM_ROOT" ./pkg/provider/ TestToPodBoxRefusesForeignImageVolume)" "b1369.2  provider: an image volume off the cluster registry is refused (ArtifactPullRefused)"
-	ladder "$(run "$K3SM_ROOT" ./pkg/provider/ TestToPodBoxRefusesMountedUnmodeledVolume)" "b1369.3  provider: a mounted unmodeled volume is refused (FailedVolumeSource), not dropped"
-	ladder "$(run "$runtimed" ./pkg/mount/ TestImageVolumeLinksReadOnlyView)" "b1369.4  runtimed mount: an image volume links the read-only view"
-	ladder "$(run "$runtimed" ./pkg/sandbox/ TestArtifactViewReadOnlyNoExec)" "b1369.5  runtimed sandbox: view read-only and no-exec, blob cache denied"
-	ladder "$(run "$runtimed" ./pkg/mount/ TestVMImageVolumeIsReadOnlyShare)" "b1369.6  runtimed mount: a vm image volume is a read-only share"
+	ladder "$(run "$K3SM_ROOT" ./pkg/provider/ TestToPodBoxMapsImageVolume)" "image-volumes-oci.1  provider: an image volume maps onto the runtime image source"
+	ladder "$(run "$K3SM_ROOT" ./pkg/provider/ TestToPodBoxRefusesForeignImageVolume)" "image-volumes-oci.2  provider: an image volume off the cluster registry is refused (ArtifactPullRefused)"
+	ladder "$(run "$K3SM_ROOT" ./pkg/provider/ TestToPodBoxRefusesMountedUnmodeledVolume)" "image-volumes-oci.3  provider: a mounted unmodeled volume is refused (FailedVolumeSource), not dropped"
+	ladder "$(run "$runtimed" ./pkg/mount/ TestImageVolumeLinksReadOnlyView)" "image-volumes-oci.4  runtimed mount: an image volume links the read-only view"
+	ladder "$(run "$runtimed" ./pkg/sandbox/ TestArtifactViewReadOnlyNoExec)" "image-volumes-oci.5  runtimed sandbox: view read-only and no-exec, blob cache denied"
+	ladder "$(run "$runtimed" ./pkg/mount/ TestVMImageVolumeIsReadOnlyShare)" "image-volumes-oci.6  runtimed mount: a vm image volume is a read-only share"
 
 	echo "----------------------------------------"
 	echo "B1369: $PASS passed, $FAIL failed, $PENDING pending"

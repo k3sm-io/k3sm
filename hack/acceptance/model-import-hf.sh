@@ -5,18 +5,18 @@
 # `k3sm model import hf://<org>/<repo>[@<revision>]`: a Hugging Face
 # repository imported at a pinned commit into the cluster registry.
 #
-#   b1371.1  pkg/modelpack/hf: a branch or tag is resolved to its 40-hex
+#   model-import-hf.1  pkg/modelpack/hf: a branch or tag is resolved to its 40-hex
 #            commit once, every later request names the commit, and the
 #            manifest records it (org.opencontainers.image.revision).
-#   b1371.2  pkg/modelpack/hf: an LFS file is verified against the Hub's
+#   model-import-hf.2  pkg/modelpack/hf: an LFS file is verified against the Hub's
 #            sha256; one corrupted byte refuses the import before any push.
-#   b1371.3  pkg/modelpack/hf: a small (non-LFS) file is verified against its
+#   model-import-hf.3  pkg/modelpack/hf: a small (non-LFS) file is verified against its
 #            git blob id.
-#   b1371.4  pkg/modelpack/hf: a second import of the same commit uploads zero
+#   model-import-hf.4  pkg/modelpack/hf: a second import of the same commit uploads zero
 #            bytes and names the same digest.
-#   b1371.5  pkg/modelpack/hf: a gated repository is refused by name, before
+#   model-import-hf.5  pkg/modelpack/hf: a gated repository is refused by name, before
 #            any file is downloaded.
-#   b1371.6  pkg/modelpack/hf: FuzzHubTreeListing over its committed seeds
+#   model-import-hf.6  pkg/modelpack/hf: FuzzHubTreeListing over its committed seeds
 #            (the tree listing is untrusted internet input).
 #
 # Unit tests only, under -race, against an httptest Hub: no cluster, no
@@ -58,7 +58,7 @@ echo "==> B1371 acceptance (Hugging Face import at a pinned commit)"
 b0=ok
 bash -n "$SELF" || b0=no
 [ -f "$K3SM_ROOT/cmd/k3sm/model.go" ] || b0=no
-ladder "$b0" "b1371.0  gate parses (bash -n) + cmd/k3sm/model.go exists"
+ladder "$b0" "model-import-hf.0  gate parses (bash -n) + cmd/k3sm/model.go exists"
 if [ "$b0" != ok ]; then
 	echo "B1371: $PASS passed, $FAIL failed, $PENDING pending" >&2
 	exit 1
@@ -70,12 +70,12 @@ if [ -d "$K3SM_ROOT/pkg/modelpack/hf/testdata/fuzz/FuzzHubTreeListing" ]; then
 	[ "$n" -gt 0 ] && seeds="$(run ./pkg/modelpack/hf/ FuzzHubTreeListing)" || seeds=no
 fi
 
-ladder "$(run ./pkg/modelpack/hf/ TestImportPinsCommit)" "b1371.1  hf: the revision is pinned to its commit, and the manifest records it"
-ladder "$(run ./pkg/modelpack/hf/ TestImportVerifiesLFSSha256)" "b1371.2  hf: an LFS file is verified by sha256; a corrupted byte refuses before push"
-ladder "$(run ./pkg/modelpack/hf/ TestImportVerifiesGitBlobForSmallFiles)" "b1371.3  hf: a small file is verified by its git blob id"
-ladder "$(run ./pkg/modelpack/hf/ TestImportIsIdempotent)" "b1371.4  hf: a second import uploads zero bytes, same digest"
-ladder "$(run ./pkg/modelpack/hf/ TestImportRefusesGatedRepoLegibly)" "b1371.5  hf: a gated repository is refused by name"
-ladder "$seeds" "b1371.6  hf: FuzzHubTreeListing over its committed seeds"
+ladder "$(run ./pkg/modelpack/hf/ TestImportPinsCommit)" "model-import-hf.1  hf: the revision is pinned to its commit, and the manifest records it"
+ladder "$(run ./pkg/modelpack/hf/ TestImportVerifiesLFSSha256)" "model-import-hf.2  hf: an LFS file is verified by sha256; a corrupted byte refuses before push"
+ladder "$(run ./pkg/modelpack/hf/ TestImportVerifiesGitBlobForSmallFiles)" "model-import-hf.3  hf: a small file is verified by its git blob id"
+ladder "$(run ./pkg/modelpack/hf/ TestImportIsIdempotent)" "model-import-hf.4  hf: a second import uploads zero bytes, same digest"
+ladder "$(run ./pkg/modelpack/hf/ TestImportRefusesGatedRepoLegibly)" "model-import-hf.5  hf: a gated repository is refused by name"
+ladder "$seeds" "model-import-hf.6  hf: FuzzHubTreeListing over its committed seeds"
 
 echo "----------------------------------------"
 echo "B1371: $PASS passed, $FAIL failed, $PENDING pending"

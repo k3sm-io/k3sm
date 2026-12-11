@@ -27,11 +27,11 @@
 #            its install role, `kubectl delete pod` and `kubectl scale` of a
 #            Deployment.
 #
-# Every object lives in one namespace (default rig-b627) that the script creates,
+# Every object lives in one namespace (default rig-console-probes) that the script creates,
 # refuses to reuse, and deletes on exit, together with the PV probe 3 leaves.
 # Pods are pinned with nodeName AND nodeSelector kubernetes.io/os: darwin and
 # tolerate only what hack/lab/lib/tolerations.sh renders. Native pods use the
-# `native` image; the vm pod uses B627_VM_IMAGE, which must already be on the
+# `native` image; the vm pod uses K3SM_CONSOLE_PROBES_VM_IMAGE, which must already be on the
 # peer node (imagePullPolicy Never). Nothing is installed or restarted.
 #
 # Run it from the WORKER Mac (so probe 5 is the worker-role answer) with the
@@ -40,23 +40,23 @@
 #
 # Environment:
 #   K3SM_LAB=1          required to touch the cluster
-#   B627_LOCAL_NODE     this Mac's node name (required)
-#   B627_PEER_NODE      the other Mac's node name (required)
-#   B627_PEER_SSH       ssh destination of the other Mac (required; BatchMode)
-#   B627_CONTEXT        kubeconfig context (default k3sm)
-#   B627_NAMESPACE      the test namespace (default rig-b627)
-#   B627_VM_IMAGE       a linux image present on the peer node with sh and nc
+#   K3SM_CONSOLE_PROBES_LOCAL_NODE     this Mac's node name (required)
+#   K3SM_CONSOLE_PROBES_PEER_NODE      the other Mac's node name (required)
+#   K3SM_CONSOLE_PROBES_PEER_SSH       ssh destination of the other Mac (required; BatchMode)
+#   K3SM_CONSOLE_PROBES_CONTEXT        kubeconfig context (default k3sm)
+#   K3SM_CONSOLE_PROBES_NAMESPACE      the test namespace (default rig-console-probes)
+#   K3SM_CONSOLE_PROBES_VM_IMAGE       a linux image present on the peer node with sh and nc
 #                       (default docker.io/library/postgres:16-alpine)
-#   B627_STORAGE_CLASS  the class probe 3 uses (default: the default class, else
+#   K3SM_CONSOLE_PROBES_STORAGE_CLASS  the class probe 3 uses (default: the default class, else
 #                       the only class)
-#   B627_LOCAL_LAN / B627_PEER_LAN  LAN addresses (default: the address on each
+#   K3SM_CONSOLE_PROBES_LOCAL_LAN / K3SM_CONSOLE_PROBES_PEER_LAN  LAN addresses (default: the address on each
 #                       Mac's default-route interface)
-#   B627_EVIDENCE       evidence directory (default: a mktemp dir)
+#   K3SM_CONSOLE_PROBES_EVIDENCE       evidence directory (default: a mktemp dir)
 #   K3SM_LAB_TOLERATE_KEYS  extra taint keys to tolerate (the tolerations helper)
 #
 # Usage:  hack/acceptance/console-probes.sh [--help]
-#         K3SM_LAB=1 B627_LOCAL_NODE=<worker> B627_PEER_NODE=<server> \
-#           B627_PEER_SSH=<server-address> hack/acceptance/console-probes.sh
+#         K3SM_LAB=1 K3SM_CONSOLE_PROBES_LOCAL_NODE=<worker> K3SM_CONSOLE_PROBES_PEER_NODE=<server> \
+#           K3SM_CONSOLE_PROBES_PEER_SSH=<server-address> hack/acceptance/console-probes.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SELF="$HERE/console-probes.sh"
@@ -83,20 +83,20 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 setup_fail() { echo "SETUP FAILURE  $*" >&2; exit 1; }
 
-LOCAL_NODE="${B627_LOCAL_NODE:-}"
-PEER_NODE="${B627_PEER_NODE:-}"
-PEER_SSH="${B627_PEER_SSH:-}"
-CTX="${B627_CONTEXT:-k3sm}"
-NS="${B627_NAMESPACE:-rig-b627}"
-VM_IMAGE="${B627_VM_IMAGE:-docker.io/library/postgres:16-alpine}"
-EV="${B627_EVIDENCE:-}"
-[ -n "$LOCAL_NODE" ] || setup_fail "B627_LOCAL_NODE is required"
-[ -n "$PEER_NODE" ] || setup_fail "B627_PEER_NODE is required"
-[ -n "$PEER_SSH" ] || setup_fail "B627_PEER_SSH is required"
+LOCAL_NODE="${K3SM_CONSOLE_PROBES_LOCAL_NODE:-}"
+PEER_NODE="${K3SM_CONSOLE_PROBES_PEER_NODE:-}"
+PEER_SSH="${K3SM_CONSOLE_PROBES_PEER_SSH:-}"
+CTX="${K3SM_CONSOLE_PROBES_CONTEXT:-k3sm}"
+NS="${K3SM_CONSOLE_PROBES_NAMESPACE:-rig-console-probes}"
+VM_IMAGE="${K3SM_CONSOLE_PROBES_VM_IMAGE:-docker.io/library/postgres:16-alpine}"
+EV="${K3SM_CONSOLE_PROBES_EVIDENCE:-}"
+[ -n "$LOCAL_NODE" ] || setup_fail "K3SM_CONSOLE_PROBES_LOCAL_NODE is required"
+[ -n "$PEER_NODE" ] || setup_fail "K3SM_CONSOLE_PROBES_PEER_NODE is required"
+[ -n "$PEER_SSH" ] || setup_fail "K3SM_CONSOLE_PROBES_PEER_SSH is required"
 for tool in kubectl jq curl ssh; do
 	command -v "$tool" >/dev/null 2>&1 || setup_fail "$tool is not on PATH"
 done
-[ -n "$EV" ] || EV="$(mktemp -d "${TMPDIR:-/tmp}/k3sm-b627-evidence.XXXXXX")"
+[ -n "$EV" ] || EV="$(mktemp -d "${TMPDIR:-/tmp}/k3sm-console-probes-evidence.XXXXXX")"
 mkdir -p "$EV" || setup_fail "cannot create $EV"
 ANSWERS="$EV/answers.txt"
 : >"$ANSWERS"
@@ -124,15 +124,15 @@ for n in "$LOCAL_NODE" "$PEER_NODE"; do
 	[ "$ready" = True ] || setup_fail "node $n is not Ready ($ready)"
 done
 if k get namespace "$NS" >/dev/null 2>&1; then
-	setup_fail "namespace $NS already exists; delete it or set B627_NAMESPACE"
+	setup_fail "namespace $NS already exists; delete it or set K3SM_CONSOLE_PROBES_NAMESPACE"
 fi
 # The LAN address is the one on the default route's interface (en0 or en1).
 # shellcheck disable=SC2016 # expanded by the shell that runs it, on each Mac
 LAN_CMD='ipconfig getifaddr "$(route -n get default 2>/dev/null | awk '"'"'/interface:/ {print $2}'"'"')"'
-LOCAL_LAN="${B627_LOCAL_LAN:-$(bash -c "$LAN_CMD" 2>/dev/null || true)}"
-PEER_LAN="${B627_PEER_LAN:-$(peer "$LAN_CMD" 2>/dev/null || true)}"
-[ -n "$LOCAL_LAN" ] || setup_fail "no LAN address for this Mac (set B627_LOCAL_LAN)"
-[ -n "$PEER_LAN" ] || setup_fail "no LAN address for the peer (set B627_PEER_LAN)"
+LOCAL_LAN="${K3SM_CONSOLE_PROBES_LOCAL_LAN:-$(bash -c "$LAN_CMD" 2>/dev/null || true)}"
+PEER_LAN="${K3SM_CONSOLE_PROBES_PEER_LAN:-$(peer "$LAN_CMD" 2>/dev/null || true)}"
+[ -n "$LOCAL_LAN" ] || setup_fail "no LAN address for this Mac (set K3SM_CONSOLE_PROBES_LOCAL_LAN)"
+[ -n "$PEER_LAN" ] || setup_fail "no LAN address for the peer (set K3SM_CONSOLE_PROBES_PEER_LAN)"
 
 # ── Evidence: header and the before transcripts ───────────────────────────────
 {
@@ -206,7 +206,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 k create namespace "$NS" >/dev/null || setup_fail "cannot create namespace $NS"
-k label namespace "$NS" k3sm.io/lab=b627 >/dev/null
+k label namespace "$NS" k3sm.io/lab=console-probes >/dev/null
 
 # ── Manifests ─────────────────────────────────────────────────────────────────
 # http_loop <body> <port>: a shell loop answering one HTTP request per nc accept
@@ -229,7 +229,7 @@ native_pod() {
 	cat <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: $1, namespace: $NS, labels: {k3sm.io/lab: b627, b627: $3}}
+metadata: {name: $1, namespace: $NS, labels: {k3sm.io/lab: console-probes, console-probes: $3}}
 spec:
   nodeName: $2
   nodeSelector: {kubernetes.io/os: darwin}
@@ -249,7 +249,7 @@ vm_pod() {
 	cat <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: $1, namespace: $NS, labels: {k3sm.io/lab: b627, b627: $3}}
+metadata: {name: $1, namespace: $NS, labels: {k3sm.io/lab: console-probes, console-probes: $3}}
 spec:
   nodeName: $2
   nodeSelector: {kubernetes.io/os: darwin}
@@ -330,13 +330,13 @@ probe1() {
 	if ! k apply -f - >"$EV/probe1-create.txt" 2>&1 <<EOF
 apiVersion: mlx.k3sm.io/v1alpha1
 kind: MLXModel
-metadata: {name: b627-model, namespace: $NS, labels: {k3sm.io/lab: b627}}
+metadata: {name: console-probes-model, namespace: $NS, labels: {k3sm.io/lab: console-probes}}
 spec:
-  model: b627-probe/no-such-model
+  model: console-probes-probe/no-such-model
   memory: 16Gi
   replicas: 0
   port: 28676
-  runtime: {image: b627.invalid/no-such-image:0}
+  runtime: {image: console-probes.invalid/no-such-image:0}
 EOF
 	then
 		answer 1 "subresources $sub; creating a minimal MLXModel was refused: $(tail -1 "$EV/probe1-create.txt")"
@@ -344,20 +344,20 @@ EOF
 	fi
 	sleep 5
 	set +e
-	scale_out="$(k -n "$NS" scale --replicas=0 mlxmodel/b627-model 2>&1)"; scale_rc=$?
-	dry_out="$(k -n "$NS" patch mlxmodel/b627-model --type=merge -p '{"spec":{"replicas":1}}' --dry-run=server 2>&1)"; dry_rc=$?
-	patch_out="$(k -n "$NS" patch mlxmodel/b627-model --type=merge -p '{"spec":{"replicas":0}}' 2>&1)"; patch_rc=$?
+	scale_out="$(k -n "$NS" scale --replicas=0 mlxmodel/console-probes-model 2>&1)"; scale_rc=$?
+	dry_out="$(k -n "$NS" patch mlxmodel/console-probes-model --type=merge -p '{"spec":{"replicas":1}}' --dry-run=server 2>&1)"; dry_rc=$?
+	patch_out="$(k -n "$NS" patch mlxmodel/console-probes-model --type=merge -p '{"spec":{"replicas":0}}' 2>&1)"; patch_rc=$?
 	set -e
 	sleep 5
-	replicas="$(k -n "$NS" get mlxmodel/b627-model -o jsonpath='{.spec.replicas}' 2>/dev/null)"
+	replicas="$(k -n "$NS" get mlxmodel/console-probes-model -o jsonpath='{.spec.replicas}' 2>/dev/null)"
 	deploy="$(k -n "$NS" get statefulsets,deployments -o json 2>/dev/null | jq -r '[.items[] | "\(.kind)/\(.metadata.name) replicas=\(.spec.replicas)"] | join(", ")')"
-	ready="$(k -n "$NS" get mlxmodel/b627-model -o json 2>/dev/null | jq -r '[.status.conditions[]? | select(.type == "Ready") | "\(.status)/\(.reason)"][0] // "none"')"
+	ready="$(k -n "$NS" get mlxmodel/console-probes-model -o json 2>/dev/null | jq -r '[.status.conditions[]? | select(.type == "Ready") | "\(.status)/\(.reason)"][0] // "none"')"
 	{
-		echo "## kubectl scale --replicas=0 mlxmodel/b627-model  (rc=$scale_rc)"; echo "$scale_out"
+		echo "## kubectl scale --replicas=0 mlxmodel/console-probes-model  (rc=$scale_rc)"; echo "$scale_out"
 		echo "## kubectl patch --type=merge spec.replicas=1 --dry-run=server  (rc=$dry_rc)"; echo "$dry_out"
 		echo "## kubectl patch --type=merge spec.replicas=0  (rc=$patch_rc)"; echo "$patch_out"
 		echo "## the model and what the operator rendered"
-		k -n "$NS" get mlxmodel/b627-model -o yaml 2>&1
+		k -n "$NS" get mlxmodel/console-probes-model -o yaml 2>&1
 		k -n "$NS" get statefulsets,deployments,svc,pvc,pods -o wide 2>&1
 	} >"$EV/probe1.txt"
 	answer 1 "CRD subresources $sub (no scale subresource means the API answers 404 on /scale); kubectl scale rc=$scale_rc ($(printf '%s' "$scale_out" | tail -1 | cut -c1-160)); patch merge spec.replicas dry-run=server to 1 rc=$dry_rc, real patch to 0 rc=$patch_rc ($(printf '%s' "$patch_out" | tail -1)); spec.replicas now ${replicas:-unset}; model Ready=$ready; operator workload: ${deploy:-none}"
@@ -366,12 +366,12 @@ EOF
 # ── probe 2: port-forward ─────────────────────────────────────────────────────
 probe2() {
 	local r_nat_peer r_vm_peer r_nat_local remote
-	native_pod b627-pf-native-peer "$PEER_NODE" pf-native-peer "$(http_loop b627-native-peer 28671)" 28671 | k apply -f - >/dev/null
-	vm_pod b627-pf-vm-peer "$PEER_NODE" pf-vm-peer "$(http_loop_busybox b627-vm-peer 28672)" | k apply -f - >/dev/null
-	native_pod b627-pf-native-local "$LOCAL_NODE" pf-native-local "$(http_loop b627-native-local 28673)" 28673 | k apply -f - >/dev/null
-	if wait_ready b627-pf-native-peer 90; then r_nat_peer="$(forward_local b627-pf-native-peer 18627 28671)"; else r_nat_peer="fail pod never Ready"; fi
-	if wait_ready b627-pf-vm-peer 180; then r_vm_peer="$(forward_local b627-pf-vm-peer 18628 28672)"; else r_vm_peer="fail pod never Ready"; fi
-	if wait_ready b627-pf-native-local 90; then r_nat_local="$(forward_local b627-pf-native-local 18629 28673)"; else r_nat_local="fail pod never Ready"; fi
+	native_pod console-probes-pf-native-peer "$PEER_NODE" pf-native-peer "$(http_loop console-probes-native-peer 28671)" 28671 | k apply -f - >/dev/null
+	vm_pod console-probes-pf-vm-peer "$PEER_NODE" pf-vm-peer "$(http_loop_busybox console-probes-vm-peer 28672)" | k apply -f - >/dev/null
+	native_pod console-probes-pf-native-local "$LOCAL_NODE" pf-native-local "$(http_loop console-probes-native-local 28673)" 28673 | k apply -f - >/dev/null
+	if wait_ready console-probes-pf-native-peer 90; then r_nat_peer="$(forward_local console-probes-pf-native-peer 18627 28671)"; else r_nat_peer="fail pod never Ready"; fi
+	if wait_ready console-probes-pf-vm-peer 180; then r_vm_peer="$(forward_local console-probes-pf-vm-peer 18628 28672)"; else r_vm_peer="fail pod never Ready"; fi
+	if wait_ready console-probes-pf-native-local 90; then r_nat_local="$(forward_local console-probes-pf-native-local 18629 28673)"; else r_nat_local="fail pod never Ready"; fi
 	# The same two peer pods, forwarded by the peer Mac's own kubectl.
 	remote="$(peer "$(declare -f curl_try)
 ctx='$CTX'; ns='$NS'
@@ -387,8 +387,8 @@ fwd() {
 	fi
 	kill \$pid 2>/dev/null; wait \$pid 2>/dev/null; rm -f \"\$log\"
 }
-fwd b627-pf-native-peer 18637 28671
-fwd b627-pf-vm-peer 18638 28672
+fwd console-probes-pf-native-peer 18637 28671
+fwd console-probes-pf-vm-peer 18638 28672
 " 2>&1 || true)"
 	{
 		echo "from this Mac: native on peer: $r_nat_peer"
@@ -398,7 +398,7 @@ fwd b627-pf-vm-peer 18638 28672
 		k -n "$NS" get pods -o wide
 	} >"$EV/probe2.txt" 2>&1
 	answer 2 "from the worker Mac: native pod on the server node -> $r_nat_peer; vm pod on the server node -> $r_vm_peer; native pod on the worker node -> $r_nat_local; from the server Mac: $(printf '%s' "$remote" | tr '\n' ';' | sed 's/;$//')"
-	k -n "$NS" delete pod b627-pf-native-peer b627-pf-vm-peer b627-pf-native-local --wait=false >/dev/null 2>&1 || true
+	k -n "$NS" delete pod console-probes-pf-native-peer console-probes-pf-vm-peer console-probes-pf-native-local --wait=false >/dev/null 2>&1 || true
 }
 
 # ── probe 3: the local-path PV lifecycle ──────────────────────────────────────
@@ -407,14 +407,14 @@ probe3() {
 	# A run-unique claim name: the host directory of an earlier run's claim may
 	# survive (this probe's question), and a reused name would find it.
 	local CLAIM
-	CLAIM="b627-pvc-$(date -u +%H%M%S)"
+	CLAIM="console-probes-pvc-$(date -u +%H%M%S)"
 	# The default class, else the only class (named in the answer either way).
 	defsc="$(k get sc -o json | jq -r '[.items[] | select(.metadata.annotations["storageclass.kubernetes.io/is-default-class"] == "true") | .metadata.name][0] // empty')"
 	nclasses="$(k get sc -o json | jq -r '.items | length')"
-	sc="${B627_STORAGE_CLASS:-$defsc}"
+	sc="${K3SM_CONSOLE_PROBES_STORAGE_CLASS:-$defsc}"
 	if [ -z "$sc" ] && [ "$nclasses" = 1 ]; then sc="$(k get sc -o jsonpath='{.items[0].metadata.name}')"; fi
 	if [ -z "$sc" ]; then
-		answer 3 "no default storage class and $nclasses classes; set B627_STORAGE_CLASS"
+		answer 3 "no default storage class and $nclasses classes; set K3SM_CONSOLE_PROBES_STORAGE_CLASS"
 		return
 	fi
 	# The writer pod is pinned by nodeName, which bypasses the scheduler, so a
@@ -426,7 +426,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: $CLAIM
   namespace: $NS
-  labels: {k3sm.io/lab: b627}
+  labels: {k3sm.io/lab: console-probes}
   annotations: {volume.kubernetes.io/selected-node: $LOCAL_NODE}
 spec:
   storageClassName: $sc
@@ -441,7 +441,7 @@ EOF
 	cat <<EOF | k apply -f - >/dev/null
 apiVersion: v1
 kind: Pod
-metadata: {name: b627-pv-writer, namespace: $NS, labels: {k3sm.io/lab: b627}}
+metadata: {name: console-probes-pv-writer, namespace: $NS, labels: {k3sm.io/lab: console-probes}}
 spec:
   nodeName: $LOCAL_NODE
   nodeSelector: {kubernetes.io/os: darwin}
@@ -452,7 +452,7 @@ spec:
   containers:
   - name: main
     image: native
-    command: ["/bin/sh", "-c", "echo b627 > /data/b627.txt && cat /data/b627.txt"]
+    command: ["/bin/sh", "-c", "echo console-probes > /data/console-probes.txt && cat /data/console-probes.txt"]
     volumeMounts: [{name: data, mountPath: /data}]
   volumes:
   - name: data
@@ -460,7 +460,7 @@ spec:
 EOF
 	local i=0 podphase=""
 	while [ $i -lt 90 ]; do
-		podphase="$(k -n "$NS" get pod b627-pv-writer -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+		podphase="$(k -n "$NS" get pod console-probes-pv-writer -o jsonpath='{.status.phase}' 2>/dev/null || true)"
 		case "$podphase" in Succeeded | Failed) break ;; esac
 		sleep 2; i=$((i + 2))
 	done
@@ -469,7 +469,7 @@ EOF
 		echo "## default storage class: ${defsc:-none annotated}; used: $sc"
 		k get sc -o wide
 		echo "## writer pod phase: $podphase"
-		k -n "$NS" logs b627-pv-writer 2>&1 | tail -5
+		k -n "$NS" logs console-probes-pv-writer 2>&1 | tail -5
 		k -n "$NS" get pvc "$CLAIM" -o wide
 	} >"$EV/probe3.txt" 2>&1
 	if [ -z "$pv" ]; then
@@ -490,7 +490,7 @@ EOF
 	}
 	dir0="$(dirstate)"
 	list0="$(sudo -n ls -la "$path" 2>&1 | tr '\n' ';' | cut -c1-200)"
-	k -n "$NS" delete pod b627-pv-writer --wait=true --timeout=60s >/dev/null 2>&1 || true
+	k -n "$NS" delete pod console-probes-pv-writer --wait=true --timeout=60s >/dev/null 2>&1 || true
 	k -n "$NS" delete pvc "$CLAIM" --wait=true --timeout=60s >/dev/null 2>&1 || true
 	sleep 8
 	phase1="$(k get pv "$pv" -o jsonpath='{.status.phase}' 2>/dev/null || echo gone)"
@@ -515,18 +515,18 @@ EOF
 # ── probe 4: NodePort reachability ────────────────────────────────────────────
 probe4() {
 	local np results="" target body remote
-	native_pod b627-np "$LOCAL_NODE" np "$(http_loop b627-nodeport 28674)" 28674 | k apply -f - >/dev/null
+	native_pod console-probes-np "$LOCAL_NODE" np "$(http_loop console-probes-nodeport 28674)" 28674 | k apply -f - >/dev/null
 	k apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Service
-metadata: {name: b627-np, namespace: $NS, labels: {k3sm.io/lab: b627}}
+metadata: {name: console-probes-np, namespace: $NS, labels: {k3sm.io/lab: console-probes}}
 spec:
   type: NodePort
-  selector: {b627: np}
+  selector: {console-probes: np}
   ports: [{name: http, port: 8080, targetPort: 28674}]
 EOF
-	np="$(k -n "$NS" get svc b627-np -o jsonpath='{.spec.ports[0].nodePort}')"
-	if ! wait_ready b627-np 90; then
+	np="$(k -n "$NS" get svc console-probes-np -o jsonpath='{.spec.ports[0].nodePort}')"
+	if ! wait_ready console-probes-np 90; then
 		answer 4 "the NodePort backend pod never became Ready (nodePort $np)"
 		return
 	fi
@@ -556,16 +556,16 @@ probe5() {
 	local who role del_out del_rc scale_out scale_rc ready
 	who="$(k auth whoami -o json 2>/dev/null | jq -r '.status.userInfo | "\(.username) groups=\(.groups | join(","))"' || echo unknown)"
 	role="$(k3sm status -o json 2>/dev/null | jq -r '.role // "unknown"' || echo unknown)"
-	native_pod b627-del "$LOCAL_NODE" del "sleep 600" 28675 | k apply -f - >/dev/null
+	native_pod console-probes-del "$LOCAL_NODE" del "sleep 600" 28675 | k apply -f - >/dev/null
 	cat <<EOF | k apply -f - >/dev/null
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: b627-deploy, namespace: $NS, labels: {k3sm.io/lab: b627}}
+metadata: {name: console-probes-deploy, namespace: $NS, labels: {k3sm.io/lab: console-probes}}
 spec:
   replicas: 1
-  selector: {matchLabels: {b627: deploy}}
+  selector: {matchLabels: {console-probes: deploy}}
   template:
-    metadata: {labels: {k3sm.io/lab: b627, b627: deploy}}
+    metadata: {labels: {k3sm.io/lab: console-probes, console-probes: deploy}}
     spec:
       nodeName: $LOCAL_NODE
       nodeSelector: {kubernetes.io/os: darwin}
@@ -576,14 +576,14 @@ spec:
         image: native
         command: ["/bin/sh", "-c", "sleep 600"]
 EOF
-	wait_ready b627-del 90 || true
+	wait_ready console-probes-del 90 || true
 	set +e
-	del_out="$(k -n "$NS" delete pod b627-del --wait=true --timeout=60s 2>&1)"; del_rc=$?
-	k -n "$NS" rollout status deploy/b627-deploy --timeout=90s >/dev/null 2>&1
-	scale_out="$(k -n "$NS" scale deploy/b627-deploy --replicas=0 2>&1)"; scale_rc=$?
+	del_out="$(k -n "$NS" delete pod console-probes-del --wait=true --timeout=60s 2>&1)"; del_rc=$?
+	k -n "$NS" rollout status deploy/console-probes-deploy --timeout=90s >/dev/null 2>&1
+	scale_out="$(k -n "$NS" scale deploy/console-probes-deploy --replicas=0 2>&1)"; scale_rc=$?
 	set -e
 	sleep 5
-	ready="$(k -n "$NS" get deploy b627-deploy -o json 2>/dev/null | jq -r '"spec \(.spec.replicas) status \(.status.replicas // 0)"')"
+	ready="$(k -n "$NS" get deploy console-probes-deploy -o json 2>/dev/null | jq -r '"spec \(.spec.replicas) status \(.status.replicas // 0)"')"
 	{
 		echo "identity: $who"; echo "role: $role"
 		echo "## delete pod (rc=$del_rc)"; echo "$del_out"

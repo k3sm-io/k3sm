@@ -32,12 +32,12 @@ ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "
 
 echo "==> k3sm node-ip docs acceptance (docs/user/multi-node.md: --node-ip is the worker's mesh address)"
 
-# ---- b336.0 — the gate parses and its sources exist -------------------------
+# ---- node-ip-docs.0 — the gate parses and its sources exist -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$DOC" ] || b0=no
 [ -f "$INSTALL_GO" ] || b0=no
-ladder "$b0" "b336.0  gate parses (bash -n) + docs/user/multi-node.md and cmd/k3sm/install.go present"
+ladder "$b0" "node-ip-docs.0  gate parses (bash -n) + docs/user/multi-node.md and cmd/k3sm/install.go present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "node-ip docs: the gate or its sources are missing/unparseable — nothing else can run" >&2
@@ -45,15 +45,15 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b336.1 — the --node-ip example line itself ----------------------------
+# ---- node-ip-docs.1 — the --node-ip example line itself ----------------------------
 # RED BEFORE: the unmodified doc's example line reads
 # `--node-ip <this-macs-underlay-ip>` — no "mesh" on the line at all.
 w=ok
 grep -qE -- '--node-ip <[^>]*mesh[^>]*>' "$DOC" || w=no
 grep -qE -- '--node-ip <this-macs-underlay-ip>' "$DOC" && w=no
-ladder "$w" "b336.1  the --node-ip example value names the MESH address, not an underlay one"
+ladder "$w" "node-ip-docs.1  the --node-ip example value names the MESH address, not an underlay one"
 
-# ---- b336.2 — the descriptive paragraph the reader actually acts on --------
+# ---- node-ip-docs.2 — the descriptive paragraph the reader actually acts on --------
 # Scoped from the example line to the next Markdown heading, so this rung reads
 # exactly the prose a reader sees directly under the code block — never the
 # --server sentence above it, which legitimately says "underlay" for a
@@ -69,13 +69,13 @@ else
 	grep -qi 'mesh' <<<"$para" || p=no
 	grep -qi 'underlay address' <<<"$para" && p=no
 fi
-ladder "$p" "b336.2  the --node-ip section says 'mesh' and never calls it an 'underlay address'"
+ladder "$p" "node-ip-docs.2  the --node-ip section says 'mesh' and never calls it an 'underlay address'"
 
-# ---- b336.3 — the install --help text agrees (the reference this docs the fix against) ----
+# ---- node-ip-docs.3 — the install --help text agrees (the reference this docs the fix against) ----
 # Read straight from the flag registration source, never the built binary.
 i=ok
 grep -qE 'fs\.StringVar\(&o\.nodeIP, "node-ip".*mesh' "$INSTALL_GO" || i=no
-ladder "$i" "b336.3  cmd/k3sm/install.go's --node-ip flag registration string says 'mesh'"
+ladder "$i" "node-ip-docs.3  cmd/k3sm/install.go's --node-ip flag registration string says 'mesh'"
 
 echo "----------------------------------------"
 echo "node-ip docs: $PASS passed, $FAIL failed"

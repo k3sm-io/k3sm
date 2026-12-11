@@ -56,7 +56,7 @@
 #
 # The archive holds only what k3sm-netd unpacks. `publish.sh` adds PAYLOAD-SHA256 to a
 # release's tarball, and darwin-net's extractUpdateArchive refuses a member outside its
-# set, so K3SM_B1240_KEEP_MANIFEST=1 packs publish.sh's shape, to see what a published
+# set, so K3SM_MANAGED_UPDATES_ROLL_KEEP_MANIFEST=1 packs publish.sh's shape, to see what a published
 # release does on this path.
 #
 # Records that predate the run. `k3sm update apply` replaces a finished Update named
@@ -82,30 +82,30 @@
 # never strands the run.
 #
 # Environment. Required:
-#   K3SM_B1240_SERVER_SSH     ssh name of the server, or `local` when this runs on it
-#   K3SM_B1240_WORKER_SSH     ssh name of the worker, or `local`
-#   K3SM_B1240_SERVER_LAN     the server's LAN address, which the worker joins
-#   K3SM_B1240_SERVER_WORK    empty or absent absolute directory on the server (scratch)
-#   K3SM_B1240_WORKER_WORK    empty or absent absolute directory on the worker (scratch);
+#   K3SM_MANAGED_UPDATES_ROLL_SERVER_SSH     ssh name of the server, or `local` when this runs on it
+#   K3SM_MANAGED_UPDATES_ROLL_WORKER_SSH     ssh name of the worker, or `local`
+#   K3SM_MANAGED_UPDATES_ROLL_SERVER_LAN     the server's LAN address, which the worker joins
+#   K3SM_MANAGED_UPDATES_ROLL_SERVER_WORK    empty or absent absolute directory on the server (scratch)
+#   K3SM_MANAGED_UPDATES_ROLL_WORKER_WORK    empty or absent absolute directory on the worker (scratch);
 #                             the join token sits in its private/ during an install, so
 #                             neither work directory may be inside the evidence directory
-#   K3SM_B1240_SETS           directory for the built sets on this Mac; a set found
+#   K3SM_MANAGED_UPDATES_ROLL_SETS           directory for the built sets on this Mac; a set found
 #                             complete there is reused, so a re-run skips the builds
 # Optional:
-#   K3SM_B1240_WORKER_FROM_SERVER  how the server's ssh names the worker (default: the
+#   K3SM_MANAGED_UPDATES_ROLL_WORKER_FROM_SERVER  how the server's ssh names the worker (default: the
 #                             worker's ssh name); the forward is opened from the server
-#   K3SM_B1240_PORT           the index port on both loopbacks (default 47240)
-#   K3SM_B1240_USER           --user for install (default: the remote account)
-#   K3SM_B1240_CONTEXT        the admin context to copy to the worker (default k3sm)
-#   K3SM_B1240_MIN_FREE_GB_SERVER / _WORKER  free disk demanded first (default 16 / 8)
-#   K3SM_B1240_STEP_TIMEOUT   seconds for one remote step (default 120, at most 240)
-#   K3SM_B1240_READY_TIMEOUT  seconds a node gets to come Ready (default 240, at most 240)
-#   K3SM_B1240_THROTTLE       seconds one held download takes (default 150, at most 240)
-#   K3SM_B1240_INSTALL_TIMEOUT seconds for one install (default 900)
-#   K3SM_B1240_ROLL_TIMEOUT   seconds for one roll to end (default 1800)
-#   K3SM_B1240_POLL           seconds between polls (default 2)
-#   K3SM_B1240_KEEP_MANIFEST  1 packs publish.sh's archive shape (see above)
-#   K3SM_B1240_SKIP_TREE_CHECK  --self-test only: its fake run has no sets to build
+#   K3SM_MANAGED_UPDATES_ROLL_PORT           the index port on both loopbacks (default 47240)
+#   K3SM_MANAGED_UPDATES_ROLL_USER           --user for install (default: the remote account)
+#   K3SM_MANAGED_UPDATES_ROLL_CONTEXT        the admin context to copy to the worker (default k3sm)
+#   K3SM_MANAGED_UPDATES_ROLL_MIN_FREE_GB_SERVER / _WORKER  free disk demanded first (default 16 / 8)
+#   K3SM_MANAGED_UPDATES_ROLL_STEP_TIMEOUT   seconds for one remote step (default 120, at most 240)
+#   K3SM_MANAGED_UPDATES_ROLL_READY_TIMEOUT  seconds a node gets to come Ready (default 240, at most 240)
+#   K3SM_MANAGED_UPDATES_ROLL_THROTTLE       seconds one held download takes (default 150, at most 240)
+#   K3SM_MANAGED_UPDATES_ROLL_INSTALL_TIMEOUT seconds for one install (default 900)
+#   K3SM_MANAGED_UPDATES_ROLL_ROLL_TIMEOUT   seconds for one roll to end (default 1800)
+#   K3SM_MANAGED_UPDATES_ROLL_POLL           seconds between polls (default 2)
+#   K3SM_MANAGED_UPDATES_ROLL_KEEP_MANIFEST  1 packs publish.sh's archive shape (see above)
+#   K3SM_MANAGED_UPDATES_ROLL_SKIP_TREE_CHECK  --self-test only: its fake run has no sets to build
 #   K3SM_CP_CACHE             stage.sh's control-plane build cache: name a kept one, or
 #                             the first build compiles Kubernetes
 #   K3SM_LAB_TOLERATE_KEYS    extra taint keys every pod tolerates with Exists
@@ -127,7 +127,7 @@ SELF="$HERE/managed-updates-roll.sh"
 GATE_NAME="B1240"
 # shellcheck disable=SC2034  # read by the sourced runlog.sh
 MODE="full"
-NS="b1240-tracer"
+NS="managed-updates-roll-tracer"
 
 # The tags. The line sits above every real release, so no test tag can be taken for one
 # and every step along it is the ordering the leg means.
@@ -146,18 +146,18 @@ GITHUB_BASE="https://github.com/k3sm-io/k3sm/releases"
 # cp-payload tree). --self-test compares this with that file when the sibling is there.
 ARCHIVE_SET="k3sm k3sm-execshim k3sm-vmhost libk3sm_getaddrinfo_shim.dylib libk3sm_pathrebase_shim.dylib"
 
-STEP_TIMEOUT="${K3SM_B1240_STEP_TIMEOUT:-120}"
-READY_TIMEOUT="${K3SM_B1240_READY_TIMEOUT:-240}"
-THROTTLE="${K3SM_B1240_THROTTLE:-150}"
-INSTALL_TIMEOUT="${K3SM_B1240_INSTALL_TIMEOUT:-900}"
-ROLL_TIMEOUT="${K3SM_B1240_ROLL_TIMEOUT:-1800}"
-POLL="${K3SM_B1240_POLL:-2}"
-PORT="${K3SM_B1240_PORT:-47240}"
+STEP_TIMEOUT="${K3SM_MANAGED_UPDATES_ROLL_STEP_TIMEOUT:-120}"
+READY_TIMEOUT="${K3SM_MANAGED_UPDATES_ROLL_READY_TIMEOUT:-240}"
+THROTTLE="${K3SM_MANAGED_UPDATES_ROLL_THROTTLE:-150}"
+INSTALL_TIMEOUT="${K3SM_MANAGED_UPDATES_ROLL_INSTALL_TIMEOUT:-900}"
+ROLL_TIMEOUT="${K3SM_MANAGED_UPDATES_ROLL_ROLL_TIMEOUT:-1800}"
+POLL="${K3SM_MANAGED_UPDATES_ROLL_POLL:-2}"
+PORT="${K3SM_MANAGED_UPDATES_ROLL_PORT:-47240}"
 # These exist so --self-test can run over fakes; a real run leaves them alone.
-K3SM_BIN="${K3SM_B1240_K3SM:-/Library/k3sm/k3sm}"
-DATA_ROOT="${K3SM_B1240_DATA_ROOT:-/var/lib/k3sm}"
-SERVICE_USER="${K3SM_B1240_SERVICE_USER:-_k3sm}"
-PLIST_DIR="${K3SM_B1240_PLIST_DIR:-/Library/LaunchDaemons}"
+K3SM_BIN="${K3SM_MANAGED_UPDATES_ROLL_K3SM:-/Library/k3sm/k3sm}"
+DATA_ROOT="${K3SM_MANAGED_UPDATES_ROLL_DATA_ROOT:-/var/lib/k3sm}"
+SERVICE_USER="${K3SM_MANAGED_UPDATES_ROLL_SERVICE_USER:-_k3sm}"
+PLIST_DIR="${K3SM_MANAGED_UPDATES_ROLL_PLIST_DIR:-/Library/LaunchDaemons}"
 
 # The leg table: `name|statement`. --plan prints it; a run reports every name.
 LEGS=(
@@ -257,7 +257,7 @@ spec:
     - {name: scripts, mountPath: /scripts}
   volumes:
   - name: scripts
-    configMap: {name: b1240-scripts}
+    configMap: {name: managed-updates-roll-scripts}
 EOF
 }
 
@@ -266,7 +266,7 @@ scripts_configmap() {
 	cat <<EOF
 apiVersion: v1
 kind: ConfigMap
-metadata: {name: b1240-scripts, namespace: $1}
+metadata: {name: managed-updates-roll-scripts, namespace: $1}
 data:
   probe.sh: |
     #!/bin/sh
@@ -514,7 +514,7 @@ def parts(t):
 def ver_parts(v):
     return parts("v" + v) if re.match(r"^\d", v) and "main" not in v else (0, 0, 0, 0, 0)
 def pin_path():
-    return os.path.join(os.environ["K3SM_B1240_DATA_ROOT"], "server", "update", "release-pin")
+    return os.path.join(os.environ["K3SM_MANAGED_UPDATES_ROLL_DATA_ROOT"], "server", "update", "release-pin")
 def latest(ch):
     b = s["base"].get(SRV, "")
     if ch == "rc":
@@ -628,7 +628,7 @@ elif argv[:1] == ["restart"]:
     if host == "srv" and brk == "server-restart-fails":
         sys.exit(1)
 elif argv[:1] == ["token"]:
-    if os.path.exists(os.path.join(os.environ["K3SM_B1240_WORKER_WORK"], "private", "join-token")):
+    if os.path.exists(os.path.join(os.environ["K3SM_MANAGED_UPDATES_ROLL_WORKER_WORK"], "private", "join-token")):
         open(os.path.join(st_dir, "token-left"), "w").close()
     print("fake-token")
 elif argv[:1] == ["install"]:
@@ -638,7 +638,7 @@ elif argv[:1] == ["install"]:
         sys.exit("install --agent needs --server and --token-file")
     if "--agent" in argv:
         tf = argv[argv.index("--token-file") + 1]
-        if os.path.dirname(tf) != os.path.join(os.environ["K3SM_B1240_WORKER_WORK"], "private"):
+        if os.path.dirname(tf) != os.path.join(os.environ["K3SM_MANAGED_UPDATES_ROLL_WORKER_WORK"], "private"):
             sys.exit("the token file is outside the private directory: " + tf)
         if os.stat(tf).st_mode & 0o777 != 0o600 or os.stat(os.path.dirname(tf)).st_mode & 0o777 != 0o700:
             sys.exit("the token file is not 0600 in a 0700 directory")
@@ -652,7 +652,7 @@ elif argv[:1] == ["install"]:
     if "--update-release-base" in argv:
         s["base"][node] = argv[argv.index("--update-release-base") + 1]
     if not (brk == "base-left" and ver == "main"):
-        with open(os.path.join(os.environ["K3SM_B1240_PLIST_DIR"], "io.k3sm.%s.plist" % ("agent" if host == "wrk" else "server")), "w") as f:
+        with open(os.path.join(os.environ["K3SM_MANAGED_UPDATES_ROLL_PLIST_DIR"], "io.k3sm.%s.plist" % ("agent" if host == "wrk" else "server")), "w") as f:
             f.write(s["base"].get(node, ""))
     s["ver"][node], s["stopped"][host] = ver, False
     s["cord"][node] = False
@@ -660,7 +660,7 @@ elif argv[:1] == ["install"]:
     if brk == "pin-at-install" and ver != "main":
         os.makedirs(os.path.dirname(pin_path()), exist_ok=True)
         open(pin_path(), "w").close()
-    root = os.environ["K3SM_B1240_DATA_ROOT"]
+    root = os.environ["K3SM_MANAGED_UPDATES_ROLL_DATA_ROOT"]
     if brk != "no-updates-row":
         os.makedirs(os.path.join(root, "updates"), mode=0o700, exist_ok=True)
 elif argv[:1] == ["status"]:
@@ -826,7 +826,7 @@ self_test() {
 	case "$m" in *"nodeSelector: {kubernetes.io/os: darwin}"*) check ok "pod: darwin nodeSelector" ;; *) check no "pod: darwin nodeSelector" ;; esac
 	case "$m" in *"tolerations: [$tol]"*) check ok "pod: tolerations from the helper" ;; *) check no "pod: tolerations from the helper" ;; esac
 	case "$m" in *"{operator"* | *"- operator"*) check no "pod: no key-less toleration" ;; *) check ok "pod: no key-less toleration" ;; esac
-	case "$m" in *"configMap: {name: b1240-scripts}"*) check ok "pod: script by ConfigMap" ;; *) check no "pod: script by ConfigMap" ;; esac
+	case "$m" in *"configMap: {name: managed-updates-roll-scripts}"*) check ok "pod: script by ConfigMap" ;; *) check no "pod: script by ConfigMap" ;; esac
 
 	# The archive set against what the root helper really unpacks.
 	f="$REPO_ROOT/../darwin-net/pkg/netd/extract.go"
@@ -838,7 +838,7 @@ self_test() {
 		echo "note the darwin-net sibling is not here; ARCHIVE_SET not compared"
 	fi
 
-	tmp="$(mktemp -d "${TMPDIR:-/tmp}/b1240-selftest.XXXXXX")"
+	tmp="$(mktemp -d "${TMPDIR:-/tmp}/managed-updates-roll-selftest.XXXXXX")"
 	mkdir -p "$tmp/bin"
 	fake_k3sm >"$tmp/bin/k3sm"
 	fake_ssh >"$tmp/bin/ssh"
@@ -935,15 +935,15 @@ self_test() {
 		shift 3
 		mkdir -p "$state/data/updates" "$state/server" "$state/worker" "$state/.kube"
 		printf 'seed\n' >"$state/.kube/config"
-		printf 'older\n' >"$state/.kube/config.b1240-19990101000000"
+		printf 'older\n' >"$state/.kube/config.managed-updates-roll-19990101000000"
 		env -i "$t" HOME="$state" TMPDIR="$state" FAKE_STATE="$state" FAKE_BREAK="$brk" K3SM_LAB=1 \
-			K3SM_B1240_SERVER_SSH=srv K3SM_B1240_WORKER_SSH=wrk K3SM_B1240_SERVER_LAN=192.0.2.1 \
-			K3SM_B1240_SERVER_WORK="$state/server" K3SM_B1240_WORKER_WORK="$state/worker" \
-			K3SM_B1240_SETS="$tmp/sets" K3SM_B1240_PORT="$p" K3SM_B1240_K3SM="$tmp/bin/k3sm" \
-			K3SM_B1240_DATA_ROOT="$state/data" K3SM_B1240_SERVICE_USER="$(id -un)" K3SM_B1240_PLIST_DIR="$state" \
-			K3SM_B1240_MIN_FREE_GB_SERVER=0 K3SM_B1240_MIN_FREE_GB_WORKER=0 \
-			K3SM_B1240_STEP_TIMEOUT="${FAKE_STEP:-30}" K3SM_B1240_READY_TIMEOUT=5 K3SM_B1240_THROTTLE=1 K3SM_B1240_INSTALL_TIMEOUT=30 \
-			K3SM_B1240_ROLL_TIMEOUT=30 K3SM_B1240_POLL=0 K3SM_B1240_SKIP_TREE_CHECK=1 \
+			K3SM_MANAGED_UPDATES_ROLL_SERVER_SSH=srv K3SM_MANAGED_UPDATES_ROLL_WORKER_SSH=wrk K3SM_MANAGED_UPDATES_ROLL_SERVER_LAN=192.0.2.1 \
+			K3SM_MANAGED_UPDATES_ROLL_SERVER_WORK="$state/server" K3SM_MANAGED_UPDATES_ROLL_WORKER_WORK="$state/worker" \
+			K3SM_MANAGED_UPDATES_ROLL_SETS="$tmp/sets" K3SM_MANAGED_UPDATES_ROLL_PORT="$p" K3SM_MANAGED_UPDATES_ROLL_K3SM="$tmp/bin/k3sm" \
+			K3SM_MANAGED_UPDATES_ROLL_DATA_ROOT="$state/data" K3SM_MANAGED_UPDATES_ROLL_SERVICE_USER="$(id -un)" K3SM_MANAGED_UPDATES_ROLL_PLIST_DIR="$state" \
+			K3SM_MANAGED_UPDATES_ROLL_MIN_FREE_GB_SERVER=0 K3SM_MANAGED_UPDATES_ROLL_MIN_FREE_GB_WORKER=0 \
+			K3SM_MANAGED_UPDATES_ROLL_STEP_TIMEOUT="${FAKE_STEP:-30}" K3SM_MANAGED_UPDATES_ROLL_READY_TIMEOUT=5 K3SM_MANAGED_UPDATES_ROLL_THROTTLE=1 K3SM_MANAGED_UPDATES_ROLL_INSTALL_TIMEOUT=30 \
+			K3SM_MANAGED_UPDATES_ROLL_ROLL_TIMEOUT=30 K3SM_MANAGED_UPDATES_ROLL_POLL=0 K3SM_MANAGED_UPDATES_ROLL_SKIP_TREE_CHECK=1 \
 			/bin/bash "$SELF" "$@" 2>&1
 	}
 
@@ -992,7 +992,7 @@ self_test() {
 
 	if grep -rqF --exclude=managed-updates-roll.sh fake-token "$tmp/green-ev"; then check no "green run: the token is not in the evidence"; else check ok "green run: the token is not in the evidence"; fi
 	check "$([ ! -e "$tmp/green/token-left" ] && echo ok)" "green run: no token file outlives its install"
-	check "$([ "$(find "$tmp/green/.kube" -name 'config.b1240-*' -exec basename {} \;)" = config.b1240-19990101000000 ] && echo ok)" "green run: its kubeconfig copies are gone, another's stays"
+	check "$([ "$(find "$tmp/green/.kube" -name 'config.managed-updates-roll-*' -exec basename {} \;)" = config.managed-updates-roll-19990101000000 ] && echo ok)" "green run: its kubeconfig copies are gone, another's stays"
 	check "$(grep -q '^apiVersion' "$tmp/green/.kube/config" && echo ok)" "green run: the live kubeconfig stays, refreshed"
 	f="$tmp/green/calls.log"
 	v="$(grep -n 'kubectl delete updates\.' "$f" | cut -d: -f1 | tr '\n' ' ')"
@@ -1046,7 +1046,7 @@ self_test() {
 	done
 	check "$([ -e "$tmp/b-pin-at-install/data/server/update/release-pin" ] && echo ok)" "a pin the run did not set stays at the end"
 	check "$([ ! -e "$tmp/b-worker-install-fails/token-left" ] && echo ok)" "a failed install leaves no token file"
-	check "$([ "$(find "$tmp/b-base-left/.kube" -name 'config.b1240-*' | wc -l)" -gt 1 ] && echo ok)" "a restore that did not pass keeps its kubeconfig copies"
+	check "$([ "$(find "$tmp/b-base-left/.kube" -name 'config.managed-updates-roll-*' | wc -l)" -gt 1 ] && echo ok)" "a restore that did not pass keeps its kubeconfig copies"
 	if grep -rqF --exclude=managed-updates-roll.sh fake-token "$tmp/b-worker-install-fails-ev"; then check no "a failed install: the token is not in the evidence"; else check ok "a failed install: the token is not in the evidence"; fi
 	if grep -Eq 'kubectl delete (updates\.|updatepolic)' "$tmp/b-no-updates-row/calls.log"; then check no "a run stopped before any roll deletes no Update or UpdatePolicy"; else check ok "a run stopped before any roll deletes no Update or UpdatePolicy"; fi
 	rm -rf "$tmp"
@@ -1085,19 +1085,19 @@ refuse() {
 	echo "B1240 lab gate: REFUSED: $*" >&2
 	exit 2
 }
-for v in K3SM_B1240_SERVER_SSH K3SM_B1240_WORKER_SSH K3SM_B1240_SERVER_LAN K3SM_B1240_SERVER_WORK K3SM_B1240_WORKER_WORK K3SM_B1240_SETS; do
+for v in K3SM_MANAGED_UPDATES_ROLL_SERVER_SSH K3SM_MANAGED_UPDATES_ROLL_WORKER_SSH K3SM_MANAGED_UPDATES_ROLL_SERVER_LAN K3SM_MANAGED_UPDATES_ROLL_SERVER_WORK K3SM_MANAGED_UPDATES_ROLL_WORKER_WORK K3SM_MANAGED_UPDATES_ROLL_SETS; do
 	[ -n "${!v:-}" ] || refuse "$v is not set (see --help)"
 done
-SERVER="$K3SM_B1240_SERVER_SSH"
-WORKER="$K3SM_B1240_WORKER_SSH"
-SERVER_LAN="$K3SM_B1240_SERVER_LAN"
-SERVER_WORK="$K3SM_B1240_SERVER_WORK"
-WORKER_WORK="$K3SM_B1240_WORKER_WORK"
-SETS="$K3SM_B1240_SETS"
-WORKER_FROM_SERVER="${K3SM_B1240_WORKER_FROM_SERVER:-$WORKER}"
-CONTEXT="${K3SM_B1240_CONTEXT:-k3sm}"
-MIN_FREE_SERVER="${K3SM_B1240_MIN_FREE_GB_SERVER:-16}"
-MIN_FREE_WORKER="${K3SM_B1240_MIN_FREE_GB_WORKER:-8}"
+SERVER="$K3SM_MANAGED_UPDATES_ROLL_SERVER_SSH"
+WORKER="$K3SM_MANAGED_UPDATES_ROLL_WORKER_SSH"
+SERVER_LAN="$K3SM_MANAGED_UPDATES_ROLL_SERVER_LAN"
+SERVER_WORK="$K3SM_MANAGED_UPDATES_ROLL_SERVER_WORK"
+WORKER_WORK="$K3SM_MANAGED_UPDATES_ROLL_WORKER_WORK"
+SETS="$K3SM_MANAGED_UPDATES_ROLL_SETS"
+WORKER_FROM_SERVER="${K3SM_MANAGED_UPDATES_ROLL_WORKER_FROM_SERVER:-$WORKER}"
+CONTEXT="${K3SM_MANAGED_UPDATES_ROLL_CONTEXT:-k3sm}"
+MIN_FREE_SERVER="${K3SM_MANAGED_UPDATES_ROLL_MIN_FREE_GB_SERVER:-16}"
+MIN_FREE_WORKER="${K3SM_MANAGED_UPDATES_ROLL_MIN_FREE_GB_WORKER:-8}"
 [ "$#" = 1 ] || refuse "name one evidence directory, an absolute path under ../k3sm-io.scratch/ (got $# arguments)"
 case "$1" in /*) ;; *) refuse "the evidence directory must be absolute (got '$1')" ;; esac
 EVIDENCE="$1"
@@ -1125,7 +1125,7 @@ INDEX_DIR="$SERVER_WORK/index"
 
 # The build this run leaves behind must be main, and a modified tree is not. A diff
 # outside hack/acceptance means this checkout is not main's product.
-if [ "${K3SM_B1240_SKIP_TREE_CHECK:-}" != 1 ]; then
+if [ "${K3SM_MANAGED_UPDATES_ROLL_SKIP_TREE_CHECK:-}" != 1 ]; then
 	command -v go >/dev/null 2>&1 || refuse "go not found; the sets are built here"
 	[ -n "$(go env GOWORK)" ] || refuse "GOWORK is empty; stage.sh builds the sibling modules through go.work"
 	[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || refuse "this checkout is modified, so its build is not main"
@@ -1144,7 +1144,7 @@ for side in server worker; do
 	[ -z "$here" ] || refuse "$w on the $side is not empty: a leftover run, or someone else's"
 	free="$(rsh_probe "$h" "df -g / | tail -1" | awk '{print $4}')" || refuse "cannot read the free disk on the $side"
 	case "$free" in '' | *[!0-9]*) refuse "cannot read the free disk on the $side (got '$free')" ;; esac
-	[ "$free" -ge "$need" ] || refuse "the $side has ${free} GB free and a run needs $need GB (K3SM_B1240_MIN_FREE_GB_*)"
+	[ "$free" -ge "$need" ] || refuse "the $side has ${free} GB free and a run needs $need GB (K3SM_MANAGED_UPDATES_ROLL_MIN_FREE_GB_*)"
 	if rsh_probe "$h" "curl -s -o /dev/null --max-time 3 http://127.0.0.1:$PORT/" >/dev/null 2>&1; then
 		refuse "something already answers on port $PORT on the $side's loopback"
 	fi
@@ -1268,7 +1268,7 @@ build_set() {
 	fi
 	members=()
 	for m in $ARCHIVE_SET cp-payload; do members+=("$m"); done
-	if [ "${K3SM_B1240_KEEP_MANIFEST:-}" = 1 ] && [ -f "$tree/PAYLOAD-SHA256" ]; then members+=(PAYLOAD-SHA256); fi
+	if [ "${K3SM_MANAGED_UPDATES_ROLL_KEEP_MANIFEST:-}" = 1 ] && [ -f "$tree/PAYLOAD-SHA256" ]; then members+=(PAYLOAD-SHA256); fi
 	if [ "$name" = main ]; then
 		COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$dir/set.tar.gz" -C "$tree" "${members[@]}" -C "$REPO_ROOT" LICENSE NOTICE
 		printf '%s\n' "$got" >"$dir/version"
@@ -1353,7 +1353,7 @@ ship_set() {
 clean_node() {
 	root_run "$1" "$2" "clean-$3" "$INSTALL_TIMEOUT" 3</dev/null <<EOF
 K3SM=$(quoted "$K3SM_BIN"); DATA=$(quoted "$DATA_ROOT")
-"\$K3SM" stop --reason b1240-clean-start 2>&1 | tail -5
+"\$K3SM" stop --reason managed-updates-roll-clean-start 2>&1 | tail -5
 # An install backup is never kept on the rig; a driver that finds one removes it.
 for c in /Library/k3sm.pre-* "\$DATA"/server.*-etcd-*; do
 	if [ -e "\$c" ]; then echo "removing the install backup \$c"; rm -rf "\$c"; fi
@@ -1374,7 +1374,7 @@ drop_token() { rsh "$WORKER" /bin/rm -f "$(token_path)" </dev/null >/dev/null 2>
 # token first, so its root-owned cluster CA is pinned to what the token names.
 install_server() {
 	root_run "$SERVER" "$SERVER_WORK" "install-server-$1" "$INSTALL_TIMEOUT" 3</dev/null <<EOF
-TU=$(quoted "${K3SM_B1240_USER:-$(rsh_raw "$SERVER" "id -un" </dev/null)}")
+TU=$(quoted "${K3SM_MANAGED_UPDATES_ROLL_USER:-$(rsh_raw "$SERVER" "id -un" </dev/null)}")
 exec $(quoted "$SERVER_WORK/$1/k3sm") install --start --update-release-base=$(quoted "$2") --user "\$TU"
 EOF
 }
@@ -1392,7 +1392,7 @@ install_worker() {
 	token="$(k token create --ttl 5m --work-dir "$DATA_ROOT/server" </dev/null 2>/dev/null)" || return 1
 	[ -n "$token" ] || return 1
 	root_run "$WORKER" "$WORKER_WORK" "install-worker-$1" "$INSTALL_TIMEOUT" 3< <(printf '%s\n' "$token") <<EOF || rc=$?
-TU=$(quoted "${K3SM_B1240_USER:-$(rsh_raw "$WORKER" "id -un" </dev/null)}")
+TU=$(quoted "${K3SM_MANAGED_UPDATES_ROLL_USER:-$(rsh_raw "$WORKER" "id -un" </dev/null)}")
 IFS= read -r token
 tf=$(quoted "$(token_path)")
 trap 'rm -f "\$tf"' EXIT
@@ -1426,7 +1426,7 @@ copy_kubeconfig() {
 		return 0
 	fi
 	KUBE_COPIES=$((KUBE_COPIES + 1))
-	if printf '%s\n' "$cfg" | bounded "$STEP_TIMEOUT" rsh_raw "$WORKER" "umask 077; mkdir -p ~/.kube; if [ -f ~/.kube/config ]; then cp ~/.kube/config ~/.kube/config.b1240-$RUN_ID-$KUBE_COPIES; fi; cat >~/.kube/config"; then
+	if printf '%s\n' "$cfg" | bounded "$STEP_TIMEOUT" rsh_raw "$WORKER" "umask 077; mkdir -p ~/.kube; if [ -f ~/.kube/config ]; then cp ~/.kube/config ~/.kube/config.managed-updates-roll-$RUN_ID-$KUBE_COPIES; fi; cat >~/.kube/config"; then
 		KUBE_FRESH=1
 	else
 		log "note: could not copy the admin kubeconfig to the worker"
@@ -1437,14 +1437,14 @@ copy_kubeconfig() {
 drop_kube_copies() {
 	local i=1 files=""
 	while [ "$i" -le "$KUBE_COPIES" ]; do
-		files="$files ~/.kube/config.b1240-$RUN_ID-$i"
+		files="$files ~/.kube/config.managed-updates-roll-$RUN_ID-$i"
 		i=$((i + 1))
 	done
 	[ -n "$files" ] || return 0
 	if bounded "$STEP_TIMEOUT" rsh_raw "$WORKER" "rm -f$files" </dev/null; then
 		log "removed this run's $KUBE_COPIES dated kubeconfig copies from the worker"
 	else
-		log "note: could not remove this run's dated kubeconfig copies (~/.kube/config.b1240-$RUN_ID-*)"
+		log "note: could not remove this run's dated kubeconfig copies (~/.kube/config.managed-updates-roll-$RUN_ID-*)"
 	fi
 }
 # wait_ready: both nodes Ready and schedulable: `k3sm stop` cordons, and the start lifts it.
@@ -1767,7 +1767,7 @@ leg_rc2() {
 	fi
 	first="$(archive_answers "$TAG_RC2" 200)"
 	# A restart outlasts STEP_TIMEOUT on a loaded Mac: it stops every Pod first.
-	bounded "$INSTALL_TIMEOUT" rsh_raw "$WORKER" "$(quoted sudo "$K3SM_BIN" restart --reason b1240-bounce)" </dev/null >>"$RUNLOG" 2>&1 || log "note: the worker's restart exited non-zero"
+	bounded "$INSTALL_TIMEOUT" rsh_raw "$WORKER" "$(quoted sudo "$K3SM_BIN" restart --reason managed-updates-roll-bounce)" </dev/null >>"$RUNLOG" 2>&1 || log "note: the worker's restart exited non-zero"
 	# A second 200 is what a resume shows, its daemon starting the download over, unless the
 	# server has moved: that GET would be the server's own.
 	deadline=$((SECONDS + READY_TIMEOUT))
@@ -1785,7 +1785,7 @@ leg_rc2() {
 	else
 		leg b.1 no "archives served $first then $second; the server '$server_phase'; the roll is '$(st 'd.get("phase","")')'"
 	fi
-	if bounded "$INSTALL_TIMEOUT" rsh_raw "$SERVER" "$(quoted sudo "$K3SM_BIN" restart --reason b1240-bounce)" </dev/null >>"$RUNLOG" 2>&1; then
+	if bounded "$INSTALL_TIMEOUT" rsh_raw "$SERVER" "$(quoted sudo "$K3SM_BIN" restart --reason managed-updates-roll-bounce)" </dev/null >>"$RUNLOG" 2>&1; then
 		leg b.2 ok "the server restarted while the worker was mid-update; the roll goes on below"
 	else
 		leg b.2 no "sudo k3sm restart failed on the server"
@@ -2117,7 +2117,7 @@ leg_end() {
 	if [ -z "$base_left" ] && [ "$KUBE_FRESH" = 1 ]; then
 		drop_kube_copies
 	else
-		log "kept this run's dated kubeconfig copies on the worker (~/.kube/config.b1240-$RUN_ID-*): the restore did not pass"
+		log "kept this run's dated kubeconfig copies on the worker (~/.kube/config.managed-updates-roll-$RUN_ID-*): the restore did not pass"
 	fi
 
 	doc="$(nodes_doc 2>/dev/null)" || doc=""

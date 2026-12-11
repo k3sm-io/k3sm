@@ -56,13 +56,13 @@ lab_pending() { echo "LAB-PENDING  $1"; }
 
 echo "==> k3sm uninstall pf anchor acceptance (uninstall flushes the mesh pf anchor)"
 
-# ---- b274.0 — the gate parses and its sources exist -------------------------
+# ---- uninstall-pf-anchor.0 — the gate parses and its sources exist -------------------------
 b0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || b0=no
 [ -f "$INSTALL_GO" ] || b0=no
 [ -f "$INSTALL_DARWIN_GO" ] || b0=no
 [ -f "$TEARDOWN_GO" ] || b0=no
-ladder "$b0" "b274.0  gate parses (bash -n) + pkg/install/install.go + install_darwin.go + teardown.go present"
+ladder "$b0" "uninstall-pf-anchor.0  gate parses (bash -n) + pkg/install/install.go + install_darwin.go + teardown.go present"
 if [ "$b0" != ok ]; then
 	echo "----------------------------------------"
 	echo "uninstall pf anchor: the gate or its wiring source is missing/unparseable — nothing else can run" >&2
@@ -70,7 +70,7 @@ if [ "$b0" != ok ]; then
 	exit 1
 fi
 
-# ---- b274.1 — the WIRING, read straight out of the source -------------------
+# ---- uninstall-pf-anchor.1 — the WIRING, read straight out of the source -------------------
 # Uninstall reaches the flush through the post-bootout teardown it shares with
 # `k3sm stop`: uninstall -> teardownTail -> flushHostNetwork ->
 # sys.FlushMeshPFAnchor, whose failure is reported as a pf-anchor leftover.
@@ -83,7 +83,7 @@ grep -qE '^func flushHostNetwork\(' "$TEARDOWN_GO" || w=no
 grep -qE 'add\(LeftoverPFAnchor, sys\.FlushMeshPFAnchor\(\)\)' "$TEARDOWN_GO" || w=no
 grep -qE 'func \(darwinSystem\) FlushMeshPFAnchor\(\) error' "$INSTALL_DARWIN_GO" || w=no
 grep -qE 'pfctl", "-a", mesh\.PFAnchor, "-F", "all"' "$INSTALL_DARWIN_GO" || w=no
-ladder "$w" "b274.1  System.FlushMeshPFAnchor exists, Uninstall calls it via teardownTail -> flushHostNetwork, and darwinSystem runs pfctl -a mesh.PFAnchor -F all"
+ladder "$w" "uninstall-pf-anchor.1  System.FlushMeshPFAnchor exists, Uninstall calls it via teardownTail -> flushHostNetwork, and darwinSystem runs pfctl -a mesh.PFAnchor -F all"
 
 # ---- Go leg runner ------------------------------------------------------------
 # GOARCH is pinned to arm64: a Mac whose Go toolchain is itself x86_64-under-
@@ -112,20 +112,20 @@ run_test() {
 	fi
 }
 
-# ---- b274.2 — Uninstall's ordered call list includes the new backstop -------
-run_test "b274.2" 0 TestUninstallIdempotent ./pkg/install/ "$K3SM_ROOT" 1
-run_test "b274.2" 0 TestUninstallFlushesTheMeshPFAnchor ./pkg/install/ "$K3SM_ROOT" 1
+# ---- uninstall-pf-anchor.2 — Uninstall's ordered call list includes the new backstop -------
+run_test "uninstall-pf-anchor.2" 0 TestUninstallIdempotent ./pkg/install/ "$K3SM_ROOT" 1
+run_test "uninstall-pf-anchor.2" 0 TestUninstallFlushesTheMeshPFAnchor ./pkg/install/ "$K3SM_ROOT" 1
 
-# ---- b274.3 — the package is formatted and vet-clean -------------------------
+# ---- uninstall-pf-anchor.3 — the package is formatted and vet-clean -------------------------
 f=ok
 unformatted="$(cd "$K3SM_ROOT" && gofmt -l pkg/install 2>&1 || true)"
 [ -z "$unformatted" ] || { printf '%s\n' "$unformatted"; f=no; }
-ladder "$f" "b274.3  gofmt -l is empty over pkg/install"
+ladder "$f" "uninstall-pf-anchor.3  gofmt -l is empty over pkg/install"
 
 v=ok
 vetout="$(cd "$K3SM_ROOT" && env GOARCH=arm64 CGO_ENABLED=1 go vet ./pkg/install/... 2>&1)" || v=no
 [ "$v" = ok ] || printf '%s\n' "$vetout" | tail -20
-ladder "$v" "b274.3  go vet is clean over pkg/install (CGO_ENABLED=1)"
+ladder "$v" "uninstall-pf-anchor.3  go vet is clean over pkg/install (CGO_ENABLED=1)"
 
 # ============================================================================
 # LAB TIER — a Mac with k3sm actually installed, root. DESTRUCTIVE.
@@ -133,7 +133,7 @@ ladder "$v" "b274.3  go vet is clean over pkg/install (CGO_ENABLED=1)"
 if [ "${K3SM_LAB:-}" != 1 ]; then
 	echo "----------------------------------------"
 	echo "LAB tier (a Mac with k3sm installed, root; set K3SM_LAB=1 to run):"
-	lab_pending "b274.L0  after \`sudo k3sm uninstall\`, \`sudo pfctl -a io.k3sm.mesh -sr\` prints no rules (anchor absent is also a pass)"
+	lab_pending "uninstall-pf-anchor.L0  after \`sudo k3sm uninstall\`, \`sudo pfctl -a io.k3sm.mesh -sr\` prints no rules (anchor absent is also a pass)"
 	echo
 	echo "  DESTRUCTIVE: this rung runs \`sudo k3sm uninstall\` on the host it is invoked"
 	echo "  on and does NOT reinstall afterward. Only run it against a Mac you do not"
@@ -158,7 +158,7 @@ else
 			l0=no
 		fi
 	fi
-	ladder "$l0" "b274.L0  after \`sudo k3sm uninstall\`, \`sudo pfctl -a io.k3sm.mesh -sr\` prints no rules"
+	ladder "$l0" "uninstall-pf-anchor.L0  after \`sudo k3sm uninstall\`, \`sudo pfctl -a io.k3sm.mesh -sr\` prints no rules"
 fi
 
 echo "----------------------------------------"

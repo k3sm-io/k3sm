@@ -15,24 +15,24 @@
 # function body (run_psa_enforce_leg), extracted by a scoped range, never a
 # file-wide grep.
 #
-#   b404.0  run.sh, the lib and this gate parse (bash -n); run.sh sources
+#   psa-leg-preflight.0  run.sh, the lib and this gate parse (bash -n); run.sh sources
 #           conformance-stage.sh; run_psa_enforce_leg and the preflight exist.
-#   b404.1  in run_psa_enforce_leg, `if ! conformance_bin_preflight
+#   psa-leg-preflight.1  in run_psa_enforce_leg, `if ! conformance_bin_preflight
 #           "$SIT_PSA_WORKDIR" SIT_PSA_WORKDIR` precedes the boot line (the
 #           `nohup ... "$BIN"` launch).
-#   b404.2  in run_psa_enforce_leg, an `rm -f "$log"` precedes the boot line.
-#   b404.3  the preflight on a chmod-555 fixture dir returns 1 and its message
+#   psa-leg-preflight.2  in run_psa_enforce_leg, an `rm -f "$log"` precedes the boot line.
+#   psa-leg-preflight.3  the preflight on a chmod-555 fixture dir returns 1 and its message
 #           names the fixture path, `sudo rm -rf <path>`, and SIT_PSA_WORKDIR=.
 #
 # RED BEFORE: on main run.sh neither calls the preflight nor removes the log, so
-# b404.0 (no source line) and b404.1-2 fail.
+# psa-leg-preflight.0 (no source line) and psa-leg-preflight.1-2 fail.
 #
 # Usage:  hack/acceptance/psa-leg-preflight.sh [--help]
-#         B404_K3SM_ROOT=<checkout> hack/acceptance/psa-leg-preflight.sh   # check another tree
+#         K3SM_PSA_LEG_PREFLIGHT_K3SM_ROOT=<checkout> hack/acceptance/psa-leg-preflight.sh   # check another tree
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SELF="$HERE/psa-leg-preflight.sh"
-K3SM_ROOT="${B404_K3SM_ROOT:-$(cd "$HERE/../.." && pwd)}"
+K3SM_ROOT="${K3SM_PSA_LEG_PREFLIGHT_K3SM_ROOT:-$(cd "$HERE/../.." && pwd)}"
 RUN="$K3SM_ROOT/hack/sit/run.sh"
 LIB="$K3SM_ROOT/hack/lib/conformance-stage.sh"
 
@@ -56,7 +56,7 @@ body() { sed -n '/^run_psa_enforce_leg() {/,/^}/p' "$RUN" | awk '{ printf "%d\03
 # The pattern reaches awk via ENVIRON, not -v, which would eat the \$ escapes.
 first_ln() { body | RE="$1" awk -F'\037' '$2 ~ ENVIRON["RE"] { print $1; exit }'; }
 
-# ---- b404.0 — parse + presence ---------------------------------------------
+# ---- psa-leg-preflight.0 — parse + presence ---------------------------------------------
 b0=ok
 bash -n "$SELF" || b0=no
 bash -n "$RUN" || b0=no
@@ -67,12 +67,12 @@ grep -qE '^\. "\$HERE/\.\./lib/conformance-stage\.sh"' "$RUN" || { b0=no; echo "
 # shellcheck source=SCRIPTDIR/../lib/conformance-stage.sh
 . "$LIB"
 declare -F conformance_bin_preflight >/dev/null || { b0=no; echo "  conformance_bin_preflight not defined by $LIB"; }
-ladder "$b0" "b404.0  run.sh, the lib and the gate parse; run.sh sources conformance-stage.sh; leg + preflight present"
+ladder "$b0" "psa-leg-preflight.0  run.sh, the lib and the gate parse; run.sh sources conformance-stage.sh; leg + preflight present"
 
 # shellcheck disable=SC2016 # the $ in these anchors is literal source text
 boot_ln="$(first_ln '^[[:space:]]*nohup .*"\$BIN"')"
 
-# ---- b404.1 — preflight precedes the boot ----------------------------------
+# ---- psa-leg-preflight.1 — preflight precedes the boot ----------------------------------
 b1=ok
 # shellcheck disable=SC2016
 pre_ln="$(first_ln '^[[:space:]]*if ! conformance_bin_preflight "\$SIT_PSA_WORKDIR" SIT_PSA_WORKDIR; then$')"
@@ -83,9 +83,9 @@ elif [ -z "$pre_ln" ]; then
 elif [ "$pre_ln" -ge "$boot_ln" ]; then
 	b1=no; echo "  preflight (line $pre_ln) is not before the boot (line $boot_ln)"
 fi
-ladder "$b1" "b404.1  T2 preflights \$SIT_PSA_WORKDIR (body line ${pre_ln:-<none>}) before the boot (${boot_ln:-<none>})"
+ladder "$b1" "psa-leg-preflight.1  T2 preflights \$SIT_PSA_WORKDIR (body line ${pre_ln:-<none>}) before the boot (${boot_ln:-<none>})"
 
-# ---- b404.2 — server.log reset precedes the boot ---------------------------
+# ---- psa-leg-preflight.2 — server.log reset precedes the boot ---------------------------
 b2=ok
 # shellcheck disable=SC2016
 rm_ln="$(first_ln '^[[:space:]]*rm -f "\$log"[[:space:]]*$')"
@@ -98,18 +98,18 @@ elif [ -z "$rm_ln" ]; then
 elif ! { [ "$rm_ln" -gt "$log_ln" ] && [ "$rm_ln" -lt "$boot_ln" ]; }; then
 	b2=no; echo "  rm -f \"\$log\" (line $rm_ln) not between the log assignment ($log_ln) and the boot ($boot_ln)"
 fi
-ladder "$b2" "b404.2  T2 removes the previous server.log (body line ${rm_ln:-<none>}) before the boot (${boot_ln:-<none>})"
+ladder "$b2" "psa-leg-preflight.2  T2 removes the previous server.log (body line ${rm_ln:-<none>}) before the boot (${boot_ln:-<none>})"
 
-# ---- b404.3 — preflight on a non-writable fixture --------------------------
+# ---- psa-leg-preflight.3 — preflight on a non-writable fixture --------------------------
 b3=ok
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/b404.XXXXXX")"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/psa-leg-preflight.XXXXXX")"
 trap 'chmod -R u+w "$TMP" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 RODIR="$TMP/k3sm-sit-psa"
 mkdir "$RODIR"
 chmod 555 "$RODIR"
 if [ -w "$RODIR" ]; then
 	b3=no
-	echo "  (b404.3 cannot run as root: chmod 555 does not remove root's write access)"
+	echo "  (psa-leg-preflight.3 cannot run as root: chmod 555 does not remove root's write access)"
 fi
 rc=0; out="$(conformance_bin_preflight "$RODIR" SIT_PSA_WORKDIR 2>&1)" || rc=$?
 [ "$rc" -eq 1 ] || b3=no
@@ -117,7 +117,7 @@ grep -qF "$RODIR" <<<"$out" || b3=no
 grep -qF "sudo rm -rf $RODIR" <<<"$out" || b3=no
 grep -qF "SIT_PSA_WORKDIR=" <<<"$out" || b3=no
 [ "$b3" = ok ] || printf '%s\n' "$out" | sed 's/^/    /'
-ladder "$b3" "b404.3  preflight on a chmod-555 dir returns 1 and names the path + remedy (rc=$rc)"
+ladder "$b3" "psa-leg-preflight.3  preflight on a chmod-555 dir returns 1 and names the path + remedy (rc=$rc)"
 
 echo "----------------------------------------"
 echo "SIT psa leg: $PASS passed, $FAIL failed"

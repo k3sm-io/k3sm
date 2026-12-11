@@ -24,9 +24,9 @@ echo "==> k3sm goreleaser snapshot acceptance (goreleaser unsigned-snapshot buil
 
 # snapshot.0 — the config exists (independent of the tool being installed).
 if [ -f "$CONFIG" ]; then
-	ladder ok "b58.0  .goreleaser.yaml present"
+	ladder ok "goreleaser-snapshot.0  .goreleaser.yaml present"
 else
-	ladder no "b58.0  .goreleaser.yaml present"
+	ladder no "goreleaser-snapshot.0  .goreleaser.yaml present"
 fi
 
 # snapshot.1 — the supporting artifacts are LIVE manifest members (they were commented
@@ -41,16 +41,16 @@ fi
 if grep -q 'build/stage/k3sm-execshim' "$CONFIG" \
 	&& grep -q 'build/stage/cp-payload/\*' "$CONFIG" \
 	&& grep -q 'dst: cp-payload' "$CONFIG"; then
-	ladder ok "b58.1  supporting artifacts + cp-payload are live manifest members (dst + strip_parent)"
+	ladder ok "goreleaser-snapshot.1  supporting artifacts + cp-payload are live manifest members (dst + strip_parent)"
 else
-	ladder no "b58.1  supporting artifacts + cp-payload are live manifest members (dst + strip_parent)"
+	ladder no "goreleaser-snapshot.1  supporting artifacts + cp-payload are live manifest members (dst + strip_parent)"
 fi
 
 # ---- goreleaser presence gate -----------------------------------------------
 if ! command -v goreleaser >/dev/null 2>&1; then
 	echo "----------------------------------------"
 	if [ -n "${CI:-}" ]; then
-		echo "FAIL  b58  goreleaser not installed — CI MUST have the release tool" >&2
+		echo "FAIL  goreleaser-snapshot  goreleaser not installed — CI MUST have the release tool" >&2
 		echo "goreleaser snapshot: goreleaser absent under CI — hard FAIL" >&2
 		exit 1
 	fi
@@ -73,7 +73,7 @@ rm -rf "$DIST"
 # release pipeline stages the real thing and verifies digests.
 #
 # The stub set is DERIVED IN FULL from `k3sm install --print-required-artifacts`
-# — the same witness b58.3 asserts the archive's members against, and the same
+# — the same witness goreleaser-snapshot.3 asserts the archive's members against, and the same
 # contract hack/release/stage.sh produces into build/stage/ for a real release.
 # ONE witness, both sides: an artifact added to pkg/install.RequiredSiblings is
 # staged here and demanded there in the same edit, so this gate can only ever go
@@ -97,7 +97,7 @@ trap 'rm -rf "$REPO_ROOT/build"' EXIT
 REQ_RC=0
 REQUIRED="$( (cd "$REPO_ROOT" && GOWORK=off go run ./cmd/k3sm install --print-required-artifacts) )" || REQ_RC=$?
 if [ "$REQ_RC" -ne 0 ] || [ -z "$REQUIRED" ]; then
-	ladder no "b58.2  derive the required-artifact set (k3sm install --print-required-artifacts exited $REQ_RC) — the staging fixture cannot be built, so the archive proof MEASURED NOTHING"
+	ladder no "goreleaser-snapshot.2  derive the required-artifact set (k3sm install --print-required-artifacts exited $REQ_RC) — the staging fixture cannot be built, so the archive proof MEASURED NOTHING"
 	echo "----------------------------------------"
 	echo "goreleaser snapshot: $PASS passed, $FAIL failed" >&2
 	exit 1
@@ -111,9 +111,9 @@ $REQUIRED
 EOF
 
 if ( cd "$REPO_ROOT" && GOWORK=off goreleaser release --snapshot --clean --skip=publish,sign,notarize ); then
-	ladder ok "b58.2  goreleaser snapshot release succeeded"
+	ladder ok "goreleaser-snapshot.2  goreleaser snapshot release succeeded"
 else
-	ladder no "b58.2  goreleaser snapshot release succeeded"
+	ladder no "goreleaser-snapshot.2  goreleaser snapshot release succeeded"
 fi
 
 # snapshot.3 — the archive carries every artifact `k3sm install` resolves beside the
@@ -122,7 +122,7 @@ fi
 # there reddens this gate until a manifest member appears for it.
 TARBALL="$(find "$DIST" -name '*darwin*arm64*.tar.gz' -print -quit 2>/dev/null || true)"
 if [ -n "$TARBALL" ] && [ -f "$TARBALL" ]; then
-	ladder ok "b58.3  darwin/arm64 archive produced ($(basename "$TARBALL"))"
+	ladder ok "goreleaser-snapshot.3  darwin/arm64 archive produced ($(basename "$TARBALL"))"
 	members="$(tar tzf "$TARBALL")"
 	# The SAME derived set the stubs were staged from — re-running the binary here
 	# could only introduce a skew between what was staged and what is demanded.
@@ -132,9 +132,9 @@ if [ -n "$TARBALL" ] && [ -f "$TARBALL" ]; then
 	# landing them at the archive root is the exact mis-encoding that breaks install.
 	for want in k3sm k3sm-netd LICENSE NOTICE; do
 		if grep -qE "(^|/)${want}$" <<<"$members"; then
-			ladder ok "b58.3  archive contains $want"
+			ladder ok "goreleaser-snapshot.3  archive contains $want"
 		else
-			ladder no "b58.3  archive contains $want"
+			ladder no "goreleaser-snapshot.3  archive contains $want"
 		fi
 	done
 	for want in $required; do
@@ -143,20 +143,20 @@ if [ -n "$TARBALL" ] && [ -f "$TARBALL" ]; then
 		*) pat="(^|/)${want}$" ;;
 		esac
 		if grep -qE "$pat" <<<"$members"; then
-			ladder ok "b58.3  archive contains $want"
+			ladder ok "goreleaser-snapshot.3  archive contains $want"
 		else
-			ladder no "b58.3  archive contains $want (required by pkg/install.RequiredSiblings)"
+			ladder no "goreleaser-snapshot.3  archive contains $want (required by pkg/install.RequiredSiblings)"
 		fi
 	done
 else
-	ladder no "b58.3  darwin/arm64 archive produced"
+	ladder no "goreleaser-snapshot.3  darwin/arm64 archive produced"
 fi
 
 # snapshot.4 — a checksums file is produced.
 if grep -q . <<<"$(find "$DIST" -name '*checksums.txt' -print -quit)"; then
-	ladder ok "b58.4  checksums file produced"
+	ladder ok "goreleaser-snapshot.4  checksums file produced"
 else
-	ladder no "b58.4  checksums file produced"
+	ladder no "goreleaser-snapshot.4  checksums file produced"
 fi
 
 echo "----------------------------------------"
