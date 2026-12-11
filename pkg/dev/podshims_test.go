@@ -100,7 +100,7 @@ func newTestManagerWithShimBuilder(t *testing.T, b PodShimBuilder) *Manager {
 // Scope note: `Up` is not unit-reachable (it fork/execs a real server), so this
 // pins the WIRING — provisioning, pod-readability, the posture gates, and the
 // argv that carries each shim to the server — NOT end-to-end DNS or end-to-end
-// mounts, which are the lab's to prove.
+// mounts, which are a hardware test's to prove.
 func TestDevProvisionsDNSShim(t *testing.T) {
 	shims := []string{dnsShimName, pathShimName}
 

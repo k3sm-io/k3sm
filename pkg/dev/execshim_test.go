@@ -564,13 +564,13 @@ func TestWithExecShimPathTrailingElementStillPrepends(t *testing.T) {
 // not yet reconciled the default namespace. A caller that created a pod
 // immediately — every acceptance/e2e suite does — then race-failed either at
 // admission (`serviceaccount "default" not found`) or at volume materialisation
-// (`configMap default/kube-root-ca.crt: file does not exist`). Observed on lab
+// (`configMap default/kube-root-ca.crt: file does not exist`). Observed on test
 // hardware 2026-08-27: both objects existed at AGE=1s, and the same criteria
 // passed against a warm cluster.
 //
 // Scope note: `Up` itself is not unit-reachable (it fork/execs a real server), so
 // this pins the WAIT's semantics — the part that was missing — plus the wiring
-// that makes Up use it. The end-to-end "Up blocks" claim is the lab's to prove.
+// that makes Up use it. The end-to-end "Up blocks" claim is a hardware test's to prove.
 func TestDevUpWaitsForDefaultNamespaceBootstrap(t *testing.T) {
 	always := func(context.Context) bool { return true }
 	never := func(context.Context) bool { return false }

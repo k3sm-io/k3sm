@@ -188,7 +188,7 @@ func TestLoadValidatesPath(t *testing.T) {
 
 // TestDevUpWaitsForNodeRegistration pins this contract.
 //
-// `k3sm dev up` returned ~90 seconds before the node registered: measured on lab
+// `k3sm dev up` returned ~90 seconds before the node registered: measured on test
 // hardware 2026-08-27, the server logged `starting k3sm node` at 12:34:36 and
 // `node ... ready` at 12:36:06, while `dev up` had already returned at 12:34. Any
 // caller that listed nodes right after `up` saw ZERO, and every pod it created sat
@@ -197,7 +197,7 @@ func TestLoadValidatesPath(t *testing.T) {
 //
 // Scope note: `Up` itself is not unit-reachable (it fork/execs a real server), so
 // this pins the WAIT's semantics and the seam Up consults — not end-to-end
-// registration, which is the lab's to prove.
+// registration, which is a hardware test's to prove.
 func TestDevUpWaitsForNodeRegistration(t *testing.T) {
 	ready := func(registered, readyCount int) func(context.Context) (int, int, error) {
 		return func(context.Context) (int, int, error) { return registered, readyCount, nil }
@@ -322,7 +322,7 @@ func TestDevUpWaitsForNodeRegistration(t *testing.T) {
 		// top of the observation and flake.
 		const observed = 90 * time.Second
 		if nodeRegistrationTimeout <= observed {
-			t.Errorf("nodeRegistrationTimeout = %s; must exceed the ~%s registration observed on lab hardware",
+			t.Errorf("nodeRegistrationTimeout = %s; must exceed the ~%s registration observed on test hardware",
 				nodeRegistrationTimeout, observed)
 		}
 		if nodeRegistrationTimeout < 2*observed {
