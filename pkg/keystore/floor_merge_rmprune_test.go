@@ -67,7 +67,7 @@ func commitThenRm(t *testing.T, setup func(*testing.T, *FileStore, string), opts
 	return s, server
 }
 
-// TestFloorMergeRerunAfterRmPrune (U192): an rm under a pending merge whose
+// TestFloorMergeRerunAfterRmPrune: an rm under a pending merge whose
 // floor is written drops a burial that floor holds, at the per-name cap or
 // in the prune at the tombstone budget (certain after --accept-drops). The
 // rerun accepts the floor written plus rm's burials minus what the
@@ -154,7 +154,7 @@ func TestFloorMergeRerunAfterRmPrune(t *testing.T) {
 	}
 }
 
-// TestPendingSinceReadFloorNotCommitted (U192): a live floor that is the
+// TestPendingSinceReadFloorNotCommitted: a live floor that is the
 // floor a first run read, changed since by more than rm's burials, is
 // refused without claiming the merge wrote the floor.
 func TestPendingSinceReadFloorNotCommitted(t *testing.T) {
@@ -180,7 +180,7 @@ func TestPendingSinceReadFloorNotCommitted(t *testing.T) {
 	}
 }
 
-// TestFloorMergeCrashBetweenRenames (U192): a merge that renames its
+// TestFloorMergeCrashBetweenRenames: a merge that renames its
 // retired record and stops before renaming its input leaves no pending
 // record. The rerun finds the renamed record of this input and this floor,
 // only renames the input, and writes no second, empty record, so the
@@ -223,7 +223,7 @@ func TestFloorMergeCrashBetweenRenames(t *testing.T) {
 	}
 }
 
-// TestFloorMergeFirstRunRemovesRmDroppedStaged (U192): a first run that
+// TestFloorMergeFirstRunRemovesRmDroppedStaged: a first run that
 // wrote its commit marker and stopped before the floor write, then an rm
 // under the guard that prunes the burial of generation G at the per-name
 // cap, leaves a pending record whose base is not the live floor. The next
@@ -270,7 +270,7 @@ func TestFloorMergeFirstRunRemovesRmDroppedStaged(t *testing.T) {
 	}
 }
 
-// TestDeleteUnderGuardNeverRefusedBySidecar (U192): rm is never refused
+// TestDeleteUnderGuardNeverRefusedBySidecar: rm is never refused
 // under the guard for the rm-dropped record. With the record already
 // listing maxRmDropped burials, the next guarded rm that drops one more,
 // and with the record corrupt, an rm that drops one, each buries its
@@ -336,7 +336,7 @@ func TestDeleteUnderGuardNeverRefusedBySidecar(t *testing.T) {
 	}
 }
 
-// TestParseRmDroppedMark (U192): the mark parses in its one encoding, and
+// TestParseRmDroppedMark: the mark parses in its one encoding, and
 // a mark that lists burials does not.
 func TestParseRmDroppedMark(t *testing.T) {
 	sum := sha256Hex([]byte("x"))
@@ -363,7 +363,7 @@ func TestParseRmDroppedMark(t *testing.T) {
 	}
 }
 
-// TestFloorMergeCrashBetweenRenamesClearsRmDropped (U192): a merge that
+// TestFloorMergeCrashBetweenRenamesClearsRmDropped: a merge that
 // renames its retired record and stops before renaming its input, with an
 // rm-dropped record left in the data root, is finished by a rerun that
 // only renames the input (finishRenamed); that rerun removes the

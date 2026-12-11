@@ -31,9 +31,9 @@ import (
 // The tests for the floor's high-water mark, which a floor merge sets on a
 // restored live generation so the history the restore set aside, at higher
 // sequences, never outranks it (docs/design/keystore.md § "Restoring with
-// the saved floor", gate row U192).
+// the saved floor").
 
-// TestFloorHighWaterEncoding (U192): a live record's high-water mark is
+// TestFloorHighWaterEncoding: a live record's high-water mark is
 // written as "highwater" after "seq" only when set, parses back, is counted
 // by floorEntrySize, and a mark at or below seq, or written as 0, is refused.
 func TestFloorHighWaterEncoding(t *testing.T) {
@@ -66,7 +66,7 @@ func TestFloorHighWaterEncoding(t *testing.T) {
 	}
 }
 
-// TestFloorHighWaterCheckRaise (U192): check refuses a pointer of the live
+// TestFloorHighWaterCheckRaise: check refuses a pointer of the live
 // generation above seq and at or below the mark, and accepts one above it;
 // raise never raises into the mark and clears it when it raises above; a
 // Put of a new generation and a burial clear it.
@@ -133,7 +133,7 @@ func replaceEntryDir(t *testing.T, server, name, from string) {
 	copyEntryDir(t, from, dir)
 }
 
-// TestFloorMergeFencesAbandonedHistory (U192): an entry backed up at
+// TestFloorMergeFencesAbandonedHistory: an entry backed up at
 // sequence 5 and rotated to 9 before the restore is restored at 5. The merge
 // sets the restored record's high-water mark to 9, so a copy of the seq-9
 // entry put back is refused, by the merge's mark before the next Rotate and

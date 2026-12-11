@@ -83,7 +83,7 @@ func fuzzFloor(b []byte, guard bool) floor {
 	return fl
 }
 
-// FuzzPlanMerge (U192) drives mergeFloor's decision logic, planMerge, on
+// FuzzPlanMerge drives mergeFloor's decision logic, planMerge, on
 // in-memory floors under a small per-name cap and a tombstone budget from
 // the input, and checks its oracles: a merge allowed without AcceptDrops
 // drops no burial at all, so never one it adds or a guard-era one; no

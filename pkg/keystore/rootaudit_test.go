@@ -25,7 +25,7 @@ import (
 	"testing"
 )
 
-// U52 (the store's half): a root verb's audit line carries via root, only
+// The store's half: a root verb's audit line carries via root, only
 // once the audit log exists; before it nothing is written and the verb is
 // not refused. A line without via, as every line written before the field
 // existed is, still reads.

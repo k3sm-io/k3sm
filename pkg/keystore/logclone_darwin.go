@@ -24,7 +24,7 @@ const cloneOwnerless = 0x0002
 
 // cloneFileAt clones the file open at src as name in the directory dir
 // (fclonefileat, never following a symlink at name, the clone the
-// caller's). Measured as root on 2026-11-23 (U195): cloning a service
+// caller's). Measured as root on 2026-11-23: cloning a service
 // user's SF_APPEND file is allowed, and the clone keeps the flag, mode
 // 0600 and the whole file; its owner is the caller's with
 // CLONE_NOOWNERCOPY. The flag blocks a read-write open and fchown until

@@ -479,7 +479,7 @@ func (s *FileStore) judgeOldLog(name string, st *unix.Stat_t, fl uint32, acl boo
 		// The swap carries no ACL forward: the new log is created in the
 		// root-only staging directory and judged with none, and rotate's
 		// archive of the old bytes is a clone that leaves none
-		// (cloneArchive, measured, U195) or a copy into a fresh file. The
+		// (cloneArchive, measured) or a copy into a fresh file. The
 		// old log is only read, on root's descriptor, and swapped out, so
 		// the ACL goes with it. Refusing would offer chmod -N, which fails
 		// with EPERM on a flagged log, and leave no repair.

@@ -29,7 +29,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestDeleteClearsUserFlags (G23): a uchg the service user set on a file in
+// TestDeleteClearsUserFlags: a uchg the service user set on a file in
 // the entry, or on the entry directory, makes unlink fail even for root. rm
 // buries first, then, after the removal answers EPERM, clears the locking
 // flags and removes the entry; the copy put back is refused as deleted.
@@ -58,7 +58,7 @@ func TestDeleteClearsUserFlags(t *testing.T) {
 	}
 }
 
-// TestDeleteKeepsHardLinkedFlags (G23): a flagged file hard-linked into the
+// TestDeleteKeepsHardLinkedFlags: a flagged file hard-linked into the
 // entry from outside it shares its flags with that other name, so Delete
 // never clears them: the file outside keeps its uchg, and the error reports
 // the entry left behind, naming the hard link.
@@ -93,7 +93,7 @@ func TestDeleteKeepsHardLinkedFlags(t *testing.T) {
 	}
 }
 
-// TestDeleteClearsKeystoreDirFlag (G23): a uchg on keystore/ itself makes
+// TestDeleteClearsKeystoreDirFlag: a uchg on keystore/ itself makes
 // the entry's unlink from it fail; Delete clears it, as it clears the
 // entry's, and removes the entry.
 func TestDeleteClearsKeystoreDirFlag(t *testing.T) {
@@ -113,7 +113,7 @@ func TestDeleteClearsKeystoreDirFlag(t *testing.T) {
 	}
 }
 
-// TestDeleteFlagClearBudget (G23): clearing the locking flags opens at most
+// TestDeleteFlagClearBudget: clearing the locking flags opens at most
 // flagOpenLimit files in all, so an entry the service user filled with
 // names cannot keep Delete walking it. Past the budget the clear fails; the
 // burial has already landed, so Delete reports the entry deleted and its

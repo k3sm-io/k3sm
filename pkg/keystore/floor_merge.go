@@ -664,7 +664,7 @@ func renameExclIn(root *os.Root, from, to string) error {
 // gone is each burial an rm under the guard dropped (rmDroppedOf): either
 // floor may lack it. Anything else is an error: committed when live is not
 // the floor read with only what rm adds or what anything else adds (the
-// merge may have written it), and errNotWritten when it is the floor read
+// merge may have written it), and a *notWrittenError when it is the floor read
 // with a change rm does not make (the merge never wrote its floor).
 func pendingSince(rec retiredRecord, live floor, gone map[floorBurial]bool) (bool, error) {
 	written, err := recordFloor(rec.Written, rec.Floor)
@@ -1229,14 +1229,15 @@ func (s *FileStore) readGuard(l *floorLock) (*mergeInput, error) {
 // does not prune: update does.
 //
 // ptrs is the authenticated restored pointer sequence of each name it
-// fences (restoredPointers), or nil. A restored live record one below
+// fences (stagedPointers), or nil. A restored live record one below
 // its pointer, and not at or below its own high-water mark, is raised to the
 // pointer first (counted in raised), so a restored entry whose saved floor
 // lagged its pointer by the one sequence a crash leaves is never inside the
 // fence. A pointer further above the record is not raised to: the name is
-// reported in Unverified, and the fence covers that pointer. The fence mark is one above the higher of the moved-aside
-// record's sequence and mark, so a pre-restore pointer one past a moved-aside
-// floor that lagged it is refused too; at the sequence limit it saturates.
+// reported in Unverified, and the fence covers that pointer. The fence mark
+// is one above the higher of the moved-aside record's sequence and mark, so
+// a pre-restore pointer one past a moved-aside floor that lagged it is
+// refused too; at the sequence limit it saturates.
 //
 // Each fence mark is also above aside[name], the authenticated pointer
 // sequence of the moved-aside tree's entry (stagedPointers), or nil: a

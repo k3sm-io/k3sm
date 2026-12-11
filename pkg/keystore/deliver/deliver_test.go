@@ -310,7 +310,7 @@ func secretObj(ns, name string, labels map[string]string, data map[string][]byte
 // TestDeliveryRefusedWhileEncryptionOff: with encryption off and no override,
 // every target is refused: no create, no update and no read of a value; the
 // only calls are the Gets a revocation needs. The refusal is logged at Warn
-// once per target however many sweeps run (G18).
+// once per target however many sweeps run.
 func TestDeliveryRefusedWhileEncryptionOff(t *testing.T) {
 	h := newHarness(t, false, false)
 	h.store.set("api-token", 1, []byte("tok"))
@@ -337,7 +337,7 @@ func TestDeliveryRefusedWhileEncryptionOff(t *testing.T) {
 	}
 }
 
-// TestDeliveryRefusedWhileMergePending (U192): while a restore is unfinished
+// TestDeliveryRefusedWhileMergePending: while a restore is unfinished
 // (the store's MergePending is set), a sweep delivers nothing: no apiserver
 // call and no store read, logged at Error. Once the merge has run, the next
 // sweep delivers.
@@ -367,7 +367,7 @@ func TestDeliveryRefusedWhileMergePending(t *testing.T) {
 }
 
 // TestDeliveryOverrideAllowsPlaintext: with encryption off, the override flag
-// set at start lets delivery create the Secret (G18).
+// set at start lets delivery create the Secret.
 func TestDeliveryOverrideAllowsPlaintext(t *testing.T) {
 	h := newHarness(t, false, true)
 	h.store.set("api-token", 2, []byte("tok"))
@@ -384,7 +384,7 @@ func TestDeliveryOverrideAllowsPlaintext(t *testing.T) {
 
 // TestDeliveredTargetStaysWhenOverrideRemoved: a target delivered under the
 // override, whose entry is live, is left as it is by a server restarted
-// without it: no update, no delete, the Secret still there (G18).
+// without it: no update, no delete, the Secret still there.
 func TestDeliveredTargetStaysWhenOverrideRemoved(t *testing.T) {
 	h := newHarness(t, false, true)
 	h.store.set("api-token", 1, []byte("tok"))
@@ -411,7 +411,7 @@ func TestDeliveredTargetStaysWhenOverrideRemoved(t *testing.T) {
 // or other-writable, is a symlink, is not a regular file, is oversized, or
 // does not parse strictly (unknown field, wrong version, trailing data, too
 // many targets) is refused whole: nothing reaches the apiserver, and the
-// refusal is logged once per file state (G19).
+// refusal is logged once per file state.
 func TestDeclarationRootOwned(t *testing.T) {
 	valid := `{"version":1,"targets":[{"entry":"system/api-token","namespace":"payments"}]}`
 	many := func() string {
@@ -511,7 +511,7 @@ func TestDeclarationRootOwned(t *testing.T) {
 
 // TestDeclarationOpenedWithNoFollow: the production opener refuses a symlink
 // itself (O_NOFOLLOW), and the check judges the descriptor the opener
-// returned, not the path (G19).
+// returned, not the path.
 func TestDeclarationOpenedWithNoFollow(t *testing.T) {
 	dir := t.TempDir()
 	real := filepath.Join(dir, "real.json")
@@ -544,7 +544,7 @@ func TestDeclarationOpenedWithNoFollow(t *testing.T) {
 // labelled for another entry are left byte for byte as they were; a Secret
 // labelled for this entry is updated, an absent one created; and the
 // recorded calls are only gets, creates and updates of Secrets: no list, no
-// delete, no other kind (G20).
+// delete, no other kind.
 func TestReconcilerTouchesOnlyLabelledSecrets(t *testing.T) {
 	plain := secretObj("payments", "plain", nil, map[string][]byte{"value": []byte("operator's")})
 	foreign := secretObj("payments", "foreign", map[string]string{LabelKey: "someone-else"}, map[string][]byte{"value": []byte("theirs")})
@@ -608,7 +608,7 @@ func TestReconcilerTouchesOnlyLabelledSecrets(t *testing.T) {
 }
 
 // TestReconcilerRedeliversOnRotation: a new current version re-applies the
-// labelled Secret's data and bumps its annotation (G20).
+// labelled Secret's data and bumps its annotation.
 func TestReconcilerRedeliversOnRotation(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("one"))
@@ -625,7 +625,7 @@ func TestReconcilerRedeliversOnRotation(t *testing.T) {
 }
 
 // TestReconcilerSkipsLabelledNonOpaque: a Secret labelled for the entry but
-// of another type is left alone, since a Secret's type cannot change (G20).
+// of another type is left alone, since a Secret's type cannot change.
 func TestReconcilerSkipsLabelledNonOpaque(t *testing.T) {
 	tls := secretObj("payments", "api-token", map[string]string{LabelKey: "api-token"}, map[string][]byte{"tls.crt": []byte("c"), "tls.key": []byte("k")})
 	tls.Type = corev1.SecretTypeTLS
@@ -830,7 +830,7 @@ func TestWriteAtomic(t *testing.T) {
 
 // TestReconcilerRedeliversAfterRmPut: an entry deleted and put back holds a
 // new value at version 1 again; the version alone cannot tell, so the Secret
-// must still be re-delivered (G20).
+// must still be re-delivered.
 func TestReconcilerRedeliversAfterRmPut(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("one"))
@@ -846,7 +846,7 @@ func TestReconcilerRedeliversAfterRmPut(t *testing.T) {
 }
 
 // TestReconcilerReappliesChangedDataKey: a target whose dataKey changes is
-// re-applied at the same version, and the stale key leaves data (G20).
+// re-applied at the same version, and the stale key leaves data.
 func TestReconcilerReappliesChangedDataKey(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("tok"))
@@ -948,8 +948,7 @@ func (h *harness) updates() int {
 
 // TestReconcilerNeverWritesTenantPrecreated: a namespace writer who creates
 // the target Secret first, with the ownership label, does not get the value
-// written into it: the label is forgeable, and no UID was recorded for it
-// (G20).
+// written into it: the label is forgeable, and no UID was recorded for it.
 func TestReconcilerNeverWritesTenantPrecreated(t *testing.T) {
 	planted := secretObj("payments", "api-token", map[string]string{LabelKey: "api-token"}, map[string][]byte{"value": []byte("tenant's")})
 	planted.UID = "tenant-1"
@@ -973,7 +972,7 @@ func TestReconcilerNeverWritesTenantPrecreated(t *testing.T) {
 
 // TestReconcilerDoesNotAdoptRecreated: a Secret the reconciler created, then
 // deleted and recreated by someone else under the same name and label, has a
-// new UID and is not adopted (G20).
+// new UID and is not adopted.
 func TestReconcilerDoesNotAdoptRecreated(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("one"))
@@ -1004,7 +1003,7 @@ func TestReconcilerDoesNotAdoptRecreated(t *testing.T) {
 
 // TestReconcilerRecordsCreatedUID: a create records the Secret's UID in the
 // state file beside the declaration, 0600, and the entry is dropped once the
-// target leaves the declaration (G20).
+// target leaves the declaration.
 func TestReconcilerRecordsCreatedUID(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("one"))
@@ -1036,7 +1035,7 @@ func TestReconcilerRecordsCreatedUID(t *testing.T) {
 
 // TestReconcilerReappliesDrift: a Secret whose data was edited with the
 // annotations left as they were is re-applied, and the drift is logged
-// without the value (G20).
+// without the value.
 func TestReconcilerReappliesDrift(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("the-stored-value"))
@@ -1066,7 +1065,7 @@ func TestReconcilerReappliesDrift(t *testing.T) {
 // TestReconcilerImmutableOwned: an immutable Secret the server owns cannot
 // be updated, so a rotation deletes it under a UID precondition (the only
 // delete the reconciler makes), creates it again with the new value, and
-// records the new UID; both steps are logged without the value (G20).
+// records the new UID; both steps are logged without the value.
 func TestReconcilerImmutableOwned(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("immutable-one"))
@@ -1119,7 +1118,7 @@ func TestReconcilerImmutableOwned(t *testing.T) {
 
 // TestReconcilerImmutableDeleteConflict: when the UID precondition fails (the
 // object is not the one recorded), the delete is refused and nothing is
-// created (G20).
+// created.
 func TestReconcilerImmutableDeleteConflict(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("one"))
@@ -1150,7 +1149,7 @@ func TestReconcilerImmutableDeleteConflict(t *testing.T) {
 
 // TestNewDefaultsBindRoot: New's own seams, untouched, refuse what
 // production must: a declaration the test user owns is refused before any
-// apiserver call, and a symlink is not followed (G19).
+// apiserver call, and a symlink is not followed.
 func TestNewDefaultsBindRoot(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, FileName)
@@ -1190,7 +1189,7 @@ func TestNewDefaultsBindRoot(t *testing.T) {
 }
 
 // TestReconcilerLogsNoValue: across a full sweep history (create, update on
-// rotation, drift, and failing get, create and update calls) no stored value appears in the log, raw, base64 or hex (G20).
+// rotation, drift, and failing get, create and update calls) no stored value appears in the log, raw, base64 or hex.
 func TestReconcilerLogsNoValue(t *testing.T) {
 	h := newHarness(t, true, false)
 	values := [][]byte{[]byte("first-stored-value"), []byte("second-stored-value"), []byte("drifted-hand-value"), []byte("third-stored-value")}
@@ -1279,7 +1278,7 @@ func (s hangingSecrets) Get(ctx context.Context, name string, opts metav1.GetOpt
 
 // TestReconcilerTargetTimeout: a target whose apiserver call hangs is given
 // up at its own deadline, and the next target is still delivered in the same
-// sweep (G20).
+// sweep.
 func TestReconcilerTargetTimeout(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("tok"))
@@ -1326,7 +1325,7 @@ func TestWatchLogsErrors(t *testing.T) {
 
 // TestDataRootDirectoryChecked: Read, Write and Lock refuse a data root that
 // is group- or other-writable, not root's (the production check), or a
-// symlink, judged on the directory's own descriptor (G19).
+// symlink, judged on the directory's own descriptor.
 func TestDataRootDirectoryChecked(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -1414,7 +1413,7 @@ func dirOnly(dir, file FileCheck) FileCheck {
 // TestStateStockInstallShape: on an install the server runs as a non-root
 // uid that owns its work dir; delivery there creates the Secret and records
 // its UID in <work dir>/keystore-delivery-state.json, owned by that uid,
-// 0600, through New's own state checks (G20).
+// 0600, through New's own state checks.
 func TestStateStockInstallShape(t *testing.T) {
 	euid := os.Geteuid()
 	if euid == 0 {
@@ -1453,7 +1452,7 @@ func TestStateStockInstallShape(t *testing.T) {
 
 // TestStateFileOtherOwnerRefused: a state file, or the directory holding it,
 // owned by a uid other than the server's (and, for the directory, not root)
-// is refused, and the sweep delivers nothing (G19).
+// is refused, and the sweep delivers nothing.
 func TestStateFileOtherOwnerRefused(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("tok"))
@@ -1483,7 +1482,7 @@ func TestStateFileOtherOwnerRefused(t *testing.T) {
 // TestStateDirServiceUserOwner: a root server also accepts a state-file
 // directory the service user owns, and the sweep delivers through it; the
 // file must still be the server's, and without the service user named the
-// same directory is refused (G19).
+// same directory is refused.
 func TestStateDirServiceUserOwner(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("api-token", 1, []byte("tok"))
@@ -1525,7 +1524,7 @@ func mustStat(t *testing.T, path string) fs.FileInfo {
 // unknown field, a user/ entry or an unqualified one is refused (a user entry
 // is a KeyDelivery's), the name after the prefix gets the keystore's name
 // check, and the file keeps the key order entry, namespace, secretName,
-// dataKey (G19).
+// dataKey.
 func TestDeclarationEntryField(t *testing.T) {
 	for _, tc := range []struct {
 		name, doc, reason string
@@ -1572,7 +1571,7 @@ func TestDeclarationEntryField(t *testing.T) {
 // file or with its whole directory, withdraws nothing: the ownership records
 // survive and nothing is created or updated, and once the declaration is back
 // the next rotation still reaches the Secret. Only a declaration that exists
-// and parses without the target withdraws it (G20).
+// and parses without the target withdraws it.
 func TestMissingDeclarationKeepsRecords(t *testing.T) {
 	for _, removeDir := range []bool{false, true} {
 		t.Run(fmt.Sprintf("removeDir=%v", removeDir), func(t *testing.T) {
@@ -1624,7 +1623,7 @@ func TestMissingDeclarationKeepsRecords(t *testing.T) {
 
 // TestReconcilerRepointsOwnedSecret: root re-points ns/S from system/A to
 // system/B with deliver; the Secret the server created keeps its UID, so it
-// is updated to B's value and relabelled for B (G20).
+// is updated to B's value and relabelled for B.
 func TestReconcilerRepointsOwnedSecret(t *testing.T) {
 	h := newHarness(t, true, false)
 	h.store.set("alpha", 1, []byte("alpha-value"))
@@ -1642,7 +1641,7 @@ func TestReconcilerRepointsOwnedSecret(t *testing.T) {
 
 // TestReconcilerRelabelledOwnedSecret: a tenant removes or changes the label
 // on a Secret the server created; its UID still matches, so the label is put
-// back and the next rotation lands (G20).
+// back and the next rotation lands.
 func TestReconcilerRelabelledOwnedSecret(t *testing.T) {
 	for _, labels := range []map[string]string{nil, {LabelKey: "someone-else"}} {
 		h := newHarness(t, true, false)
@@ -1669,7 +1668,7 @@ func TestReconcilerRelabelledOwnedSecret(t *testing.T) {
 
 // TestStateWriteFailureCreatesNothing: when the state file cannot be written
 // before the first create (here its directory is not writable), nothing is
-// created, so no Secret exists that could not be recorded (G20).
+// created, so no Secret exists that could not be recorded.
 func TestStateWriteFailureCreatesNothing(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes a read-only directory")
@@ -1697,7 +1696,7 @@ func TestStateWriteFailureCreatesNothing(t *testing.T) {
 // TestStateFileMalformedDeliversNothing: a state file owned and moded as it
 // must be but not parsing strictly (unknown field, wrong version, trailing
 // data, too many records, an empty UID, a repeated record, a namespace
-// holding the key's "/" separator) delivers nothing (G19).
+// holding the key's "/" separator) delivers nothing.
 func TestStateFileMalformedDeliversNothing(t *testing.T) {
 	rec := func(i int) string { return fmt.Sprintf(`{"namespace":"p","secretName":"s%d","uid":"u%d"}`, i, i) }
 	many := `{"version":1,"secrets":[`
@@ -1740,7 +1739,7 @@ func TestStateFileMalformedDeliversNothing(t *testing.T) {
 // TestReconcilerUpdateCarriesUIDAndResourceVersion: the object sent to
 // Update carries the uid and resourceVersion the Get returned, so the
 // apiserver refuses the write if the Secret was replaced or changed in
-// between (G20).
+// between.
 func TestReconcilerUpdateCarriesUIDAndResourceVersion(t *testing.T) {
 	ours := secretObj("payments", "api-token", map[string]string{LabelKey: "api-token"}, map[string][]byte{"value": []byte("old")})
 	ours.UID = "ours-1"
@@ -1788,7 +1787,7 @@ func (h *harness) deletes() int {
 
 // TestStateWriteFailureDeletesNothing: an owned immutable Secret that needs a
 // rotation is not deleted when the state file cannot be written, since the
-// Secret created after the delete could not be recorded (G20).
+// Secret created after the delete could not be recorded.
 func TestStateWriteFailureDeletesNothing(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes a read-only directory")
@@ -1826,7 +1825,7 @@ func TestStateWriteFailureDeletesNothing(t *testing.T) {
 // TestReconcilerImmutableMetadataOnly: an owned immutable Secret whose data
 // is current but whose label or annotations differ (a tenant's relabel, or a
 // new version of the same value) gets a metadata update that leaves data as
-// it is, and is never deleted (G20).
+// it is, and is never deleted.
 func TestReconcilerImmutableMetadataOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -1873,7 +1872,7 @@ func TestReconcilerImmutableMetadataOnly(t *testing.T) {
 
 // TestReconcilerTerminatingNotDeleted: an owned immutable Secret that needs a
 // rotation but is already being deleted is neither deleted nor re-created
-// while it terminates, and the wait is logged once (G20).
+// while it terminates, and the wait is logged once.
 func TestReconcilerTerminatingNotDeleted(t *testing.T) {
 	ours := staleImmutableOwned()
 	now := metav1.Now()
@@ -1902,7 +1901,7 @@ func TestReconcilerTerminatingNotDeleted(t *testing.T) {
 // TestMissingDeclarationWarnsOnce: an absent declaration while the state
 // file holds records warns once per state, with the record count and no
 // value, and leaves the state file unwritten; with no records it does not
-// warn (G20).
+// warn.
 func TestMissingDeclarationWarnsOnce(t *testing.T) {
 	const msg = "the declaration is missing; 1 delivered Secrets are not being updated"
 	h := newHarness(t, true, false)
@@ -1949,7 +1948,7 @@ func TestMissingDeclarationWarnsOnce(t *testing.T) {
 // TestReconcilerImmutableDeleteNotFound: a Delete that finds the owned
 // immutable Secret already gone goes on to create it; when a foreign Secret
 // took the name in between, the create is refused and the foreign Secret is
-// not overwritten (G20).
+// not overwritten.
 func TestReconcilerImmutableDeleteNotFound(t *testing.T) {
 	ours := staleImmutableOwned()
 	h := newHarness(t, true, false, ours)

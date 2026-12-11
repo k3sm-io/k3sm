@@ -26,7 +26,7 @@ import (
 	"testing"
 )
 
-// U24: every append preflights free space on the log's descriptor and
+// Every append preflights free space on the log's descriptor and
 // refuses, retryably and writing nothing, below 1 MiB plus the line.
 func TestLogAppendPreflightsFreeSpace(t *testing.T) {
 	ctx := context.Background()

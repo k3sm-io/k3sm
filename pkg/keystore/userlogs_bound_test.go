@@ -28,7 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// U24: the reader is bounded. A floor larger than its bound is damage, and
+// The reader is bounded. A floor larger than its bound is damage, and
 // the server never appends past the bound itself.
 func TestLogReaderSizeBound(t *testing.T) {
 	ctx := context.Background()
@@ -60,7 +60,7 @@ func TestLogReaderSizeBound(t *testing.T) {
 	}
 }
 
-// U24: the floor holds at most maxKeys distinct keys; one more is damage.
+// The floor holds at most maxKeys distinct keys; one more is damage.
 func TestFloorKeyBound(t *testing.T) {
 	ctx := context.Background()
 	s, _, u := fileLogScope(t)
@@ -81,7 +81,7 @@ func TestFloorKeyBound(t *testing.T) {
 	}
 }
 
-// U24: an audit line straddling the hard cap that is longer than the
+// An audit line straddling the hard cap that is longer than the
 // reader's buffer is read through, so the lines past it are charged.
 func TestAuditStraddlingLineCharged(t *testing.T) {
 	s, _, _ := fileLogScope(t)
@@ -128,7 +128,7 @@ func TestLogOpenFIFORefused(t *testing.T) {
 	}
 }
 
-// U24: past the hard cap, an audit line over 1 KiB is skipped, charged to no
+// Past the hard cap, an audit line over 1 KiB is skipped, charged to no
 // uid, and is not sticky damage, as the tolerant audit reader drops any line
 // it cannot read; the lines after it are still charged. The floor stays
 // strict (TestWithdrawMalformedFloorRefused).

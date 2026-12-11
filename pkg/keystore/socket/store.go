@@ -33,7 +33,7 @@ import (
 //
 // It has no reveal, show or rewrap method, and no unaudited read: a value
 // leaves the store only through ReadForExec, audited as exec-read
-// (docs/design/keystore.md § "The socket", U35). Every call appends its
+// (docs/design/keystore.md § "The socket"). Every call appends its
 // audit line with via socket and the peer as caller.
 type Store interface {
 	// Put stores value as version 1 of a new entry of kind (a grant: its
@@ -58,7 +58,7 @@ type Store interface {
 	// audit appends fail for everyone, a mutation or read
 	// outside the revocation class is ErrAuditFailing (ErrAuditFailingFull
 	// when the cause is the audit log past its hard cap). Every operation
-	// calls it, the delivery placeholders included.
+	// calls it, the delivery operations the socket refuses included.
 	Admit(p Peer, op string) error
 	// Refused records a request of op for p that the socket refused
 	// itself, for reason (keystore's Refused* closed set): a post-frame

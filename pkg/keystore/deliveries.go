@@ -39,8 +39,8 @@ import (
 
 // This file is a user scope's sealed delivery record: docs/design/
 // keystore.md § "User scope", "Key hierarchy", "Quotas" and "KeyDelivery".
-// .user/<uid>/deliveries is a kind-0xFD record in the Phase A encoding, AAD
-// scope user/<uid>, name "deliveries", generation the scope's bound
+// .user/<uid>/deliveries is a kind-0xFD record in the record encoding
+// (record.go), AAD scope user/<uid>, name "deliveries", generation the scope's bound
 // GeneratedUID and version the record's sequence, sealed under
 // HMAC(K_u, "k3sm-keystore-deliveries-v1" ‖ 0x00 ‖ "user/<uid>"). Every
 // write re-seals the whole record at the previous sequence plus 1, then

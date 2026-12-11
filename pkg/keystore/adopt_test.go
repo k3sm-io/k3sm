@@ -95,7 +95,7 @@ func sealedRefresh(t *testing.T, s *FileStore, name string, version uint64) stri
 	return refresh
 }
 
-// TestOAuthCrashOrphanAdopted is G9's recovery: an oauth rotation that
+// TestOAuthCrashOrphanAdopted is the recovery: an oauth rotation that
 // crashes between its version write and its pointer flip leaves the only
 // copy of the new pair above the pointer. A read refuses with
 // ErrOrphanVersion, a rotation refuses without unlinking it and says not to
@@ -299,7 +299,7 @@ func TestAdoptLogs(t *testing.T) {
 	}
 }
 
-// TestOrphanRefusalTellsCasesApart is G9's refusal text: a version further
+// TestOrphanRefusalTellsCasesApart is the refusal text: a version further
 // out than cur+1 cannot be a crash, so the refusal names only the
 // copied-back pointer; a non-oauth orphan at cur+1 may be removed or
 // adopted.
@@ -317,7 +317,7 @@ func TestOrphanRefusalTellsCasesApart(t *testing.T) {
 			!strings.Contains(err.Error(), "k3sm keys adopt system/k") || strings.Contains(err.Error(), "refresh token") {
 			t.Fatalf("opaque refusal %v: want adopt or remove v2, and no refresh-token advice", err)
 		}
-		// Reads of a non-oauth entry are refused too (review round 4, item 3).
+		// Reads of a non-oauth entry are refused too.
 		if _, val, err := s.Current(ctx, "k"); !errors.Is(err, ErrOrphanVersion) || val != nil {
 			t.Fatalf("Current over the opaque orphan: %v, want ErrOrphanVersion", err)
 		}
@@ -408,7 +408,7 @@ func TestAdoptRefuses(t *testing.T) {
 	})
 }
 
-// TestRewrapRefusesOrphan is G12's orphan case: Rewrap re-seals only the
+// TestRewrapRefusesOrphan is the orphan case: Rewrap re-seals only the
 // committed range, so an authenticated version above the pointer would stay
 // under the retired master and be unlinked by the next rotation. The plan
 // refuses it, naming the entry and the version, and changes nothing; Adopt

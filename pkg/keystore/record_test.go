@@ -54,7 +54,7 @@ func TestAADLayout(t *testing.T) {
 	}
 }
 
-// TestAADBindsEveryField is gate row G2: a record moved to another scope,
+// TestAADBindsEveryField: a record moved to another scope,
 // kind, name, version or generation fails to open, and so does one whose
 // format byte changed.
 func TestAADBindsEveryField(t *testing.T) {
@@ -106,7 +106,7 @@ func TestAADBindsEveryField(t *testing.T) {
 	})
 }
 
-// TestSealNonceIsFresh is the library half of gate row G3: every seal draws
+// TestSealNonceIsFresh: every seal draws
 // its nonce from the entropy source, so two seals of one plaintext under one
 // key, name and version differ, and a failed read is an error, never a fixed
 // nonce. The Rewrap half lands with Rewrap.

@@ -54,7 +54,7 @@ func guardEraSetup(t *testing.T, n int) (*FileStore, string, string, floor) {
 	return s, server, gen, aside
 }
 
-// TestGuardEraBurialSurvivesPressuredMerge (U192): a burial rm wrote under
+// TestGuardEraBurialSurvivesPressuredMerge: a burial rm wrote under
 // the guard is newer than every burial the merge carries from the floor
 // moved aside, so a merge whose write must prune drops the merged ones
 // first and never the guard-era one.
@@ -91,7 +91,7 @@ func TestGuardEraBurialSurvivesPressuredMerge(t *testing.T) {
 	}
 }
 
-// TestGuardEraTombstoneBudget (U192): with the tombstone budget binding
+// TestGuardEraTombstoneBudget: with the tombstone budget binding
 // (a floor size far above it), a merge that would drop a deletion since the
 // backup is refused naming the budget and --accept-drops, not keys rm; an
 // rm under the guard cannot help, and the next merge is refused the same
@@ -151,7 +151,7 @@ func TestGuardEraTombstoneBudget(t *testing.T) {
 	}
 }
 
-// TestGuardEraBurialPerNameCap (U192): at the per-name cap the merge drops
+// TestGuardEraBurialPerNameCap: at the per-name cap the merge drops
 // the name's oldest, and a burial rm wrote under the guard is the newest:
 // the merge refuses rather than drop a burial it adds, naming the per-name
 // cap and --accept-drops, not keys rm, which cannot help.
@@ -189,7 +189,7 @@ func TestGuardEraBurialPerNameCap(t *testing.T) {
 	}
 }
 
-// TestPendingMergeDeleteNeedsLiveFloor (U192): with the guard set and the
+// TestPendingMergeDeleteNeedsLiveFloor: with the guard set and the
 // live floor absent (the saved floor not put back yet), Delete refuses,
 // naming the install, and writes no floor: a floor it created would hold
 // its burial alone, and the merge would take it for the restored one.
@@ -211,7 +211,7 @@ func TestPendingMergeDeleteNeedsLiveFloor(t *testing.T) {
 	}
 }
 
-// TestMergeFloorRefusesRetiringEverything (U192): a merge onto a live floor
+// TestMergeFloorRefusesRetiringEverything: a merge onto a live floor
 // that holds none of the moved-aside floor's live records live would retire
 // every one of them, so it is refused, writing nothing, unless --keep
 // covers one of them.

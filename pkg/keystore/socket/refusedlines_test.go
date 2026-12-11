@@ -87,7 +87,7 @@ func TestRefusedLinesEachKind(t *testing.T) {
 	a.mustReply(t, hdr(t, OpPut, entryOf(uidA, "b"), nil), []byte("v"), nil)
 }
 
-// TestRefusedLinesRateLimited (U33): a uid's refused lines are limited to
+// TestRefusedLinesRateLimited: a uid's refused lines are limited to
 // RefusalLinesPerMinute in any minute however many of its requests are
 // refused, rate-limited answers included; the rest are counted and written
 // as one summary line with the count, at most once a minute, the next time

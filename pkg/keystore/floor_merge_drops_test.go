@@ -50,7 +50,7 @@ func buriedLiveSetup(t *testing.T, n int) (*FileStore, string, string) {
 	return s, server, gen
 }
 
-// TestMergeFloorNeverDropsBuriedLive (U192): a merge whose write would drop
+// TestMergeFloorNeverDropsBuriedLive: a merge whose write would drop
 // the burial of a restored generation it buried live (deleted since the
 // backup) is refused with and without --accept-drops, the dry run too,
 // naming the entry and keys rm, with nothing written: the restored copy
@@ -84,7 +84,7 @@ func TestMergeFloorNeverDropsBuriedLive(t *testing.T) {
 	}
 }
 
-// TestMergeFloorRefusesDroppingRestoredBurials (U192): without
+// TestMergeFloorRefusesDroppingRestoredBurials: without
 // --accept-drops a merge whose write would drop any burial is refused,
 // one the restored floor already held included, with nothing written;
 // --accept-drops writes it and reports the drop.

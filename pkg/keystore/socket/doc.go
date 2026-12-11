@@ -46,5 +46,7 @@ limitations under the License.
 // that keeps ownership, the installed files, a single server), recovers a
 // panic, restarts after a failure with backoff, and stops while the
 // maintenance marker stands. WithStoreLock bounds an operation's wait for
-// the store lock, and UnlinkStaleSocket is the self-bind form's start step.
+// the store lock. The server never binds the socket itself (launchd
+// activates it); UnlinkStaleSocket, the self-bind form's start step, has
+// no caller in the server.
 package socket

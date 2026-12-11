@@ -24,7 +24,7 @@ import (
 	"testing"
 )
 
-// testLogCheckRefusesAtStart is U21's start-step half, a subtest of
+// testLogCheckRefusesAtStart is the start-step half, a subtest of
 // TestFlagCheckRefusesUnflagged: the start step and the doctor's check
 // (CheckLogFlags) refuse when either log's SF_APPEND flag is clear or
 // either log is not the service user's, and pass both flagged logs the

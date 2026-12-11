@@ -49,7 +49,7 @@ const (
 	// first byte and in its associated data.
 	recordFormat = 1
 	// kindPointer is the kind byte of a current-pointer record. Version
-	// records carry a Kind (1 or 2).
+	// records carry a Kind (1 to 5).
 	// kindScopeKey is a user scope's wrapped scope key, scope.key; only
 	// parseScopeKey accepts it. Kind 0xFD, a user scope's sealed delivery
 	// record, is accepted only by parseDeliveriesRecord (deliveries.go).
@@ -102,7 +102,8 @@ const (
 
 // Scopes. A store seals and opens every record under one scope, supplied from
 // its own identity and never read from a file: docs/design/keystore.md §
-// "Scope". Phase A constructs only scopeSystem.
+// "Scope". FileStore seals under scopeSystem, a UserScope under its own
+// user scope.
 const (
 	// scopeSystem is the scope of the node's own store.
 	scopeSystem = "system"
@@ -340,10 +341,10 @@ func (k keys) open(r *record) ([]byte, error) {
 // not keep master, and a caller clears it once the keys are derived, so the
 // raw master is held no longer than the derivation needs.
 //
-// The system scope derives from the master directly, as here. A user scope
-// will later seal under its own scope key, wrapped by the master, which is a
-// separate design; the scope in each label already keeps the scopes' keys
-// apart under one master.
+// The system scope derives from the master directly. A user scope derives
+// from its own scope key, K_u, which scope.key holds wrapped under W
+// (deriveMasterKeys); the scope in each label also keeps the scopes' keys
+// apart.
 func deriveKeys(master []byte, scope string) (keys, error) {
 	if err := checkScope(scope); err != nil {
 		return keys{}, err

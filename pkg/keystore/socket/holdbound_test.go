@@ -29,7 +29,7 @@ import (
 	"k3sm.io/k3sm/pkg/keystore"
 )
 
-// U89 and U108 end to end, on the wall clock: uid A's scope holds tens of
+// The hold bounds end to end, on the wall clock: uid A's scope holds tens of
 // thousands of files in one entry (as many versions would leave it) and A
 // rotates that entry in a loop at its mutation rate limit, while uid B
 // removes its entries; each of B's rm answers ok within a lock wait far

@@ -127,7 +127,7 @@ func entryGen(t *testing.T, server, uid, name string) [generationSize]byte {
 	return g
 }
 
-// U193: rebuild carries every tombstone and each key's highest sequence
+// Rebuild carries every tombstone and each key's highest sequence
 // forward, drops only the torn line and names the count, and a tree copied
 // back after the rm is still refused; a floor that cannot be read refuses
 // the rebuild, which changes nothing.
@@ -204,7 +204,7 @@ func TestRebuildCarriesTombstonesForward(t *testing.T) {
 	}
 }
 
-// U194: after rm-scope, rebuild drops every key of that scope, live or
+// After rm-scope, rebuild drops every key of that scope, live or
 // buried, and frees the uid's key share; the re-minted scope has a fresh
 // K_u.
 func TestRebuildDropsRemovedScopeKeys(t *testing.T) {
@@ -250,7 +250,7 @@ func TestRebuildDropsRemovedScopeKeys(t *testing.T) {
 	}
 }
 
-// U88: rebuild reads an owner-changed and a departed scope without the
+// Rebuild reads an owner-changed and a departed scope without the
 // GeneratedUID check; a scope whose scope.key does not open under W refuses
 // it, naming the scope and changing nothing.
 func TestRebuildRefusesOnUnopenableScope(t *testing.T) {
@@ -294,7 +294,7 @@ func TestRebuildRefusesOnUnopenableScope(t *testing.T) {
 	}
 }
 
-// U88: a copied-back older delivery record is refused against the floor,
+// A copied-back older delivery record is refused against the floor,
 // before and after a rebuild, which writes the record's key at the higher
 // sequence.
 func TestCopiedBackDeliveriesRecordRefused(t *testing.T) {
@@ -332,7 +332,7 @@ func TestCopiedBackDeliveriesRecordRefused(t *testing.T) {
 	}
 }
 
-// U25: a restored tree whose logs lost their flags is refused until floor
+// A restored tree whose logs lost their flags is refused until floor
 // --rebuild, which builds the new floor's directory in staging, hands the
 // new floor to the service user and flags it on its held descriptor, and
 // swaps the directory in, after which the scope opens.
@@ -391,7 +391,7 @@ func TestBackupRestoreRoundTripRebuild(t *testing.T) {
 	}
 }
 
-// U25: rebuild writes a line, at sequence 0, for an entry directory whose
+// Rebuild writes a line, at sequence 0, for an entry directory whose
 // pointer does not authenticate, so the entry stays ErrCorrupt and never
 // reads as ErrNotFound.
 func TestRebuildKeepsDamagedEntryCorrupt(t *testing.T) {
@@ -423,7 +423,7 @@ func TestRebuildKeepsDamagedEntryCorrupt(t *testing.T) {
 	}
 }
 
-// U80 (rm-scope and floor --rebuild): floor --rebuild refuses a symlink
+// rm-scope and floor --rebuild: floor --rebuild refuses a symlink
 // planted in a scope's tree, changing nothing; rm-scope removes a planted
 // symlink, FIFO and extra directories without following any of them.
 func TestRootWalksRefusePlantedNames(t *testing.T) {

@@ -40,7 +40,7 @@ import (
 // record's generation, which the re-seal keeps.
 
 // UserScopeRewrapWarning is what rewrap prints, before it starts and when
-// it finishes, while the keystore has a .user directory (U101): Rewrap
+// it finishes, while the keystore has a .user directory: Rewrap
 // re-seals each scope.key under the new master and does not re-key the
 // scope key inside it.
 const UserScopeRewrapWarning = "warning: user scopes exist. Rewrap re-seals each user scope's key under the new master but does not re-key it, so an old master together with an old copy of a user's scope.key still opens that user's records, old and new. After a suspected master exposure, each user must re-put their values, with new credentials from each value's issuer."

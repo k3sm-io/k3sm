@@ -21,7 +21,7 @@ import (
 	"testing"
 )
 
-// FuzzRerunPredicates (U192) drives pendingSince, and through it
+// FuzzRerunPredicates drives pendingSince, and through it
 // buriedSince and rmSince, on fuzzed floors: the floor a merge recorded
 // (both read and written), a live floor carrying guard-era burials, and a
 // set of burials an rm under the guard dropped. Its oracle: when the live
@@ -79,7 +79,7 @@ func FuzzRerunPredicates(f *testing.F) {
 	})
 }
 
-// TestBuriedSinceFence (U192): a live record raised above the recorded
+// TestBuriedSinceFence: a live record raised above the recorded
 // sequence but inside its fence, keeping the fence's mark, is refused: it
 // would accept a pointer of the abandoned history the recorded fence
 // refuses.

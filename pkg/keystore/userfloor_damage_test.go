@@ -47,7 +47,7 @@ func deliveryFor(uid uint32, n int) delivery {
 	return d
 }
 
-// U20: garbage appended to the floor with no newline (a torn or forged
+// Garbage appended to the floor with no newline (a torn or forged
 // tail) is no outage for reads and revocations. The fragment is skipped and
 // counted as damage; the next append writes a newline first, so the
 // fragment is a line of its own; an rm and a withdraw of two uids each

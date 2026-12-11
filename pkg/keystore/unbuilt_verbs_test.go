@@ -30,8 +30,7 @@ import (
 // unbuiltVerbs are verbs the store's remedies would name but that are not
 // built yet: no string the package returns may name one. floor --rebuild,
 // rm-scope and audit --rotate are built, and the remedies name them; none
-// is left, and a verb a later slice names in a remedy before it lands is
-// added here.
+// is left, and a verb a remedy names before it is built is added here.
 var unbuiltVerbs []string
 
 // staleWording is what a remedy said of a verb while it was not built: no

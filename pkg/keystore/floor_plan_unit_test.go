@@ -22,7 +22,7 @@ import (
 	"testing"
 )
 
-// TestPlanMergeKeepTwiceWritesNothing (U192): a keep merged twice keeps
+// TestPlanMergeKeepTwiceWritesNothing: a keep merged twice keeps
 // the name again ("a rerun keeps it again and writes nothing"): the second
 // plan reports the same Kept and Recorded, counts as a change (changes, so a
 // kept-only first run writes its record), and changes nothing in the floor
@@ -68,7 +68,7 @@ func TestPlanMergeKeepTwiceWritesNothing(t *testing.T) {
 	}
 }
 
-// TestFuzzRmReportsCapEviction (U192): the reverse-merge oracle's rm since
+// TestFuzzRmReportsCapEviction: the reverse-merge oracle's rm since
 // the restore, at the per-name cap, drops the name's oldest burial, a
 // guard-era one before the merge, and fuzzRm returns it, as Delete reports
 // it evicted; the merge and the reverse merge drop nothing, and the reverse
@@ -108,7 +108,7 @@ func TestFuzzRmReportsCapEviction(t *testing.T) {
 	}
 }
 
-// TestPlanMergeUnmatchedKeepRefusedFirst (U192): --keep of a name the
+// TestPlanMergeUnmatchedKeepRefusedFirst: --keep of a name the
 // merge only fences keeps nothing, so the merge refuses it (unmatchedKeep)
 // and an operator's second merge never names it; the merge keeping only
 // what it kept is the same merge, and merged again it writes nothing. The

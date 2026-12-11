@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-// U89 (the store part): with a continuous stream of shared holds from
+// The store part: with a continuous stream of shared holds from
 // other goroutines, each overlapping the next so a reader is always in, an
 // exclusive request through the store lock is served within one reader's
 // hold, on synctest's clock; with no writer preference it would wait out

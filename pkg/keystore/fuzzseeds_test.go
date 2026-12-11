@@ -27,7 +27,7 @@ import (
 	"testing"
 )
 
-// TestEveryFuzzTargetHasSeeds (U154): every Fuzz target in pkg/keystore and
+// TestEveryFuzzTargetHasSeeds: every Fuzz target in pkg/keystore and
 // its sub-packages has a committed, non-empty seed directory,
 // testdata/fuzz/<Target> beside it, so a plain go test replays a corpus
 // that does not depend on the f.Add calls alone.

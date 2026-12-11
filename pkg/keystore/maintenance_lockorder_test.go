@@ -25,7 +25,7 @@ import (
 	"testing/synctest"
 )
 
-// TestMaintenanceTakesFloorLockFirst (G7): the maintenance verbs (floor
+// TestMaintenanceTakesFloorLockFirst: the maintenance verbs (floor
 // --rebuild, audit --rotate and rm-scope, through lockMaintenance) take
 // keystore-lock before keystore/.lock, the order Put, Rotate, Delete and
 // Rewrap keep, so no two verbs wait on each other's lock. With .lock held,

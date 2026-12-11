@@ -28,7 +28,7 @@ import (
 	"testing"
 )
 
-// TestMergeFloorRefusesKeepAfterRm (U192): --keep of a name the operator
+// TestMergeFloorRefusesKeepAfterRm: --keep of a name the operator
 // deleted with keys rm after the restore, while the merge was pending, is
 // refused, naming why, and nothing is written: the keep would otherwise
 // record the moved-aside generation live and bring the entry back.
@@ -56,7 +56,7 @@ func TestMergeFloorRefusesKeepAfterRm(t *testing.T) {
 	}
 }
 
-// TestClassifyUndoDeletedSince (U192): in an undo, a name the restore's
+// TestClassifyUndoDeletedSince: in an undo, a name the restore's
 // merge retired that the undo's input buries under a generation the
 // record's written floor does not bury was deleted with keys rm after the
 // restore: it is reported deleted since, and --keep of it is refused.
@@ -88,7 +88,7 @@ func TestClassifyUndoDeletedSince(t *testing.T) {
 	}
 }
 
-// TestFloorMergeBoundsAsidePointer (U192): a moved-aside tree pointer
+// TestFloorMergeBoundsAsidePointer: a moved-aside tree pointer
 // above asidePointerBound (a forged one at MaxUint64-1) is reported
 // unverified and fenced past the moved-aside record only, so the mark
 // stays at or below the bound and a Rotate after the merge still seals

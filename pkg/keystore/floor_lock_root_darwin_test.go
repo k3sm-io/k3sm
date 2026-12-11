@@ -28,8 +28,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestNonRootDataRootFlockBlocksNoRootVerb is U119 (docs/design/keystore.md
-// § "Acceptance gate", open requirement 2), a root-run row: run as root in
+// TestNonRootDataRootFlockBlocksNoRootVerb (docs/design/keystore.md
+// § "Acceptance gate"), a root-run test: run as root in
 // the deployment's shape (hack/acceptance/keystore.sh --root), a process
 // running as the service user opens the root:wheel 0755 data root itself and
 // holds an exclusive flock on it, and every root verb that writes the floor
@@ -45,7 +45,7 @@ import (
 // test's scope.
 func TestNonRootDataRootFlockBlocksNoRootVerb(t *testing.T) {
 	if !asRoot() {
-		t.Skip("root-run (U119): run as root through hack/acceptance/keystore.sh --root")
+		t.Skip("root-run: run as root through hack/acceptance/keystore.sh --root")
 	}
 	svcUID, svcGID := serviceIDs(t)
 	ctx := t.Context()

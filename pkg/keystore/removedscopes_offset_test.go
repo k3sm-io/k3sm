@@ -34,7 +34,7 @@ func floorHasScope(t *testing.T, s *FileStore, scope string) bool {
 	return bytes.Contains(readLog(t, s, userFloorLogName), []byte(scope+" "))
 }
 
-// U194: rm-scope records the floor's size at the removal, so a scope
+// rm-scope records the floor's size at the removal, so a scope
 // re-minted for the uid afterwards, whose directory is then deleted by
 // hand, keeps its tombstones through a rebuild: only the removed scope's
 // lines, written before the recorded size, are dropped, and a copy-back of

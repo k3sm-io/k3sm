@@ -32,7 +32,7 @@ import (
 
 // The tests for the floor's tombstone, through the store's verbs:
 // docs/design/keystore.md § "Pointer sequence and floor", "A deleted entry
-// put back is refused", gate rows G23 and U192.
+// put back is refused".
 
 // rawTombstone is a tombstone as the floor file encodes it, read without the
 // store's decoder.
@@ -94,7 +94,7 @@ func putBack(t *testing.T, server, old, name string) {
 	}
 }
 
-// TestTombstoneRefusesPutBack (G23): a completed Delete leaves a tombstone of
+// TestTombstoneRefusesPutBack: a completed Delete leaves a tombstone of
 // the deleted generation, and an old copy of the entry put back before any
 // new Put of the name is refused by every reader and verb, never recorded in
 // the floor, and removed by rm, which keeps the tombstone. A put-back copy
@@ -203,7 +203,7 @@ func TestTombstoneRefusesPutBack(t *testing.T) {
 	}
 }
 
-// TestTombstoneKeptByPut (U192): a Put of a deleted name mints a new
+// TestTombstoneKeptByPut: a Put of a deleted name mints a new
 // generation and records it live at sequence 1 beside the name's buried
 // generation, which it keeps, so the deleted copy is still refused as
 // deleted. rm of an absent name writes no floor.
@@ -245,7 +245,7 @@ func TestTombstoneKeptByPut(t *testing.T) {
 	refusedAsDeleted(t, "Current of the old copy after the new Put", err)
 }
 
-// TestDeleteWithoutMasterTombstones (U192): Delete needs no master to bury
+// TestDeleteWithoutMasterTombstones: Delete needs no master to bury
 // the floor's live record: with the floor present, and for a generation file
 // that does not read, whose tombstone takes the floor's recorded
 // generation. Over an absent floor file with no master it buries nothing,
@@ -328,7 +328,7 @@ func refusedAsDeleted(t *testing.T, what string, err error) {
 	}
 }
 
-// TestTombstoneSurvivesPlantedGeneration (G23): a directory planted under a
+// TestTombstoneSurvivesPlantedGeneration: a directory planted under a
 // deleted name with another generation in its generation file, removed by
 // root's rm, never replaces the tombstone, so the original deleted copy put
 // back afterwards is still refused.
@@ -356,7 +356,7 @@ func TestTombstoneSurvivesPlantedGeneration(t *testing.T) {
 	refusedAsDeleted(t, "Current of the original copy after the planted rm", err)
 }
 
-// TestTombstonesKeptAcrossRecreate (G23, U192): a Put of a deleted name does
+// TestTombstonesKeptAcrossRecreate: a Put of a deleted name does
 // not clear the name's buried generations. The first deleted copy is refused
 // while the re-created entry is live, and after it is deleted too.
 func TestTombstonesKeptAcrossRecreate(t *testing.T) {
@@ -400,7 +400,7 @@ func TestTombstonesKeptAcrossRecreate(t *testing.T) {
 	refusedAsDeleted(t, "Current of G2 after it is deleted", err)
 }
 
-// TestDeleteBuriesFloorGeneration (G23): rm of a decoy directory swapped in
+// TestDeleteBuriesFloorGeneration: rm of a decoy directory swapped in
 // under a live name buries the generation the floor records live, not the
 // decoy's, so the real entry put back afterwards is refused.
 func TestDeleteBuriesFloorGeneration(t *testing.T) {
@@ -468,7 +468,7 @@ func crashAt(s *FileStore, at string) func() {
 	return func() { s.step = old }
 }
 
-// TestDeleteBuriesWithDirectoryGone (G23): a Delete that finds no entry
+// TestDeleteBuriesWithDirectoryGone: a Delete that finds no entry
 // directory under a name the floor records live buries that live
 // generation, root's own record, and succeeds; only a name with no live
 // record is ErrNotFound. So the directory hidden during rm, or left gone by
@@ -601,7 +601,7 @@ func TestDeleteBuriesWithDirectoryGone(t *testing.T) {
 	})
 }
 
-// TestDeleteIgnoresPlantedGeneration (G23, U192): a directory planted under
+// TestDeleteIgnoresPlantedGeneration: a directory planted under
 // a name the floor has no record of, with a generation file whose pointer
 // does not authenticate under it, buries nothing when root runs rm, with
 // the master and without, so it can never push a real burial out: over a
@@ -653,7 +653,7 @@ func TestDeleteIgnoresPlantedGeneration(t *testing.T) {
 	}
 }
 
-// TestRefusalLeadsWithSafeAction (G23): every refusal of a put-back copy
+// TestRefusalLeadsWithSafeAction: every refusal of a put-back copy
 // leads its advice with a safe action. When the name has a live record of
 // another generation, the refusal of a deleted copy says the live entry's
 // directory is missing and should be put back (that copy is accepted) and

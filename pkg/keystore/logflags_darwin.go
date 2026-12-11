@@ -77,7 +77,7 @@ func fdHasACL(fd int) (bool, error) {
 	buf := make([]byte, aclReplySize)
 	// x/sys/unix wraps no fgetattrlist; Syscall6 reaches it through libc's
 	// syscall(2) entry, which is the path the deprecation names.
-	//lint:ignore SA1019 x/sys/unix has no fgetattrlist wrapper, and this package uses no cgo.
+	//lint:ignore SA1019 x/sys/unix has no fgetattrlist wrapper, and this call stays off cgo.
 	_, _, errno := unix.Syscall6(unix.SYS_FGETATTRLIST, uintptr(fd), uintptr(unsafe.Pointer(&al)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), fsoptPackInvalAttrs, 0)
 	if errno != 0 {
 		return false, errno

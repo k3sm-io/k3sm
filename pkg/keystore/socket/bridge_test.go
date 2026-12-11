@@ -296,7 +296,7 @@ func (r *bridgeRig) linesOf(t *testing.T, uid uint32) []auditEntry {
 	return out
 }
 
-// TestStoreInterfaceHasNoRevealMethod (U35): the socket server's interface
+// TestStoreInterfaceHasNoRevealMethod: the socket server's interface
 // onto the store, and the bridge behind it, have exactly the five
 // operations' calls; none reveals, shows, rewraps, or reads a value
 // unaudited.
@@ -366,7 +366,7 @@ func TestBridgeCallsAuditedViaSocket(t *testing.T) {
 	}
 }
 
-// TestLogSharePerUIDRefusesOnlyThatUID (U51): a uid past its share has its
+// TestLogSharePerUIDRefusesOnlyThatUID: a uid past its share has its
 // own mutations and reads refused log-full, while another uid's mutations
 // and reads succeed.
 func TestLogSharePerUIDRefusesOnlyThatUID(t *testing.T) {
@@ -388,7 +388,7 @@ func TestLogSharePerUIDRefusesOnlyThatUID(t *testing.T) {
 	}
 }
 
-// TestLogShareAtMostOneSixteenthOfHardCap (U51): the share is a fixed byte
+// TestLogShareAtMostOneSixteenthOfHardCap: the share is a fixed byte
 // count of at most 1/16 of the hard cap, the default share when none is
 // set included. A share above it refuses the start step, and the socket then answers user-scope-off; at 1/16 the
 // store starts, and the uid's lines stop within that many bytes.
@@ -446,7 +446,7 @@ func TestLogShareAtMostOneSixteenthOfHardCap(t *testing.T) {
 	}
 }
 
-// TestShareRefusalIsNotGlobalAppendFailure (U51): a uid past its share is
+// TestShareRefusalIsNotGlobalAppendFailure: a uid past its share is
 // refused log-full, never the global append failure: the store does not
 // enter it, counts nothing unaudited, and another uid's reads, which that
 // failure would refuse, are served.
@@ -478,7 +478,7 @@ func TestShareRefusalIsNotGlobalAppendFailure(t *testing.T) {
 	}
 }
 
-// TestReadRateLimitPerUID (U51): list is limited per uid, at
+// TestReadRateLimitPerUID: list is limited per uid, at
 // ListsPerSecond: past it the uid's list is rate-limited, reaches no store
 // and writes no line, while another uid's list is served; the window
 // slides with the clock.
@@ -508,7 +508,7 @@ func TestReadRateLimitPerUID(t *testing.T) {
 	a.must(t, "list", "", nil)
 }
 
-// TestReadsChargedToShare (U51): every read writes a line charged to its
+// TestReadsChargedToShare: every read writes a line charged to its
 // uid, so reads alone, with no mutation after the first put, spend the
 // uid's share and are then refused log-full; another uid's reads go on.
 func TestReadsChargedToShare(t *testing.T) {
@@ -547,7 +547,7 @@ func TestReadsChargedToShare(t *testing.T) {
 	b.must(t, "read-for-exec", entryOf(uidB, "b"), nil)
 }
 
-// TestShareExhaustionIsolatedPerUID (U51): a uid past its share cannot get
+// TestShareExhaustionIsolatedPerUID: a uid past its share cannot get
 // another uid's mutations, reads or revocations refused: every operation
 // of the other uid succeeds and is audited ok under its own uid.
 func TestShareExhaustionIsolatedPerUID(t *testing.T) {

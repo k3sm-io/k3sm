@@ -22,7 +22,7 @@ import (
 	"testing"
 )
 
-// FuzzDeleteUnderGuardAtLimit (U192): a Delete under the guard numbers its
+// FuzzDeleteUnderGuardAtLimit: a Delete under the guard numbers its
 // burial above guardEraSeq whatever the floor's highest delete sequence,
 // and when that would pass the sequence limit the renumber keeps the guard
 // band: every earlier guard-era burial stays above guardEraSeq, every other
@@ -77,7 +77,7 @@ func FuzzDeleteUnderGuardAtLimit(f *testing.F) {
 	})
 }
 
-// TestDeleteRenormalisesStaleBand (U192): a Delete with no guard pending on
+// TestDeleteRenormalisesStaleBand: a Delete with no guard pending on
 // a floor holding a burial above guardEraSeq (a band left behind with no
 // keystore-floor.json.pre-restore) renumbers every burial back below it,
 // order kept, so the next guard tells its burials apart again.

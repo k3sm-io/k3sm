@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-// TestSecretTypesRedactWhenFormatted is U149's formatting case: an Envelope
+// TestSecretTypesRedactWhenFormatted is the formatting case: an Envelope
 // and a Credential print the kind, field names, presence and lengths, and
 // never a byte of RefreshToken, AccessToken, Value or Seed, under every fmt
 // verb, through slog (the JSON handler included, alone or in a slice or a
@@ -118,7 +118,7 @@ func TestSecretTypesRedactWhenFormatted(t *testing.T) {
 	}
 }
 
-// TestNoUnexportedSecretField is the vet-style half of U149's formatting
+// TestNoUnexportedSecretField is the vet-style half of the formatting
 // case. fmt and the reflection encoders cannot call a method on an
 // unexported struct field, so a struct with an unexported field of type
 // Credential or Envelope (or a pointer, slice, array or map of one) prints

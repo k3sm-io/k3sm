@@ -92,7 +92,7 @@ func copyTree(t *testing.T, src, dst string) {
 	}
 }
 
-// U6: scope.key is a kind-0xFE record sealed under W, the scope-wrap key
+// scope.key is a kind-0xFE record sealed under W, the scope-wrap key
 // derived from the master, with the account's GeneratedUID as its
 // generation, and a live GeneratedUID that differs from it refuses the scope
 // with ErrScopeOwnerChanged.
@@ -179,7 +179,7 @@ func mustMaster(t *testing.T, server string) []byte {
 	return b
 }
 
-// U7: the GeneratedUID lookup has one deadline, 250 ms; past it, or on an
+// The GeneratedUID lookup has one deadline, 250 ms; past it, or on an
 // error or a synthesized answer, it fails closed with ErrScopeOwnerUnknown,
 // and nothing in the scope opens or is minted.
 func TestGeneratedUIDLookupDeadlineFailsClosed(t *testing.T) {
@@ -258,7 +258,7 @@ func TestGeneratedUIDLookupDeadlineFailsClosed(t *testing.T) {
 	})
 }
 
-// U8: a scope's records open only under its own K_u, and a copy of a
+// A scope's records open only under its own K_u, and a copy of a
 // .user/<uid>/ directory, scope.key included, opens nothing without the
 // master it was wrapped under.
 func TestScopeCopyWithoutMasterOpensNothing(t *testing.T) {
@@ -308,7 +308,7 @@ func TestScopeCopyWithoutMasterOpensNothing(t *testing.T) {
 	}
 }
 
-// U9: equal values in two scopes have different fingerprints, so List is no
+// Equal values in two scopes have different fingerprints, so List is no
 // equality oracle across users.
 func TestFingerprintsDifferAcrossScopes(t *testing.T) {
 	ctx := context.Background()
@@ -335,7 +335,7 @@ func TestFingerprintsDifferAcrossScopes(t *testing.T) {
 	}
 }
 
-// U10: a caller naming any scope but its own user scope gets ErrNotFound,
+// A caller naming any scope but its own user scope gets ErrNotFound,
 // worded exactly as an absent entry of its own, and the answer creates
 // nothing.
 func TestOtherUserIsNotFound(t *testing.T) {

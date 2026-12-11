@@ -30,9 +30,9 @@ import (
 // The tests for Delete's order: it buries the floor's live record before it
 // touches the entry's tree, so a removal the service user makes fail, or a
 // crash during it, leaves the entry already deleted (docs/design/keystore.md
-// § "Pointer sequence and floor", gate row G23).
+// § "Pointer sequence and floor").
 
-// TestDeleteFaultAfterBurial (G23): a fault after the burial and before the
+// TestDeleteFaultAfterBurial: a fault after the burial and before the
 // removal fails the Delete with an error saying the entry is already deleted
 // and its directory left behind; the entry is refused as deleted, and a
 // retried rm removes the directory without changing the floor.
@@ -72,7 +72,7 @@ func TestDeleteFaultAfterBurial(t *testing.T) {
 	}
 }
 
-// TestDeleteBuriesPastPlantedNames (G23): more names under keystore/ than a
+// TestDeleteBuriesPastPlantedNames: more names under keystore/ than a
 // directory read takes, which the service user can plant, make the sync of
 // the other entries' floors fail; the Delete still buries from the floor
 // alone and removes the entry. It lowers the sync's bound to smallDirNames,
@@ -110,7 +110,7 @@ func deleteBuriesPastPlantedNames(t *testing.T) {
 	refusedAsDeleted(t, "Current of the copy put back", err)
 }
 
-// TestDeleteBuriesAuthenticatedDirectoryGeneration (G23, U192): when the
+// TestDeleteBuriesAuthenticatedDirectoryGeneration: when the
 // directory under the name has another generation than the floor's live
 // record and its pointer authenticates under it with the master, Delete
 // buries both, the floor's live generation first, so a copy of either put
@@ -153,7 +153,7 @@ func TestDeleteBuriesAuthenticatedDirectoryGeneration(t *testing.T) {
 	})
 }
 
-// TestPerNameCapIsBackstop (U192): a name keeps 64 buried generations, so
+// TestPerNameCapIsBackstop: a name keeps 64 buried generations, so
 // the tombstone budget, not the per-name cap, is the main eviction; the
 // 65th burial drops the name's oldest and reports it.
 func TestPerNameCapIsBackstop(t *testing.T) {
@@ -178,7 +178,7 @@ func TestPerNameCapIsBackstop(t *testing.T) {
 	}
 }
 
-// TestDeleteWithoutMasterWarnsUnrecorded (U192): a master-less Delete of a
+// TestDeleteWithoutMasterWarnsUnrecorded: a master-less Delete of a
 // directory with a current pointer under a name the floor records nothing
 // live for buries nothing, and logs at Warn that its generation is not
 // recorded, naming the remedy: rerun rm with the master. A master-less
@@ -206,7 +206,7 @@ func TestDeleteWithoutMasterWarnsUnrecorded(t *testing.T) {
 	}
 }
 
-// TestDeleteReportsEvictedTombstone (U192): when the floor is at its
+// TestDeleteReportsEvictedTombstone: when the floor is at its
 // tombstone budget and the write that buries a Delete's generation prunes
 // that very burial, Delete removes the entry but fails with
 // ErrTombstoneEvicted: a copy of the entry put back is accepted again.
@@ -232,7 +232,7 @@ func TestDeleteReportsEvictedTombstone(t *testing.T) {
 	}
 }
 
-// TestDeleteWarnsUnrecordedWithMaster (U192): with the master loaded, a
+// TestDeleteWarnsUnrecordedWithMaster: with the master loaded, a
 // Delete that buries nothing (no live record, and a pointer that does not
 // authenticate) logs at Warn that the generation is not recorded, as a
 // master-less one does.
@@ -251,7 +251,7 @@ func TestDeleteWarnsUnrecordedWithMaster(t *testing.T) {
 	}
 }
 
-// TestDeleteReportsAnyEvictedTombstone (U192): a Delete whose floor writes
+// TestDeleteReportsAnyEvictedTombstone: a Delete whose floor writes
 // drop any burial, another name's to the tombstone budget or the name's own
 // oldest to the per-name cap, completes its burial and removal and fails
 // with ErrTombstoneEvicted, naming the count and reported as committed.

@@ -79,7 +79,7 @@ func (r *bridgeRig) mendAudit(t *testing.T) {
 	}
 }
 
-// TestAuditFailureRefusesOps (U32): while the store's appends fail for
+// TestAuditFailureRefusesOps: while the store's appends fail for
 // everyone, the socket refuses put, list, read-for-exec and the delivery
 // placeholders with refused before the store is called, for every uid,
 // a uid with no scope included; rotate and rm, the revocation class, still

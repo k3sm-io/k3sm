@@ -52,7 +52,7 @@ func captureFailedVersion(t *testing.T, s *FileStore, server, name, file string,
 	return got
 }
 
-// TestRotateIfRefusesSameNumberDifferentRecord is review round 4, item 1b:
+// TestRotateIfRefusesSameNumberDifferentRecord:
 // a version's identity covers its record, so RotateIf cannot pass across two
 // different records that share a version number (an ABA through a failed
 // attempt's file copied over the committed one).
@@ -72,7 +72,7 @@ func TestRotateIfRefusesSameNumberDifferentRecord(t *testing.T) {
 	}
 }
 
-// TestAdoptRefusesReplacedOrphan is review round 4, item 1c: Adopt takes the
+// TestAdoptRefusesReplacedOrphan: Adopt takes the
 // identity Orphan reported, and refuses when the file at cur+1 has since
 // been replaced by another sealed record of the same version.
 func TestAdoptRefusesReplacedOrphan(t *testing.T) {
@@ -115,7 +115,7 @@ func TestAdoptRefusesReplacedOrphan(t *testing.T) {
 	}
 }
 
-// TestOAuthPreFlipFailureKeepsVersion is review round 4, item 2: an oauth
+// TestOAuthPreFlipFailureKeepsVersion: an oauth
 // rotation that fails after its version file is in place and before the
 // pointer flip keeps that file, which holds the provider's new pair, and
 // says so with ErrOrphanVersion; Orphan and Adopt then recover it. Other

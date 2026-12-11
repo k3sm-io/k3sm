@@ -32,7 +32,7 @@ import (
 // inside synctest.Test.
 func bubbleWait(d time.Duration) { <-time.NewTimer(d).C }
 
-// U108: on synctest's clock, with a GeneratedUID lookup that takes its
+// On synctest's clock, with a GeneratedUID lookup that takes its
 // whole 250 ms deadline, no store lock hold of a server operation (a
 // minting put, a put, rotate, rotate from a version, deliver, withdraw,
 // list, read-for-exec, rm) contains a lookup or any other wait the clock
@@ -97,7 +97,7 @@ func TestExclusiveHoldBound(t *testing.T) {
 	})
 }
 
-// U89 and U108 on synctest's clock: uid A rotates an entry padded with
+// The hold bounds on synctest's clock: uid A rotates an entry padded with
 // thousands of files, in a server just started (no usage figure), and
 // while A's rotation holds the store lock exclusive uid B's rm waits for
 // it; B is served within its LockWait once A's hold ends. The figure is

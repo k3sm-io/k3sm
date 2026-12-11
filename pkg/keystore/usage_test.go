@@ -41,7 +41,7 @@ func countUsageLstats(s *FileStore) (under, outside *atomic.Int64) {
 	return under, outside
 }
 
-// U15's cost: a rotate and a put on a scope at its byte quota are refused
+// The quota check's cost: a rotate and a put on a scope at its byte quota are refused
 // ErrQuota with no file Lstat of the scope's walk under the store lock.
 // The figure is missing at first, as in a server just started: the walk
 // that builds it runs before the lock, once, and the put after the rotate

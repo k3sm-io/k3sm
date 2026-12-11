@@ -36,7 +36,7 @@ import (
 // requests are refused, a rate-limited answer's included.
 
 // errBadValue and errNotServed mark the refusals whose reason is the
-// value and an operation not served yet; any other ErrRequestRefused from
+// value and an operation the socket does not serve; any other ErrRequestRefused from
 // the socket is the header's.
 var (
 	errBadValue  = errors.New("the value")

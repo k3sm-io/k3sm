@@ -32,8 +32,7 @@ import (
 )
 
 // The tests for Rotate and the pointer floor: docs/design/keystore.md §
-// "Pointer sequence and floor" and § "Rotation and rollback", gate rows G5
-// to G9.
+// "Pointer sequence and floor" and § "Rotation and rollback".
 
 func mustRotate(t *testing.T, s *FileStore, name, value string) Version {
 	t.Helper()
@@ -125,7 +124,7 @@ func TestRotate(t *testing.T) {
 	})
 }
 
-// TestFloorRefusesCopiedBackPointer is G5: a current pointer that once was
+// TestFloorRefusesCopiedBackPointer: a current pointer that once was
 // valid, copied back over the live one, still authenticates, and the floor
 // refuses it with its own message; with nothing recorded for the name it is
 // accepted.
@@ -178,7 +177,7 @@ func TestFloorRefusesCopiedBackPointer(t *testing.T) {
 		s, server := setup(t)
 		writeFile(t, floorPath(server), `{"version":1,"scope":"system","entries":{}}`)
 		// The floor accepts the pointer; the version above it is what
-		// refuses the read (review round 4, item 3).
+		// refuses the read.
 		if _, _, err := s.Current(ctx, "k"); !errors.Is(err, ErrOrphanVersion) {
 			t.Fatalf("Current over a copied-back pointer the floor accepts: %v, want ErrOrphanVersion", err)
 		}
@@ -187,14 +186,14 @@ func TestFloorRefusesCopiedBackPointer(t *testing.T) {
 		s, server := setup(t)
 		remove(t, floorPath(server))
 		// The floor accepts the pointer; the version above it is what
-		// refuses the read (review round 4, item 3).
+		// refuses the read.
 		if _, _, err := s.Current(ctx, "k"); !errors.Is(err, ErrOrphanVersion) {
 			t.Fatalf("Current over a copied-back pointer the floor accepts: %v, want ErrOrphanVersion", err)
 		}
 	})
 	t.Run("another generation is refused", func(t *testing.T) {
 		// An old copy of a deleted entry, put back over the entry re-created
-		// under its name, opens on its own: the generation check (G4) does not
+		// under its name, opens on its own: the generation check does not
 		// see it, because every file in it is of the old generation. The
 		// floor does.
 		s, server := newTestStore(t)
@@ -238,7 +237,7 @@ func TestFloorRefusesCopiedBackPointer(t *testing.T) {
 	})
 }
 
-// TestFloorTrust is G6: the floor, and the data root holding it, are judged
+// TestFloorTrust: the floor, and the data root holding it, are judged
 // on the opened descriptor, and a floor the service user could have written
 // is refused, never read as absent.
 func TestFloorTrust(t *testing.T) {
@@ -333,7 +332,7 @@ func TestFloorTrust(t *testing.T) {
 	})
 }
 
-// TestFloorRaised is G7: every mutating verb records its pointer's sequence,
+// TestFloorRaised: every mutating verb records its pointer's sequence,
 // every root verb begins by raising the floor to the pointers, and a floor
 // one behind its pointer (a crash after the flip, before the floor write) is
 // accepted and then raised.
@@ -467,7 +466,7 @@ func TestFloorRaised(t *testing.T) {
 	})
 }
 
-// TestRotateCrashAtEveryStep is G8: Rotate writes the next version, then the
+// TestRotateCrashAtEveryStep: Rotate writes the next version, then the
 // pointer, then the floor, and a crash at any step before the pointer's
 // rename leaves the old version current.
 func TestRotateCrashAtEveryStep(t *testing.T) {
@@ -508,7 +507,7 @@ func TestRotateCrashAtEveryStep(t *testing.T) {
 	t.Run("oauth prune", func(t *testing.T) { rotateCrashOAuthPrune(t) })
 }
 
-// rotateCrashOAuthPrune is U151's crash cases: an oauth rotation that
+// rotateCrashOAuthPrune is the crash cases: an oauth rotation that
 // prunes, crashed at every step, prune included, leaves a readable entry
 // whose committed range is either the old one or the new one, and the next
 // write finishes the prune.
@@ -570,7 +569,7 @@ func rotateCrashOAuthPrune(t *testing.T) {
 	}
 }
 
-// TestRotateRetryDiscardsOrphan is G9: a Rotate that fails before its
+// TestRotateRetryDiscardsOrphan: a Rotate that fails before its
 // pointer flip removes the version it wrote, and the retry seals the value
 // it was given. A crash there leaves that sealed version above the pointer,
 // which the files cannot tell from a newer committed version behind a
@@ -775,7 +774,7 @@ func TestFloorMalformedAdvice(t *testing.T) {
 	}
 }
 
-// TestRotateReportsCommitAfterFlip is U151: a rotation that fails after its
+// TestRotateReportsCommitAfterFlip: a rotation that fails after its
 // pointer flip, at the floor write or at the oauth prune, has committed. It
 // returns the new version with an error matching ErrCommitted, never a
 // zero Version that reads as nothing written, and the new version is current.
@@ -834,7 +833,7 @@ func TestRotateReportsCommitAfterFlip(t *testing.T) {
 	})
 }
 
-// TestRotateVersionSyncFailureRemovesVersion is G9's cleanup half: a
+// TestRotateVersionSyncFailureRemovesVersion is the cleanup half: a
 // rotation whose version file was renamed into place but whose directory
 // fsync failed, before the pointer flip, removes that version, so only a
 // crash leaves an orphan above the pointer.

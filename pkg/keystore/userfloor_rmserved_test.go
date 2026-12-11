@@ -61,7 +61,7 @@ func twoLiveGenerations(t *testing.T, s *FileStore, server string) (served, othe
 	return served, other
 }
 
-// U20: with no K_u, so no authenticated generation, an rm's burial puts the
+// With no K_u, so no authenticated generation, an rm's burial puts the
 // pointer header's generation, the one a reader serves, first: a write that
 // lands short after its first tombstone buries the served generation, not
 // another live floor generation, and says the entry is refused as deleted.
@@ -100,7 +100,7 @@ func TestRmBurialServedPointerFirstWithoutKu(t *testing.T) {
 	}
 }
 
-// U20: with no generation a reader serves (no authenticated pointer and no
+// With no generation a reader serves (no authenticated pointer and no
 // pointer header), a burial that lands short after its first tombstone does
 // not claim the entry is refused as deleted: it names the generation whose
 // tombstone landed.
