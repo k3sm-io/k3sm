@@ -17,7 +17,7 @@ None.
 
 - **Notes**: <review context, known trade-offs, rejected alternatives>
 
-## Ledger
+## Docs and status
 
 None.
 
