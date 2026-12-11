@@ -1,19 +1,22 @@
 # Keystore design
 
-Status: v0.3.0 ships the system scope and the server side of the user scope.
+Status: v0.3.0 ships the system scope and the storage side of the user scope. It does not
+serve the user scope's socket.
 
 - **System scope, root only.** `sudo k3sm keys` provides `put`, `list` (`ls`), `show`,
   `rotate`, `rm`, `adopt`, `rewrap`, `floor merge`, `floor --rebuild`, `audit --rotate`,
   `deliver`, `undeliver` and `rm-scope`. The server delivers each entry declared in
   `keystore-delivery.json` as an Opaque Secret and keeps it at the entry's current version.
-- **User scope, over the per-user socket.** The server stores a login user's entries in a
-  scope of its own and serves them on `keys.sock`: `put`, `rotate`, `list`, `rm` and
-  `read-for-exec`, each on the caller's own scope only, with the user-scope floor log and the
-  audit log. The `k3sm keys` CLI does not connect to the socket: it runs as root and refuses a
-  `user/...` name (except `rm-scope user/<uid>`).
+- **User scope, stored and maintained by root, not served.** The server stores a login user's
+  entries in a scope of its own, with the user-scope floor log and the audit log, and root
+  maintains them (`sudo k3sm keys rm-scope user/<uid>`, `floor --rebuild`, `audit --rotate`).
+  v0.3.0 does not serve `keys.sock`, so no user can put, rotate, list, remove or read an entry
+  over a socket, and `k3sm doctor` says the user scope is not served. The `k3sm keys` CLI runs
+  as root and refuses a `user/...` name (except `rm-scope user/<uid>`).
 
 A section or paragraph marked **Design, not in v0.3.0** describes planned behaviour, not what
-the release does. The planned parts are the non-root CLI client and `k3sm keys exec`,
+the release does. The planned parts are serving the user socket (`keys.sock`: `put`, `rotate`, `list`, `rm` and
+`read-for-exec`, each on the caller's own scope), the non-root CLI client and `k3sm keys exec`,
 deliveries over the socket and the `KeyDelivery` reconciler, and typed credentials (tokens, SSH
 keys and OAuth pairs) with their refresher. The store's typed record kinds and calls are in the
 code and unit-tested, but no verb or socket operation creates or reads a typed credential, so a

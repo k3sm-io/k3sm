@@ -625,9 +625,9 @@ check ks-028 "64 connections in all, 2 per uid; a request past 10 s is cut; a co
 	k3sm/pkg/keystore/socket::TestConnectionCapsPerUID TestRequestTimeout TestIdleTimeoutAfterHelloAndBetweenRequests
 check ks-029 "a listener panic is recovered and restarted; the apiserver is untouched; a stale socket is unlinked only if a service-user socket; a lock wait past 2 s fails the request (socket listener)" \
 	k3sm/pkg/keystore/socket::TestListenerRecoversPanic TestStaleSocketUnlinkChecksOwner TestBoundedLockWait TestAbandonedLockWaitsBounded TestLockWaitSlotsReservedUpFront TestCheckBackoffResetsOnPassingChecks k3sm/cmd/k3sm::TestKeystoreSocketWiring TestKeystoreSocketRecoversSupervisorPanic
-check ks-030 "with two servers registered, the listener does not start and doctor says why (socket listener)" \
+check ks-030 "dormant doctor probe, not wired in this release: with two servers registered the listener does not start and the probe says why; the shipped doctor row says the user scope is not served (socket listener)" \
 	k3sm/pkg/keystore/socket::TestUserScopeRefusedWithTwoServers TestSecondServerStopsServingListener k3sm/cmd/k3sm::TestDoctorKeystoreUserScopeRow TestKeystoreServerCountNames
-check ks-031 "a missing or unflagged file logs the install Warn at start and on each retry; doctor reports user scope off (socket listener)" \
+check ks-031 "dormant doctor probe, not wired in this release: a missing or unflagged file logs the install Warn at start and on each retry, and the probe reports user scope off; the shipped doctor row says the user scope is not served (socket listener)" \
 	k3sm/pkg/keystore/socket::TestListenerWarnsOnEveryRetry TestInstallMissingLogNamesInstall TestPreconditionsCheck k3sm/cmd/k3sm::TestDoctorKeystoreUserScopeRow TestDoctorKeystoreSocketLstat TestDoctorKeystoreKubeconfigPermission TestDoctorKeystoreReopenJudgement
 check ks-032 "a grant (put, deliver) appends its audit line before its first write, and every other operation's order is commit, append, reply, so the audit line is written before the reply; a failed append refuses user mutations and reads, except the revocation class (socket operations)" \
 	k3sm/pkg/keystore/socket::TestAuditBeforeReply TestAuditFailureRefusesOps k3sm/pkg/keystore::TestExecReadRefusedWhenAuditFails TestUserRotateCrashOrder
