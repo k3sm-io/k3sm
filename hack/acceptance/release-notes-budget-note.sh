@@ -11,7 +11,8 @@
 #   - uninstall names an unretained vm helper and prints the manual kill hint
 #   - a plain install accepts any Developer ID team, an app update needs one team
 #   - a first GC sweep stopped by the brake still records that it ran
-#   - the magic-word note says a same-major resume stays recognised, which is why readers retry
+#   - the magic-word note says a mid-rewrite header over a valid page stays recognised and
+#     readers rely on the store order and the retry
 #
 # Usage: hack/acceptance/release-notes-budget-note.sh [--check]
 # No argument and --check are the same run.
@@ -50,7 +51,7 @@ if [ "$SKIP_DOC" -eq 1 ]; then
 	echo "release-notes-budget-note: note: budget doc assertion skipped, no ../apis sibling and K3SM_BUDGET_DOC unset"
 elif [ -f "$DOC" ]; then
 	flat_doc="$(tr '\n' ' ' <"$DOC" | sed 's#// ##g' | tr -s ' ')"
-	grep -q 'On a same-major resume the magic word already holds, so the page stays recognised while the other header words are rewritten, which is why readers retry' <<<"$flat_doc" || miss "budget doc magic-word note not narrowed"
+	grep -q "Over a valid page the old magic and word 8's abiMajor and headerSize are the same values and stand throughout, so a reader checks a mid-rewrite header as this ABI and relies on the store order and the retry above" <<<"$flat_doc" || miss "budget doc magic-word note not narrowed"
 	grep -q 'so a page whose header is mid-rewrite is not yet recognised' <<<"$flat_doc" && miss "budget doc keeps the broad magic-word sentence"
 else
 	miss "budget doc not found: $DOC"
