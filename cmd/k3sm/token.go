@@ -64,11 +64,11 @@ func runTokenCreate(args []string) error {
 		return fmt.Errorf("--ttl must be positive, got %s", *ttl)
 	}
 
-	// Read the cluster CA pin. READ-ONLY on purpose: this used to call
-	// certs.EnsureHierarchy, which MINTS a fresh CA when the PKI dir is empty — and a
-	// forgotten sudo resolves --work-dir to <home>/server, so minting there would
-	// leave a stray CA behind and print a token whose K10 pin no node trusts, with no
-	// error. An absent or damaged hierarchy is now a typed failure instead.
+	// Read the cluster CA pin. READ-ONLY on purpose, never certs.EnsureHierarchy
+	// (which MINTS a fresh CA when the PKI dir is empty): a forgotten sudo resolves
+	// --work-dir to <home>/server, so minting there would leave a stray CA behind
+	// and print a token whose K10 pin no node trusts, with no error. An absent or
+	// damaged hierarchy is a typed failure instead.
 	clusterPin, _, err := certs.LoadCAPins(*workDir)
 	if err != nil {
 		return fmt.Errorf("%w — the cluster CA lives in the control-plane state root, owned by the %s service user, so run `sudo k3sm token create` (or point --work-dir at the right state root). No token was minted and no CA was created",
