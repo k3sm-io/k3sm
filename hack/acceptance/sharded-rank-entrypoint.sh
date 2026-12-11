@@ -35,6 +35,11 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/sharded-rank-entrypoint.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/lib/mlx_lm" "$WORK/podvol"
 cp "$MODULE" "$WORK/lib/k3sm_shard.py"
+# k3sm_shard imports k3sm_serve, its one local module: the copy beside the
+# checked module when there is one, else the tree's.
+SERVE="$(dirname "$MODULE")/k3sm_serve.py"
+[ -f "$SERVE" ] || SERVE="$K3SM_ROOT/hack/images/mlx-serve/k3sm_serve.py"
+cp "$SERVE" "$WORK/lib/k3sm_serve.py"
 : > "$WORK/lib/mlx_lm/__init__.py"
 cat > "$WORK/lib/mlx_lm/server.py" <<'PY'
 """A stand-in for mlx_lm.server: 0.32.2's hook signatures, not its run body."""
