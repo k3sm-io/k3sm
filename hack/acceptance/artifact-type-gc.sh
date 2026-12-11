@@ -13,6 +13,8 @@
 #       artifacts before unreferenced images.
 #   .5  runtimed pkg/image: the store reports its bytes per class.
 #
+# No argument and --check are the same run.
+#
 # Unit tests only, under -race: no cluster, no network, no privilege. A
 # listed test that does not exist yet is PENDING, not a pass. The runtimed
 # rows run in the sibling checkout the k3sm module resolves through go.work.
@@ -26,7 +28,10 @@ SELF="$HERE/$(basename "$0")"
 GATE="$(basename "$0" .sh)"
 export CGO_ENABLED=1
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 PASS=0; FAIL=0; PENDING=0
 ladder() {
