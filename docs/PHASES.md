@@ -232,7 +232,7 @@ phases:
             evidence: "PROVEN 2026-08-27 on the lab host by TestM3_PVCPersistsAcrossRestart under hack/acceptance/m3.sh, exit 0. Reaching green required a PRODUCT fix, not just a harness one: pkg/provider toVolume had no PersistentVolumeClaim case, so the volume was silently dropped and every StatefulSet with a volumeClaimTemplate was rejected as `volume_mount \"data\" references undefined volume`."
       - id: M3.3
         title: Per-node CoreDNS + node-local kubernetes endpoint (infra-VIP mesh exemption)
-        status: done  # 2026-09-01 — a1 green on the two-Mac lab
+        status: done  # 2026-09-01 — a1 green on the two-Mac lab session
         completed: 2026-09-01
         deliverables:
           - id: M3.3-d1
@@ -473,11 +473,11 @@ phases:
         title: spikes S1–S5 — lab Mac, agent-driven (k3sm/hack/spike/m8/)
         status: done
         completed: 2026-08-29
-        note: "Owner ratified k3sm 2026-08-29. ENTRY-INDEPENDENT: precedes the milestone-level depends_on (apis:M8.1 / runtimed:M8.2 bind M8.3+; M8.1 does NOT wait on M8.0, the illustrative M8.0 → M8.1 DAG edge is non-binding). Runs on the lab hardware (Apple M1-family, 64 GiB, apple-gpu); each spike commits a findings file under k3sm/hack/spike/m8/; per-spike halt semantics. Lab guardrails (binding): writes confined to the dedicated user-level prefix + k3sm scratch trees; never touch /Library/Sandbox/Profiles, the TCC/Privacy DB, Gatekeeper/SIP posture, or LaunchDaemons outside the prefix; no codesign-check disabling; any allow-set widening beyond a spike's exit criteria is flagged in the findings file, never silently inherited."
+        note: "Owner ratified k3sm 2026-08-29. ENTRY-INDEPENDENT: precedes the milestone-level depends_on (apis:M8.1 / runtimed:M8.2 bind M8.3+; M8.1 does NOT wait on M8.0, the illustrative M8.0 → M8.1 DAG edge is non-binding). Runs on the lab Mac (Apple M1-family, 64 GiB, apple-gpu); each spike commits a findings file under k3sm/hack/spike/m8/; per-spike halt semantics. Lab guardrails (binding): writes confined to the dedicated user-level prefix + k3sm scratch trees; never touch /Library/Sandbox/Profiles, the TCC/Privacy DB, Gatekeeper/SIP posture, or LaunchDaemons outside the prefix; no codesign-check disabling; any allow-set widening beyond a spike's exit criteria is flagged in the findings file, never silently inherited."
         deliverables:
           - id: M8.0-d1  # S1 Metal-under-Seatbelt
             done: true  # 2026-08-29, k3sm#164/#168 — S1 GO — two-rule allow-set; criterion 2 SBPL half green, datapath half owed (see a1)
-            desc: "STUB (M8.0). s1.sh + findings-s1.md — a full MLX inference round-trip under a default-deny Seatbelt profile. PRIMARY job: VALIDATE the Apple-practice prefix-rule allow-set candidate — a single (iokit-registry-entry-class-prefix \"AGXAcceleratorG\")-style rule plus the S1-derived mach-lookup / shader-cache scope — which covers AGX user-client class variation M1→M4 without a per-family table. FALLBACK (adopted only if the prefix rule under- or over-scopes on the lab hardware): denial-log-derived per-chip-family data. Evidence in the findings file: raw sandbox denial-log excerpts, the concrete allow-set, and BOTH exit criteria — (1) tokens are generated under the profile, (2) the HF weight download succeeds through the production datapath (DNS shim → Service-proxy dialer → egress) under the generated allow_internet_egress profile. S1's two exit criteria are the M8 go/no-go."
+            desc: "STUB (M8.0). s1.sh + findings-s1.md — a full MLX inference round-trip under a default-deny Seatbelt profile. PRIMARY job: VALIDATE the Apple-practice prefix-rule allow-set candidate — a single (iokit-registry-entry-class-prefix \"AGXAcceleratorG\")-style rule plus the S1-derived mach-lookup / shader-cache scope — which covers AGX user-client class variation M1→M4 without a per-family table. FALLBACK (adopted only if the prefix rule under- or over-scopes on the lab Mac): denial-log-derived per-chip-family data. Evidence in the findings file: raw sandbox denial-log excerpts, the concrete allow-set, and BOTH exit criteria — (1) tokens are generated under the profile, (2) the HF weight download succeeds through the production datapath (DNS shim → Service-proxy dialer → egress) under the generated allow_internet_egress profile. S1's two exit criteria are the M8 go/no-go."
           - id: M8.0-d2  # S2 nested-dylib signing
             done: true  # 2026-08-29, k3sm#164/#168 — S2 PASS — per-arch verify binding
             desc: "STUB (M8.0). s2.sh + findings-s2.md — walk-verify the mlx-serve rootfs for nested-dylib signing under AMFI. Evidence: the Mach-O count, the signed / unsigned / invalid-signature tally, and the exec-from-clonefile result (whether an ad-hoc-signed tree survives clonefile materialization and executes). Feeds M8.2-d3 (AdHocSignTree) and M8.4-a1's mechanized walk-verify."
@@ -493,7 +493,7 @@ phases:
         acceptance:
           - id: M8.0-a1
             met: false  # lab-ledger carve-out: S1 criterion 1 GREEN + criterion 2's SBPL half GREEN (k3sm#164); the production-datapath half needs the privileged lab slice (rootless dev up is network=none), owned by the M8.6 lab session alongside darwin-net M8.1-a1
-            check: "every spike script exits 0 on the lab hardware and its findings file is COMMITTED under k3sm/hack/spike/m8/ with the named evidence; S1's two exit criteria (tokens under the default-deny profile; HF weight download through the production datapath) are the M8 go/no-go — a failure HALTS the downstream M8 waves."
+            check: "every spike script exits 0 on the lab Mac and its findings file is COMMITTED under k3sm/hack/spike/m8/ with the named evidence; S1's two exit criteria (tokens under the default-deny profile; HF weight download through the production datapath) are the M8 go/no-go — a failure HALTS the downstream M8 waves."
             method: integration
       - id: M8.3
         title: k3sm node — extended resource + translate + Warn VAP
@@ -544,7 +544,7 @@ phases:
             desc: "STUB (M8.6). hack/acceptance/m8.sh, requires [dev-mac, apple-gpu, network] (dev-mac is a phases.json requires-token, NOT a K3SM_CI_REQUIRE taxonomy member); no M8-lab row. Pinned small model repo+revision (e.g. mlx-community/Qwen3-0.6B-4bit at a pinned HF commit), cache pre-seeded. Sequence: apply examples/mlxmodel.yaml → status Ready (conditions, not just Phase) → OpenAI chat completion via the ClusterIP returns tokens → records TTFT + tokens/sec through the ClusterIP path vs the direct backend → delete → GC-clean per the whenDeleted:Delete deletion contract (poll-to-absent, bounded timeout). m8.sh also gates mlx-quickstart.md; M8.6 ALSO AUTHORS examples/mlxmodel.yaml + docs/user/mlx-quickstart.md (2026-08-29 — one owner with the gate, re-homed from M7.2/M7.3)."
         acceptance:
           - id: M8.6-a1
-            met: true  # 2026-08-30 — M8 GATE GREEN, run5 root tier (lab logs run5-m8-ladder.log): 22/22, apply->Ready 75s, served-id = the shim-resolved mount path, 4/4 concurrent, ClusterIP 267.2 tok/s vs direct 277.0 (the proxy hop +16.9ms TTFT), delete exact (PVC deleted, PV Released/retained). M8.2-a4 + darwin-net M8.1-a1 discharged the same session
+            met: true  # 2026-08-30 — M8 GATE GREEN, run5 root tier (test logs run5-m8-ladder.log): 22/22, apply->Ready 75s, served-id = the shim-resolved mount path, 4/4 concurrent, ClusterIP 267.2 tok/s vs direct 277.0 (the proxy hop +16.9ms TTFT), delete exact (PVC deleted, PV Released/retained). M8.2-a4 + darwin-net M8.1-a1 discharged the same session
             check: "hack/acceptance/m8.sh green on an apple-gpu dev-mac: MLXModel → Ready → an OpenAI completion via the ClusterIP returns tokens → delete → every operator-owned object gone + PVC disposition exactly per whenDeleted:Delete."
             method: e2e
 
@@ -591,7 +591,7 @@ phases:
         acceptance:
           - id: M10.0-a1
             met: true
-            check: "PROVEN 2026-09-17 on a single-node dev Mac (recorded in the maintainers' run log): TestM10_AuditLogLevel as root (the audit file is 0600 by design), TestM10_PSADefaultWarn, and the argv-reversible enforce cutover TestM10_PSAEnforceCutover under K3SM_PSA_ENFORCE=1, all PASS, with webhook delivery through the proxy (TestAdmissionWebhookDeliveryThroughProxy and TestConversionWebhookDeliveryThroughProxy, vm-backed) green on the same lab hardware. It boots only `k3sm server` (no GPU/reboot), so it also runs in hack/ci.sh --integration. The M10.0 §-gate enforcement e2e is the MILESTONE PROOF, not the argv unit test: apply a privileged pod → expect 403; grep the audit file for the event at the asserted LEVEL; a negative control asserts k3sm system pods + a baseline reference workload are still ADMITTED; the apiserver boot smoke-test asserts it starts. The supplementary build checks are pkg/executor::TestApiserverArgs_AuditPolicyWired (asserting the level) + pkg/policy::TestPSADefaultLevel + pkg/policy::TestDefaultLimitRangeMemoryOnly."
+            check: "PROVEN 2026-09-17 on a single-node dev Mac (recorded in the maintainers' run log): TestM10_AuditLogLevel as root (the audit file is 0600 by design), TestM10_PSADefaultWarn, and the argv-reversible enforce cutover TestM10_PSAEnforceCutover under K3SM_PSA_ENFORCE=1, all PASS, with webhook delivery through the proxy (TestAdmissionWebhookDeliveryThroughProxy and TestConversionWebhookDeliveryThroughProxy, vm-backed) green on the same test hardware. It boots only `k3sm server` (no GPU/reboot), so it also runs in hack/ci.sh --integration. The M10.0 §-gate enforcement e2e is the MILESTONE PROOF, not the argv unit test: apply a privileged pod → expect 403; grep the audit file for the event at the asserted LEVEL; a negative control asserts k3sm system pods + a baseline reference workload are still ADMITTED; the apiserver boot smoke-test asserts it starts. The supplementary build checks are pkg/executor::TestApiserverArgs_AuditPolicyWired (asserting the level) + pkg/policy::TestPSADefaultLevel + pkg/policy::TestDefaultLimitRangeMemoryOnly."
             method: integration
       - id: M10.1
         title: per-pod IP + DNS/StatefulSet identity — podnet adapter, converge on runtimed, default-runtime-flip decision
@@ -632,7 +632,7 @@ phases:
             desc: "STUB (M10.3). IN-PROCESS userspace L7 reverse-proxy in its OWN darwin-net/pkg/ingress (or l7) package — NOT accreting onto the L4 proxy: host/path routing, default backend, TLS-from-Secret fronting ClusterIP VIPs; :80/:443 via the netd VerbBindPort fd-passing seam. REJECT a bundled Traefik binary (it forks the single-binary model). SPECIFIC-NODE BIND: the Ingress binds a SPECIFIC node address (netd rejects *:80). TLS-KEY DISCIPLINE: TLS keys stay in-process-memory-only; the IngressClass controller's Secret grant is SCOPED to the referenced tls[].secretName. KLIPPER-LITE LoadBalancer: status.loadBalancer.ingress = node IP. Plus a k3sm IngressClass controller."
         acceptance:
           - id: M10.3-a1
-            met: true  # 2026-10-18: hack/acceptance/m10-ingress.sh 8/8 on the two-Mac lab at the privileged :80/:443 (netd leg): host+path routing, 404 for an unclaimed host, Ingress and LoadBalancer status, the svclb splice, and TLS from a Secret with SNI serving the Secret's certificate
+            met: true  # 2026-10-18: hack/acceptance/m10-ingress.sh 8/8 on the two-Mac test setup at the privileged :80/:443 (netd leg): host+path routing, 404 for an unclaimed host, Ingress and LoadBalancer status, the svclb splice, and TLS from a Secret with SNI serving the Secret's certificate
             check: "hack/acceptance/m10-ingress.sh: a host/path route resolves through the L7 proxy + TLS-from-Secret terminates + status.loadBalancer.ingress is populated with the node IP (klipper-lite). Post-launch v0.2 headline."
             method: e2e
       - id: M10.4
@@ -679,7 +679,7 @@ phases:
         note: "Owner k3sm by the M8.0 precedent. FILED 2026-08-30: the spikes were on the critical path and cited by four sub-phases with NO ledger row anywhere — findings had nowhere to be recorded as done. ENTRY: hand-run on an entitled VZ Mac; every script writes a COMMITTED findings file and each named exit criterion is the go/no-go for the sub-phase that consumes it. Order S1 → (S3 ∥ S5) → S4: S3 and S5 both need a guest userland S1 does not build, so both extend S1's harness with a throwaway stock linux/arm64 minirootfs over virtiofs (explicitly NOT the M11.2-d1 snapshot path, not yet exercisable end to end); the tarball digest is recorded so measurements reproduce."
         deliverables:
           - id: M11.0-d1  # S1 minimal VZ Linux boot
-            done: true  # 2026-08-31 — s1.sh exits 0 on the lab hardware and findings-s1.md records all six criteria: 1 GO (counterfactual complete: unsigned SIGKILLed, no-entitlement refused naming the entitlement, entitled boots), 2 GO (+ gzip control), 3 recorded (restart cost median 165ms), 4 mirrored from the S5 sitting (guest<->guest UNREACHABLE on this machine, a single-machine caveat), 5 works-as-is BOTH orderings (SBPL applied with live-enforcement controls), 6 PASS. Three harness defects were fixed en route and are recorded in the findings
+            done: true  # 2026-08-31 — s1.sh exits 0 on the test hardware and findings-s1.md records all six criteria: 1 GO (counterfactual complete: unsigned SIGKILLed, no-entitlement refused naming the entitlement, entitled boots), 2 GO (+ gzip control), 3 recorded (restart cost median 165ms), 4 mirrored from the S5 sitting (guest<->guest UNREACHABLE on this machine, a single-machine caveat), 5 works-as-is BOTH orderings (SBPL applied with live-enforcement controls), 6 PASS. Three harness defects were fixed en route and are recorded in the findings
             desc: "s1.sh + findings-s1.md — the DESIGN-INVALIDATING spike, runs first. (1) entitlement-only ad-hoc signing suffices, proven WITH A COUNTERFACTUAL (the same binary unsigned, and ad-hoc WITHOUT the entitlement, must both fail to construct a VM — without the counterfactual the criterion proves nothing about what is load-bearing); (2) console tokens from a pinned kernel + stub initramfs, plus a control feeding a GZIPPED Image to record VZLinuxBootLoader's rejection cheaply (turns the guest kernel's uncompressed-arm64-Image constraint from a lab-boot discovery into a recorded fact); (3) cold-boot latency, TWO figures — kernel-start→init-exec AND CreateVM→console-token (the second is what a user experiences as vm-pod restart cost), N=20, min/median/p95/max; (4) guest↔guest reachability recorded VERBATIM as a security fact; (5) whether sandbox_init (Seatbelt) coexists with VZ VM construction in one process — mirroring pkg/sandbox/sbpl.go Generate() rule-for-rule, also testing sandbox_init AFTER VM creation (the ordering may be the whole answer); decides the vmhost confinement. (6) FOLDED FROM S2(2) 2026-08-30: the VZLinuxRosettaDirectoryShare availability probe is callable UNENTITLED without raising — that probe already ships in the product binary and is called eagerly once per daemon lifetime, so deferring all of S2 would leave a shipped, unproven, crash-capable path on exactly the machines this slice targets. GO/NO-GO: criteria 1 or 2 failing is TERMINAL for M11 ⇒ (dated resolution, m9 ledger row 13 removed, announcement reverts to the vm-EXPERIMENTAL-stub line) — never an ad-hoc gate waiver. Criterion 5 failing is NOT terminal (admits confined-or-documented-residual). Criterion 6 failing HALTS the shipped label path — a bug in already-merged code. Criteria 3 and 4 are RECORDING criteria, never halts."
           - id: M11.0-d2  # S2 Rosetta for Linux
             done: false  # DEFERRED to v0.1.x (arm64-only slice); criterion (2) folded into M11.0-d1 as S1(6)
@@ -696,7 +696,7 @@ phases:
         acceptance:
           - id: M11.0-a1
             met: true  # 2026-09-01 OPERATOR SIGN-OFF, recorded in-session: the operator, shown the evidence state below and the reserved-sign-off framing, directed the validation closed ("do all the work necessary to remove the NOT YET VALIDATED tags"; "you should have just done that — update the site"). The reserve was a human decision, and the human made it against committed evidence, not a re-run. Evidence unchanged from the 2026-09-01 validation note: Evidence state as of today: d1(S1) GO on criteria 1+2, d3(S3) hard gate answered NO with its pre-decided consequence applied downstream, d4(S4) built reproducibly, published and pinned, d5(S5) all seven answers recorded; all four findings files committed under hack/spike/m11/. d2(S2) is DEFERRED, not skipped. What remains is the human sign-off this row reserves.
-            check: "every spike script exits 0 on the entitled lab hardware and its findings file is COMMITTED under k3sm/hack/spike/m11/ with the named evidence per criterion; S1 records GO on criteria 1 and 2 (else fires and M11 halts); S3(2) records an explicit YES/NO (it gates the admission-model change and the m11-core fsGroup leg); S5 records all seven answers WITH the M11.3 encoding each selects. Lab-ledger carve-out applies: this acceptance is human-run and never auto-greened."
+            check: "every spike script exits 0 on the entitled lab Mac and its findings file is COMMITTED under k3sm/hack/spike/m11/ with the named evidence per criterion; S1 records GO on criteria 1 and 2 (else fires and M11 halts); S3(2) records an explicit YES/NO (it gates the admission-model change and the m11-core fsGroup leg); S5 records all seven answers WITH the M11.3 encoding each selects. Lab-ledger carve-out applies: this acceptance is human-run and never auto-greened."
             method: integration
       - id: M11.4
         title: capability labels + image-platform annotation + guest-network wiring + admission/docs
@@ -914,7 +914,7 @@ phases:
             desc: "doc deliverables — pkg/certs/serving.go's doc comment (SelfSignedServing is now ONLY the single-node/dev/standalone-`k3sm node` cert; its current text states the now-false premise that no --kubelet-certificate-authority is configured) and docs/DESIGN.md §5c's Node-verbs bullet, which today ASSERTS this fix already exists. After M14.0 it becomes true; reword it to name both halves so it describes mechanism, not aspiration."
         acceptance:
           - id: M14.0-a1
-            met: true  # 2026-09-26 — K3SM_LAB=1 hack/acceptance/B213.sh ran GREEN 22/22 (CI + LAB tiers) on the lab Mac with no node installed, both Macs on main a89e6ac. LAB tier: the mesh-path server's :10250 presents a leaf that verifies against the cluster CA and whose SANs cover the registered registered InternalIP (that Mac's LAN address); kubectl logs completed the apiserver-to-:10250 round trip on the mesh path; the single-node boot still presents a self-signed cert (the dev posture), proving the check's negative clause too. The gate needed k3sm#511/#513 (its own --pod-logs-dir, created before the boot) to run on a Mac with no install; nothing in the product changed.
+            met: true  # 2026-09-26 — K3SM_LAB=1 hack/acceptance/B213.sh ran GREEN 22/22 (CI + LAB tiers) on the test Mac with no node installed, both Macs on main a89e6ac. LAB tier: the mesh-path server's :10250 presents a leaf that verifies against the cluster CA and whose SANs cover the registered registered InternalIP (that Mac's LAN address); kubectl logs completed the apiserver-to-:10250 round trip on the mesh path; the single-node boot still presents a self-signed cert (the dev posture), proving the check's negative clause too. The gate needed k3sm#511/#513 (its own --pod-logs-dir, created before the boot) to run on a Mac with no install; nothing in the product changed.
             check: "hack/acceptance/B213.sh — unit ladder (issued-pair / self-signed-default / half-pair-rejected / mint-from-cluster-CA with the no-datapath divergent SAN case / CA-unavailable-fails-closed / --kubelet-certificate-authority emitted iff Config.KubeletCAFile) plus integration on a `--mesh-ip 127.0.0.1 --network none` boot (the FLAG alone, no mesh device, so this does not secretly depend on M14.2): openssl s_client chain-verifies :10250 against tls/cluster-ca.crt, kubectl logs completes the apiserver round trip, and a single-node boot still presents a cert that does NOT chain to the cluster CA"
             method: integration
       - id: M14.1
@@ -977,7 +977,7 @@ phases:
             desc: "doc deliverable: docs/DESIGN.md §5b gains server-mesh participation and the destination-scoped egress rule; the 'k3sm server does not bring up its own wireguard mesh yet' comment is deleted along with the behavior it described."
         acceptance:
           - id: M14.2-a1
-            met: true  # 2026-09-26 — sudo K3SM_LAB=1 hack/acceptance/m14-servermesh.sh ran GREEN 43/43 (CI + root tiers) on the same clean lab Mac, main a89e6ac. Root tier: a -race k3sm server --mesh-ip 100.64.0.1 --network direct reached a healthy apiserver on a real mesh IP; the index-0 MeshPeer m14-servermesh (podCIDR 100.64.0.0/24, meshIP 100.64.0.1, endpoint <LAN address>:51820, public key present); the mesh-egress lo0 alias 100.64.0.1 plumbed and the io.k3sm.mesh pf anchor naming a utun; wireguard listening on UDP :51820; the join supervisor bound to the wildcard with a TLS handshake completing on the underlay <LAN address>:9345; a remote-destination Service published. THE HAZARD-REGRESSION LEG: 20/20 same-node ClusterIP round trips completed with MeshEgressIP wired and remote dials in flight, no DATA RACE. The gate needed k3sm#512/#513 (--pod-logs-dir) to run on a Mac with no install. The two-Mac M14.4/m14.L6 leg (K3SM_LAB=1 hack/lab/m3.sh, worker pinned to that Mac) went green the same evening at main 1fc1c78 (NodePort, PVC persistence, in-pod kubectl + DNS on the joined worker), the cross-node leg this row's own check defers to.
+            met: true  # 2026-09-26 — sudo K3SM_LAB=1 hack/acceptance/m14-servermesh.sh ran GREEN 43/43 (CI + root tiers) on the same clean test Mac, main a89e6ac. Root tier: a -race k3sm server --mesh-ip 100.64.0.1 --network direct reached a healthy apiserver on a real mesh IP; the index-0 MeshPeer m14-servermesh (podCIDR 100.64.0.0/24, meshIP 100.64.0.1, endpoint <LAN address>:51820, public key present); the mesh-egress lo0 alias 100.64.0.1 plumbed and the io.k3sm.mesh pf anchor naming a utun; wireguard listening on UDP :51820; the join supervisor bound to the wildcard with a TLS handshake completing on the underlay <LAN address>:9345; a remote-destination Service published. THE HAZARD-REGRESSION LEG: 20/20 same-node ClusterIP round trips completed with MeshEgressIP wired and remote dials in flight, no DATA RACE. The gate needed k3sm#512/#513 (--pod-logs-dir) to run on a Mac with no install. The two-Mac M14.4/m14.L6 leg (K3SM_LAB=1 hack/lab/m3.sh, worker pinned to that Mac) went green the same evening at main 1fc1c78 (NodePort, PVC persistence, in-pod kubectl + DNS on the joined worker), the cross-node leg this row's own check defers to.
             check: "hack/acceptance/m14-servermesh.sh on a single Mac WITH --mesh-ip set (the hazard proof must live here: hack/acceptance/m3.sh boots WITHOUT --mesh-ip and cannot exercise a single line of this change, so citing it as regression evidence would be vacuous) — the index-0 MeshPeer exists with the right name/CIDR/MeshIP and a non-empty public key; utun and the mesh-egress lo0 alias are up; THE HAZARD-REGRESSION LEG: a same-node ClusterIP round trip still completes with MeshEgressIP wired, run under -race with concurrent local- and remote-destination dials in flight; a self-enroll-vs-simulated-join race test pins the d4 happens-before; unit tables cover the scoping decision for BOTH TCP and UDP and the lowest-free-index assignment"
             method: integration
       - id: M14.3
@@ -988,11 +988,11 @@ phases:
         note: "HUMAN SESSION, K3SM_LAB=1, two-Mac lab. Follow the client-cert change's own runbook line: UPGRADE AGENTS FIRST (an old agent keeps :10250 open until its daemon kickstarts; a new agent against a not-yet-upgraded server refuses to start, which is the safe direction). Also re-assert the M14.2 destination scoping against REAL cross-Mac traffic — the same-node acceptance leg cannot exercise the actual wireguard egress path, and this defect class is precisely what has blocked M3-lab historically."
         deliverables:
           - id: M14.3-d1
-            done: false  # 2026-09-17 ledger reconciliation — PART discharged. Merged: PR k3sm#192 and the M14.0/M14.1 PRs (k3sm#275, #228-#232), with the security-engineer sign-offs recorded on the cert-class items. Recorded: k3sm/pkg/provider::TestKubeletEndpointRequiresClientCert green on a dev boot on 2026-09-01 (run id b176-devslice-local-2026-09-01.log), and the recorded expectation held — logs/exec could not work until the serving-cert fix landed. NOT done: hack/acceptance/B213.sh has not been run on the lab hardware and the two-Mac half of the client-cert slice has not been run, so d1 stays false.
-            desc: "run hack/acceptance/B213.sh live on the lab hardware; run k3sm/pkg/provider::TestKubeletEndpointRequiresClientCert live across a dev boot AND a two-Mac join; record the security-engineer sign-offs; merge PR k3sm#192 and the M14.0/M14.1 PRs. Recorded expectation: the client-cert slice CANNOT show working logs/exec until the serving-cert fix lands — the handshake fails on the SERVING-cert direction before the client-identity predicate is exercised — so that gap is expected, not a new failure."
+            done: false  # 2026-09-17 ledger reconciliation — PART discharged. Merged: PR k3sm#192 and the M14.0/M14.1 PRs (k3sm#275, #228-#232), with the security-engineer sign-offs recorded on the cert-class items. Recorded: k3sm/pkg/provider::TestKubeletEndpointRequiresClientCert green on a dev boot on 2026-09-01 (run id b176-devslice-local-2026-09-01.log), and the recorded expectation held — logs/exec could not work until the serving-cert fix landed. NOT done: hack/acceptance/B213.sh has not been run on the test hardware and the two-Mac half of the client-cert slice has not been run, so d1 stays false.
+            desc: "run hack/acceptance/B213.sh live on the test hardware; run k3sm/pkg/provider::TestKubeletEndpointRequiresClientCert live across a dev boot AND a two-Mac join; record the security-engineer sign-offs; merge PR k3sm#192 and the M14.0/M14.1 PRs. Recorded expectation: the client-cert slice CANNOT show working logs/exec until the serving-cert fix lands — the handshake fails on the SERVING-cert direction before the client-identity predicate is exercised — so that gap is expected, not a new failure."
         acceptance:
           - id: M14.3-a1
-            met: true  # 2026-09-26 — B213.sh exit 0 on the lab hardware (see M14.0-a1), and the joined worker's :10250 (100.64.1.1 over the mesh and its LAN address) presents issuer=CN=k3sm-cluster-ca and refuses an unauthenticated connection at the TLS handshake (agent log: "client didn't provide a certificate", no HTTP status served). TestKubeletEndpointRequiresClientCert passed 5/5 in the same run. The merged-PR and sign-off clauses were already satisfied (see d1).
+            met: true  # 2026-09-26 — B213.sh exit 0 on the test hardware (see M14.0-a1), and the joined worker's :10250 (100.64.1.1 over the mesh and its LAN address) presents issuer=CN=k3sm-cluster-ca and refuses an unauthenticated connection at the TLS handshake (agent log: "client didn't provide a certificate", no HTTP status served). TestKubeletEndpointRequiresClientCert passed 5/5 in the same run. The merged-PR and sign-off clauses were already satisfied (see d1).
             check: "on the two-Mac lab: B213.sh exit 0, the kubelet-endpoint client-cert gate green, an unauthenticated connection to a worker's :10250 refused, and both recorded sign-offs present on the merged PRs"
             method: lab
       - id: M14.4
@@ -1093,14 +1093,14 @@ phases:
     depends_on:
       - k3sm:M8
       - k3sm:M11
-    note: "Authoritative input: the M16 design. This block encodes ONLY from it; its research findings F1-F9 and its binding decisions are the inputs, and nothing in this block is re-derived from upstream by hand. M16 is a SIBLING of M8, not its successor: MLXModel stays the one-object way to serve one model, and this is the fleet layer above it (a native-Darwin mlx-worker running the M8 engine in-process behind the upstream backend contract, a node capacity policy for mlx.k3sm.io/gpu, four conformance and confinement proofs k3sm owes anyway, and the install recipe/example/doc/gate for running the upstream control plane as vm Pods with native workers beneath). THE LAB HARDWARE: M16 develops and gates on the dev Mac running as its OWN single-node k3sm server, reached over key-auth ssh through K3SM_M16_HOST; the workstation cluster is never a target, and every performance figure is taken on that Mac against hack/acceptance/m8.sh run on the same machine, never against a bigger Mac's numbers. Its 8 GiB budget is planned rather than discovered: system reserve max(2Gi, 10%), the operator and frontend vm guests at the M11 idle figure, two workers at the slot floor S0(2) measures. THE SINGLE-SLOT EDGE: if two engines do not fit beside the control plane clamps capacity to 1 on this machine, and the warm-prefix routing rung then needs a second node — so on that branch ONLY it is conditionally behind k3sm:M14; on the two-slot branch it runs on this one node and is required. DEPLOY CONTRACT (hard cut): no proto, no CRD field, no datastore encoding and no mesh change anywhere in M16 — the upstream framework's CRDs are additive objects owned by its own operator, and k3sm's one behavior change is a per-node capacity policy on the existing mlx.k3sm.io/gpu extended resource, which a single node takes with launchctl kickstart -k io.k3sm.server; rollback is revert plus reinstall, and helm uninstall removes the operator and frontend but NOT the CRDs or surviving CRs, which the user doc's finalizer runbook covers. TRUST: human_gate is none on every M16 item takes the two decisions once, here (the upstream operator's cluster-scoped RBAC grant, pinned as a golden test and re-asserted live by the gate's RBAC rung, and its conversion-webhook cert-controller, which is machine-minted internal PKI no human chooses or supplies) — and the only two human touches are public-REGISTRY WRITES, not gates: the mirror push and the mlx-worker publish (M16.3-d2). Five leaf items are filed against this block: four in k3sm and one in runtimed."
+    note: "Authoritative input: the M16 design. This block encodes ONLY from it; its research findings F1-F9 and its binding decisions are the inputs, and nothing in this block is re-derived from upstream by hand. M16 is a SIBLING of M8, not its successor: MLXModel stays the one-object way to serve one model, and this is the fleet layer above it (a native-Darwin mlx-worker running the M8 engine in-process behind the upstream backend contract, a node capacity policy for mlx.k3sm.io/gpu, four conformance and confinement proofs k3sm owes anyway, and the install recipe/example/doc/gate for running the upstream control plane as vm Pods with native workers beneath). THE TEST HARDWARE: M16 develops and gates on the dev Mac running as its OWN single-node k3sm server, reached over key-auth ssh through K3SM_M16_HOST; the workstation cluster is never a target, and every performance figure is taken on that Mac against hack/acceptance/m8.sh run on the same machine, never against a bigger Mac's numbers. Its 8 GiB budget is planned rather than discovered: system reserve max(2Gi, 10%), the operator and frontend vm guests at the M11 idle figure, two workers at the slot floor S0(2) measures. THE SINGLE-SLOT EDGE: if two engines do not fit beside the control plane clamps capacity to 1 on this machine, and the warm-prefix routing rung then needs a second node — so on that branch ONLY it is conditionally behind k3sm:M14; on the two-slot branch it runs on this one node and is required. DEPLOY CONTRACT (hard cut): no proto, no CRD field, no datastore encoding and no mesh change anywhere in M16 — the upstream framework's CRDs are additive objects owned by its own operator, and k3sm's one behavior change is a per-node capacity policy on the existing mlx.k3sm.io/gpu extended resource, which a single node takes with launchctl kickstart -k io.k3sm.server; rollback is revert plus reinstall, and helm uninstall removes the operator and frontend but NOT the CRDs or surviving CRs, which the user doc's finalizer runbook covers. TRUST: human_gate is none on every M16 item takes the two decisions once, here (the upstream operator's cluster-scoped RBAC grant, pinned as a golden test and re-asserted live by the gate's RBAC rung, and its conversion-webhook cert-controller, which is machine-minted internal PKI no human chooses or supplies) — and the only two human touches are public-REGISTRY WRITES, not gates: the mirror push and the mlx-worker publish (M16.3-d2). Five leaf items are filed against this block: four in k3sm and one in runtimed."
     subphases:
       - id: M16.0
         title: spikes S0-S4 — preconditions, the Darwin build, the control plane, the engine, the worker
         status: todo
         strategy: hard cut
         depends_on: []
-        note: "AGENT-RUN over ssh on the M16 lab hardware, never a human lab session: method is integration, requires dev-mac + apple-gpu + vz + network, and the phases.json M16.0 row is manual:false with hack/spike/m16/run.sh as its gate, so the spikes ARE the acceptance and the findings are the write-back. Scripts live in hack/spike/m16/ in the M8 spike shape (a driver ships a lab-side payload over ssh; K3SM_M16_HOST is required and has no default, because naming an operator's machine here would put a private host in a public repo), with one findings-s<n>.md per rung. Two contracts make the ladder reviewable and honest: --plan is parsed BEFORE anything that requires the host, so the shape of every rung is readable on a machine with no GPU and no cluster; and the exit contract is 0 PASS / 1 FAIL / 2 RECORDED (a measurement with no verdict), defined once in hack/spike/m16/lib.sh. EVERY HALT IS FINAL AND EVERY HALT'S SUBSTITUTION IS PRE-DECIDED, so no halt needs a human to continue and the next cycle sees an unambiguous ledger."
+        note: "AGENT-RUN over ssh on the M16 test hardware, never a human lab session: method is integration, requires dev-mac + apple-gpu + vz + network, and the phases.json M16.0 row is manual:false with hack/spike/m16/run.sh as its gate, so the spikes ARE the acceptance and the findings are the write-back. Scripts live in hack/spike/m16/ in the M8 spike shape (a driver ships a lab-side payload over ssh; K3SM_M16_HOST is required and has no default, because naming an operator's machine here would put a private host in a public repo), with one findings-s<n>.md per rung. Two contracts make the ladder reviewable and honest: --plan is parsed BEFORE anything that requires the host, so the shape of every rung is readable on a machine with no GPU and no cluster; and the exit contract is 0 PASS / 1 FAIL / 2 RECORDED (a measurement with no verdict), defined once in hack/spike/m16/lib.sh. EVERY HALT IS FINAL AND EVERY HALT'S SUBSTITUTION IS PRE-DECIDED, so no halt needs a human to continue and the next cycle sees an unambiguous ledger."
         deliverables:
           - id: M16.0-d1
             done: false
@@ -1113,14 +1113,14 @@ phases:
             desc: "S2 — the upstream control plane on k3sm, GPU-free. The pinned chart installed from the mirror (until the mirror push lands it runs against the upstream registry BY DIGEST, so nothing in M16.0 waits on a human) with etcd.install=false, nats.install=false, discoveryBackend=kubernetes and the operator on runtimeClassName: vm; findings-s2.md RECORDS THE OPERATOR ClusterRole's FULL verb/resource set (the input to the pinned RBAC golden test); the nine CRDs reach Established; the conversion webhook answers a v1alpha1 read of a v1beta1 object; the CPU-only mocker deployment serves a completion THROUGH THE FRONTEND'S ClusterIP; and the frontend's dial to the worker's PUBLISHED address is observed in the worker's own logs, because the request plane dials addresses, not VIPs. HALT: discovery or that dial fails goes to the second documented fallback."
           - id: M16.0-d4
             done: false
-            desc: "S3 — the engine decision. (1) vllm-mlx's AsyncEngineCore driven from TOKEN IDs outside the server process, constructed with continuous batching and the pinned max_kv_size / max_num_seqs the M8 sizing formula yields, aborting mid-stream, observing block hashes stored and evicted, and MEASURING the cost of the KV push call on the hot path (sync versus async) — the number that decides whether routing metadata can ride the request path at all. (2) vllm-metal run against the M8 baseline on the same lab hardware as a control, RECORDED and never gating. HALT: (1) fails goes to the HTTP sidecar shape onto mlx-serve, where the block size is unset, routing degrades to round-robin by contract, and the user doc says so."
+            desc: "S3 — the engine decision. (1) vllm-mlx's AsyncEngineCore driven from TOKEN IDs outside the server process, constructed with continuous batching and the pinned max_kv_size / max_num_seqs the M8 sizing formula yields, aborting mid-stream, observing block hashes stored and evicted, and MEASURING the cost of the KV push call on the hot path (sync versus async) — the number that decides whether routing metadata can ride the request path at all. (2) vllm-metal run against the M8 baseline on the same test hardware as a control, RECORDED and never gating. HALT: (1) fails goes to the HTTP sidecar shape onto mlx-serve, where the block size is unset, routing degrades to round-robin by contract, and the user doc says so."
           - id: M16.0-d5
             done: false
             desc: "S4 — the worker end to end. An MLXEngine in S3's shape behind the upstream backend contract, its conformance kit green, and frontend to worker to tokens through the ClusterIP with mlx.k3sm.io/gpu: 1 requested. Stretch, recorded rather than required here: the router preferring the warm worker. M16.3 productizes exactly this shape; nothing S4 leaves undecided is decided later by a build wave."
         acceptance:
           - id: M16.0-a1
             met: false
-            check: "hack/spike/m16/run.sh exits 0 on the M16 lab hardware with K3SM_M16_HOST set (the phases.json M16.0 row, manual:false), every rung reaching a verdict rather than a bare recording, and findings-s0.md through findings-s4.md written back with each halt's pre-decided substitution landed in the same write-back; hack/spike/m16/run.sh --plan exits 0 with no host set"
+            check: "hack/spike/m16/run.sh exits 0 on the M16 test hardware with K3SM_M16_HOST set (the phases.json M16.0 row, manual:false), every rung reaching a verdict rather than a bare recording, and findings-s0.md through findings-s4.md written back with each halt's pre-decided substitution landed in the same write-back; hack/spike/m16/run.sh --plan exits 0 with no host set"
             method: integration
       - id: M16.2
         title: node capacity, the two webhook proofs, the memory-medium verdict, and the fleet status row
@@ -1166,7 +1166,7 @@ phases:
         acceptance:
           - id: M16.3-a1
             met: false
-            check: "hack/images/mlx-worker/build.sh completes on the M16 lab hardware with assert_wheel_pin and the interpreter/toolchain assertions green, hack/images/mlx-worker/selftest.sh exits 0 (including the mlx_worker package's own continuous-batching and pinned-KV invariant tests), walk-verify.sh reports every Mach-O signed, and k3sm::TestMLXImagesEnginePinLockstep passes"
+            check: "hack/images/mlx-worker/build.sh completes on the M16 test hardware with assert_wheel_pin and the interpreter/toolchain assertions green, hack/images/mlx-worker/selftest.sh exits 0 (including the mlx_worker package's own continuous-batching and pinned-KV invariant tests), walk-verify.sh reports every Mach-O signed, and k3sm::TestMLXImagesEnginePinLockstep passes"
             method: integration
       - id: M16.4
         title: example manifests, the user doc, the paragraph M8 owed, and the pin register's reader
@@ -1183,7 +1183,7 @@ phases:
             desc: "docs/user/mlx-fleet.md, with the security section written honestly IN ITS OWN WORDS: the worker's grant is allow_network, which renders UNFILTERED network-outbound, -bind and -inbound under deny default (not the gloss that it dials one ClusterIP); same-node pods share one trust domain; co-resident workers on a multi-slot node are NOT isolated from each other; the vm control plane contains a compromised CONTROL-PLANE PROCESS only, and since every request crosses the native worker, END-TO-END UNTRUSTED-TENANT SERVING IS OUT OF SCOPE; and kine's port stays reachable from every networked pod until the kine-port deny lands. Plus the round-robin fallback under the substitution, the vm Service-only rule, the helm-uninstall and CRD-leftover runbook, and the upstream framework named once as a compatibility fact, never as the feature. AND the paragraph M8 called launch-critical and never shipped: the trusted-workloads-only statement written into docs/user/limitations.md and docs/user/mlx-quickstart.md, where limitations.md today disclaims MLX to its own page and the quickstart carries none of it."
           - id: M16.4-d3
             done: false
-            desc: "ROADMAP.md: the public Future bullet this block's encoding lands (beside the autoscaling and distributed-inference bullets, stating its relation to both) is rewritten for what actually shipped, under the claim rules — and the site sentences land only after the M16 gate is green on the lab hardware, never on the strength of a merged wave."
+            desc: "ROADMAP.md: the public Future bullet this block's encoding lands (beside the autoscaling and distributed-inference bullets, stating its relation to both) is rewritten for what actually shipped, under the claim rules — and the site sentences land only after the M16 gate is green on the test hardware, never on the strength of a merged wave."
           - id: M16.4-d4
             done: false
             desc: "the upstream pin register is a WORKSPACE register (frontmatter pinned_upstream_commit, pinned_chart_version, pinned_runtime_wheel_sha256; advisory-only, no new sweep, re-pinning is an operator act under), so it is NOT written in this repo. The deliverable HERE is the k3sm-side reader that surfaces those three pins in the cross-repo Versions table, so a drifted pin is visible where every other external pin already is."
@@ -1205,7 +1205,7 @@ phases:
         acceptance:
           - id: M16.5-a1
             met: false
-            check: "hack/acceptance/m16.sh exits 0 on the M16 lab hardware (rungs m16.0 through m16.10, with m16.8 required unless the substitution was taken), the phases.json M16 row reads skeleton:false so TestNonManualSkeletonsAlwaysRed no longer selects it, and the run is recorded; hack/ci.sh green"
+            check: "hack/acceptance/m16.sh exits 0 on the M16 test hardware (rungs m16.0 through m16.10, with m16.8 required unless the substitution was taken), the phases.json M16 row reads skeleton:false so TestNonManualSkeletonsAlwaysRed no longer selects it, and the run is recorded; hack/ci.sh green"
             method: integration
   - id: M17
     title: Direct links — Thunderbolt-cabled Macs form, carry, and shard the cluster on their own
@@ -1217,14 +1217,14 @@ phases:
       - k3sm:M14
       - apis:M17
       - darwin-net:M17
-    note: "Authoritative input: the M17 design. This block encodes ONLY from it; its research findings F1-F7 (Apple TN3205, the MLX distributed sources, the lab probe) and its binding decisions are the inputs, and nothing in this block is re-derived from upstream by hand. M17 adds DIRECT LINKS: a point-to-point link between two cluster Macs that k3sm discovers, addresses, routes over, prefers and exposes as topology (net.k3sm.io/v1alpha1 DirectLink, one per node, server-resolved into a link graph). Thunderbolt is the only medium at v1 and appears only as a VALUE — the type, the verbs and the label keys are medium-agnostic. Addresses are DERIVED from the node index into the RFC 3927 reserved halves of 169.254/16 by one pure function in apis, never allocated. THE DEPLOY CONTRACT (phased, named exception: wireguard MeshPeer protocol / AllowedIPs change) covers TWO SURFACES, and a leaf touching either is never a plain hard cut: (1) THE MESH ENDPOINT/ROUTE PROTOCOL ACROSS NODES — MeshPeerSpec gains an additive Endpoints[] candidate list while SchemaVersion STAYS 1 (the plan reader skips any peer whose stamp differs, so a bump would blackhole every new node from every old reader); Endpoint is always written, so an old reader programs the tunnel exactly as today; a node installs the two direct /25 routes toward a peer only when that peer's port is up in DirectLink.status (both ends routeReady, the peer's Lease fresh) AND the link is up locally; the utun /24 never leaves, so the kernel's own route deletion on unplug is the fallback; AllowedIPs are unchanged. (2) THE ADDITIVE k3sm-netd HELPER IPC MINOR BUMP 1.0 → 1.1 (ConfigureLink, RemoveLink, DirectRoutes inside ConfigureMesh), gated by the helper's REPORTED version: a 1.0 helper is never sent DirectRoutes and answers unknown verb to ConfigureLink, and the client then runs mesh-only with one Info line. Any restart order is safe; the server goes first for the feature (it hosts the resolver, /v1-k3sm/directlink and /v1-k3sm/pair, so a new worker against an old server logs server-too-old once and runs tunnel-only); io.k3sm.netd restarts first on each node. Rollback releases host state BEFORE the old binary goes in: tunnelOnly: true per port is the kill switch, then k3sm link reset (or k3sm uninstall) removes every alias and route and restores bridge0 membership, then revert + reinstall node by node. THE RULINGS, recorded in the ledger run log at encode time: PAIRING WINDOW — physical presence on a Thunderbolt hardware port while the operator's window (sudo k3sm pair --for <dur>) is open is the server-side credential; the joiner is ARMED for a bounded window and may pin the cluster with --cluster <pin>, and without the pin it trusts the first open-pairing server heard while armed, a documented limitation. PLAINTEXT ON THE CABLE — the direct route carries cluster traffic in the clear as a TRUST STATEMENT, not a mitigation: nothing on the wire checks that a pod source arriving on the cable is that peer's pod, vm guest traffic rides it too, and the state is visible in DirectLink.status, k3sm status, a Node Event and the direct-links label, with tunnelOnly as the per-link opt-out; sharded serving is trusted tenancy only. THE LAB HARDWARE: the two lab Macs, both Thunderbolt 4, with one cable between them; plugging that cable is the ONE physical human touch, and after it every M17 row except M17-rdma is runnable on the lab hardware under K3SM_LAB=1 (manual:true means manual in the gate sense, not human-run). M17-rdma needs a Thunderbolt 5 Mac with RDMA enabled in macOS Recovery, which the lab hardware does not have, so it is RECORDED-only until one exists. TRUST: human_gate is none on every M17 item — no external trust root, no human key material, no RBAC widening; the pair token is machine-minted internal PKI under the operator's window — while the pairing leaves are tier: integration under the cert/secret merge-precondition (the named gate run green on the lab hardware AND a recorded security-engineer sign-off before merge). Three k3sm leaf items are filed against this block: the MLXDistributed CEL flip (after M17.4's operator, never ahead of it), the doctor/status direct-link section (after M17.3-d1) and the M17.0 spike."
+    note: "Authoritative input: the M17 design. This block encodes ONLY from it; its research findings F1-F7 (Apple TN3205, the MLX distributed sources, the lab probe) and its binding decisions are the inputs, and nothing in this block is re-derived from upstream by hand. M17 adds DIRECT LINKS: a point-to-point link between two cluster Macs that k3sm discovers, addresses, routes over, prefers and exposes as topology (net.k3sm.io/v1alpha1 DirectLink, one per node, server-resolved into a link graph). Thunderbolt is the only medium at v1 and appears only as a VALUE — the type, the verbs and the label keys are medium-agnostic. Addresses are DERIVED from the node index into the RFC 3927 reserved halves of 169.254/16 by one pure function in apis, never allocated. THE DEPLOY CONTRACT (phased, named exception: wireguard MeshPeer protocol / AllowedIPs change) covers TWO SURFACES, and a leaf touching either is never a plain hard cut: (1) THE MESH ENDPOINT/ROUTE PROTOCOL ACROSS NODES — MeshPeerSpec gains an additive Endpoints[] candidate list while SchemaVersion STAYS 1 (the plan reader skips any peer whose stamp differs, so a bump would blackhole every new node from every old reader); Endpoint is always written, so an old reader programs the tunnel exactly as today; a node installs the two direct /25 routes toward a peer only when that peer's port is up in DirectLink.status (both ends routeReady, the peer's Lease fresh) AND the link is up locally; the utun /24 never leaves, so the kernel's own route deletion on unplug is the fallback; AllowedIPs are unchanged. (2) THE ADDITIVE k3sm-netd HELPER IPC MINOR BUMP 1.0 → 1.1 (ConfigureLink, RemoveLink, DirectRoutes inside ConfigureMesh), gated by the helper's REPORTED version: a 1.0 helper is never sent DirectRoutes and answers unknown verb to ConfigureLink, and the client then runs mesh-only with one Info line. Any restart order is safe; the server goes first for the feature (it hosts the resolver, /v1-k3sm/directlink and /v1-k3sm/pair, so a new worker against an old server logs server-too-old once and runs tunnel-only); io.k3sm.netd restarts first on each node. Rollback releases host state BEFORE the old binary goes in: tunnelOnly: true per port is the kill switch, then k3sm link reset (or k3sm uninstall) removes every alias and route and restores bridge0 membership, then revert + reinstall node by node. THE RULINGS, recorded in the ledger run log at encode time: PAIRING WINDOW — physical presence on a Thunderbolt hardware port while the operator's window (sudo k3sm pair --for <dur>) is open is the server-side credential; the joiner is ARMED for a bounded window and may pin the cluster with --cluster <pin>, and without the pin it trusts the first open-pairing server heard while armed, a documented limitation. PLAINTEXT ON THE CABLE — the direct route carries cluster traffic in the clear as a TRUST STATEMENT, not a mitigation: nothing on the wire checks that a pod source arriving on the cable is that peer's pod, vm guest traffic rides it too, and the state is visible in DirectLink.status, k3sm status, a Node Event and the direct-links label, with tunnelOnly as the per-link opt-out; sharded serving is trusted tenancy only. THE TEST HARDWARE: the two lab Macs, both Thunderbolt 4, with one cable between them; plugging that cable is the ONE physical human touch, and after it every M17 row except M17-rdma is runnable on the test hardware under K3SM_LAB=1 (manual:true means manual in the gate sense, not human-run). M17-rdma needs a Thunderbolt 5 Mac with RDMA enabled in macOS Recovery, which the test hardware does not have, so it is RECORDED-only until one exists. TRUST: human_gate is none on every M17 item — no external trust root, no human key material, no RBAC widening; the pair token is machine-minted internal PKI under the operator's window — while the pairing leaves are tier: integration under the cert/secret merge-precondition (the named gate run green on the test hardware AND a recorded security-engineer sign-off before merge). Three k3sm leaf items are filed against this block: the MLXDistributed CEL flip (after M17.4's operator, never ahead of it), the doctor/status direct-link section (after M17.3-d1) and the M17.0 spike."
     subphases:
       - id: M17.0
         title: spike S1-S5 — enumeration, addressing and routing, the link-local transport, unplug under load, ring ranks
         status: todo
         strategy: hard cut
         depends_on: []
-        note: "Rig-run under K3SM_LAB=1, never a human session once the cable is in. Scripts live in hack/spike/m17/ in the M16 spike shape: lib.sh owns the exit contract 0 PASS / 1 FAIL / 2 RECORDED (a measurement with no verdict is not a green M17.0); --plan is parsed BEFORE any host requirement and pinned by a unit test, so the ladder's shape is reviewable on a machine with no cable; K3SM_LAB unset prints PENDING and exits 0. The ladder is driven from the dev Mac as a PRIVILEGED SCRIPT FILE run under sudo on each Mac WITH A RESTORE-ON-EXIT TRAP that puts back bridge0 membership, the aliases and the routes, and it never touches the LAN route, so ssh survives every rung; the lab hardware is left on main with both nodes Ready. run.sh chains S1-S5 ONLY: S6 needs Thunderbolt 5 and lives in the M17-rdma row, so this row can exit 0 on the lab hardware. Every halt is binding and every halt's substitution is pre-decided, so no rung needs a human to continue. One findings-s<n>.md per rung is the write-back."
+        note: "Rig-run under K3SM_LAB=1, never a human session once the cable is in. Scripts live in hack/spike/m17/ in the M16 spike shape: lib.sh owns the exit contract 0 PASS / 1 FAIL / 2 RECORDED (a measurement with no verdict is not a green M17.0); --plan is parsed BEFORE any host requirement and pinned by a unit test, so the ladder's shape is reviewable on a machine with no cable; K3SM_LAB unset prints PENDING and exits 0. The ladder is driven from the dev Mac as a PRIVILEGED SCRIPT FILE run under sudo on each Mac WITH A RESTORE-ON-EXIT TRAP that puts back bridge0 membership, the aliases and the routes, and it never touches the LAN route, so ssh survives every rung; the test hardware is left on main with both nodes Ready. run.sh chains S1-S5 ONLY: S6 needs Thunderbolt 5 and lives in the M17-rdma row, so this row can exit 0 on the test hardware. Every halt is binding and every halt's substitution is pre-decided, so no rung needs a human to continue. One findings-s<n>.md per rung is the write-back."
         deliverables:
           - id: M17.0-d1
             done: false
@@ -1244,7 +1244,7 @@ phases:
         acceptance:
           - id: M17.0-a1
             met: false
-            check: "hack/spike/m17/run.sh exits 0 on the lab hardware under K3SM_LAB=1 (the phases.json M17.0 row) with S1-S5 each reaching a verdict rather than a bare recording, and findings-s1.md through findings-s5.md written back with each halt's pre-decided substitution landed in the same write-back; AND hack/spike/m17/run.sh --plan exits 0 with no host set. Lab-ledger carve-out applies: met only by a recorded K3SM_LAB=1 lab run whose log sits beside hack/lab/m17.sh's run logs, never auto-greened by CI."
+            check: "hack/spike/m17/run.sh exits 0 on the test hardware under K3SM_LAB=1 (the phases.json M17.0 row) with S1-S5 each reaching a verdict rather than a bare recording, and findings-s1.md through findings-s5.md written back with each halt's pre-decided substitution landed in the same write-back; AND hack/spike/m17/run.sh --plan exits 0 with no host set. Lab-ledger carve-out applies: met only by a recorded K3SM_LAB=1 test run whose log sits beside hack/lab/m17.sh's run logs, never auto-greened by CI."
             method: lab
       - id: M17.3
         title: direct-link networking, pairing and operability — the writer, the resolver, plug-and-join, the CLI, the docs, the lab ladder
@@ -1253,7 +1253,7 @@ phases:
         depends_on:
           - apis:M17.1
           - darwin-net:M17.2
-        note: "Consumes apis:M17.1 (EndpointCandidate, LinkIP, DirectLink, the beacon and pair wire types) and darwin-net:M17.2 (pkg/linkenum as the ONE HardwarePorts implementation, pkg/linkwatch, the netd 1.1 verbs). Both contract surfaces of the milestone note pass through this subphase: the candidates it publishes and the routes it asks for. The pairing deliverable is tier: integration under the cert/secret merge-precondition — /v1-k3sm/pair mints a token in pkg/bootstrap, so the named gate is run green on the lab hardware and a security-engineer sign-off is recorded on the PR before merge."
+        note: "Consumes apis:M17.1 (EndpointCandidate, LinkIP, DirectLink, the beacon and pair wire types) and darwin-net:M17.2 (pkg/linkenum as the ONE HardwarePorts implementation, pkg/linkwatch, the netd 1.1 verbs). Both contract surfaces of the milestone note pass through this subphase: the candidates it publishes and the routes it asks for. The pairing deliverable is tier: integration under the cert/secret merge-precondition — /v1-k3sm/pair mints a token in pkg/bootstrap, so the named gate is run green on the test hardware and a security-engineer sign-off is recorded on the PR before merge."
         deliverables:
           - id: M17.3-d1
             done: false
@@ -1277,7 +1277,7 @@ phases:
             done: false
             desc: "User docs, same change: docs/user/direct-links.md (the plug-and-join walkthrough, the cable-only cluster with one server, the TRUST STATEMENT in its own section — plaintext on the cable, every cable device can send as any pod, vm guest traffic rides the route, rank ports are reachable by every pod, the beacon discloses the pin and node name to every cable neighbour — the arming window and --cluster with the no-pin limitation stated, the sharded MLXModel example, the Thunderbolt 5 / RDMA ceiling, what unplugging does as facts with reasons including cable-only NotReady and the eviction timing, and what a mixed-version roll looks like), with cross-links and sections in multi-node.md, limitations.md, troubleshooting.md and the user-docs README. Figures name the Mac models and macOS build, never a hostname; EXPERIMENTAL as an attribute."
           - id: M17.3-d8
-            done: false  # 2026-10-15 — superseded by a later amendment: the two-Mac interconnect ladder landed as hack/lab/m17-interconnect.sh (r0-disarmed..r9-downgrade, --plan, --self-test, --verify-twice), hack/lab/m17.sh execs it, and the M17-lab row reads skeleton:false. The direct-link rungs below (pairing, the /25 route, the Wi-Fi pair, the zone golden, the mixed-version cable rung) left with DirectLink. The cable run on the lab hardware is owed (M17.3-a3), so this stays open
+            done: false  # 2026-10-15 — superseded by a later amendment: the two-Mac interconnect ladder landed as hack/lab/m17-interconnect.sh (r0-disarmed..r9-downgrade, --plan, --self-test, --verify-twice), hack/lab/m17.sh execs it, and the M17-lab row reads skeleton:false. The direct-link rungs below (pairing, the /25 route, the Wi-Fi pair, the zone golden, the mixed-version cable rung) left with DirectLink. The cable run on the test hardware is owed (M17.3-a3), so this stays open
             desc: "hack/lab/m17.sh: the REAL ladder replacing the skeleton, flipping the phases.json M17-lab skeleton flag to false IN THE SAME CHANGE (the M11.5 / M15.3 precedent), with the M11 run-log header (gate, artifact sha256, per-repo git SHA, result). Rungs: cable-only join via pairing; the direct route up; the figures recorded; LAN pulled → the cluster stays; cable pulled under load with the LAN present → fallback measured; peer asleep with the cable intact → fallback within 20 s; cable-only unplug → NotReady, replug → reconverges; pairing from Wi-Fi refused; the real-socket zone value matches the golden; the mixed-version rung (one Mac old, one new, cable live); downgrade with a live cable leaves no stale enX state; the sharded ring model (M17.4) serves through rank 0 with its tokens/s beside the single-Mac figure."
         acceptance:
           - id: M17.3-a1
@@ -1290,7 +1290,7 @@ phases:
             method: integration
           - id: M17.3-a3
             met: false
-            check: "hack/lab/m17.sh exits 0 on the lab hardware under K3SM_LAB=1 with every rung above, the run log in hack/lab/runs/ carrying the four header fields, and the phases.json M17-lab row reading skeleton:false. Lab-ledger carve-out applies: met only by a recorded K3SM_LAB=1 run of hack/lab/m17.sh on the lab hardware, never auto-greened by CI."
+            check: "hack/lab/m17.sh exits 0 on the test hardware under K3SM_LAB=1 with every rung above, the run log in hack/lab/runs/ carrying the four header fields, and the phases.json M17-lab row reading skeleton:false. Lab-ledger carve-out applies: met only by a recorded K3SM_LAB=1 run of hack/lab/m17.sh on the test hardware, never auto-greened by CI."
             method: lab
       - id: M17.4
         title: sharded MLXModel — placement over the link graph, gang-scheduled rank Pods, the k3sm-shard entrypoint
@@ -1330,8 +1330,8 @@ phases:
             check: "hack/acceptance/m17.sh exits 0 on a dev Mac and the phases.json M17 row reads skeleton:false, so TestNonManualSkeletonsAlwaysRed no longer selects it"
             method: integration
           - id: M17.4-a3
-            met: false  # 2026-10-05 — lab-ledger carve-out: met only by a recorded K3SM_LAB=1 run of hack/lab/m17.sh on the lab hardware
-            check: "the sharded ring rung of hack/lab/m17.sh serves through rank 0 across the two cabled Macs with its tokens/s recorded beside the same model's single-Mac figure. Lab-ledger carve-out applies: met only by a recorded K3SM_LAB=1 run of hack/lab/m17.sh on the lab hardware, never auto-greened by CI; the jaccl leg is NOT part of this acceptance (it is the M17-rdma row, RECORDED-only until a Thunderbolt 5 setup exists)."
+            met: false  # 2026-10-05 — lab-ledger carve-out: met only by a recorded K3SM_LAB=1 run of hack/lab/m17.sh on the test hardware
+            check: "the sharded ring rung of hack/lab/m17.sh serves through rank 0 across the two cabled Macs with its tokens/s recorded beside the same model's single-Mac figure. Lab-ledger carve-out applies: met only by a recorded K3SM_LAB=1 run of hack/lab/m17.sh on the test hardware, never auto-greened by CI; the jaccl leg is NOT part of this acceptance (it is the M17-rdma row, RECORDED-only until a Thunderbolt 5 setup exists)."
             method: lab
       - id: M17.5
         title: the site page, the register rows, and the EXPERIMENTAL bar
@@ -1341,13 +1341,13 @@ phases:
         deliverables:
           - id: M17.5-d1
             done: false
-            desc: "site: the direct-links page, landed only after the M17-lab ladder is green on the lab hardware; every figure is the measured Thunderbolt 4 figure with the Mac models and macOS build named, no RDMA figure k3sm did not measure, and a direct-route result below the wireguard-over-cable figure published as such."
+            desc: "site: the direct-links page, landed only after the M17-lab ladder is green on the test hardware; every figure is the measured Thunderbolt 4 figure with the Mac models and macOS build named, no RDMA figure k3sm did not measure, and a direct-route result below the wireguard-over-cable figure published as such."
           - id: M17.5-d2
             done: false
             desc: "The register rows were written by the encode on 2026-10-05 (the k3s-distribution row, verdict not-applicable because k3s has no direct-link concept; the NetworkPolicy honest-limitation row's cable sentence, verdict unchanged). This deliverable re-reads both against what shipped and amends prose only; any verdict change is a human review, never a sweep."
           - id: M17.5-d3
             done: false
-            desc: "EXPERIMENTAL stays an ATTRIBUTE of direct links (the DirectLink type stays v1alpha1, docs/user/direct-links.md and the site carry the label) until the two-Mac lab ledger hack/lab/m17.sh is green TWICE on the lab hardware; the public ROADMAP Future bullet this encoding lands is rewritten for what actually shipped."
+            desc: "EXPERIMENTAL stays an ATTRIBUTE of direct links (the DirectLink type stays v1alpha1, docs/user/direct-links.md and the site carry the label) until the two-Mac lab ledger hack/lab/m17.sh is green TWICE on the test hardware; the public ROADMAP Future bullet this encoding lands is rewritten for what actually shipped."
         acceptance:
           - id: M17.5-a1
             met: false
@@ -1355,7 +1355,7 @@ phases:
             method: unit
           - id: M17.5-a2
             met: false
-            check: "two recorded green hack/lab/m17.sh runs on the lab hardware before the EXPERIMENTAL attribute is removed. Lab-ledger carve-out applies: met only by recorded K3SM_LAB=1 runs of hack/lab/m17.sh, never auto-greened by CI."
+            check: "two recorded green hack/lab/m17.sh runs on the test hardware before the EXPERIMENTAL attribute is removed. Lab-ledger carve-out applies: met only by recorded K3SM_LAB=1 runs of hack/lab/m17.sh, never auto-greened by CI."
             method: lab
   - id: M18
     title: k3sm.app — the macOS app, its installer, and the menu-bar controls (stop, start, status)
@@ -1393,10 +1393,10 @@ phases:
         deliverables:
           - id: M18.1-d1
             done: false
-            desc: "`k3sm stop`, with the Uninstall teardown extracted into one function both verbs call, the await barriers from pkg/install/restart.go, the two-phase marker (stopping, stopped) 0644 in a root-owned directory, best-effort cordon and annotation, and actor/reason/result logged to slog and os_log. Code and the named unit gate landed; owed before done: the lab hardware leg (stop and start on both roles, worker and server; reboot survival excluded)."
+            desc: "`k3sm stop`, with the Uninstall teardown extracted into one function both verbs call, the await barriers from pkg/install/restart.go, the two-phase marker (stopping, stopped) 0644 in a root-owned directory, best-effort cordon and annotation, and actor/reason/result logged to slog and os_log. Code and the named unit gate landed; owed before done: the test hardware leg (stop and start on both roles, worker and server; reboot survival excluded)."
           - id: M18.1-d2
             done: false
-            desc: "`k3sm start` (markers removed, enable, netd then node daemon, the shared flush as a precondition, best-effort uncordon) and `k3sm restart` (pods keep running); install, in-app update and uninstall form one state machine: install and update honour the marker unless --start, uninstall clears the disable override and the markers. Code and the named unit gate landed; owed before done: the lab hardware leg (stop and start on both roles, worker and server; reboot survival excluded)."
+            desc: "`k3sm start` (markers removed, enable, netd then node daemon, the shared flush as a precondition, best-effort uncordon) and `k3sm restart` (pods keep running); install, in-app update and uninstall form one state machine: install and update honour the marker unless --start, uninstall clears the disable override and the markers. Code and the named unit gate landed; owed before done: the test hardware leg (stop and start on both roles, worker and server; reboot survival excluded)."
           - id: M18.1-d3
             done: false
             desc: "an additive omitempty `stoppedBy {actor, reason, at, phase}` on both status shapes, no new verdict or state enum, golden fixtures extended, docs/user/status-json.md updated."
@@ -1410,7 +1410,7 @@ phases:
             method: integration
           - id: M18.1-a2
             met: false
-            check: "On the lab hardware under K3SM_LAB=1: stop the worker, then no k3sm, shim or pod process and no cluster lo0 alias remains and status reports stoppedBy; start returns it Ready (part of the M18-lab row)."
+            check: "On the test hardware under K3SM_LAB=1: stop the worker, then no k3sm, shim or pod process and no cluster lo0 alias remains and status reports stoppedBy; start returns it Ready (part of the M18-lab row)."
             method: lab
       - id: M18.2
         title: signed payload — boot verify-then-use, the payload manifest, prebuilt kine and etcd, the release scripts
@@ -1558,7 +1558,7 @@ phases:
             method: unit
           - id: M18.7-a2
             met: false
-            check: "On the lab hardware under K3SM_LAB=1, hack/lab/m18.sh --bundled-roll: a matching pin rolls workers first and then the server with ResolvedPinned; a wrong pin ends Failed with ReleasePinMismatch and no node cordoned. Met only by a recorded lab run."
+            check: "On the test hardware under K3SM_LAB=1, hack/lab/m18.sh --bundled-roll: a matching pin rolls workers first and then the server with ResolvedPinned; a wrong pin ends Failed with ReleasePinMismatch and no node cordoned. Met only by a recorded lab run."
             method: lab
           - id: M18.7-a3
             met: false
@@ -1602,7 +1602,7 @@ phases:
             method: integration
           - id: M19.3-a3
             met: false
-            check: "K3SM_LAB=1 hack/lab/m19.sh exits 0 on the lab hardware (the M19-lab row: hello, http component, the positive wasi/wasm32 pull and the linux/arm64 negative, OOMKilled from the sampler, the confinement negative, the signature rungs (unannotated runs with WasmModuleUnverified, a cosign-signed module runs with WasmModuleVerified, the wrong key is refused with WasmSignatureRejected, the verified pod restarts with the registry blocked, require-signed and require-notarized refuse), the refusals, logs --previous, attach/port-forward/top, kickstart survival, the skew leg, the rollback leg, footprint)"
+            check: "K3SM_LAB=1 hack/lab/m19.sh exits 0 on the test hardware (the M19-lab row: hello, http component, the positive wasi/wasm32 pull and the linux/arm64 negative, OOMKilled from the sampler, the confinement negative, the signature rungs (unannotated runs with WasmModuleUnverified, a cosign-signed module runs with WasmModuleVerified, the wrong key is refused with WasmSignatureRejected, the verified pod restarts with the registry blocked, require-signed and require-notarized refuse), the refusals, logs --previous, attach/port-forward/top, kickstart survival, the skew leg, the rollback leg, footprint)"
             method: lab
       - id: M19.4
         title: site and graduation bar
@@ -1617,7 +1617,7 @@ phases:
         acceptance:
           - id: M19.4-a1
             met: false
-            check: "M19-lab green on the recorded lab run and the site pages published"
+            check: "M19-lab green on the recorded test run and the site pages published"
             method: e2e
   - id: M21
     title: "the cooperative node budget: thresholds and pressure published to applications, the NodeBudget API, the budget page, the C++ and Swift SDKs, the app as a consumer, the two kill tiers"
@@ -1633,11 +1633,11 @@ phases:
         status: todo
         strategy: hard cut
         depends_on: []
-        note: "Run on both lab Macs; the answers amend the defaults before M21.1 starts."
+        note: "Run on both test Macs; the answers amend the defaults before M21.1 starts."
         deliverables:
           - id: M21.0-d1
             done: false
-            desc: "Answers on both lab Macs: the memorystatus sysctl names and unprivileged reads, the default thresholds against a week of samples, the cross-process notifyEpoch wait under a generated pod profile, Node annotation write cost against the Lease, the virtiofs mmap negative, the maximum compressor fill rate at the 75-98% band, and that the kernel still finds a victim when only batch pods are marked; a results table with an evidence digest per row."
+            desc: "Answers on both test Macs: the memorystatus sysctl names and unprivileged reads, the default thresholds against a week of samples, the cross-process notifyEpoch wait under a generated pod profile, Node annotation write cost against the Lease, the virtiofs mmap negative, the maximum compressor fill rate at the 75-98% band, and that the kernel still finds a victim when only batch pods are marked; a results table with an evidence digest per row."
         acceptance:
           - id: M21.0-a1
             met: false
@@ -1712,7 +1712,7 @@ phases:
         acceptance:
           - id: M21.6-a1
             met: false
-            check: "K3SM_LAB=1 hack/lab/m21.sh --g3 exits 0 on the lab hardware: an opted-in pod reads the page, others get EPERM, writes and the lock are denied, generation survives a writer restart"
+            check: "K3SM_LAB=1 hack/lab/m21.sh --g3 exits 0 on the test hardware: an opted-in pod reads the page, others get EPERM, writes and the lock are denied, generation survives a writer restart"
             method: lab
       - id: M21.7
         title: the C++ SDK (k3sm-sdk-cpp)
@@ -1762,7 +1762,7 @@ phases:
         acceptance:
           - id: M21.10-a1
             met: false
-            check: "K3SM_LAB=1 hack/lab/m21.sh --g5 exits 0 on the lab hardware: a vm pod over its limit ends OOMKilled, memory.high events rise, the guest page carries PSI and wakes in under 10 ms"
+            check: "K3SM_LAB=1 hack/lab/m21.sh --g5 exits 0 on the test hardware: a vm pod over its limit ends OOMKilled, memory.high events rise, the guest page carries PSI and wakes in under 10 ms"
             method: lab
       - id: M21.12
         title: admission and the two kill tiers
@@ -1789,7 +1789,7 @@ phases:
         acceptance:
           - id: M21.12-a1
             met: false
-            check: "K3SM_LAB=1 hack/lab/m21.sh --g6 exits 0 on the lab hardware: both kill tiers, admission, the band marks and the swap-volume leg"
+            check: "K3SM_LAB=1 hack/lab/m21.sh --g6 exits 0 on the test hardware: both kill tiers, admission, the band marks and the swap-volume leg"
             method: lab
       - id: M21.13
         title: docs and graduation
@@ -1860,7 +1860,7 @@ phases:
         acceptance:
           - id: M21.15-a1
             met: false
-            check: "K3SM_LAB=1 app/hack/acceptance/m21-budget.sh --live exits 0 on the lab hardware: the app's decoders read the live page and the NodeBudget list and agree with k3sm status"
+            check: "K3SM_LAB=1 app/hack/acceptance/m21-budget.sh --live exits 0 on the test hardware: the app's decoders read the live page and the NodeBudget list and agree with k3sm status"
             method: lab
 ---
 
@@ -1973,7 +1973,7 @@ mode needs `enablelb=true`, reports are trusted per incarnation across a Ready t
 holds status changes down for 30 s. Deploy: **phased (named exception: multi-node launchd rolling restart)**,
 agents first, server last. Gate `pkg/svclb::TestNodePoolSelection` (unit + fake-clientset leg); the
 report-channel authorization against a real apiserver is `e2e/TestNodePoolSelection` (integration tier of
-`hack/lab/b416.sh`); the two-Mac lab leg is the `K3SM_LAB=1` tier of the same script, owed.
+`hack/lab/b416.sh`); the two-Mac test leg is the `K3SM_LAB=1` tier of the same script, owed.
 
 ## M4 — Install/launchd, packaging, Homebrew, hardening 🟡
 - 🪦 **M4.0** — **DESCOPED 2026-07 → k3sm:M7.1** (release-engineering pipeline). The single-server packaging/launchd/
@@ -2398,7 +2398,7 @@ filesystem — never against a real `diskutil`, a real Keychain, or a real APFS 
 proof lives in `hack/acceptance/B248.sh`'s `K3SM_LAB=1` tier (rungs L0–L6: create, quota with the
 block-boundary tolerance, encrypt via the System keychain, mount, migrate a 200-file tree with a
 hash-verified datastore copy, delete — trap-armed cleanup and UUID-scoped teardown), first run
-green on the lab hardware 2026-09-14 with a security sign-off, re-run green at head on a lab machine
+green on the test hardware 2026-09-14 with a security sign-off, re-run green at head on a lab machine
 2026-09-24 (35/35, no leftover volumes). An earlier revision of this record claimed no such gate
 existed; that was wrong — the lab rungs live in `hack/acceptance/`, not `hack/lab/`, and the
 correction is this sentence. CI still runs only the unit tier; the lab tier stays opt-in.
@@ -2436,15 +2436,15 @@ cable is that peer's pod, `vm` guest traffic rides the route too, the state is v
 the link is, and `tunnelOnly` is the per-link opt-out. Sharded serving is trusted tenancy only.
 
 The lab is the two lab Macs (both Thunderbolt 4) with one cable between them; plugging it is the
-one physical touch, and after it every M17 row except `M17-rdma` runs on the lab hardware under
+one physical touch, and after it every M17 row except `M17-rdma` runs on the test hardware under
 `K3SM_LAB=1`. `M17-rdma` needs a Thunderbolt 5 Mac with RDMA enabled in macOS Recovery and is
 recorded-only until one exists. `human_gate` is none throughout (no external trust root, no human
 key, no RBAC widening); the pairing work is `tier: integration` and carries the cert/secret
-merge-precondition (the named gate green on the lab hardware and a recorded `security-engineer` sign-off).
+merge-precondition (the named gate green on the test hardware and a recorded `security-engineer` sign-off).
 
 ### M17.0 — spike S1–S5 ⬜
 A privileged script file run under `sudo` on each Mac with a **restore-on-exit trap** (bridge
-membership, aliases and routes put back, the LAN route never touched, the lab hardware left on `main` with
+membership, aliases and routes put back, the LAN route never touched, the test hardware left on `main` with
 both nodes Ready), in the M16 spike shape: exit contract 0 PASS / 1 FAIL / 2 RECORDED, `--plan`
 parsed before any host requirement, `K3SM_LAB` unset prints PENDING. **S1** enumeration and the
 `system_profiler` ↔ `networksetup` mapping, its stability and cost, and whether `PF_ROUTE` sees a
@@ -2455,7 +2455,7 @@ multicast and a TLS dial over `fe80::%enX`, with the zone string `net/http` repo
 golden value the pairing trust table depends on. **S4** sleep, unplug and replug under a bulk flow.
 **S5** two `mlx-lm` ranks over the `ring` backend between pods on the two Macs, binding and dialing
 pod IPs under the shim, against the single-Mac figure. S6 (Thunderbolt 5 / RDMA) is the `M17-rdma`
-row, not this one, so `run.sh` can exit 0 on the lab hardware. Every halt's substitution is pre-decided.
+row, not this one, so `run.sh` can exit 0 on the test hardware. Every halt's substitution is pre-decided.
 
 ### M17.3 — networking, pairing and operability ⬜
 The `DirectLink` writer (`linkrefresh.go`, write-on-change, so kine sees no idle churn) and
@@ -2491,7 +2491,7 @@ behind `M17-rdma`.
 The direct-links page lands after the lab ladder is green, with measured Thunderbolt 4 figures that
 name the Mac models and macOS build and no RDMA figure k3sm did not measure. The register rows were
 written by the encode; this sub-phase re-reads them against what shipped. Direct links stay
-EXPERIMENTAL, as an attribute, until `hack/lab/m17.sh` is green twice on the lab hardware.
+EXPERIMENTAL, as an attribute, until `hack/lab/m17.sh` is green twice on the test hardware.
 
 ## M18 — k3sm.app: the macOS app, its installer, and the menu-bar controls 🟡
 The M18 design is authoritative (encoded 2026-10-10). It adopts the menubar design
