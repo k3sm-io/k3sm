@@ -61,7 +61,7 @@ REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 . "$REPO_ROOT/hack/lab/lib/tolerations.sh"
 LAB_TOLERATIONS="$(lab_tolerations_yaml NoSchedule)" || exit 1
 
-GATE_NAME=B239
+GATE_NAME=unmounted-volume-vm
 NS=default
 VM_IMAGE="${K3SM_UNMOUNTED_VOLUME_VM_VM_IMAGE:-alpine:3.20}"
 SHARE_TAG="${K3SM_UNMOUNTED_VOLUME_VM_SHARE_TAG:-k3sm.proj}"

@@ -71,7 +71,7 @@ const (
 	nodeIdentityManagedLabel        = "k3sm.io/managed"
 )
 
-// nodeIdentityAuditEvent is the audit.k8s.io/v1 Event subset the B4 legs read.
+// nodeIdentityAuditEvent is the audit.k8s.io/v1 Event subset the node-identity legs read.
 type nodeIdentityAuditEvent struct {
 	Stage     string `json:"stage"`
 	Verb      string `json:"verb"`
@@ -677,7 +677,7 @@ func TestNodeIdentity_ServerNodeResolvesReferencedSecret(t *testing.T) {
 	ctx := context.Background()
 	run := fmt.Sprintf("%d", time.Now().Unix())
 	secName, cmName := "node-identity-rig-sec-"+run, "node-identity-rig-cm-"+run
-	v1, v2, cv := "b4v1"+run, "b4v2"+run, "b4cm"+run
+	v1, v2, cv := "nidv1"+run, "nidv2"+run, "nidcm"+run
 
 	if _, err := c.Client.CoreV1().Secrets(conformanceNS).Create(ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: secName, Namespace: conformanceNS}, StringData: map[string]string{"key": v1},
@@ -713,7 +713,7 @@ func TestNodeIdentity_ServerNodeResolvesReferencedSecret(t *testing.T) {
 
 	reader := "node-identity-rig-reader-" + run
 	readerPod := withRefs(nodeIdentityPinnedPod(reader, node, corev1.RestartPolicyAlways, "/bin/sh", "-c",
-		`while :; do s=; m=; read -r s < /node-identity/sec/key; read -r m < /node-identity/cm/key; echo "B4 env=$K3SM_NODE_IDENTITY_ENV sec=$s cm=$m"; sleep 5; done`))
+		`while :; do s=; m=; read -r s < /node-identity/sec/key; read -r m < /node-identity/cm/key; echo "node-identity env=$K3SM_NODE_IDENTITY_ENV sec=$s cm=$m"; sleep 5; done`))
 	if _, err := c.Client.CoreV1().Pods(conformanceNS).Create(ctx, readerPod, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create reader pod: %v", err)
 	}
@@ -728,7 +728,7 @@ func TestNodeIdentity_ServerNodeResolvesReferencedSecret(t *testing.T) {
 	t.Cleanup(func() { deletePod(context.Background(), c.Client, once) })
 
 	c.WaitPodPhase(t, conformanceNS, reader, corev1.PodRunning, 120*time.Second)
-	want := fmt.Sprintf("B4 env=%s sec=%s cm=%s", v1, v1, cv)
+	want := fmt.Sprintf("node-identity env=%s sec=%s cm=%s", v1, v1, cv)
 	if line := nodeIdentityWaitLog(t, c, reader, want, 90*time.Second); line == "" {
 		t.Fatalf("reader pod never printed %q", want)
 	}

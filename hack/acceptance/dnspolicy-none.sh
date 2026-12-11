@@ -2,7 +2,7 @@
 # Copyright The k3sm Authors.
 # SPDX-License-Identifier: Apache-2.0
 #
-# B20b: a dnsPolicy None Pod resolves through its own dnsConfig, exclusively.
+# dnspolicy-none: a dnsPolicy None Pod resolves through its own dnsConfig, exclusively.
 #
 # Unit tier (always), in pkg/provider under -race:
 #   TestToPodBoxDNSPolicyNoneInjectsCustomConfig  a None Pod's nameservers, search
@@ -16,7 +16,7 @@
 # and a vm None Pod for each leg, pinned to this Mac's node:
 #   1. nameservers [the cluster DNS VIP], searches [default.svc.<domain>]: the
 #      bare name `kubernetes` resolves (the custom server is used and its search
-#      list applied; before B20b the bare name never expanded).
+#      list applied; before this fix the bare name never expanded).
 #   2. nameservers [an address nothing answers on]: kubernetes.default.svc.<domain>
 #      does NOT resolve. The host resolver answers that name from the node
 #      resolver entry, so any fallback to the host resolves it: this leg is the
@@ -42,11 +42,11 @@ run_tests() { # <regex> <name>...
 	local re="$1"; shift
 	local out
 	out="$(go test -race -count=1 -v -run "$re" ./pkg/provider/ 2>&1)" || {
-		printf '%s\n' "$out"; echo "B20b: FAIL: go test -run '$re'"; exit 1; }
+		printf '%s\n' "$out"; echo "dnspolicy-none: FAIL: go test -run '$re'"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^(--- |    --- |ok|PASS)'
 	# A test that does not run is not a pass.
 	for t in "$@"; do
-		printf '%s\n' "$out" | grep -q -- "--- PASS: $t" || { echo "B20b: FAIL: $t did not run"; exit 1; }
+		printf '%s\n' "$out" | grep -q -- "--- PASS: $t" || { echo "dnspolicy-none: FAIL: $t did not run"; exit 1; }
 	done
 }
 
@@ -60,7 +60,7 @@ run_tests '^(TestToPodBoxDNSPolicyNoneInjectsCustomConfig|TestPodDNSConfigNoneFe
 	'TestPodDNSConfigNoneFeedsGuestResolvConf/an_all-IPv6'
 
 if [ "${K3SM_LAB:-}" != 1 ]; then
-	echo "B20b: LAB-PENDING: the rig tier needs K3SM_LAB=1; the unit tier alone is not a pass"
+	echo "dnspolicy-none: LAB-PENDING: the rig tier needs K3SM_LAB=1; the unit tier alone is not a pass"
 	exit 3
 fi
 : "${K3SM_DNSPOLICY_NONE_VM_IMAGE:?K3SM_LAB=1 needs K3SM_DNSPOLICY_NONE_VM_IMAGE=<a linux image with getent>}"
@@ -116,7 +116,7 @@ EOF
 # The native Pods print their verdict and stay up; the vm Pods sleep and are
 # probed with exec.
 probe() { # <name>
-	echo "if $FIXTURE_BIN/conftool resolve -name $1; then echo B20B-RESOLVED; else echo B20B-NO-RESOLVE; fi; exec sleep 3600"
+	echo "if $FIXTURE_BIN/conftool resolve -name $1; then echo DNSPOLICY-NONE-RESOLVED; else echo DNSPOLICY-NONE-NO-RESOLVE; fi; exec sleep 3600"
 }
 none_pod dnspolicy-none-native-1 "$DNS_VIP" native "" "[\"/bin/sh\", \"-c\", \"$(probe kubernetes)\"]"
 none_pod dnspolicy-none-native-2 "$DEAD_NS" native "" "[\"/bin/sh\", \"-c\", \"$(probe "$FQDN")\"]"
@@ -128,8 +128,8 @@ native_verdict() { # <pod> -> RESOLVED | NO-RESOLVE | "" (none yet)
 	for _ in $(seq 1 30); do
 		logs="$(kubectl logs "$1" -n "$NS" 2>/dev/null || true)"
 		case "$logs" in
-		*B20B-RESOLVED*) echo RESOLVED; return ;;
-		*B20B-NO-RESOLVE*) echo NO-RESOLVE; return ;;
+		*DNSPOLICY-NONE-RESOLVED*) echo RESOLVED; return ;;
+		*DNSPOLICY-NONE-NO-RESOLVE*) echo NO-RESOLVE; return ;;
 		esac
 		sleep 2
 	done
@@ -164,5 +164,5 @@ else
 	ladder no "dnspolicy-none-2 vm: $FQDN does not resolve with an unanswered nameserver (rc $rc, 0 = it resolved, 100 = not Ready)"
 fi
 
-[ "$FAIL" -eq 0 ] || { echo "B20b: FAIL"; exit 1; }
-echo "B20b: PASS"
+[ "$FAIL" -eq 0 ] || { echo "dnspolicy-none: FAIL"; exit 1; }
+echo "dnspolicy-none: PASS"

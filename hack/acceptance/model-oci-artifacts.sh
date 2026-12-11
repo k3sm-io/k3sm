@@ -52,14 +52,14 @@ run() {
 	( cd "$K3SM_ROOT" && go test -race -count=1 -run "$re" "$pkg" >/dev/null 2>&1 ) && echo ok || echo no
 }
 
-echo "==> B1370 acceptance (models as OCI artifacts)"
+echo "==> model-oci-artifacts acceptance (models as OCI artifacts)"
 
 b0=ok
 bash -n "$SELF" || b0=no
 for f in pkg/modelpack/modelpack.go cmd/k3sm/model.go; do [ -f "$K3SM_ROOT/$f" ] || b0=no; done
 ladder "$b0" "model-oci-artifacts.0  gate parses (bash -n) + pkg/modelpack and cmd/k3sm/model.go exist"
 if [ "$b0" != ok ]; then
-	echo "B1370: $PASS passed, $FAIL failed, $PENDING pending" >&2
+	echo "model-oci-artifacts: $PASS passed, $FAIL failed, $PENDING pending" >&2
 	exit 1
 fi
 
@@ -72,6 +72,6 @@ ladder "$(run ./pkg/mlx/ TestRenderArtifactModelAsImageVolume TestRenderArtifact
 ladder "$(run ./pkg/mlx/operator/ TestResolvesArtifactDigestOncePerGeneration)" "model-oci-artifacts.6b mlx operator: the artifact digest is resolved once per generation"
 
 echo "----------------------------------------"
-echo "B1370: $PASS passed, $FAIL failed, $PENDING pending"
+echo "model-oci-artifacts: $PASS passed, $FAIL failed, $PENDING pending"
 [ "$FAIL" = 0 ] || exit 1
-[ "$PENDING" = 0 ] || { echo "B1370: PENDING: not a pass" >&2; exit 3; }
+[ "$PENDING" = 0 ] || { echo "model-oci-artifacts: PENDING: not a pass" >&2; exit 3; }

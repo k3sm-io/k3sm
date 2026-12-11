@@ -55,11 +55,11 @@ named() {
 	local re out t
 	re="^($(IFS='|'; echo "$*"))\$"
 	out="$(go test -race -count=1 -v -run "$re" "$pkg" 2>&1)" || {
-		printf '%s\n' "$out"; echo "B1020: FAIL: $pkg named tests"; exit 1; }
+		printf '%s\n' "$out"; echo "registry-gc-inflight-push: FAIL: $pkg named tests"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^(--- |ok|PASS)'
 	# A test that does not run is not a pass.
 	for t in "$@"; do
-		grep -q -- "^--- PASS: $t " <<<"$out" || { echo "B1020: FAIL: $t did not run"; exit 1; }
+		grep -q -- "^--- PASS: $t " <<<"$out" || { echo "registry-gc-inflight-push: FAIL: $t did not run"; exit 1; }
 	done
 	NAMED_OUT="$out"
 }
@@ -73,9 +73,9 @@ named ./pkg/ociregistry/gc/ "${race[@]}" \
 # Every interleaving must run in both race tests.
 for t in "${race[@]}"; do
 	n="$(printf '%s\n' "$NAMED_OUT" | grep -c -- "^    --- PASS: $t/" || true)"
-	[ "$n" -eq 4 ] || { echo "B1020: FAIL: $t ran $n interleavings, want 4"; exit 1; }
+	[ "$n" -eq 4 ] || { echo "registry-gc-inflight-push: FAIL: $t ran $n interleavings, want 4"; exit 1; }
 done
 named ./pkg/ociregistry/store/ TestWithLock TestReapSession TestRemoveTemp TestContents \
 	TestRemoveLayout TestRemoveLayoutStoppedAfterTheIndex TestSweepStoppedInsideRemoveLayout
-go test -race -count=1 ./pkg/ociregistry/gc/ ./pkg/ociregistry/store/ || { echo "B1020: FAIL: package tests"; exit 1; }
-echo "B1020: PASS"
+go test -race -count=1 ./pkg/ociregistry/gc/ ./pkg/ociregistry/store/ || { echo "registry-gc-inflight-push: FAIL: package tests"; exit 1; }
+echo "registry-gc-inflight-push: PASS"

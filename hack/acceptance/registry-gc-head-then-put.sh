@@ -36,11 +36,11 @@ named() {
 	local re out t
 	re="^($(IFS='|'; echo "$*"))\$"
 	out="$(go test -race -count=1 -v -run "$re" "$pkg" 2>&1)" || {
-		printf '%s\n' "$out"; echo "B1052: FAIL: $pkg named tests"; exit 1; }
+		printf '%s\n' "$out"; echo "registry-gc-head-then-put: FAIL: $pkg named tests"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^(--- |ok|PASS)'
 	# A test that does not run is not a pass.
 	for t in "$@"; do
-		grep -q -- "^--- PASS: $t " <<<"$out" || { echo "B1052: FAIL: $t did not run"; exit 1; }
+		grep -q -- "^--- PASS: $t " <<<"$out" || { echo "registry-gc-head-then-put: FAIL: $t did not run"; exit 1; }
 	done
 	NAMED_OUT="$out"
 }
@@ -48,7 +48,7 @@ named() {
 named ./pkg/ociregistry/api/ TestBlobHeadKeepsTheBlobForTheManifestPut
 # Both halves of the contract must run.
 n="$(printf '%s\n' "$NAMED_OUT" | grep -c -- "^    --- PASS: TestBlobHeadKeepsTheBlobForTheManifestPut/" || true)"
-[ "$n" -eq 2 ] || { echo "B1052: FAIL: TestBlobHeadKeepsTheBlobForTheManifestPut ran $n cases, want 2"; exit 1; }
+[ "$n" -eq 2 ] || { echo "registry-gc-head-then-put: FAIL: TestBlobHeadKeepsTheBlobForTheManifestPut ran $n cases, want 2"; exit 1; }
 named ./pkg/ociregistry/store/ TestTouchBlob
-go test -race -count=1 ./pkg/ociregistry/api/ ./pkg/ociregistry/store/ ./pkg/ociregistry/gc/ || { echo "B1052: FAIL: package tests"; exit 1; }
-echo "B1052: PASS"
+go test -race -count=1 ./pkg/ociregistry/api/ ./pkg/ociregistry/store/ ./pkg/ociregistry/gc/ || { echo "registry-gc-head-then-put: FAIL: package tests"; exit 1; }
+echo "registry-gc-head-then-put: PASS"

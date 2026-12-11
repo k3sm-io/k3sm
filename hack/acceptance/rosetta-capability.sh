@@ -190,7 +190,7 @@ KNOWN-UNPROVEN HERE:
     stamps, NOT against observed apiserver state. Virtual Kubelet reconciles the node
     via a three-way merge patch to the STATUS subresource, which emits no deletions
     when its last-applied annotation is missing, so whether a label REMOVAL actually
-    reaches kine is an open lab question. B1's shipped k3sm.io/virtualization inherits
+    reaches kine is an open lab question. The shipped k3sm.io/virtualization label inherits
     the identical unverified path — does not make it worse, and does not fix it.
     Operator remediation is documented in docs/user/limitations.md.
 UNPROVEN

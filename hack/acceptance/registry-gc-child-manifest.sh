@@ -46,11 +46,11 @@ named() {
 	local re out t
 	re="^($(IFS='|'; echo "$*"))\$"
 	out="$(go test -race -count=1 -v -run "$re" "$pkg" 2>&1)" || {
-		printf '%s\n' "$out"; echo "B1065: FAIL: $pkg named tests"; exit 1; }
+		printf '%s\n' "$out"; echo "registry-gc-child-manifest: FAIL: $pkg named tests"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^(--- |ok|PASS)'
 	# A test that does not run is not a pass.
 	for t in "$@"; do
-		printf '%s\n' "$out" | grep -q -- "^--- PASS: $t " || { echo "B1065: FAIL: $t did not run"; exit 1; }
+		printf '%s\n' "$out" | grep -q -- "^--- PASS: $t " || { echo "registry-gc-child-manifest: FAIL: $t did not run"; exit 1; }
 	done
 	NAMED_OUT="$out"
 }
@@ -58,7 +58,7 @@ named() {
 cases() {
 	local n
 	n="$(printf '%s\n' "$NAMED_OUT" | grep -c -- "^    --- PASS: $1/" || true)"
-	[ "$n" -eq "$2" ] || { echo "B1065: FAIL: $1 ran $n cases, want $2"; exit 1; }
+	[ "$n" -eq "$2" ] || { echo "registry-gc-child-manifest: FAIL: $1 ran $n cases, want $2"; exit 1; }
 }
 
 named ./pkg/ociregistry/api/ TestManifestHeadKeepsTheChildForTheIndexPut TestManifestReadsThatWriteNothing TestManifestHeadTouchRacesSweep
@@ -66,5 +66,5 @@ named ./pkg/ociregistry/api/ TestManifestHeadKeepsTheChildForTheIndexPut TestMan
 cases TestManifestHeadKeepsTheChildForTheIndexPut 2
 cases TestManifestReadsThatWriteNothing 4
 cases TestManifestHeadTouchRacesSweep 2
-go test -race -count=1 ./pkg/ociregistry/api/ ./pkg/ociregistry/store/ ./pkg/ociregistry/gc/ || { echo "B1065: FAIL: package tests"; exit 1; }
-echo "B1065: PASS"
+go test -race -count=1 ./pkg/ociregistry/api/ ./pkg/ociregistry/store/ ./pkg/ociregistry/gc/ || { echo "registry-gc-child-manifest: FAIL: package tests"; exit 1; }
+echo "registry-gc-child-manifest: PASS"

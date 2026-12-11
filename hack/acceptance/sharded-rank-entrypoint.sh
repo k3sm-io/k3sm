@@ -26,10 +26,10 @@ K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
 [ "${1:-}" = "--check" ] && [ $# -le 2 ] || { echo "usage: $0 --check [<k3sm_shard.py>]" >&2; exit 2; }
 MODULE="${2:-$K3SM_ROOT/hack/images/mlx-serve/k3sm_shard.py}"
-[ -f "$MODULE" ] || { echo "B1072: FAIL: no module at $MODULE"; exit 1; }
-command -v python3 >/dev/null || { echo "B1072: FAIL: python3 is not on PATH"; exit 1; }
+[ -f "$MODULE" ] || { echo "sharded-rank-entrypoint: FAIL: no module at $MODULE"; exit 1; }
+command -v python3 >/dev/null || { echo "sharded-rank-entrypoint: FAIL: python3 is not on PATH"; exit 1; }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/b1072.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/sharded-rank-entrypoint.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/lib/mlx_lm" "$WORK/podvol"
 cp "$MODULE" "$WORK/lib/k3sm_shard.py"
@@ -149,15 +149,15 @@ else
 	echo "ok runshape.norun  the engine main() never ran"
 fi
 
-python3 -m py_compile "$WORK/lib/k3sm_shard.py" || { echo "B1072: FAIL: py_compile"; exit 1; }
+python3 -m py_compile "$WORK/lib/k3sm_shard.py" || { echo "sharded-rank-entrypoint: FAIL: py_compile"; exit 1; }
 
 # The module's own entrypoint rung (7.*) needs no staged tree; run the selftest
 # only against the checkout, whose selftest pins the stand-in engine's run.
 if [ $# -eq 1 ]; then
 	out="$(bash "$K3SM_ROOT/hack/images/mlx-serve/selftest.sh" 2>&1)" || {
-		printf '%s\n' "$out" | grep -E '^FAIL ' | head -40; echo "B1072: FAIL: mlx-serve selftest"; exit 1; }
+		printf '%s\n' "$out" | grep -E '^FAIL ' | head -40; echo "sharded-rank-entrypoint: FAIL: mlx-serve selftest"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^PASS  7\.(alias\.runshape|serve|count) '
 fi
 
-[ "$fail" -eq 0 ] || { echo "B1072: FAIL"; exit 1; }
-echo "B1072: PASS"
+[ "$fail" -eq 0 ] || { echo "sharded-rank-entrypoint: FAIL"; exit 1; }
+echo "sharded-rank-entrypoint: PASS"

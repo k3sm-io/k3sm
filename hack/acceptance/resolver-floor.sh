@@ -184,7 +184,7 @@ EOF
 }
 native_pod "$POD_SH" "[\"/bin/sh\", \"-c\", \"$(body "$POD_SH" 18431)\"]"
 native_pod "$POD_SCRIPT" '["/resolver-floor/entrypoint.sh"]' "$ENTRYPOINT_CM"
-native_pod "$POD_ENV" "[\"/usr/bin/env\", \"B243=1\", \"/bin/sh\", \"-c\", \"$(body "$POD_ENV" 18433)\"]"
+native_pod "$POD_ENV" "[\"/usr/bin/env\", \"RESOLVER_FLOOR=1\", \"/bin/sh\", \"-c\", \"$(body "$POD_ENV" 18433)\"]"
 native_pod "$POD_PY" '["/usr/bin/python3", "-c", "import time; time.sleep(3600)"]'
 
 # 1. Each wrapped pod resolved both names (conftool exits non-zero otherwise,

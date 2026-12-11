@@ -53,14 +53,14 @@ run() {
 	( cd "$K3SM_ROOT" && go test -race -count=1 -run "$re" "$pkg" >/dev/null 2>&1 ) && echo ok || echo no
 }
 
-echo "==> B1371 acceptance (Hugging Face import at a pinned commit)"
+echo "==> model-import-hf acceptance (Hugging Face import at a pinned commit)"
 
 b0=ok
 bash -n "$SELF" || b0=no
 [ -f "$K3SM_ROOT/cmd/k3sm/model.go" ] || b0=no
 ladder "$b0" "model-import-hf.0  gate parses (bash -n) + cmd/k3sm/model.go exists"
 if [ "$b0" != ok ]; then
-	echo "B1371: $PASS passed, $FAIL failed, $PENDING pending" >&2
+	echo "model-import-hf: $PASS passed, $FAIL failed, $PENDING pending" >&2
 	exit 1
 fi
 
@@ -78,6 +78,6 @@ ladder "$(run ./pkg/modelpack/hf/ TestImportRefusesGatedRepoLegibly)" "model-imp
 ladder "$seeds" "model-import-hf.6  hf: FuzzHubTreeListing over its committed seeds"
 
 echo "----------------------------------------"
-echo "B1371: $PASS passed, $FAIL failed, $PENDING pending"
+echo "model-import-hf: $PASS passed, $FAIL failed, $PENDING pending"
 [ "$FAIL" = 0 ] || exit 1
-[ "$PENDING" = 0 ] || { echo "B1371: PENDING: not a pass" >&2; exit 3; }
+[ "$PENDING" = 0 ] || { echo "model-import-hf: PENDING: not a pass" >&2; exit 3; }

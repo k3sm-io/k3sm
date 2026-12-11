@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# k3sm B4 acceptance gate — the server's in-process node runs as system:node.
+# k3sm node-identity acceptance gate — the server's in-process node runs as system:node.
 #
 # A `k3sm server` runs a Virtual Kubelet node inside its own process. That node
 # now authenticates as CN=system:node:<node name>, O=system:nodes (a client cert
@@ -70,7 +70,7 @@ PASS=0; FAIL=0
 ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "FAIL  $2"; FAIL=$((FAIL+1)); fi; }
 summary() {
 	echo "----------------------------------------"
-	echo "B4 ($1): $PASS passed, $FAIL failed"
+	echo "node-identity ($1): $PASS passed, $FAIL failed"
 }
 
 if [ "${K3SM_LAB:-}" != 1 ]; then
@@ -78,7 +78,7 @@ if [ "${K3SM_LAB:-}" != 1 ]; then
 	: "${K3SM_NODE_IDENTITY_NODE_NAME:=k3sm-node-identity}"
 	: "${K3SM_NODE_IDENTITY_KUBELET_PORT:=10350}"
 	trap cluster_down EXIT
-	echo "==> k3sm B4 integration gate (single-node k3sm server; node $K3SM_NODE_IDENTITY_NODE_NAME on :$K3SM_NODE_IDENTITY_KUBELET_PORT)"
+	echo "==> k3sm node-identity integration gate (single-node k3sm server; node $K3SM_NODE_IDENTITY_NODE_NAME on :$K3SM_NODE_IDENTITY_KUBELET_PORT)"
 	server_up "$K3SM_NODE_IDENTITY_NODE_NAME" hostprocess none "" "$K3SM_NODE_IDENTITY_KUBELET_PORT"
 
 	# The upgrade case (leg 5). A server Node registered while its node ran as the
@@ -91,19 +91,19 @@ if [ "${K3SM_LAB:-}" != 1 ]; then
 	ann_key='virtual-kubelet.io/last-applied-object-meta'
 	ann="$(kc get node "$K3SM_NODE_IDENTITY_NODE_NAME" -o jsonpath='{.metadata.annotations.virtual-kubelet\.io/last-applied-object-meta}')"
 	if [ -z "$ann" ]; then
-		echo "B4: node $K3SM_NODE_IDENTITY_NODE_NAME carries no $ann_key annotation; cannot seed the upgrade state" >&2
+		echo "node-identity: node $K3SM_NODE_IDENTITY_NODE_NAME carries no $ann_key annotation; cannot seed the upgrade state" >&2
 		exit 1
 	fi
 	ann="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); m.setdefault("labels",{})["kubernetes.io/role"]="agent"; print(json.dumps(m,separators=(",",":")))' "$ann")"
 	kc annotate node "$K3SM_NODE_IDENTITY_NODE_NAME" --overwrite "$ann_key=$ann" >/dev/null
 	kc label node "$K3SM_NODE_IDENTITY_NODE_NAME" --overwrite kubernetes.io/role=agent node-role.kubernetes.io/control-plane= >/dev/null
 	kc taint node "$K3SM_NODE_IDENTITY_NODE_NAME" --overwrite k3sm.io/node-identity-operator=seeded:NoSchedule >/dev/null
-	echo "B4: seeded the upgrade state on $K3SM_NODE_IDENTITY_NODE_NAME; restarting the server on the same work dir"
+	echo "node-identity: seeded the upgrade state on $K3SM_NODE_IDENTITY_NODE_NAME; restarting the server on the same work dir"
 	cluster_down
 	# The second boot must not race the first one's listeners (cluster_reset, which
 	# would reap them, runs only once per gate).
 	for port in "$KINE_PORT" "$APISERVER_PORT" "$K3SM_NODE_IDENTITY_KUBELET_PORT"; do
-		reap_port "$port" fatal || { echo "B4: :$port still held after the first server stopped" >&2; exit 1; }
+		reap_port "$port" fatal || { echo "node-identity: :$port still held after the first server stopped" >&2; exit 1; }
 	done
 	SERVER_PID=""
 	# Every boot mints a new admin token and rewrites the kubeconfig; remove the old
@@ -124,7 +124,7 @@ if [ "${K3SM_LAB:-}" != 1 ]; then
 	fi
 	summary integration
 	[ "$FAIL" -eq 0 ] || exit 1
-	echo "B4 integration tier GREEN"
+	echo "node-identity integration tier GREEN"
 	echo "LAB-PENDING: lab legs not run (set K3SM_LAB=1)"
 	exit 3
 fi
@@ -136,13 +136,13 @@ missing=""
 [ -n "${K3SM_NODE_IDENTITY_WORKERS:-}" ] || missing="$missing K3SM_NODE_IDENTITY_WORKERS"
 [ -n "${K3SM_NODE_IDENTITY_AUDIT_CMD:-}" ] || missing="$missing K3SM_NODE_IDENTITY_AUDIT_CMD"
 if [ -n "$missing" ]; then
-	echo "B4 lab tier: required variable(s) unset:$missing (see the header of $0)" >&2
+	echo "node-identity lab tier: required variable(s) unset:$missing (see the header of $0)" >&2
 	exit 1
 fi
 : "${K3SM_NODE_IDENTITY_AUDIT_WINDOW:=600}"
 KUBECTL="${KUBECTL:-kubectl}"
 "$KUBECTL" get --raw /healthz >/dev/null || { echo "the cluster at \$KUBECONFIG is not serving" >&2; exit 1; }
-echo "==> k3sm B4 lab tier (nodes: $K3SM_NODE_IDENTITY_NODES; workers: $K3SM_NODE_IDENTITY_WORKERS)"
+echo "==> k3sm node-identity lab tier (nodes: $K3SM_NODE_IDENTITY_NODES; workers: $K3SM_NODE_IDENTITY_WORKERS)"
 
 for n in $K3SM_NODE_IDENTITY_NODES; do
 	if K3SM_NODE_IDENTITY_NODE="$n" run_conformance_slice "$REPO_ROOT" '^TestNodeIdentity_ServerNodeResolvesReferencedSecret$' 900s K3SM_NODE_IDENTITY_ServerNodeResolvesReferencedSecret; then
@@ -167,7 +167,7 @@ for w in $K3SM_NODE_IDENTITY_WORKERS; do
 done
 
 window_start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "B4 lab tier: observing $K3SM_NODE_IDENTITY_AUDIT_WINDOW s of node traffic from $window_start"
+echo "node-identity lab tier: observing $K3SM_NODE_IDENTITY_AUDIT_WINDOW s of node traffic from $window_start"
 sleep "$K3SM_NODE_IDENTITY_AUDIT_WINDOW"
 audit="$(mktemp -t node-identity-audit)"
 if ! bash -c "$K3SM_NODE_IDENTITY_AUDIT_CMD" > "$audit"; then
@@ -224,4 +224,4 @@ rm -f "$audit"
 
 summary lab
 [ "$FAIL" -eq 0 ] || exit 1
-echo "================ B4 GREEN (lab tier) ================"
+echo "================ node-identity GREEN (lab tier) ================"

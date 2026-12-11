@@ -26,7 +26,7 @@ DOC="${K3SM_BUDGET_DOC:-$K3SM_ROOT/../apis/budget/v1alpha1/doc.go}"
 SKIP_DOC=0
 [ -z "${K3SM_BUDGET_DOC:-}" ] && [ ! -f "$DOC" ] && SKIP_DOC=1
 fail=0
-miss() { echo "B1068: FAIL: $1"; fail=1; }
+miss() { echo "release-notes-budget-note: FAIL: $1"; fail=1; }
 
 # Each pattern is matched against the whole file with newlines folded to spaces.
 has() { # file pattern label
@@ -41,7 +41,7 @@ has "$CL" 'Uninstall names a vm helper still running from a k3sm version the ins
 has "$CL" 'A plain `k3sm install` turns it off when the `k3sm` doing the install carries a Developer ID signature, from any team\. A k3sm\.app update turns it off only when every program in it is signed by one Developer ID team' "developer-mode sentence not split"
 has "$CL" 'A first sweep that the brake stops still records that it ran, so the next sweep deletes' "first-sweep marker line missing"
 if [ "$SKIP_DOC" -eq 1 ]; then
-	echo "B1068: note: budget doc assertion skipped, no ../apis sibling and K3SM_BUDGET_DOC unset"
+	echo "release-notes-budget-note: note: budget doc assertion skipped, no ../apis sibling and K3SM_BUDGET_DOC unset"
 elif [ -f "$DOC" ]; then
 	tr '\n' ' ' <"$DOC" | sed 's#// ##g' | tr -s ' ' | grep -q 'On a same-major resume the magic word already holds, so the page stays recognised while the other header words are rewritten, which is why readers retry' || miss "budget doc magic-word note not narrowed"
 	tr '\n' ' ' <"$DOC" | sed 's#// ##g' | tr -s ' ' | grep -q 'so a page whose header is mid-rewrite is not yet recognised' && miss "budget doc keeps the broad magic-word sentence"
@@ -50,4 +50,4 @@ else
 fi
 
 [ "$fail" -eq 0 ] || exit 1
-echo "B1068: ok"
+echo "release-notes-budget-note: ok"

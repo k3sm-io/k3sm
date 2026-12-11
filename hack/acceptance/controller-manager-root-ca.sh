@@ -236,7 +236,7 @@ else
 
 	if [ "$FAIL" -eq 0 ]; then
 		nohup env CGO_ENABLED=1 "$LAB_BIN" server \
-			--work-dir "$LAB_WD" --node-name b223lab --node-ip 127.0.0.1 --mesh-ip 127.0.0.1 \
+			--work-dir "$LAB_WD" --node-name root-ca-lab --node-ip 127.0.0.1 --mesh-ip 127.0.0.1 \
 			--runtime hostprocess --network none \
 			--api-port "$LAB_API_PORT" --kine-port "$LAB_KINE_PORT" --kubelet-port "$LAB_KUBELET_PORT" \
 			--scheduler-port "$LAB_SCHED_PORT" --controller-manager-port "$LAB_KCM_PORT" \

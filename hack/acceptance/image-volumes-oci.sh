@@ -73,7 +73,7 @@ verdict() {
 }
 
 check() {
-	echo "==> B1369 acceptance (pod image volumes)"
+	echo "==> image-volumes-oci acceptance (pod image volumes)"
 
 	local b0=ok runtimed
 	bash -n "$SELF" || b0=no
@@ -81,7 +81,7 @@ check() {
 	runtimed="$(sibling_dir "$K3SM_ROOT" k3sm.io/runtimed)" || { echo "    k3sm.io/runtimed does not resolve to a workspace checkout; run with GOWORK naming a go.work that uses ../runtimed" >&2; b0=no; }
 	ladder "$b0" "image-volumes-oci.0  gate parses (bash -n), pkg/provider exists, runtimed resolves through go.work${runtimed:+ ($runtimed)}"
 	if [ "$b0" != ok ]; then
-		echo "B1369: $PASS passed, $FAIL failed, $PENDING pending" >&2
+		echo "image-volumes-oci: $PASS passed, $FAIL failed, $PENDING pending" >&2
 		exit 1
 	fi
 
@@ -93,10 +93,10 @@ check() {
 	ladder "$(run "$runtimed" ./pkg/mount/ TestVMImageVolumeIsReadOnlyShare)" "image-volumes-oci.6  runtimed mount: a vm image volume is a read-only share"
 
 	echo "----------------------------------------"
-	echo "B1369: $PASS passed, $FAIL failed, $PENDING pending"
+	echo "image-volumes-oci: $PASS passed, $FAIL failed, $PENDING pending"
 	local rc
 	rc="$(verdict "$PASS" "$FAIL" "$PENDING")"
-	[ "$rc" != 3 ] || echo "B1369: PENDING: not a pass" >&2
+	[ "$rc" != 3 ] || echo "image-volumes-oci: PENDING: not a pass" >&2
 	exit "$rc"
 }
 
@@ -104,7 +104,7 @@ check() {
 # run's ok, no and pending answers, sibling_dir through go.work and its refusal
 # without one, and the exit-code mapping. Offline: the stubs import nothing.
 self_test() {
-	echo "==> B1369 self-test"
+	echo "==> image-volumes-oci self-test"
 	local tmp ws bad=0 gover sib
 	tmp="$(mktemp -d)"
 	trap 'rm -rf "$tmp"' RETURN
@@ -146,7 +146,7 @@ GO
 	expect "verdict: any failure is 1, even beside pending" "$(verdict 1 1 2)" 1
 	expect "verdict: pending with no failure is 3" "$(verdict 3 0 3)" 3
 
-	if [ "$bad" = 0 ]; then echo "B1369 self-test: green"; else echo "B1369 self-test: RED"; exit 1; fi
+	if [ "$bad" = 0 ]; then echo "image-volumes-oci self-test: green"; else echo "image-volumes-oci self-test: RED"; exit 1; fi
 }
 
 case "${1:-}:$#" in

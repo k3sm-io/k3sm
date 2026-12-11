@@ -14,15 +14,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command B995 is the Security framework probe behind
+// Command security-probe is the Security framework probe behind
 // hack/acceptance/root-updater-security-probe.sh. It asks the framework, never codesign, whether a
 // file on disk satisfies a code requirement, and what its signature carries.
 // It is a test tool and is never part of the shipped k3sm binary.
 //
 // Usage:
 //
-//	B995 check <path> <requirement>   one JSON line: verdict, status, error, wall time
-//	B995 info <path>                  one JSON line: identifier, team, flags, entitlements, info-plist
+//	security-probe check <path> <requirement>   one JSON line: verdict, status, error, wall time
+//	security-probe info <path>                  one JSON line: identifier, team, flags, entitlements, info-plist
 //
 // The exit status of check is 0 when the requirement is satisfied, 1 when it
 // is not, and 2 on a usage or setup error; the script reads the JSON verdict.
@@ -36,7 +36,7 @@ import (
 
 // usage prints the command line and exits 2.
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: B995 check <path> <requirement> | B995 info <path>")
+	fmt.Fprintln(os.Stderr, "usage: security-probe check <path> <requirement> | security-probe info <path>")
 	os.Exit(2)
 }
 

@@ -32,7 +32,7 @@ export CGO_ENABLED=1
 for f in pkg/ociregistry/api/testdata/manifest-put/cases.json \
 	pkg/ociregistry/api/testdata/fuzz/FuzzParseChunkRange \
 	pkg/ociregistry/api/testdata/fuzz/FuzzSessionHashState; do
-	[ -e "$f" ] || { echo "B1018: FAIL: $f is missing"; exit 1; }
+	[ -e "$f" ] || { echo "registry-distribution-api: FAIL: $f is missing"; exit 1; }
 done
 
 # run <package> <regexp> <test>... runs the tests and requires each to pass by name.
@@ -41,12 +41,12 @@ run() {
 	shift 2
 	local out
 	out="$(go test -race -count=1 -v -run "$re" "$pkg" 2>&1)" || {
-		printf '%s\n' "$out"; echo "B1018: FAIL: $pkg"; exit 1; }
+		printf '%s\n' "$out"; echo "registry-distribution-api: FAIL: $pkg"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^(--- |ok)'
 	# A test that does not run is not a pass.
 	local t
 	for t in "$@"; do
-		grep -q -- "--- PASS: $t " <<<"$out" || { echo "B1018: FAIL: $t did not run"; exit 1; }
+		grep -q -- "--- PASS: $t " <<<"$out" || { echo "registry-distribution-api: FAIL: $t did not run"; exit 1; }
 	done
 }
 
@@ -54,16 +54,16 @@ run ./pkg/ociregistry/api/ '^(TestDistributionAPI|TestRequestLimits|TestParseChu
 	TestDistributionAPI TestRequestLimits TestParseChunkRange TestSessionHashState TestSessionTable FuzzParseChunkRange FuzzSessionHashState
 out="$(go test -count=1 -v -run '^TestDistributionAPI$' ./pkg/ociregistry/api/ 2>&1)"
 n="$(printf '%s\n' "$out" | grep -c -- '--- PASS: TestDistributionAPI/')"
-[ "$n" -ge 50 ] || { echo "B1018: FAIL: only $n TestDistributionAPI subtests passed"; exit 1; }
+[ "$n" -ge 50 ] || { echo "registry-distribution-api: FAIL: only $n TestDistributionAPI subtests passed"; exit 1; }
 for sub in 'delete/a_tag_DELETE' 'delete/a_digest_DELETE_removes' 'delete/a_digest_DELETE_is_refused' 'delete/upload_cancel_needs' \
 	'client/the_mount_fallback' 'client/a_Docker_v2_manifest_missing' 'client/the_4_MiB' 'client/ggcr_push_and_pull' \
 	'limits/the_session_cap' 'limits/under_2_GiB' 'limits/a_panicking_handler' 'manifest/a_blob_deleted_after'; do
-	grep -q -- "--- PASS: TestDistributionAPI/$sub" <<<"$out" || { echo "B1018: FAIL: subtest $sub did not pass"; exit 1; }
+	grep -q -- "--- PASS: TestDistributionAPI/$sub" <<<"$out" || { echo "registry-distribution-api: FAIL: subtest $sub did not pass"; exit 1; }
 done
 run ./pkg/ociregistry/store/ '^(TestLinkedSessionCanFinish|TestHashedCommitFallsBackToRehash|TestDeleteDigestChecked|TestLateChunkNeverReachesPublishedBlob|TestAppendUploadLimit)$' \
 	TestLinkedSessionCanFinish TestHashedCommitFallsBackToRehash TestDeleteDigestChecked TestLateChunkNeverReachesPublishedBlob TestAppendUploadLimit
 run ./pkg/registryclient/ '^TestClientAgainstTheRegistryServer$' TestClientAgainstTheRegistryServer
 run ./cmd/k3sm/ '^TestImageVerbsAgainstTheRegistryServer$' TestImageVerbsAgainstTheRegistryServer
 go test -count=1 -run '^$' -bench '^BenchmarkIndex2000Rows$' -benchtime 1x ./pkg/ociregistry/api/ >/dev/null ||
-	{ echo "B1018: FAIL: the 2,000-row benchmark"; exit 1; }
-echo "B1018: PASS"
+	{ echo "registry-distribution-api: FAIL: the 2,000-row benchmark"; exit 1; }
+echo "registry-distribution-api: PASS"

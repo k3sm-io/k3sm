@@ -53,7 +53,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=registry-dedupe.sh
 . "$HERE/registry-dedupe.sh"
 
-GATE_NAME=B1028
+GATE_NAME=registry-baseline
 USER_NAME=k3sm
 PASSWORD="registry-baseline-$$-bench"
 LOAD_MAX=4

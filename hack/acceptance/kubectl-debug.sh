@@ -52,7 +52,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 
-GATE_NAME=B29
+GATE_NAME=kubectl-debug
 NS=default
 VM_IMAGE="${K3SM_KUBECTL_DEBUG_VM_IMAGE:-alpine:3.20}"
 PROFILE="${K3SM_KUBECTL_DEBUG_DEBUG_PROFILE:-general}"

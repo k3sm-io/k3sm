@@ -61,13 +61,13 @@ K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 cd "$K3SM_ROOT"
 export CGO_ENABLED=1
 corpus=pkg/ociregistry/api/testdata/fuzz/FuzzHandlers
-[ -d "$corpus" ] || { echo "B1038: FAIL: $corpus is missing"; exit 1; }
+[ -d "$corpus" ] || { echo "registry-bounded-listings: FAIL: $corpus is missing"; exit 1; }
 seeds="$(find "$corpus" -type f -name 'seed-*' | wc -l | tr -d ' ')"
-[ "$seeds" -ge 30 ] || { echo "B1038: FAIL: only $seeds committed FuzzHandlers seeds"; exit 1; }
+[ "$seeds" -ge 30 ] || { echo "registry-bounded-listings: FAIL: only $seeds committed FuzzHandlers seeds"; exit 1; }
 delcorpus=pkg/ociregistry/api/testdata/fuzz/FuzzConditionalDelete
-[ -d "$delcorpus" ] || { echo "B1038: FAIL: $delcorpus is missing"; exit 1; }
+[ -d "$delcorpus" ] || { echo "registry-bounded-listings: FAIL: $delcorpus is missing"; exit 1; }
 delseeds="$(find "$delcorpus" -type f -name 'seed-*' | wc -l | tr -d ' ')"
-[ "$delseeds" -ge 20 ] || { echo "B1038: FAIL: only $delseeds committed FuzzConditionalDelete seeds"; exit 1; }
+[ "$delseeds" -ge 20 ] || { echo "registry-bounded-listings: FAIL: only $delseeds committed FuzzConditionalDelete seeds"; exit 1; }
 
 # run <package> <regexp> <test>... runs the tests and requires each to pass by name.
 # run_tags names a build tag for the tests that need a real socket.
@@ -77,39 +77,39 @@ run() {
 	local pkg="$1" re="$2"
 	shift 2
 	out="$(go test -race -count=1 -v ${run_tags:+-tags "$run_tags"} -run "$re" "$pkg" 2>&1)" || {
-		printf '%s\n' "$out"; echo "B1038: FAIL: $pkg"; exit 1; }
+		printf '%s\n' "$out"; echo "registry-bounded-listings: FAIL: $pkg"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^(--- |ok)'
 	# A test that does not run is not a pass.
 	local t
 	for t in "$@"; do
-		printf '%s\n' "$out" | grep -q -- "--- PASS: $t " || { echo "B1038: FAIL: $t did not run"; exit 1; }
+		printf '%s\n' "$out" | grep -q -- "--- PASS: $t " || { echo "registry-bounded-listings: FAIL: $t did not run"; exit 1; }
 	done
 }
 
 run ./pkg/ociregistry/store/ '^(TestWalkRepositories|TestIndexVersion)$' TestWalkRepositories TestIndexVersion
 for sub in 'lexical_order_matches_Repositories' 'a_page_of_2,000_repositories_reads_only_its_path'; do
-	printf '%s\n' "$out" | grep -q -- "--- PASS: TestWalkRepositories/$sub" || { echo "B1038: FAIL: subtest $sub did not pass"; exit 1; }
+	printf '%s\n' "$out" | grep -q -- "--- PASS: TestWalkRepositories/$sub" || { echo "registry-bounded-listings: FAIL: subtest $sub did not pass"; exit 1; }
 done
 run ./pkg/ociregistry/api/ '^(TestListingBounds|TestDistributionAPI|FuzzHandlers|TestStrayEntries)$' TestListingBounds TestDistributionAPI FuzzHandlers TestStrayEntries
 for sub in 'catalog/2,000_repositories' 'catalog/denied_repositories' 'referrers/2,000_manifests' 'referrers/the_byte_budget' \
 	'referrers/the_cache_drops' 'referrers/more_than_8_artifactType' 'referrers/touching_1,100_other' 'referrers/an_unreadable_manifest' \
 	'referrers/a_build_needs_a_free_slot' 'referrers/4,096_manifests'; do
-	printf '%s\n' "$out" | grep -q -- "--- PASS: TestListingBounds/$sub" || { echo "B1038: FAIL: subtest $sub did not pass"; exit 1; }
+	printf '%s\n' "$out" | grep -q -- "--- PASS: TestListingBounds/$sub" || { echo "registry-bounded-listings: FAIL: subtest $sub did not pass"; exit 1; }
 done
 ran="$(printf '%s\n' "$out" | grep -c -- '--- PASS: FuzzHandlers/seed-')"
-[ "$ran" -eq "$seeds" ] || { echo "B1038: FAIL: $ran of $seeds FuzzHandlers seeds ran"; exit 1; }
+[ "$ran" -eq "$seeds" ] || { echo "registry-bounded-listings: FAIL: $ran of $seeds FuzzHandlers seeds ran"; exit 1; }
 
 run ./pkg/ociregistry/api/ '^(FuzzConditionalDelete|TestSpaceSharePerPrincipal|TestCatalogAsksOncePerVisit|TestFloorWriter|TestBodyFloorWindow|TestUploadSpaceIsHeldInAggregate|TestCommitForgetsTheSessionOnAPanic|TestConditionalDelete)$' \
 	FuzzConditionalDelete TestSpaceSharePerPrincipal TestCatalogAsksOncePerVisit TestFloorWriter TestBodyFloorWindow TestUploadSpaceIsHeldInAggregate TestCommitForgetsTheSessionOnAPanic TestConditionalDelete
-printf '%s\n' "$out" | grep -q -- '--- PASS: TestConditionalDelete/a_conditional_digest_DELETE_refuses_a_digest_a_row_tags' || { echo "B1038: FAIL: the tagged-digest refusal did not pass"; exit 1; }
+printf '%s\n' "$out" | grep -q -- '--- PASS: TestConditionalDelete/a_conditional_digest_DELETE_refuses_a_digest_a_row_tags' || { echo "registry-bounded-listings: FAIL: the tagged-digest refusal did not pass"; exit 1; }
 ran="$(printf '%s\n' "$out" | grep -c -- '--- PASS: FuzzConditionalDelete/seed-')"
-[ "$ran" -eq "$delseeds" ] || { echo "B1038: FAIL: $ran of $delseeds FuzzConditionalDelete seeds ran"; exit 1; }
+[ "$ran" -eq "$delseeds" ] || { echo "registry-bounded-listings: FAIL: $ran of $delseeds FuzzConditionalDelete seeds ran"; exit 1; }
 # TestBlobFloor stalls a reader on a real socket, so it lives in the integration tier.
 run_tags=integration
 run ./pkg/ociregistry/api/ '^TestBlobFloor$' TestBlobFloor
 run_tags=""
 run ./pkg/ociregistry/auth/ '^TestSessionShare$' TestSessionShare
 run ./pkg/registrysvc/ '^TestPruneThroughTheStore$' TestPruneThroughTheStore
-printf '%s\n' "$out" | grep -q -- '--- PASS: TestPruneThroughTheStore/a_prune_concurrent_with_a_push_does_not_lose_the_pushed_tag' || { echo "B1038: FAIL: the concurrent prune did not pass"; exit 1; }
+printf '%s\n' "$out" | grep -q -- '--- PASS: TestPruneThroughTheStore/a_prune_concurrent_with_a_push_does_not_lose_the_pushed_tag' || { echo "registry-bounded-listings: FAIL: the concurrent prune did not pass"; exit 1; }
 run ./cmd/k3sm/ '^TestImagePruneReportsRecheckSkips$' TestImagePruneReportsRecheckSkips
-echo "B1038: PASS"
+echo "registry-bounded-listings: PASS"

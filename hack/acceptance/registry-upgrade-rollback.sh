@@ -51,7 +51,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=registry-dedupe.sh
 . "$HERE/registry-dedupe.sh"
 
-GATE_NAME=B1027
+GATE_NAME=registry-upgrade-rollback
 USER_NAME=k3sm
 PASSWORD="registry-upgrade-rollback-$$-leg"
 TEMP_REPO=rollback/one
@@ -302,7 +302,7 @@ usage: K3SM_LAB=1 hack/acceptance/registry-upgrade-rollback.sh --lab \
   --server-ssh  ssh name of the server, or `local` when this runs on it
   --worker-ssh  ssh name of the worker, or `local`
   --server-lan  the server's LAN address, which the worker joins (port 9345)
-  --evidence    absolute, empty or absent: ../k3sm-io.scratch/B1027-evidence-<date>/
+  --evidence    absolute, empty or absent: ../k3sm-io.scratch/registry-upgrade-rollback-evidence-<date>/
   --server-work / --worker-work  absolute scratch directory on that host, empty or
                 absent (default /tmp/registry-upgrade-rollback-<run>-server and -worker); removed at the end
   --gc-wait     seconds from the new server's start to wait for its first GC sweep
@@ -330,7 +330,7 @@ EOF
 
 lab_plan() {
 	local row
-	echo "B1027 rig leg: what a K3SM_LAB=1 --lab run does, in order."
+	echo "registry-upgrade-rollback rig leg: what a K3SM_LAB=1 --lab run does, in order."
 	for row in "${LAB_STEPS[@]}"; do printf '  %-4s %s\n' "${row%%|*}" "${row#*|}"; done
 }
 
@@ -544,7 +544,7 @@ find . -type f \\( -name index.json -o -name oci-layout -o -name cache.db -o -na
 EOF
 }
 
-# ---- remote primitives (B1240's, the rig's one way to reach a Mac) ---------------------
+# ---- remote primitives (managed-updates-roll's, the rig's one way to reach a Mac) ---------------------
 
 # bounded <seconds> <cmd...>: run cmd, killing it after the budget (macOS has no timeout).
 bounded() {

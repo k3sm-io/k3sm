@@ -68,7 +68,7 @@
 # host interpreter; the tool is passed inline with -c, so no file is mounted).
 set -uo pipefail
 
-GATE_NAME="B299"
+GATE_NAME="mss-measurement"
 if [ "${K3SM_LAB:-}" != "1" ]; then
 	echo "${GATE_NAME} gate: LAB-PENDING: not a pass (needs K3SM_LAB=1 on a rig with two joined Macs + the mesh)"
 	exit 3
@@ -92,7 +92,7 @@ CTRL_PORT=18306  # the server reports its state here (a native pod's python stdo
                  # does not reach kubectl logs, so state is read back over exec)
 UDP_SIZES="1200,1352,1353,1400,2000,4000,8000"
 UDP_REPEAT=5
-WORK="$(mktemp -d -t b299work)"
+WORK="$(mktemp -d -t mss-measurement)"
 mkdir -p "$RUN_DIR"
 LOCAL_UTUN=""; PEER_UTUN=""; PF_LOCAL=""; PF_PEER=""; CPU_L=""; CPU_P=""
 UTUN_MTU_LOCAL=""; UTUN_MTU_PEER=""; ROUTE_MTU_LOCAL=""; ROUTE_MTU_PEER=""

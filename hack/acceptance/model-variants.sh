@@ -74,7 +74,7 @@ verdict() {
 }
 
 check() {
-	echo "==> B1380 acceptance (model variants)"
+	echo "==> model-variants acceptance (model variants)"
 
 	local b0=ok runtimed apis
 	bash -n "$SELF" || b0=no
@@ -83,7 +83,7 @@ check() {
 	apis="$(sibling_dir "$K3SM_ROOT" k3sm.io/apis)" || { echo "    k3sm.io/apis does not resolve to a workspace checkout; run with GOWORK naming a go.work that uses ../apis" >&2; b0=no; }
 	ladder "$b0" "model-variants.0  gate parses (bash -n), pkg/modelpack/variant.go exists, runtimed and apis resolve through go.work"
 	if [ "$b0" != ok ]; then
-		echo "B1380: $PASS passed, $FAIL failed, $PENDING pending" >&2
+		echo "model-variants: $PASS passed, $FAIL failed, $PENDING pending" >&2
 		exit 1
 	fi
 
@@ -94,10 +94,10 @@ check() {
 	ladder "$(run "$K3SM_ROOT" ./pkg/mlx/operator/ TestResolveArtifactVariant)" "model-variants.5  mlx operator: spec.quantization records the selected manifest; refusals are InvalidSpec"
 
 	echo "----------------------------------------"
-	echo "B1380: $PASS passed, $FAIL failed, $PENDING pending"
+	echo "model-variants: $PASS passed, $FAIL failed, $PENDING pending"
 	local rc
 	rc="$(verdict "$PASS" "$FAIL" "$PENDING")"
-	[ "$rc" != 3 ] || echo "B1380: PENDING: not a pass" >&2
+	[ "$rc" != 3 ] || echo "model-variants: PENDING: not a pass" >&2
 	exit "$rc"
 }
 
@@ -105,7 +105,7 @@ check() {
 # run's ok, no and pending answers, sibling_dir through go.work and its refusal
 # without one, and the exit-code mapping. Offline: the stubs import nothing.
 self_test() {
-	echo "==> B1380 self-test"
+	echo "==> model-variants self-test"
 	local tmp ws bad=0 gover sib
 	tmp="$(mktemp -d)"
 	trap 'rm -rf "$tmp"' RETURN
@@ -153,7 +153,7 @@ GO
 	expect "verdict: any failure is 1, even beside pending" "$(verdict 1 1 2)" 1
 	expect "verdict: pending with no failure is 3" "$(verdict 3 0 3)" 3
 
-	if [ "$bad" = 0 ]; then echo "B1380 self-test: green"; else echo "B1380 self-test: RED"; exit 1; fi
+	if [ "$bad" = 0 ]; then echo "model-variants self-test: green"; else echo "model-variants self-test: RED"; exit 1; fi
 }
 
 case "${1:-}:$#" in

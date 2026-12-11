@@ -2,7 +2,7 @@
 # Copyright The k3sm Authors.
 # SPDX-License-Identifier: Apache-2.0
 #
-# B1855: new unpinned pods prefer a node whose Mac is not CPU-busy.
+# scheduler-cpu-aware: new unpinned pods prefer a node whose Mac is not CPU-busy.
 #
 # --lab is the gate, against a live cluster of two or more Ready nodes. Each leg
 # runs through kubectl only and deletes what it made when it ends, pass or fail.
@@ -41,7 +41,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source-path=SCRIPTDIR/../lab source=../lab/lib/tolerations.sh disable=SC1091
 . "$HERE/../lab/lib/tolerations.sh"
 
-GATE=B1855
+GATE=scheduler-cpu-aware
 # REQUESTS is --requests: "none" (no resources, scored at the scheduler's 100m/200Mi
 # non-zero defaults) or "<cpu>,<memory>". The default is the shape that reds without
 # the fix: a memory request large against a small Mac's allocatable makes request
@@ -53,7 +53,7 @@ COND=HostCPUBusy
 
 plan() {
 	cat <<'EOF'
-B1855 --lab legs (the driver orders them and runs the burners):
+scheduler-cpu-aware --lab legs (the driver orders them and runs the burners):
   1. --place N                         on the build under test, record where unpinned pods land
   2. --wait <busy node> busy            after a sustained host load, condition True and taint present
   3. --place N --expect-on <calm node>  new unpinned replicas prefer the calm node

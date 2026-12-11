@@ -63,7 +63,7 @@ sibling_dir() {
 	printf '%s\n' "$dir"
 }
 
-echo "==> B1381 acceptance (wasm modules as artifacts)"
+echo "==> wasm-oci-artifacts acceptance (wasm modules as artifacts)"
 
 b0=ok
 runtimed=""
@@ -72,7 +72,7 @@ runtimed="$(sibling_dir "$K3SM_ROOT" k3sm.io/runtimed)" || { echo "    k3sm.io/r
 [ -z "$runtimed" ] || [ -f "$runtimed/pkg/artifact/artifact.go" ] || b0=no
 ladder "$b0" "wasm-oci-artifacts.0  gate parses (bash -n), runtimed resolves through go.work, pkg/artifact exists${runtimed:+ ($runtimed)}"
 if [ "$b0" != ok ]; then
-	echo "B1381: $PASS passed, $FAIL failed, $PENDING pending" >&2
+	echo "wasm-oci-artifacts: $PASS passed, $FAIL failed, $PENDING pending" >&2
 	exit 1
 fi
 
@@ -80,7 +80,7 @@ ladder "$(run "$runtimed" ./pkg/artifact/ TestPullArtifactAcceptsWasmModule)" "w
 ladder "$(run "$runtimed" ./pkg/artifact/ TestWasmArtifactRefusesNonWasmLayer)" "wasm-oci-artifacts.2  runtimed artifact: a non-wasm layer in a wasm artifact is refused, typed"
 
 echo "----------------------------------------"
-echo "B1381: $PASS passed, $FAIL failed, $PENDING pending"
+echo "wasm-oci-artifacts: $PASS passed, $FAIL failed, $PENDING pending"
 if [ "$FAIL" != 0 ]; then exit 1; fi
-if [ "$PENDING" != 0 ]; then echo "B1381: PENDING: not a pass" >&2; exit 3; fi
+if [ "$PENDING" != 0 ]; then echo "wasm-oci-artifacts: PENDING: not a pass" >&2; exit 3; fi
 exit 0

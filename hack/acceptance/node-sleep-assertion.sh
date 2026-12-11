@@ -56,11 +56,11 @@ run_tests() { # <tags> <regex> <name>...
 	local tags="$1" re="$2"; shift 2
 	local out
 	out="$(go test $tags -race -count=1 -v -run "$re" ./pkg/provider/ 2>&1)" || {
-		printf '%s\n' "$out"; echo "B1044: FAIL: go test -run '$re'"; exit 1; }
+		printf '%s\n' "$out"; echo "node-sleep-assertion: FAIL: go test -run '$re'"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^(--- |    --- |ok|PASS)'
 	# A test that does not run is not a pass.
 	for t in "$@"; do
-		printf '%s\n' "$out" | grep -q -- "--- PASS: $t" || { echo "B1044: FAIL: $t did not run"; exit 1; }
+		printf '%s\n' "$out" | grep -q -- "--- PASS: $t" || { echo "node-sleep-assertion: FAIL: $t did not run"; exit 1; }
 	done
 }
 
@@ -86,19 +86,19 @@ if [ "$(uname -s)" = Darwin ]; then
 		'TestIOKitSleepWatcherStopsAtOnce' 'TestIOKitPowerSourceIsRead' \
 		'TestIOKitSystemCapabilitiesCanary'
 else
-	echo "B1044: FAIL: the IOKit leg needs a Mac"; exit 1
+	echo "node-sleep-assertion: FAIL: the IOKit leg needs a Mac"; exit 1
 fi
 
 # The node wires the reporter into its status loop and its lifetime.
 grep -q 'Sleep: *sleepReporter' cmd/k3sm/node.go && grep -q 'sleepReporter.Run(ctx)' cmd/k3sm/node.go || {
-	echo "B1044: FAIL: cmd/k3sm/node.go does not run the sleep reporter"; exit 1; }
+	echo "node-sleep-assertion: FAIL: cmd/k3sm/node.go does not run the sleep reporter"; exit 1; }
 
 if [ "${K3SM_LAB:-}" = 1 ]; then
 	: "${NODE:?K3SM_LAB=1 needs NODE=<the node name>}"
 	pmset -g assertions | grep 'PreventSystemSleep' | grep -q 'k3sm node: pods are scheduled on this Mac' || {
-		echo "B1044: FAIL: the joined node holds no PreventSystemSleep assertion"; exit 1; }
+		echo "node-sleep-assertion: FAIL: the joined node holds no PreventSystemSleep assertion"; exit 1; }
 	st="$(kubectl get node "$NODE" -o jsonpath='{.status.conditions[?(@.type=="Sleeping")].status}')"
-	[ "$st" = False ] || { echo "B1044: FAIL: node $NODE Sleeping condition is '$st', want False while awake"; exit 1; }
-	echo "B1044: rig leg PASS"
+	[ "$st" = False ] || { echo "node-sleep-assertion: FAIL: node $NODE Sleeping condition is '$st', want False while awake"; exit 1; }
+	echo "node-sleep-assertion: rig leg PASS"
 fi
-echo "B1044: PASS"
+echo "node-sleep-assertion: PASS"

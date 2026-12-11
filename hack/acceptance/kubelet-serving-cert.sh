@@ -339,7 +339,7 @@ else
 		MESH_WD="$LAB_ROOT/mesh"
 		echo "----------------------------------------"
 		echo "LAB tier: booting a MESH-PATH control plane (mutates this Mac's :$LAB_API_PORT/:$LAB_KINE_PORT/:$LAB_KUBELET_PORT listeners)"
-		if lab_boot "$MESH_WD" b213mesh --mesh-ip 127.0.0.1; then
+		if lab_boot "$MESH_WD" serving-cert-mesh --mesh-ip 127.0.0.1; then
 			ladder ok "kubelet-serving-cert.L1  \`k3sm server --mesh-ip 127.0.0.1 --network none\` reached healthz and registered a Ready node serving :$LAB_KUBELET_PORT"
 		else
 			tail -25 "$MESH_WD.log" >&2
@@ -358,7 +358,7 @@ else
 			# --kubelet-preferred-address-types=InternalIP, so a SAN that misses it is
 			# the same broken logs/exec with a different error string.
 			KC="$MESH_WD/bin/kubectl"
-			internal="$("$KC" --kubeconfig "$MESH_WD/k3sm.kubeconfig" get node b213mesh -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
+			internal="$("$KC" --kubeconfig "$MESH_WD/k3sm.kubeconfig" get node serving-cert-mesh -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
 			if [ -n "$internal" ] && grep -qE "IP Address:${internal}\$" <<<"$(openssl x509 -in "$LEAF" -noout -text | tr ',' '\n')"; then
 				ladder ok "kubelet-serving-cert.L3  the presented leaf's SANs cover the registered InternalIP $internal"
 			else
@@ -409,10 +409,10 @@ else
 		# that address by value.
 		SOLO_WD="$LAB_ROOT/solo"
 		echo "LAB tier: booting a SINGLE-NODE control plane (the cluster-CA posture, pinned)"
-		if lab_boot "$SOLO_WD" b213solo; then
+		if lab_boot "$SOLO_WD" serving-cert-solo; then
 			SOLO_LEAF="$LAB_ROOT/kubelet-leaf-solo.pem"
 			SOLO_CA="$SOLO_WD/tls/cluster-ca.crt"
-			solo_internal="$("$SOLO_WD/bin/kubectl" --kubeconfig "$SOLO_WD/k3sm.kubeconfig" get node b213solo -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
+			solo_internal="$("$SOLO_WD/bin/kubectl" --kubeconfig "$SOLO_WD/k3sm.kubeconfig" get node serving-cert-solo -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
 			if presented_leaf "$SOLO_LEAF" && [ -s "$SOLO_CA" ] && [ -n "$solo_internal" ]; then
 				solo_sans="$(openssl x509 -in "$SOLO_LEAF" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^[[:space:]]*IP Address:[[:space:]]*//p' | sort -u)"
 				want_sans="$(printf '%s\n' "$solo_internal" 127.0.0.1 | sort -u)"

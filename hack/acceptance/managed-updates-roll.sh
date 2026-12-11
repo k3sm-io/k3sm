@@ -124,7 +124,7 @@ SELF="$HERE/managed-updates-roll.sh"
 # shellcheck source-path=SCRIPTDIR/../lab source=../lab/lib/tolerations.sh disable=SC1091
 . "$REPO_ROOT/hack/lab/lib/tolerations.sh"
 
-GATE_NAME="B1240"
+GATE_NAME="managed-updates-roll"
 # shellcheck disable=SC2034  # read by the sourced runlog.sh
 MODE="full"
 NS="managed-updates-roll-tracer"
@@ -270,7 +270,7 @@ metadata: {name: managed-updates-roll-scripts, namespace: $1}
 data:
   probe.sh: |
     #!/bin/sh
-    echo "B1240 probe ran"
+    echo "managed-updates-roll probe ran"
 EOF
 }
 
@@ -466,7 +466,7 @@ kw() { rsh "$WORKER" sudo "$K3SM_BIN" "$@"; }
 
 plan() {
 	local row
-	echo "B1240 managed-updates tracer: what a K3SM_LAB=1 run does, in order."
+	echo "managed-updates-roll: what a K3SM_LAB=1 run does, in order."
 	echo "tags: stable $TAG_BASE; candidates $TAG_RC1, $TAG_RC2; final $TAG_FINAL; withdrawn $TAG_W1, $TAG_W2, $TAG_W3"
 	echo "index: http://127.0.0.1:$PORT$INDEX_PATH on the server, forwarded to the worker's loopback"
 	echo "clean start: sudo k3sm stop on each Mac, remove <data root>/updates, assert absent, install, assert recreated"
@@ -749,7 +749,7 @@ elif argv[:1] == ["kubectl"]:
             sys.exit("not found")
         out({"metadata": {"uid": "u"}, "status": {"phase": ph}})
     elif a[:1] == ["logs"]:
-        print("B1240 probe ran")
+        print("managed-updates-roll probe ran")
     elif a[:1] == ["get"] and a[1:2] == ["ns"]:
         print("default")
     elif a[:1] == ["get"] and a[1:2] == ["namespace"]:
@@ -808,7 +808,7 @@ self_test() {
 			bad=1
 		fi
 	}
-	echo "==> B1240 self-test"
+	echo "==> managed-updates-roll self-test"
 	check "$([ "$(tag_ver v0.91.0-rc.1)" = 0.91.0-rc.1 ] && echo ok)" "tag_ver"
 	check "$([ "$(archive_name v0.91.0)" = k3sm_0.91.0_darwin_arm64.tar.gz ] && echo ok)" "archive_name"
 	check "$([ "$(checksums_name v0.91.0-rc.1)" = k3sm_0.91.0-rc.1_checksums.txt ] && echo ok)" "checksums_name"
@@ -1051,7 +1051,7 @@ self_test() {
 	if grep -Eq 'kubectl delete (updates\.|updatepolic)' "$tmp/b-no-updates-row/calls.log"; then check no "a run stopped before any roll deletes no Update or UpdatePolicy"; else check ok "a run stopped before any roll deletes no Update or UpdatePolicy"; fi
 	rm -rf "$tmp"
 
-	if [ "$bad" = 0 ]; then echo "B1240 self-test: green"; else echo "B1240 self-test: RED"; fi
+	if [ "$bad" = 0 ]; then echo "managed-updates-roll self-test: green"; else echo "managed-updates-roll self-test: RED"; fi
 	return "$bad"
 }
 
@@ -1076,13 +1076,13 @@ esac
 
 # ---- lab guard ------------------------------------------------------------------------------
 if [ "${K3SM_LAB:-}" != "1" ]; then
-	echo "B1240 lab gate: SKIP (two Macs). Set K3SM_LAB=1 and name the rig to run it; this is NOT a pass."
+	echo "managed-updates-roll lab gate: SKIP (two Macs). Set K3SM_LAB=1 and name the rig to run it; this is NOT a pass."
 	exit 2
 fi
 
 # ---- preconditions (exit 2, the rig untouched) --------------------------------------------
 refuse() {
-	echo "B1240 lab gate: REFUSED: $*" >&2
+	echo "managed-updates-roll lab gate: REFUSED: $*" >&2
 	exit 2
 }
 for v in K3SM_MANAGED_UPDATES_ROLL_SERVER_SSH K3SM_MANAGED_UPDATES_ROLL_WORKER_SSH K3SM_MANAGED_UPDATES_ROLL_SERVER_LAN K3SM_MANAGED_UPDATES_ROLL_SERVER_WORK K3SM_MANAGED_UPDATES_ROLL_WORKER_WORK K3SM_MANAGED_UPDATES_ROLL_SETS; do
@@ -1283,7 +1283,7 @@ build_set() {
 for s in main $ALL_TAGS; do
 	build_set "$s" || {
 		emit_run_log_verdict FAIL | tee -a "$RUNLOG"
-		echo "B1240 lab gate: REFUSED: could not build the $s set; the rig was not touched" >&2
+		echo "managed-updates-roll lab gate: REFUSED: could not build the $s set; the rig was not touched" >&2
 		exit 2
 	}
 done
@@ -1738,7 +1738,7 @@ run_probes() {
 			case "$ph" in Succeeded | Failed) break ;; esac
 			sleep "$POLL"
 		done
-		if [ "$ph" != Succeeded ] || ! kc logs "$pod" -n "$NS" </dev/null 2>/dev/null | grep -q 'B1240 probe ran'; then
+		if [ "$ph" != Succeeded ] || ! kc logs "$pod" -n "$NS" </dev/null 2>/dev/null | grep -q 'managed-updates-roll probe ran'; then
 			uid="$(kc get pod "$pod" -n "$NS" -o json </dev/null 2>/dev/null | J 'd["metadata"]["uid"]')" || uid=""
 			kc get events -n "$NS" --field-selector "involvedObject.uid=$uid" -o wide </dev/null >"$EVIDENCE/pods/$pod.events.txt" 2>&1 || true
 			log "the probe on $n ended '$ph' ($EVIDENCE/pods/$pod.events.txt)"

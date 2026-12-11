@@ -95,7 +95,7 @@ func dnsEnvKeys(c *runtimev1.Container) []string {
 	return out
 }
 
-// TestToPodBoxDNSPolicyNoneInjectsCustomConfig pins B20b step 3 on the native
+// TestToPodBoxDNSPolicyNoneInjectsCustomConfig pins step 3 of the dnspolicy-none gate on the native
 // path: a dnsPolicy None pod's own spec.dnsConfig reaches every container of the
 // box the runtime receives as the shim's exclusive-mode env, Default still
 // injects nothing, ClusterFirst is unchanged, a mixed v4/v6 list runs on the v4
@@ -452,7 +452,7 @@ func (g *guestDNSRecorder) recorded() []netv1.DNSConfig {
 	return slices.Clone(g.cfgs)
 }
 
-// TestPodDNSConfigNoneFeedsGuestResolvConf pins B20b step 3 on the vm path: the
+// TestPodDNSConfigNoneFeedsGuestResolvConf pins step 3 of the dnspolicy-none gate on the vm path: the
 // config handed to SetupGuest for a vm dnsPolicy None pod is the pod's own (its
 // nameservers, no ClusterDNSIP), so the guest's resolv.conf names the pod's IPv4
 // nameservers; and an all-IPv6 None vm pod is refused before an address is drawn.

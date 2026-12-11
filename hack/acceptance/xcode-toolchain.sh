@@ -54,7 +54,7 @@
 #      be run; K3SM_XCODE_TOOLCHAIN_NODE (default k3sm-<LocalHostName>); K3SM_XCODE_TOOLCHAIN_NAMESPACE (default
 #      k3sm-xcode-toolchain); K3SM_XCODE_TOOLCHAIN_TIMEOUT (default 600).
 set -u
-GATE_NAME=B264
+GATE_NAME=xcode-toolchain
 if ! xcode-select -p >/dev/null 2>&1; then
 	echo "SKIP (xcode-select absent) — NOT a pass"
 	[ "${K3SM_LAB:-}" = "1" ] && exit 1

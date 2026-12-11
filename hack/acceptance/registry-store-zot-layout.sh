@@ -34,23 +34,23 @@ done
 cd "$K3SM_ROOT"
 export CGO_ENABLED=1
 for f in pkg/ociregistry/store/testdata/zot-v2.1.22.tar.gz hack/capture-zot-layout.sh; do
-	[ -e "$f" ] || { echo "B1017: FAIL: $f is missing"; exit 1; }
+	[ -e "$f" ] || { echo "registry-store-zot-layout: FAIL: $f is missing"; exit 1; }
 done
 
 out="$(go test -race -count=1 -v -run '^(TestStoreReadsZotLayout|TestStoreRoundTripMatchesZot)$' ./pkg/ociregistry/store/ 2>&1)" || {
-	printf '%s\n' "$out"; echo "B1017: FAIL: store tests"; exit 1; }
+	printf '%s\n' "$out"; echo "registry-store-zot-layout: FAIL: store tests"; exit 1; }
 printf '%s\n' "$out" | grep -E '^(--- |ok|PASS)'
 # A test that does not run is not a pass.
 for t in TestStoreReadsZotLayout TestStoreRoundTripMatchesZot; do
-	grep -q -- "--- PASS: $t " <<<"$out" || { echo "B1017: FAIL: $t did not run"; exit 1; }
+	grep -q -- "--- PASS: $t " <<<"$out" || { echo "registry-store-zot-layout: FAIL: $t did not run"; exit 1; }
 done
-go test -race -count=1 ./pkg/ociregistry/ref/ ./pkg/ociregistry/store/ || { echo "B1017: FAIL: package tests"; exit 1; }
+go test -race -count=1 ./pkg/ociregistry/ref/ ./pkg/ociregistry/store/ || { echo "registry-store-zot-layout: FAIL: package tests"; exit 1; }
 
 if [ -n "$zot" ]; then
-	tmp="$(mktemp -d "${TMPDIR:-/tmp}/b1017.XXXXXX")"
+	tmp="$(mktemp -d "${TMPDIR:-/tmp}/registry-store-zot-layout.XXXXXX")"
 	trap 'rm -rf "$tmp"' EXIT
 	K3SM_STORE_ROUNDTRIP_OUT="$tmp/work" go test -count=1 -run '^TestStoreRoundTripMatchesZot$' ./pkg/ociregistry/store/ >/dev/null ||
-		{ echo "B1017: FAIL: round trip"; exit 1; }
-	hack/capture-zot-layout.sh --zot "$zot" --serve-check "$tmp/work/registry" || { echo "B1017: FAIL: zot did not serve the store"; exit 1; }
+		{ echo "registry-store-zot-layout: FAIL: round trip"; exit 1; }
+	hack/capture-zot-layout.sh --zot "$zot" --serve-check "$tmp/work/registry" || { echo "registry-store-zot-layout: FAIL: zot did not serve the store"; exit 1; }
 fi
-echo "B1017: PASS"
+echo "registry-store-zot-layout: PASS"

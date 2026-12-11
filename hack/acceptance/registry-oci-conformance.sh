@@ -104,7 +104,7 @@ RELEASE_BUILDS=hack/release/stage.sh
 PASS=0; FAIL=0
 ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "FAIL  $2"; FAIL=$((FAIL+1)); fi; }
 finish() {
-	echo "B1021: $PASS passed, $FAIL failed"
+	echo "registry-oci-conformance: $PASS passed, $FAIL failed"
 	[ "$FAIL" = 0 ]
 }
 

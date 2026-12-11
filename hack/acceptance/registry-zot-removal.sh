@@ -173,7 +173,7 @@ else
 fi
 
 if [ "$fails" -ne 0 ]; then
-	echo "B1024: $fails failed"
+	echo "registry-zot-removal: $fails failed"
 	exit 1
 fi
-echo "B1024: the zot child is gone from the build, the payload and the locks: ok"
+echo "registry-zot-removal: the zot child is gone from the build, the payload and the locks: ok"

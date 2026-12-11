@@ -24,7 +24,7 @@
 #
 # Usage:  hack/acceptance/root-updater-security-probe.sh
 #   K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE  evidence dir (default: the nearest k3sm-io.scratch above the
-#                  repo, B995-evidence-<local date>)
+#                  repo, root-updater-security-probe-evidence-<local date>)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
@@ -51,14 +51,14 @@ scratch_root() {
 }
 if [ -z "${K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE:-}" ]; then
 	SCR="$(scratch_root)" || { echo "FAIL: no k3sm-io.scratch above $K3SM_ROOT; set K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE"; exit 1; }
-	K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE="$SCR/B995-evidence-$(date +%Y-%m-%d)"
+	K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE="$SCR/root-updater-security-probe-evidence-$(date +%Y-%m-%d)"
 fi
 E="$K3SM_ROOT_UPDATER_SECURITY_PROBE_EVIDENCE"
 mkdir -p "$E"
 DL="$E/dl"; WORK="$E/work"; MNT="$E/mnt"
 LOG="$E/run-$(date -u +%Y%m%dT%H%M%SZ).log"
 FINDINGS="$E/findings.txt"
-PROBE="$WORK/B995-probe"
+PROBE="$WORK/security-probe"
 ATTACHED=0
 
 cleanup() {
@@ -155,7 +155,7 @@ note "owed (attended, network off; the plan's questions b, c and e): the offline
 note "host: macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m), run as uid $(id -u) from a login session (not a LaunchDaemon)"
 
 {
-	echo "---- B995 findings ----"
+	echo "---- root-updater-security-probe findings ----"
 	printf '%s\n' "${F[@]}"
 	echo "verdict: $([ "$FAIL" = 0 ] && echo PASS || echo FAIL)"
 	echo "---- end ----"

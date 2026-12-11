@@ -38,12 +38,12 @@ cd "$K3SM_ROOT"
 export CGO_ENABLED=1
 test=TestManifestHeadTouchIsBounded
 out="$(go test -race -count=1 -v -run "^(${test}|TestTouchFailsIsBounded)\$" ./pkg/ociregistry/api/ 2>&1)" || {
-	printf '%s\n' "$out"; echo "B1124: FAIL: named tests"; exit 1; }
+	printf '%s\n' "$out"; echo "registry-head-gc-write: FAIL: named tests"; exit 1; }
 printf '%s\n' "$out" | grep -E '^(--- |    --- |ok|PASS)'
 # A test that does not run is not a pass, and every case must run.
 for t in "$test" TestTouchFailsIsBounded; do
-	printf '%s\n' "$out" | grep -q -- "^--- PASS: $t " || { echo "B1124: FAIL: $t did not run"; exit 1; }
+	printf '%s\n' "$out" | grep -q -- "^--- PASS: $t " || { echo "registry-head-gc-write: FAIL: $t did not run"; exit 1; }
 done
 n="$(printf '%s\n' "$out" | grep -c -- "^    --- PASS: $test/" || true)"
-[ "$n" -eq 8 ] || { echo "B1124: FAIL: $test ran $n cases, want 8"; exit 1; }
-echo "B1124: PASS"
+[ "$n" -eq 8 ] || { echo "registry-head-gc-write: FAIL: $test ran $n cases, want 8"; exit 1; }
+echo "registry-head-gc-write: PASS"

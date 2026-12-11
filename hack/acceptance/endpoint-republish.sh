@@ -14,7 +14,7 @@
 #
 # The fix is three pieces, and this gate is their ladder:
 #
-#   B1  an additive bootstrap verb, POST /v1-k3sm/mesh/endpoint, authenticated by
+#   1.  an additive bootstrap verb, POST /v1-k3sm/mesh/endpoint, authenticated by
 #       the NODE'S OWN CLIENT CERTIFICATE. Not the join token: that is TTL-bounded
 #       (24 h by default), so a refresh gated on it would stop working after a day
 #       and silently restore the staleness. The listener therefore gains
@@ -22,10 +22,10 @@
 #       because /join, /cacert and /server-bootstrap are reached by nodes that hold
 #       no certificate yet. Optional mTLS mistaken for enforced mTLS is a recurring
 #       vulnerability class, which is why the whole security table is pinned.
-#   B2  meshEndpointRefresher: a 30 s loop (darwin-net's meshResyncPeriod) on BOTH
+#   2.  meshEndpointRefresher: a 30 s loop (darwin-net's meshResyncPeriod) on BOTH
 #       roles that re-derives and republishes, DEBOUNCED — two consecutive
 #       identical derivations, so an interface flap cannot stomp a good endpoint.
-#   B3  serverMeshEndpoint switched to the tunnel-EXCLUDING interface scan. At
+#   3.  serverMeshEndpoint switched to the tunnel-EXCLUDING interface scan. At
 #       bring-up the mesh utun does not exist, so the old scan was harmless by
 #       accident; re-derived every 30 s with the device up, it would publish this
 #       node's own mesh /32 — the one address an un-joined peer cannot route to.

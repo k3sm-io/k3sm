@@ -73,7 +73,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 SELF="$HERE/memory-pressure-lab.sh"
-GATE_NAME="B46"
+GATE_NAME="memory-pressure"
 PENDING_TEXT="LAB-PENDING: not a pass"
 
 LEG="all"

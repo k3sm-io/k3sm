@@ -55,7 +55,7 @@ run() {
 	( cd "$K3SM_ROOT" && go test -race -count=1 -run "$re" "$pkg" >/dev/null 2>&1 ) && echo ok || echo no
 }
 
-echo "==> B1382 acceptance (model metadata for k3sm model ls)"
+echo "==> model-metadata acceptance (model metadata for k3sm model ls)"
 
 b0=ok
 bash -n "$SELF" || b0=no
@@ -63,7 +63,7 @@ for f in pkg/modelpack/modelpack.go cmd/k3sm/model.go; do [ -f "$K3SM_ROOT/$f" ]
 [ -n "$(ls -A "$K3SM_ROOT/pkg/modelpack/testdata/fuzz/FuzzReadModelConfig" 2>/dev/null)" ] || b0=no
 ladder "$b0" "model-metadata.0  gate parses (bash -n), the sources exist, the fuzz seeds are committed"
 if [ "$b0" != ok ]; then
-	echo "B1382: $PASS passed, $FAIL failed, $PENDING pending" >&2
+	echo "model-metadata: $PASS passed, $FAIL failed, $PENDING pending" >&2
 	exit 1
 fi
 
@@ -74,6 +74,6 @@ ladder "$(run ./pkg/modelpack/ FuzzReadModelConfig)" "model-metadata.4  modelpac
 ladder "$(run ./cmd/k3sm/ TestModelLsPrintsNoControlBytes TestModelLsStopsAtTheCap)" "model-metadata.5  model ls: no control bytes printed; the listing is bounded"
 
 echo "----------------------------------------"
-echo "B1382: $PASS passed, $FAIL failed, $PENDING pending"
+echo "model-metadata: $PASS passed, $FAIL failed, $PENDING pending"
 [ "$FAIL" = 0 ] || exit 1
-[ "$PENDING" = 0 ] || { echo "B1382: PENDING: not a pass" >&2; exit 3; }
+[ "$PENDING" = 0 ] || { echo "model-metadata: PENDING: not a pass" >&2; exit 3; }

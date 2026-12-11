@@ -32,12 +32,12 @@ export CGO_ENABLED=1
 
 # One parser: prune.go reads through the store, never the filesystem.
 if grep -nE '"(os|io/fs|path/filepath|regexp)"|index\.json"|"blobs"' pkg/registrysvc/prune.go; then
-	echo "B1023: FAIL: prune.go reads the layout itself"; exit 1
+	echo "image-prune-via-store: FAIL: prune.go reads the layout itself"; exit 1
 fi
-grep -q 'store.OpenReader' pkg/registrysvc/prune.go || { echo "B1023: FAIL: prune.go does not read through the store"; exit 1; }
+grep -q 'store.OpenReader' pkg/registrysvc/prune.go || { echo "image-prune-via-store: FAIL: prune.go does not read through the store"; exit 1; }
 
 out="$(go test -race -count=1 -v -run '^TestPruneThroughTheStore$' ./pkg/registrysvc/ 2>&1)" || {
-	printf '%s\n' "$out"; echo "B1023: FAIL: prune tests"; exit 1; }
+	printf '%s\n' "$out"; echo "image-prune-via-store: FAIL: prune tests"; exit 1; }
 printf '%s\n' "$out" | grep -E '^(--- |    --- |ok|PASS)'
 # A test that does not run is not a pass.
 for t in 'TestPruneThroughTheStore' \
@@ -46,11 +46,11 @@ for t in 'TestPruneThroughTheStore' \
 	'TestPruneThroughTheStore/planning_writes_nothing' \
 	'TestPruneThroughTheStore/a_planned_digest_tagged_or_re-pushed_before_its_delete_is_re-checked_out' \
 	'TestPruneThroughTheStore/a_prune_concurrent_with_a_push_does_not_lose_the_pushed_tag'; do
-	grep -q -- "--- PASS: $t" <<<"$out" || { echo "B1023: FAIL: $t did not run"; exit 1; }
+	grep -q -- "--- PASS: $t" <<<"$out" || { echo "image-prune-via-store: FAIL: $t did not run"; exit 1; }
 done
 out="$(go test -race -count=1 -v -run '^TestImagePruneRechecksEachPlannedDigestBeforeItsDelete$' ./cmd/k3sm/ 2>&1)" || {
-	printf '%s\n' "$out"; echo "B1023: FAIL: prune re-check test"; exit 1; }
+	printf '%s\n' "$out"; echo "image-prune-via-store: FAIL: prune re-check test"; exit 1; }
 grep -q -- '--- PASS: TestImagePruneRechecksEachPlannedDigestBeforeItsDelete' <<<"$out" || {
-	echo "B1023: FAIL: TestImagePruneRechecksEachPlannedDigestBeforeItsDelete did not run"; exit 1; }
-go test -race -count=1 ./pkg/registrysvc/ ./pkg/ociregistry/store/ || { echo "B1023: FAIL: package tests"; exit 1; }
-echo "B1023: PASS"
+	echo "image-prune-via-store: FAIL: TestImagePruneRechecksEachPlannedDigestBeforeItsDelete did not run"; exit 1; }
+go test -race -count=1 ./pkg/registrysvc/ ./pkg/ociregistry/store/ || { echo "image-prune-via-store: FAIL: package tests"; exit 1; }
+echo "image-prune-via-store: PASS"

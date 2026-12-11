@@ -18,7 +18,7 @@ K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 [ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
 
 cd "$K3SM_ROOT"
-fail() { echo "B1025: FAIL: $1"; exit 1; }
+fail() { echo "registry-docs: FAIL: $1"; exit 1; }
 
 if grep -rniE '\bzot\b' docs/DESIGN.md docs/user README.md; then
 	fail "a doc still names zot"
@@ -35,4 +35,4 @@ grep -qi "registry" README.md || fail "README.md does not mention the registry"
 unrel="$(awk '/^## Unreleased/{f=1;next} /^## /{f=0} f' CHANGELOG.md)"
 grep -qi "registry" <<<"$unrel" && grep -qi "k3sm's own" <<<"$unrel" ||
 	fail "CHANGELOG.md Unreleased has no entry saying the registry is k3sm's own"
-echo "B1025: PASS"
+echo "registry-docs: PASS"
