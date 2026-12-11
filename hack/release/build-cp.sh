@@ -120,9 +120,9 @@ STAMP_NAME="BUILD-STAMP"
 #
 # <version> is the version the module LANDS at after the re-vendor: the first
 # version that fixes its findings, or higher where another raise requires more
-# (x/net v0.62.0 requires x/crypto v0.58.0 and x/text v0.43.0, so those two are
-# listed at the versions they land at; it also requires x/sys v0.49.0 and x/term
-# v0.47.0, which carry no reachable finding and so arrive as pulled-in changes,
+# (x/net v0.64.0 requires x/crypto v0.60.0 and x/text v0.44.0, so those two are
+# listed at the versions they land at; it also requires x/sys v0.50.0 and x/term
+# v0.48.0, which carry no reachable finding and so arrive as pulled-in changes,
 # not raises; the OpenTelemetry raises likewise pull in otel/metric, otel/log,
 # otel/sdk/metric and the modules they require, recorded in the stamp's vendor
 # lines). The re-vendor refuses any other landing.
@@ -140,9 +140,9 @@ go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.47.0 2026-10-02T08:10:46Z G
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.47.0 2026-10-02T08:10:46Z GO-2026-6505
 go.opentelemetry.io/otel/sdk v1.47.0 2026-10-02T08:10:46Z GO-2026-6505,GO-2026-6974
 go.opentelemetry.io/otel/trace v1.47.0 2026-10-02T08:10:46Z GO-2026-6974
-golang.org/x/crypto v0.58.0 2026-10-09T16:24:17Z GO-2026-6303,GO-2026-6354,GO-2026-6355
-golang.org/x/net v0.62.0 2026-10-27T19:00:16Z GO-2026-6603,GO-2026-6610,GO-2026-6611,GO-2026-6612,GO-2026-6617,GO-2026-6860,GO-2026-6866
-golang.org/x/text v0.43.0 2026-10-09T15:18:32Z GO-2026-6629
+golang.org/x/crypto v0.60.0 2026-12-04T22:11:39Z GO-2026-6303,GO-2026-6354,GO-2026-6355
+golang.org/x/net v0.64.0 2026-12-08T21:49:24Z GO-2026-6603,GO-2026-6610,GO-2026-6611,GO-2026-6612,GO-2026-6617,GO-2026-6860,GO-2026-6866,GO-2026-7051,GO-2026-7052
+golang.org/x/text v0.44.0 2026-11-09T16:29:39Z GO-2026-6629
 google.golang.org/grpc v1.83.2 2026-08-25T15:47:16Z GO-2026-6348,GO-2026-6441,GO-2026-6443"
 
 # The cooldown exemptions: a version, raised or pulled in, that may be adopted
@@ -156,7 +156,8 @@ google.golang.org/grpc v1.83.2 2026-08-25T15:47:16Z GO-2026-6348,GO-2026-6441,GO
 # neither raises nor pulls in (stale): an exemption is removed when it stops
 # being needed, never left to cover a later change. Each entry is reviewed like
 # the code it lets in.
-EXEMPT=""
+EXEMPT="golang.org/x/crypto v0.60.0 2026-12-18 security fix: required by golang.org/x/net v0.64.0, which fixes GO-2026-7051 and GO-2026-7052
+golang.org/x/net v0.64.0 2026-12-22 security fix: GO-2026-7051 and GO-2026-7052 in idna"
 
 # The modules the re-vendor is expected to drop from vendor/modules.txt, one per
 # line: <module> <vendored version> <the raise that drops it>. Any other removal

@@ -21,8 +21,9 @@
 #                       the suite's junit.xml into <report-dir>. No network:
 #                       both processes run under a loopback-only sandbox (see
 #                       confine below for what is proved before they start).
-#   regen               rewrite go.mod.txt and go.sum.txt from PIN with
-#                       `go mod tidy`; then run hack/verify-deps.sh --update.
+#   regen               rewrite go.mod.txt and go.sum.txt from PIN, the
+#                       OVERRIDES below and `go mod tidy`; then run
+#                       hack/verify-deps.sh --update.
 #
 # The run's credential: a 32-byte random secret for the k3sm principal, minted
 # from /dev/urandom into a 0600 file in a 0700 run directory. The server reads
@@ -50,6 +51,16 @@ OUT_ROOT="$HERE/.ociconformance"
 # commit the repository's v1.1.1 release tag names (a139cc4, 2025-01-23).
 MODULE=github.com/opencontainers/distribution-spec/conformance
 PIN=v0.0.0-20250123160558-a139cc423184
+
+# OVERRIDES raises transitive modules above what the suite's pin selects,
+# applied with `go get` before the regen's tidy, so a regen keeps them. Each
+# entry is the lowest version that clears a govulncheck finding; drop an entry
+# once the pin selects that version (or newer) on its own.
+#   golang.org/x/net v0.64.0: GO-2026-7051 and GO-2026-7052 (idna); the pin
+#   selects v0.33.0. It moves x/sys and x/text with it.
+OVERRIDES=(
+	golang.org/x/net@v0.64.0
+)
 
 # The run's namespaces.
 NAMESPACE=conformance/main
@@ -114,6 +125,7 @@ regen() {
 	gover="$(sed -n 's/^go //p' "$WRAPPER/go.mod.txt")"
 	printf 'module k3sm.io/ociconformance-child\n\ngo %s\n\nrequire %s %s\n' "$gover" "$MODULE" "$PIN" >"$work/go.mod"
 	cp "$WRAPPER/wrapper.go.txt" "$work/wrapper.go"
+	(cd "$work" && GOWORK=off GOFLAGS=-mod=mod go get "${OVERRIDES[@]}") || die "go get of the overrides failed"
 	(cd "$work" && GOWORK=off go mod tidy) || die "go mod tidy failed"
 	cp "$work/go.mod" "$WRAPPER/go.mod.txt"
 	cp "$work/go.sum" "$WRAPPER/go.sum.txt"

@@ -598,12 +598,13 @@ const (
 	KineMarkerName = "kine.version"
 	// kineBuildVariant records HOW the pinned kine child was built. "nocgo" is
 	// CGO_ENABLED=0 against kine's pure-Go modernc.org/sqlite backend
-	// (pkg/drivers/sqlite/sqlite_nocgo.go, //go:build !cgo); "+p7" is the carried
+	// (pkg/drivers/sqlite/sqlite_nocgo.go, //go:build !cgo); "+p8" is the carried
 	// patch set: kinePatches (kinepatch.go: migrate-scan-in-order and
 	// compact-commit-returns-error) plus the requirement raises of
-	// internal/childreq (golang.org/x/net v0.62.0 with the golang.org/x/crypto,
+	// internal/childreq (golang.org/x/net v0.64.0 with the golang.org/x/crypto,
 	// x/sys, x/term, x/text and x/sync it requires, github.com/klauspost/compress
-	// v1.20.2, and the go.opentelemetry.io/otel family at v1.47.0). p7 is p6 with
+	// v1.20.2, and the go.opentelemetry.io/otel family at v1.47.0). p8 is p7 with
+	// x/net raised from v0.62.0 to v0.64.0 and those five moved with it. p7 is p6 with
 	// otel, otel/metric, otel/sdk and otel/trace raised from v1.46.0 to v1.47.0 and
 	// otel/log v1.47.0 added; p6 is p4's source patches with x/net raised from
 	// v0.60.0 to v0.62.0; p3 was p4 without compact-commit-returns-error, p2 raised x/net
@@ -620,7 +621,7 @@ const (
 	// behaves differently on disk and links different dependencies. Changing the
 	// patch set changes the "+p" suffix, which is what makes every already-staged kine
 	// (and every node seeding from an older payload) re-stage the patched build.
-	kineBuildVariant = "nocgo+p7"
+	kineBuildVariant = "nocgo+p8"
 )
 
 // kinePath / kineMarkerPath name the staged kine binary and its version marker in a

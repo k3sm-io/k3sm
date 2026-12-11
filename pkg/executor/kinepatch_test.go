@@ -108,6 +108,7 @@ var kinePatchSetHistory = map[string]string{
 	"nocgo+p5": "14db0c216afa353618c5548f54f1df1161e7559ba6748b44af811bdbe17e7f56",
 	"nocgo+p6": "121ae7c6e733c7c140effda0fe5980037102274184aba16ffc088d6522ed5d4d",
 	"nocgo+p7": "b89f590848a142b94d67d204cf415162b46d981833f3f13c10283138c81aa7c8",
+	"nocgo+p8": "a4108ce089a043e6b487aad00537937c482aa6eb4b5262d87829eb952a5cca47",
 }
 
 // TestKinePatchSetIsMarked pins the link between the carried patches and the staging
