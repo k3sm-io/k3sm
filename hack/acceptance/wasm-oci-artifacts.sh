@@ -86,5 +86,5 @@ ladder "$(run "$runtimed" ./pkg/artifact/ TestWasmArtifactRefusesNonWasmLayer)" 
 echo "----------------------------------------"
 echo "wasm-oci-artifacts: $PASS passed, $FAIL failed, $PENDING pending"
 if [ "$FAIL" != 0 ]; then exit 1; fi
-if [ "$PENDING" != 0 ]; then echo "wasm-oci-artifacts: PENDING: not a pass" >&2; exit 3; fi
+if [ "$PENDING" != 0 ]; then echo "wasm-oci-artifacts: LAB-PENDING: not a pass ($PENDING listed test(s) not in the tree yet)" >&2; exit 3; fi
 exit 0

@@ -77,4 +77,4 @@ ladder "$(run ./pkg/mlx/operator/ TestResolvesArtifactDigestOncePerGeneration)" 
 echo "----------------------------------------"
 echo "model-oci-artifacts: $PASS passed, $FAIL failed, $PENDING pending"
 [ "$FAIL" = 0 ] || exit 1
-[ "$PENDING" = 0 ] || { echo "model-oci-artifacts: PENDING: not a pass" >&2; exit 3; }
+[ "$PENDING" = 0 ] || { echo "model-oci-artifacts: LAB-PENDING: not a pass ($PENDING listed test(s) not in the tree yet)" >&2; exit 3; }

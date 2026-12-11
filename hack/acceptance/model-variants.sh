@@ -98,7 +98,7 @@ check() {
 	echo "model-variants: $PASS passed, $FAIL failed, $PENDING pending"
 	local rc
 	rc="$(verdict "$PASS" "$FAIL" "$PENDING")"
-	[ "$rc" != 3 ] || echo "model-variants: PENDING: not a pass" >&2
+	[ "$rc" != 3 ] || echo "model-variants: LAB-PENDING: not a pass ($PENDING listed test(s) not in the tree yet)" >&2
 	exit "$rc"
 }
 
