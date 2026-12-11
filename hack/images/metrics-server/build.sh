@@ -78,16 +78,19 @@ MS_COMMIT="df0ca06314dd3b367974d01bf3f9f6f3921256bf"
 MS_H1="h1:nlqqZ2H0Xfko8eJC/1qaNVVT17hu4rxndkOi22KTZ4w="
 MS_EPOCH="2026-07-13T09:28:19Z"
 # The x/net the graph moves to: upstream v0.9.0 links v0.56.0, which carries
-# HTTP/2 server advisories reachable on the serving port.
-MS_XNET="v0.60.0"
+# HTTP/2 server advisories reachable on the serving port; v0.64.0 also fixes
+# GO-2026-7051 (idna, reached through the kubelet scrape) and GO-2026-7052.
+MS_XNET="v0.64.0"
 # The security fixes the graph also takes, each at the lowest version that fixes
 # every advisory open against upstream v0.9.0's own version: grpc for
 # GHSA-hrxh-6v49-42gf, GHSA-2v4p-qf9q-27wj, GHSA-vp52-pcj8-j9qc and
 # GHSA-qc2q-p7wx-3px3; cel-go for GHSA-gcjh-h69q-9w9g (GO-2026-6094, fixed only
 # in v0.30.0; v0.29.x is still affected); otel/sdk and the two
-# otlptrace exporters for GHSA-8wmf-6v46-5gfg. Minimal version selection moves
-# otel, otel/metric, otel/trace, otlp proto, go-logr/logr and genproto with them.
-MS_FIXES="google.golang.org/grpc@v1.83.2 github.com/google/cel-go@v0.30.0 go.opentelemetry.io/otel/sdk@v1.45.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.45.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.45.0"
+# otlptrace exporters for GHSA-8wmf-6v46-5gfg (v1.45.0); otel and otel/sdk at
+# v1.47.0 for GO-2026-6975 and GO-2026-6974 (baggage parsing on the serving
+# path), leaving the exporters at v1.45.0. Minimal version selection moves
+# otel/metric, otel/trace, otlp proto, go-logr/logr and genproto with them.
+MS_FIXES="google.golang.org/grpc@v1.83.2 github.com/google/cel-go@v0.30.0 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.45.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.45.0"
 # The version marker's variant: a pure-Go build over the patched graph.
 MS_VARIANT="nocgo+xnet-$MS_XNET"
 # The tag the operator pushes; consumers pin the digest image.yaml records.

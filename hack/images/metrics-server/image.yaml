@@ -12,17 +12,17 @@
 # records new digests sets published: false until the operator pushes it,
 # makes it public and re-derives the digest from the published artifact.
 image:
-  ref: ghcr.io/k3sm-io/metrics-server@sha256:6fac8d3b40e13eed21a57101083ce9a7ebbb7d136e946deec1b6511c11620005
+  ref: ghcr.io/k3sm-io/metrics-server@sha256:a3403b2fe59832e0f5106c867cbaf30d6cec2c8585e2a6fafa66e77563113667
   tag: ghcr.io/k3sm-io/metrics-server:v0.9.0
   index: ""
   platforms:
-    darwin/arm64: sha256:6fac8d3b40e13eed21a57101083ce9a7ebbb7d136e946deec1b6511c11620005
+    darwin/arm64: sha256:a3403b2fe59832e0f5106c867cbaf30d6cec2c8585e2a6fafa66e77563113667
 source:
   module: sigs.k8s.io/metrics-server
   version: v0.9.0
   commit: df0ca06314dd3b367974d01bf3f9f6f3921256bf
   sum: h1:nlqqZ2H0Xfko8eJC/1qaNVVT17hu4rxndkOi22KTZ4w=
 build:
-  toolchain: go1.27.2
-  binarySHA256: d74ef5d915702321561b687c1776e5d44e59f872b1672d240e45b062a93d0ea8
+  toolchain: go1.27.5
+  binarySHA256: b5b8e12d16c79ce778942e7c48e92fd6151439afdc9252a98ce3fc5f4f4fc217
 published: true
