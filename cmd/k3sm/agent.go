@@ -182,7 +182,8 @@ func agentTerminal(ctx context.Context, b *crashBreaker, logger *slog.Logger, er
 // and only re-publishes this node's wireguard endpoint — no token, no re-issued
 // certificates. Both paths converge on the same mesh bring-up, the same
 // node-local datapath and the same Virtual Kubelet registration; the mesh
-// bring-up (root utun) and the live two-Mac round-trip are the K3SM_LAB gate.
+// bring-up (root utun) and the live two-Mac round-trip run only in the integration test that needs two
+// Macs (K3SM_LAB=1).
 //
 // It is a thin wrapper around agentStart because of what an agent's start
 // failure has to leave behind. This daemon backs off instead of exiting, so
@@ -281,12 +282,12 @@ func refuseAgentOnServerMac(sys install.PlistReader) error {
 // netdProbeGrace and netdProbeInterval bound the wait for the root netd helper
 // at the top of an agent start.
 //
-// A worker dials the helper socket before it does anything else, and on
-// 2026-09-17 an install bootstrapped io.k3sm.netd and io.k3sm.agent 24ms apart:
-// the agent's dial failed with "no such file", the start was recorded as a
-// bring-up failure, and launchd's own throttle brought it back ten seconds
-// later against a netd that was by then listening. The cluster was fine; the
-// record was not, and `k3sm install` reads that record to decide whether this
+// A worker dials the helper socket before it does anything else, and an
+// install bootstraps io.k3sm.netd and io.k3sm.agent moments apart: the agent's
+// dial can fail with "no such file", the start would be recorded as a
+// bring-up failure, and launchd's own throttle would bring it back ten seconds
+// later against a netd that is by then listening. The cluster is fine; the
+// record is not, and `k3sm install` reads that record to decide whether this
 // node joined.
 //
 // `k3sm install` now waits for the socket before it starts this daemon
@@ -1025,7 +1026,7 @@ type meshWatch interface {
 // the selected backend's Down releases:
 //
 //   - direct mode (WGDevice): the per-peer kernel routes are deleted, the
-//     io.k3sm.mesh pf anchor an older release loaded is flushed (nothing loads it
+//     a leftover io.k3sm.mesh pf anchor is flushed (nothing loads it
 //     now), the mesh-egress alias is removed
 //     and the wireguard utun is closed;
 //   - helper mode (netdDevice): a RemoveMesh to the root netd daemon, which owns
@@ -1114,12 +1115,11 @@ var activeMeshSeam = productionMeshSeam
 // server peer alone, waits for a live LIST, and hands that list to in.onLivePeers
 // so the seed the NEXT start reads is this start's, not the original join's.
 //
-// It RETURNS a teardown handle, and that return is the point. Nothing used to hold
-// the mesh, so the only Close was the last act of the watcher goroutine — which
-// runs after ctx is already cancelled and therefore races process death: on a
-// SIGTERM the process could exit with the per-peer routes still
-// installed. A caller now defers this handle, so the teardown completes BEFORE it
-// returns; the watcher's Close remains as the fallback for a path that never
+// It RETURNS a teardown handle, and that return is the point. The watcher goroutine's
+// Close is the last act of that goroutine, which runs after ctx is already
+// cancelled and therefore races process death: on a SIGTERM the process could
+// exit with the per-peer routes still installed. A caller defers this handle, so
+// the teardown completes BEFORE it returns; the watcher's Close remains as the fallback for a path that never
 // reaches the deferred call.
 func bringUpMesh(ctx context.Context, in meshBringUp, mode hostnet.Mode, logger *slog.Logger) (meshTeardown, error) {
 	self, err := netip.ParsePrefix(in.podCIDR)

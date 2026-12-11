@@ -72,11 +72,10 @@ func hostAliasOps(mode hostnet.Mode) meshAliasOps {
 //
 // It exists because the apiserver binds --mesh-ip as its secure serving address
 // while the only thing that ever plumbed that address was mesh.Start, several
-// bring-up steps LATER. The first real `--mesh-ip 100.64.0.1` boot therefore died
-// with `listen tcp 100.64.0.1:6444: bind: can't assign requested address`, and a
-// human had to `ifconfig lo0 alias 100.64.0.1/32` by hand to get past it.
-// Earlier hardware runs had masked it by booting with --mesh-ip 127.0.0.1, an address
-// every host already answers on.
+// bring-up steps LATER. A `--mesh-ip 100.64.0.1` boot would therefore die
+// with `listen tcp 100.64.0.1:6444: bind: can't assign requested address` unless
+// the address were aliased on lo0 first. --mesh-ip 127.0.0.1 never needs the
+// alias: every host already answers on it.
 //
 // It is FAIL-FAST, unlike the log-and-continue mesh device bring-up further down:
 // that stage degrades a working control plane to one with no cross-node path,

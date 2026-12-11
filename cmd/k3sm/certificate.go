@@ -63,7 +63,7 @@ Caveats:
   * Rotation does NOT revoke. k3sm publishes no CRL/OCSP and --client-ca-file trust
     is CA-wide, so a superseded certificate stays valid until it expires. This is
     renewal hygiene, NOT a response to a compromised credential.
-  * Worker/agent node certs are out of scope, and a restart no longer touches them:
+  * Worker/agent node certs are out of scope, and a restart does not touch them:
     an agent REUSES the credential it stored at join instead of re-joining. A node
     client cert is issued for one year, so rotating one means forcing a rejoin before
     it expires (a fresh join token, or remove the agent's stored credential files).
@@ -131,7 +131,7 @@ func rotateInstalled(ctx context.Context, out io.Writer, read func(string) ([]by
 // read BEFORE the restart: a rotation that cannot tell what it restarted, or
 // verify that it came back, must not incur the blast radius.
 //
-// What a rotation re-issues no longer depends on the installed topology (every
+// What a rotation re-issues does not depend on the installed topology (every
 // server mints the same set), so a dry run reads nothing. With restart it resolves
 // the probe's trust anchor (the cluster CA), the probe address (read from the
 // installed server plist, else the server-arguments record; a failed read aborts
@@ -326,10 +326,10 @@ Rotation does not revoke. k3sm publishes no CRL/OCSP and --client-ca-file trust 
 CA-wide, so a superseded certificate stays valid until it expires — this is renewal
 hygiene, not a response to a compromised credential.
 
-Worker/agent node certs are out of scope, and an agent RESTART no longer refreshes
+Worker/agent node certs are out of scope, and an agent RESTART does not refresh
 them: a joined agent presents the credential it stored at join rather than re-running
 the join, so its certificates are not re-issued. A node client cert is issued for one
-year (bootstrap.DefaultNodeCertTTL). Rotating one today means forcing a rejoin before
+year. Rotating one today means forcing a rejoin before
 it expires — start the agent with a fresh token (k3sm token create), or remove its
 stored credential files (node.kubeconfig, kubelet-serving.crt, kubelet-serving.key,
 kubelet-client-ca.crt) from the agent work dir. In-process node-cert rotation is not

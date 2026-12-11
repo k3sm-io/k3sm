@@ -306,8 +306,7 @@ type logPolicyEnsurer interface {
 // install stayed gone. A macOS upgrade does exactly that: /var/log came back
 // with /var/log/k3sm root:wheel 0744 and no agent.log, and without
 // /var/log/pods or /var/log/containers. launchd then could not open the _k3sm
-// agent's StandardOutPath as _k3sm and refused to start it, and once that was
-// fixed by hand the agent exited on the missing /var/log/pods. netd is the one
+// agent's StandardOutPath as _k3sm and refused to start it, and with that fixed by hand the agent exited on the missing /var/log/pods. netd is the one
 // k3sm job that runs as root and launchd starts it before the _k3sm jobs, so
 // re-applying here repairs the trees on the next boot with nobody involved.
 //

@@ -361,7 +361,7 @@ var errServerMeshIPNoRange = errors.New("--mesh-ip names no node pod range")
 // serverSelfPodCIDR is the pod /24 a server's --mesh-ip names: the range whose
 // mesh-egress .1 the address is (install.MeshNodePodCIDR, the derivation the
 // install's netd seed and the lo0 alias already use). A LOOPBACK mesh IP is the
-// single-host acceptance posture, which has no range of its own and keeps the
+// single-Mac posture, which has no range of its own and keeps the
 // first-server default.
 func serverSelfPodCIDR(meshIP string) (netip.Prefix, error) {
 	if ip, err := netip.ParseAddr(meshIP); err == nil && ip.IsLoopback() {
@@ -839,8 +839,8 @@ func startMLXOperator(ctx context.Context, plan serverPlan, restCfg *rest.Config
 // written back: it feeds the apiserver's --advertise-address/--bind-address.
 //
 // 4g: darwin-net's L7 ingress (RouteTable + SNI CertStore + class-filtered
-// Watcher + Server) runs IN THIS PROCESS (SERVER-PROCESS-ONLY — multi-node
-// ingress is a named follow-up), fed by the same in-process ADMIN client:
+// Watcher + Server) runs IN THIS PROCESS (server process only: ingress does not
+// run on other nodes), fed by the same in-process ADMIN client:
 // referenced TLS Secrets are fetched by name under it, so key bytes only
 // ever live in the control-plane process and no RBAC is widened.
 // --ingress-http-port/--ingress-https-port select the explicit high-port

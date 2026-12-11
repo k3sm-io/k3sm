@@ -138,12 +138,12 @@ func newControlPlaneStopper(base context.Context, stop func(context.Context) err
 // or bound elapses, whichever is sooner. It must be called before the node's
 // teardown can fire begin, which is why runServer calls it during bring-up.
 //
-// `k3sm server` hands it the ingest registry's teardown. That teardown used to
-// be one of runServer's own defers, so it ran only after the node's whole
-// teardown (the runtime close, every node-side drain) had returned, last of the
-// stages a stopping daemon runs; a teardown that overran launchd's ExitTimeOut
-// was SIGKILLed before it ran, and the registry child, in its own process
-// group, outlived the daemon holding its port. On this lane it runs while the
+// `k3sm server` hands it the ingest registry's teardown. Run as one of runServer's own
+// defers, it would run only after the node's whole teardown (the runtime close,
+// every node-side drain) had returned, last of the stages a stopping daemon runs;
+// a teardown that overran launchd's ExitTimeOut would be SIGKILLed before it
+// ran, and the registry child, in its own process group, would outlive the
+// daemon holding its port. On this lane it runs while the
 // node closes its runtime, in the first seconds of the exit. It also runs while
 // the apiserver is still up, which its two best-effort retractions need.
 func (s *controlPlaneStopper) precede(first func(), bound time.Duration) {

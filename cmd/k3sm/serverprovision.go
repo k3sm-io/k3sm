@@ -194,7 +194,7 @@ func validateServerOptions(opts *serverOptions, workDirErr error, logger *slog.L
 	}
 	// Refuse a shadowed data root before touching it: writing the work-dir into
 	// a declared-but-unmounted mountpoint would build a fresh, empty datastore
-	// that hides the real volume's (2026-09-05).
+	// that hides the real volume's.
 	if err := refuseShadowedWorkDir(dataroot.OSFS{}, opts.workDir, install.DefaultDataRoot); err != nil {
 		return err
 	}
@@ -238,7 +238,7 @@ func preflightServer(opts *serverOptions, workDirErr error, logger *slog.Logger)
 		return nil, mode, true, err
 	}
 	opts.logEtcdSnapshotPosture(logger)
-	// The crash-loop circuit breaker (k3sm#344). Every component crash below is
+	// The crash-loop circuit breaker. Every component crash below is
 	// recorded under the work dir; once CrashLoopThreshold of them land inside
 	// CrashLoopWindow the record is tripped and this daemon PARKS instead of
 	// bringing the control plane up — resident and idle, because the server
@@ -441,7 +441,7 @@ func serverExecutorConfig(opts serverOptions, encryptionConfig string, logger *s
 	// Standalone (non-HA-join): --token is the STATIC ADMIN bearer token — it must be
 	// BOTH what the apiserver loads into its token-auth-file (system:masters) AND what
 	// `k3sm install` wrote into the admin kubeconfig, or every admin request is
-	// Unauthorized (an observed live-hardware failure). Empty (a bare `k3sm server`) lets the
+	// Unauthorized. Empty (a bare `k3sm server`) lets the
 	// executor generate one + write its own kubeconfig. In the HA server-join path
 	// --token is instead the JOIN token (consumed above to fetch the CA bundle); the
 	// executor generates its own static token and HA admin auth is a client cert, so
@@ -527,12 +527,12 @@ func meshNodeIP(opts serverOptions) string {
 // componentExitHandler is the executor's OnComponentExit for `k3sm server`.
 //
 // A control-plane child that dies after bring-up must take this process with
-// it. Nothing watched them before: the per-component reapers were the only
-// observers, and their only readers were bring-up and teardown. So a
-// kube-apiserver, kine, kube-scheduler or kube-controller-manager that died
-// at hour six left `k3sm server` running, which meant launchd's KeepAlive —
-// a plain bool, and therefore a restart-on-EXIT policy — never fired. The
-// cluster was wedged while `k3sm status` still reported the daemon up. That
+// it. Nothing else watches them: the per-component reapers are the only
+// observers, and their only readers are bring-up and teardown. So a
+// kube-apiserver, kine, kube-scheduler or kube-controller-manager that dies
+// at hour six would leave `k3sm server` running, so launchd's KeepAlive —
+// a plain bool, and therefore a restart-on-EXIT policy — would never fire. The
+// cluster would be wedged while `k3sm status` still reported the daemon up. That
 // is worst for the scheduler and the controller-manager, which unlike the
 // apiserver and kine have no /readyz row: a dead scheduler shows up only as
 // pods that never leave Pending, and a dead KCM never shows up at all.

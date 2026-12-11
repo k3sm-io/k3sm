@@ -28,7 +28,8 @@ import (
 	"k3sm.io/k3sm/pkg/helmchart"
 )
 
-// runPayload is `k3sm payload <dir>`: stage the control-plane payload
+// runPayload is `k3sm payload <dir>`, a packaging verb deliberately left out of
+// `k3sm --help`: stage the control-plane payload
 // (executor.PayloadBinaries: kube-apiserver/scheduler/controller-manager/kubectl,
 // kine, etcd and etcdutl, and helm) into <dir> using
 // the executor's own pinned versions and acquisition code. `--kine-only` stages just

@@ -309,8 +309,8 @@ func (opts serverOptions) logEtcdSnapshotPosture(logger *slog.Logger) {
 // before any state is touched: --cluster-init with --server-join; either one (or
 // --cluster-reset) without a non-loopback --etcd-peer-ip, which the member advertises
 // to its peers as its own address; --etcd-peer-ip outside that posture, where nothing
-// reads it; and a --node-ip equal to the peer address, which is the pre-split grammar
-// (the LAN address on --node-ip) and would have the pod network alias the LAN address
+// reads it; and a --node-ip equal to the peer address, which puts the LAN address on
+// --node-ip and would have the pod network alias the LAN address
 // on lo0 at every start.
 func (opts serverOptions) validateEtcdFlags() error {
 	if opts.clusterInit && opts.serverJoin {
@@ -407,7 +407,7 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverOptions) error {
 	// The scheduler's and controller-manager's secure ports, the last two fixed
 	// singletons in a server's listener set. A second server on the defaults gets
 	// a healthy apiserver and then a controller-manager that dies on the bind —
-	// which used to surface downstream as a namespace bootstrap that never
+	// which surfaces downstream as a namespace bootstrap that never
 	// completes, because nothing was running the service-account controller.
 	// These flags renumber loopback listeners; they cannot publish one.
 	fs.IntVar(&opts.schedulerPort, "scheduler-port", executor.DefaultSchedulerPort, "kube-scheduler secure-serving port on 127.0.0.1 — every control plane on a host needs its own")
@@ -824,7 +824,7 @@ func serverNodeOptions(plan serverPlan, restCfg *rest.Config, nodeAddressing nod
 
 	// The in-process node's CLIENT identity: system:node:<name> in the system:nodes
 	// group, minted in memory from the same signing CA, exactly what a joined worker
-	// carries. The node no longer shares the admin kubeconfig the bring-up
+	// carries. The node does not share the admin kubeconfig the bring-up
 	// runs on (that client keeps system:masters, and so does everything built on
 	// it). The hierarchy is loaded here rather than reusing plan.hierarchy, which is
 	// set only on the mesh path; EnsureHierarchy LOADS the existing CAs in every
@@ -973,9 +973,8 @@ type crdClientFactory func() (crdensure.CRDClient, error)
 // logged and swallowed: the caller fail-closes on it (see step 2a in runServer).
 //
 // Step 2a runs it on the MESH path only, BEFORE anything that can write a MeshPeer
-// exists. Nothing used to apply it: the manifest shipped in k3sm.io/apis and every
-// worker join 500'd at the enroller's write until a human installed the CRD by
-// hand.
+// exists. The manifest ships in k3sm.io/apis; without this step every worker join
+// would 500 at the enroller's write until a human installed the CRD by hand.
 //
 // The ORDER is the point. It must precede newMeshEnroller (step 2b) and therefore
 // the join listener startBootstrapServer opens, because the first worker to reach
@@ -1274,9 +1273,9 @@ func writeAPIServerServingCert(workDir string, clusterCA *certs.CA, meshIP, node
 // a node missing an advisory.
 //
 // The set is POSTURE-INDEPENDENT — mode is logged, never branched on. The
-// foreign-user ceiling used to be provisioned only under the netd
-// helper backend, so a `--network none`/`direct` cluster ran with no such policy
-// object at all and admitted the very pods the ceiling exists to reject.
+// foreign-user ceiling is not tied to the netd helper backend: provisioned only
+// there, a `--network none`/`direct` cluster would run with no such policy
+// object at all and admit the very pods the ceiling exists to reject.
 //
 // euid is the effective uid of this process; the foreign-user policy's allowed
 // identity is derived from it by provider.PodExecutionUID, which answers "what uid

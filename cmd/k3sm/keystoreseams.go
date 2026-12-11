@@ -29,9 +29,7 @@ import (
 // "Package layout and seams"). Each replaces one real primitive, and the
 // package's TestMain sets each to a stub that panics, so a unit test that
 // forgets to inject a fake never reaches the host. The exec seam is
-// kubectlExec (kubectl.go). The clock, the client-side peer-credential
-// source and the server code identity come with the code that first uses
-// them.
+// kubectlExec (kubectl.go).
 var (
 	// euidSeam is the effective uid behind the keys verbs' root check and
 	// the delivery reconciler's identity check: os.Geteuid.

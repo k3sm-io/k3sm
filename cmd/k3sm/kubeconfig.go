@@ -42,7 +42,7 @@ import (
 // The kubeconfig it starts from is the control-plane work dir's admin file when
 // that is readable (root, or the _k3sm service user). It is not readable by an
 // ordinary user — the service user's work dir is mode 0700 — so there the
-// --context-name context that `sudo k3sm install` merged into the caller's own
+// context named by --context-name that `sudo k3sm install` merged into the caller's own
 // kubeconfig is used instead. Setting K3SM_WORK_DIR pins the work-dir file with
 // no fallback. A worker has no such file of its own (loadKubeconfigSource).
 func runKubeconfig(args []string) error {

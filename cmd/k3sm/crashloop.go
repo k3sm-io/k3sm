@@ -122,8 +122,8 @@ func (b *crashBreaker) recordBringUpSlow(component, detail string) (tripped bool
 // timeout that happened while the host was under sustained pressure, sampled
 // now, at the moment of the timeout, and returns the sampled load for the
 // record's Detail whichever way it judged ("" when it did not sample). A
-// pressure read that fails is "not slow": the failure is then counted exactly
-// as it was before the backoff existed.
+// pressure read that fails is "not slow": the failure is then counted as an ordinary
+// failure.
 func (b *crashBreaker) slowUnderPressure(err error) (slow bool, reading string) {
 	if !errors.Is(err, executor.ErrAPIServerHealthTimeout) || b.pressure == nil {
 		return false, ""

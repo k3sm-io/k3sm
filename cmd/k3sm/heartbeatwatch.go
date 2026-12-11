@@ -35,8 +35,8 @@ const heartbeatRewarn = time.Minute
 
 // heartbeatWatch is the node daemon's outcome watchdog: it judges the node by
 // whether its liveness writes LANDED (vkadapter.Node.Heartbeat), not by whether
-// its loops are running, because in the episode that motivated it every loop
-// was running and idle between ticks while no write had landed for 36 minutes.
+// its loops are running, because every loop can be running and idle
+// between ticks while no write has landed for tens of minutes.
 //
 // It only reports. It never restarts anything: a write that cannot land is a
 // path problem a restart does not fix, and a daemon that restarts itself hides

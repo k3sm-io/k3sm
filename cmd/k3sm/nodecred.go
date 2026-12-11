@@ -45,7 +45,7 @@ import (
 // 0600. Nothing here chowns, and no path outside the agent's own work dir is
 // touched.
 
-// The store's types, as this package has always spelled them. They are aliases
+// The store's types under this package's own spellings. They are aliases
 // and re-exports of pkg/nodecred, so the start decision below reads unchanged
 // while there is only one implementation of the verdict.
 type (

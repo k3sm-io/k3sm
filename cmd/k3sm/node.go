@@ -206,11 +206,11 @@ type nodeOptions struct {
 	// ONLY constructor that sets it true). `k3sm node` stands up no cluster-DNS
 	// resolver of its own — only `k3sm server`/`k3sm agent` call netserve.New
 	// before reaching this shared bring-up (grep `netserve.New` across cmd/k3sm) —
-	// so runtimedConfig uses this flag to guard the K3SM_DNS_* env injection off
-	// left unset (the zero value, false), a standalone node would inject
-	// env pointing at a VIP with nothing listening, blackholing every pod's
-	// cluster-DNS lookup for ~2s per search candidate before falling through,
-	// where the pre-injection behavior deferred to the host resolver immediately.
+	// so runtimedConfig uses this flag to guard the K3SM_DNS_* env injection off.
+	// Left unset (the zero value, false), a standalone node would inject env
+	// pointing at a VIP with nothing listening, blackholing every pod's
+	// cluster-DNS lookup for ~2s per search candidate before falling through to
+	// the host resolver.
 	standalone bool
 
 	// transportOverrides is the Service-proxy seam the provider publishes a vm
@@ -1046,8 +1046,8 @@ func startNode(ctx context.Context, opts nodeOptions) error {
 	// returns before they ever do leaves it nil, which the wrapper reads as "nothing
 	// to drain". Both the write and the read happen on startNode's own goroutine.
 	var nodeExited <-chan struct{}
-	// ADDITIVE, and it moves nothing: the close above is the same closure, deferred
-	// in the same place, run by awaitNodeExit on the same two paths. The wrapper
+	// The close above is the same closure, deferred in the same place, run by
+	// awaitNodeExit on the same two paths. The wrapper
 	// only prefixes it with opts.onExitBegin, so a caller with its own teardown
 	// (`k3sm server`, whose control-plane stop is the other long stage of a stopping
 	// daemon) gets that stage started while the runtime closes and overlaps
@@ -1540,8 +1540,8 @@ func awaitNodeReady(ctx context.Context, ready <-chan struct{}, errc <-chan erro
 // recorder is the EventRecorder both provider paths emit pod
 // lifecycle Events to: the HostProcess path emits Pulled/Created/Started/Killing,
 // the runtimed path emits the BackOff crash-loop Event.
-// buildProvider constructs the VK provider for the selected runtime and reports the
-// node's runtimed-advertised capabilities — the source of every k3sm.io/* capability
+//
+// It also reports the node's runtimed-advertised capabilities — the source of every k3sm.io/* capability
 // node label (k3sm.io/virtualization and k3sm.io/rosetta{,-linux}).
 //
 // The capabilities travel as ONE provider.NodeCapabilities struct, never as adjacent
@@ -2099,7 +2099,7 @@ func nodeCapacity(numCPU int, memBytes uint64, maxPods int64) corev1.ResourceLis
 // system-reserved headroom for the CO-LOCATED control plane. apiserver, scheduler,
 // KCM, kine/SQLite, runtimed, and the node-agent all run in the single io.k3sm.server
 // launchd job, with a combined real working set of roughly 1.2-2.3Gi — so 2Gi is a
-// conservative floor, refinable by measurement (a test run measures the true RSS). It DOMINATES
+// conservative floor, refinable by measuring the true RSS. It DOMINATES
 // the 10% term on small/8Gi hosts (10% of 8Gi = 800Mi < 2Gi); the 10% term scales the
 // apiserver watch-cache up on larger Macs. See memReserveBytes.
 const defaultMemReserveBytes int64 = 2 * 1024 * 1024 * 1024

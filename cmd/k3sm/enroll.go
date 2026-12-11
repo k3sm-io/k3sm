@@ -772,9 +772,8 @@ const bootstrapPort = 9345
 // until the join it is making completes (`k3sm agent --server` documents exactly
 // that, and the MeshPeer this endpoint enrolls advertises an underlay endpoint for
 // the same reason). Bound to meshIP alone the supervisor answers only on an
-// address no un-joined worker can route to, so every join is refused — which is
-// the defect the first real --mesh-ip boot exposed and which a 127.0.0.1 mesh IP
-// had masked, loopback being reachable from the same host either way.
+// address no un-joined worker can route to, so every join is refused — which a
+// 127.0.0.1 mesh IP would mask, loopback being reachable from the same host either way.
 //
 // LAN exposure IS this endpoint's threat model, not a regression of it: every
 // route it serves is authenticated by the K10 cluster token (CA-hash-pinned by the
@@ -904,7 +903,7 @@ func listenJoinAddr(ctx context.Context, listen listenFunc, addr string, attempt
 // cluster-CA] so a joining node's CA-hash pin verifies. The bind is retried for a
 // bounded window when the address is transiently busy (listenJoinAddr). It blocks until ctx is
 // cancelled, then shuts down. This is the live, mesh-bound supervisor — its end-to-end
-// exercise is the two-Mac K3SM_LAB gate. The MeshPeer CRD the enroller's write lands
+// exercise is the integration test that needs two Macs (K3SM_LAB=1). The MeshPeer CRD the enroller's write lands
 // in is ensured fail-closed by runServer's MeshPeer CRD phase (ensureMeshPeerCRD) before this listener exists, so a
 // join reaching it never meets a missing CRD.
 func startBootstrapServer(ctx context.Context, deps bootstrapServerDeps, log *slog.Logger) error {
