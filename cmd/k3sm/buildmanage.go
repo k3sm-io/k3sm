@@ -61,6 +61,10 @@ up"). Cache a running build holds is never removed.
   --all     also remove the engine's internal and frontend records and the
             cache shared with images it built, so the next build starts colder
   --force   prune, and print the bytes reclaimed
+  --work-dir <dir>
+            control-plane work dir whose admin kubeconfig is used verbatim
+            (default: K3SM_WORK_DIR, else the posture default with a fallback
+            to your own kubeconfig)
 `
 
 // cancelRequestTimeout bounds how long `build cancel` waits for the build to

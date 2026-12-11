@@ -20,6 +20,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,6 +96,8 @@ func runBuilder(args []string) error {
 	switch sub {
 	case "-h", "--help", "help":
 		fmt.Print(builderUsage)
+		fs, _ := newBuilderFlagSet("", os.Stdout)
+		fs.PrintDefaults()
 		return nil
 	case "up", "down", "delete", "status":
 		return runBuilderVerb(sub, rest)
@@ -109,9 +112,25 @@ func runBuilder(args []string) error {
 }
 
 func parseBuilderArgs(sub string, args []string) (builderOptions, error) {
+	fs, opts := newBuilderFlagSet(sub, os.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return builderOptions{}, err
+	}
+	opts.workDir, opts.workDirExplicit = builderWorkDir(opts.workDir)
+	return *opts, nil
+}
+
+// newBuilderFlagSet defines the flags every builder verb takes, bound to the
+// returned options. Its Usage prints builderUsage and then the flags, so the
+// usage's closing "Flags:" heading is followed by them on every help path.
+func newBuilderFlagSet(sub string, out io.Writer) (*flag.FlagSet, *builderOptions) {
 	fs := flag.NewFlagSet("builder "+sub, flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	var opts builderOptions
+	fs.SetOutput(out)
+	fs.Usage = func() {
+		fmt.Fprint(out, builderUsage)
+		fs.PrintDefaults()
+	}
+	opts := &builderOptions{}
 	fs.StringVar(&opts.namespace, "namespace", builder.DefaultNamespace, "namespace for the builder stack")
 	fs.StringVar(&opts.node, "node", "", "pin the engine to a node (kubernetes.io/hostname); empty schedules on any vm-capable darwin node")
 	fs.StringVar(&opts.image, "image", "", "override the buildkitd image (default: the pinned upstream digest, or the mirror with --mirror)")
@@ -121,11 +140,7 @@ func parseBuilderArgs(sub string, args []string) (builderOptions, error) {
 	fs.BoolVar(&opts.mirror, "mirror", false, "pull the buildkitd image from the k3sm GHCR mirror instead of upstream-direct")
 	fs.DurationVar(&opts.timeout, "timeout", 5*time.Minute, "how long `up` waits for a registered worker")
 	fs.StringVar(&opts.workDir, "work-dir", "", "control-plane work dir whose admin kubeconfig is used verbatim (default: K3SM_WORK_DIR, else the posture default with a fallback to your own kubeconfig)")
-	if err := fs.Parse(args); err != nil {
-		return builderOptions{}, err
-	}
-	opts.workDir, opts.workDirExplicit = builderWorkDir(opts.workDir)
-	return opts, nil
+	return fs, opts
 }
 
 // builderWorkDir resolves a builder verb's --work-dir flag value: the flag when

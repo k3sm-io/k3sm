@@ -43,7 +43,7 @@ import (
 // certificateUsage is the `k3sm certificate` help text. It states the two honesty
 // caveats up front, because "rotate" invites both wrong readings: that superseded
 // certs stop working, and that worker nodes are covered.
-const certificateUsage = `Usage: k3sm certificate rotate [--restart|--yes] [--work-dir <dir>]
+const certificateUsage = `Usage: k3sm certificate rotate [--restart|--yes] [--work-dir <dir>] [--apiserver-port <n>]
 
 Re-issue the control plane's CA-signed LEAF credentials over the EXISTING CA
 hierarchy. Every boot already re-issues them, so a rotation is a restart plus a

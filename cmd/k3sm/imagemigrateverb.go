@@ -221,7 +221,7 @@ type imageMigrateOptions struct {
 }
 
 // imageMigrateUsage is the verb's help text.
-const imageMigrateUsage = `Usage: k3sm image migrate [--report] [-o json] [--work-dir DIR] [--socket PATH]
+const imageMigrateUsage = `Usage: k3sm image migrate [--report] [-o json] [--work-dir DIR] [--socket PATH] [--timeout DURATION]
 
 Copies every user image in this node's image store into the cluster registry,
 once. The node store is never changed, so a rollback finds every image where
@@ -242,6 +242,7 @@ k3sm build --push does: on a server to its loopback gate, on a worker to the
 server's cluster address. Progress is journalled on this node.
 
   --report  print the last run's report without running
+  -o json   print the journal itself instead of the report
 
 `
 

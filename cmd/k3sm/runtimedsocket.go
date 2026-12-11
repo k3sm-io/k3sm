@@ -143,7 +143,7 @@ func (s runtimedControlSocket) run(ctx context.Context) {
 // two ways the control socket gives up for the life of this node.
 func (s runtimedControlSocket) retry(ctx context.Context, attempt int, stage string, err error) bool {
 	if attempt >= s.attempts {
-		s.log.Error("runtimed control socket disabled: `k3sm image` commands on this node cannot reach the daemon (pod execution is unaffected)",
+		s.log.Error("runtimed control socket disabled: the `k3sm image` verbs that use this node's daemon cannot reach it (pod execution is unaffected)",
 			"socket", s.path, "stage", stage, "attempts", attempt, "err", err)
 		return false
 	}
@@ -163,11 +163,12 @@ func (s runtimedControlSocket) retry(ctx context.Context, attempt int, stage str
 // in-process runtime prov drives, and returns the teardown closure the caller
 // defers. The closure is never nil, so `defer stop()` is unconditional.
 //
-// WHY THE NODE SERVES AT ALL. `k3sm image ls|df|prune|load|import` are clients of
-// runtimed's Images service over this socket, and the installed launch daemons
-// contain no standalone k3sm-runtimed — the node builds its runtime in-process
-// and, until now, served no socket, so those commands failed to dial on every
-// stock install. Serving the embedded runtime is what makes them work, and it
+// WHY THE NODE SERVES AT ALL. The `k3sm image` verbs that take --socket (pull,
+// load, import, push, prune and migrate) are clients of runtimed's Images service
+// over this socket, and the installed launch daemons contain no standalone
+// k3sm-runtimed — the node builds its runtime in-process, so without this socket
+// those verbs would have nothing to dial. Serving the embedded runtime is what
+// makes them work, and it
 // must be the embedded one: a second runtime over the same root would be a second
 // writer to one image store, and content it ingested would be invisible to the
 // runtime that actually starts pods.
@@ -184,7 +185,7 @@ func (s runtimedControlSocket) retry(ctx context.Context, attempt int, stage str
 func startRuntimedControlSocket(ctx context.Context, prov vkadapter.Provider, root string, log *slog.Logger) func() {
 	rt := servableRuntime(prov)
 	if rt == nil {
-		log.Info("no runtimed control socket on this node: the selected runtime serves no runtime/v1 API, so `k3sm image` commands have no daemon to dial")
+		log.Info("no runtimed control socket on this node: the selected runtime serves no runtime/v1 API, so the `k3sm image` verbs that use this node's daemon have nothing to dial")
 		return func() {}
 	}
 	socket := provider.RuntimedSocketPath(root)

@@ -31,7 +31,7 @@ import (
 // runToken dispatches the `k3sm token` subcommands (currently only `create`).
 func runToken(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: k3sm token create [--ttl <dur>] [--work-dir <dir>]")
+		return fmt.Errorf("usage: k3sm token create [--ttl <dur>] [--server] [--work-dir <dir>]")
 	}
 	switch args[0] {
 	case "create":

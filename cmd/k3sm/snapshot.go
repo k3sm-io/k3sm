@@ -47,6 +47,7 @@ import (
 const snapshotUsage = `Usage: k3sm snapshot save    [--out <path>] [--compress] [--work-dir <dir>]
        k3sm snapshot restore <snapshot> [--work-dir <dir>]
                              [--node-name <name>] [--etcd-peer-ip <ip>] [--etcd-peer-port <port>]
+                             [--apiserver-port <port>] [--datastore-port <port>]
        k3sm snapshot ls      [-o text|json] [--node-name <name>] [--work-dir <dir>]
        k3sm snapshot delete  <name>... [--work-dir <dir>]
        k3sm snapshot prune   [--snapshot-retention <n>] [--dry-run] [--node-name <name>] [--work-dir <dir>]
@@ -83,6 +84,10 @@ Flags:
   --etcd-peer-ip <ip>     restore, etcd: this server's etcd peer address
   --etcd-peer-port <port> restore, etcd: this server's etcd peer port
                           (all three default to the installed server's own flags)
+  --apiserver-port <port> restore: the apiserver port the running-server check
+                          probes (default 6444)
+  --datastore-port <port> restore: the kine port (the etcd client port on an etcd
+                          server) the running-server check probes (default 2379)
   -o text|json            ls: output format (default text)
   --snapshot-retention <n> prune: how many scheduled snapshots to keep (default %d)
   --dry-run               prune: print what would be removed and remove nothing

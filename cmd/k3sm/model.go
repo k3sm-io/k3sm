@@ -54,7 +54,7 @@ registry-k3sm:6450/models/<name>.
         and push it as models/<name>:<tag> (tag defaults to latest), then
         print its manifest digest. Code and pickle files (.py, .pyc, .bin,
         .pt, .pth, .pkl, .pickle, .ckpt, .so, .dylib), symbolic links, and
-        paths outside [A-Za-z0-9._-/] or that collide by case are refused by
+        paths outside [A-Za-z0-9._/-] or that collide by case are refused by
         name before any file is read. The same files always make the same
         digest, and a blob the registry already holds is not uploaded again.
         Writes as 'k3sm image push' does: the server's push credential when
@@ -100,7 +100,8 @@ registry-k3sm:6450/models/<name>.
         (run on the server as root), because the push gate never forwards a
         delete.
 
-Flags (before the arguments):
+Flags go before the arguments; ` + "`k3sm model <verb> -h`" + ` lists the flags
+that verb takes.
 `
 
 // modelOptions is one parsed `k3sm model` invocation.
@@ -165,6 +166,7 @@ func parseModelArgs(args []string, errOut io.Writer) (modelOptions, error) {
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
 		fmt.Fprint(errOut, modelUsage)
+		fmt.Fprintf(errOut, "\nFlags for model %s:\n", o.verb)
 		fs.PrintDefaults()
 	}
 	defaultWorkDir, _ := executor.ResolveWorkDir()

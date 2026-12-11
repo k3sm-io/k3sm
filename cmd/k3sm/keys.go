@@ -90,7 +90,12 @@ const keysUsage = `Usage:
         would drop a deletion since the backup to fit the floor refuses;
         --accept-drops writes it anyway, dropping the oldest deletions,
         printing each one, and exits 4. --dry-run prints the report the
-        merge would make and writes and renames nothing
+        merge would make and writes and renames nothing. --undo is the
+        reverse merge that undoes a restore, run after the floor moves
+        docs/user/keys.md describes: it reads the record the restore's
+        merge left (refusing when there is none) and reports apart the
+        versions that restore retired, which --keep brings back, and the
+        entries deleted since, which stay deleted (--keep of one refuses)
   sudo k3sm keys floor --rebuild
         rebuild the user-scope floor log after a restore, or when it is
         damaged or past its bounds: carry the old floor's tombstones and
@@ -1210,7 +1215,7 @@ func keysFloorMerge(ctx context.Context, args []string, env keysEnv) int {
 	v.fs.Var(&keep, "keep", "keep this entry's restored version live (system/<name>; repeatable)")
 	acceptDrops := v.fs.Bool("accept-drops", false, "write a merge that has to drop deletions since the backup to fit the floor, printing each one")
 	dryRun := v.fs.Bool("dry-run", false, "print the report the merge would make; write and rename nothing")
-	undo := v.fs.Bool("undo", false, "the reverse merge of an undo: report the versions the restore retired apart from the entries deleted since")
+	undo := v.fs.Bool("undo", false, "the reverse merge that undoes a restore: report the versions the restore retired (--keep brings them back) apart from the entries deleted since")
 	pos, err := v.parse(args)
 	if err != nil {
 		return keysBadUsage

@@ -501,7 +501,8 @@ func keystoreSoftCapHint(env doctorEnv) (checkResult, bool) {
 	tail := fmt.Sprintf("; past the hard cap of %d no user-scope change is recorded", sz.HardCap)
 	if overshoot {
 		// Only revocation lines pass the hard cap, each uid's bounded by
-		// its own budgets (docs/design/keystore.md § "Per-uid fairness").
+		// its own budgets (docs/design/keystore.md § "The user-scope floor",
+		// its "Per-uid fairness" item).
 		tail = "; past the hard cap only revocations are recorded, each on its uid's own budgets, and every other user-scope change is refused"
 	}
 	return checkResult{name: name, status: statusWarn, detail: strings.Join(details, "; ") + tail, remedy: strings.Join(remedies, "; ")}, true
@@ -854,8 +855,10 @@ const doctorUsage = `k3sm doctor — preflight checks for this Mac
 Usage: k3sm doctor [flags]
 
 It reports what k3sm needs from the machine — the CPU, the macOS floor, SIP, the
-` + "`" + install.NetdLabel + "`" + ` helper, the kine datastore, the Xcode toolchain
-grant, and (on a worker) the agent daemon and its node credential. Every row
+` + "`" + install.NetdLabel + "`" + ` helper, the datastore (the kine SQLite file, or the
+embedded etcd member on an HA server), the Xcode toolchain grant, (on a worker)
+the agent daemon and its node credential, and (on a server) the keystore: its
+logs, its floor, its maintenance state and runs, and its user scopes. Every row
 that is not a pass carries the command that repairs it, collected under ` + "`Next:`" + `.
 
 On a Mac with a Thunderbolt cable to another Mac, or with interconnect state,
