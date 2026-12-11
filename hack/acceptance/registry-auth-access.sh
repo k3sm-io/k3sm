@@ -60,10 +60,19 @@ n="$(printf '%s\n' "$out" | grep -c -- '--- PASS: TestAccessControl/')"
 
 # The server compares SHA-256 hashes: it links no bcrypt and reads no
 # htpasswd file (the store's reserved-name list may still name the file).
-if grep -rlE 'golang\.org/x/crypto|HTPasswdPath|registrysvc' --include='*.go' pkg/ociregistry | grep -v '_test\.go$'; then
+# Comment lines are not code: the store's doc names pkg/registrysvc as the
+# caller that drives Converge (f7f8c4bb). The import graph below is the
+# authoritative check that no package here links registrysvc.
+hits="$(grep -rnE 'golang\.org/x/crypto|HTPasswdPath|registrysvc' --include='*.go' pkg/ociregistry || true)"
+hits="$(grep -v '^[^:]*_test\.go:' <<<"$hits" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+if [ -n "$hits" ]; then
+	printf '%s\n' "$hits"
 	echo "registry-auth-access: FAIL: pkg/ociregistry imports x/crypto or reads the htpasswd file"; exit 1
 fi
 deps=$(go list -deps ./pkg/ociregistry/...)
+if grep -qx 'k3sm.io/k3sm/pkg/registrysvc' <<<"$deps"; then
+	echo "registry-auth-access: FAIL: pkg/ociregistry links pkg/registrysvc"; exit 1
+fi
 if grep -q 'golang.org/x/crypto/bcrypt' <<<"$deps"; then
 	echo "registry-auth-access: FAIL: pkg/ociregistry links bcrypt"; exit 1
 fi
