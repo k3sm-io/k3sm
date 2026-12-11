@@ -27,7 +27,7 @@ import (
 	"k3sm.io/runtimed/pkg/shadowset"
 )
 
-// TestRelinkedXcodebuildCopyRuns is the B1786 relink gate on a host with the
+// TestRelinkedXcodebuildCopyRuns is the relink gate on a host with the
 // default Xcode: a copy of xcodebuild made the way the installer makes it (clone,
 // RelinkRpaths, AdHocSign) answers -version from a directory outside the bundle,
 // carries no @executable_path rpath, and passes the shadow-copy signature check

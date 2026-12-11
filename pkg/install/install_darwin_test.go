@@ -208,7 +208,7 @@ func TestEnsureSymlink(t *testing.T) {
 	}
 }
 
-// TestLauncherSymlinkReadableUnderRestrictiveUmask pins B1384: a symlink takes
+// TestLauncherSymlinkReadableUnderRestrictiveUmask pins the launcher link's mode: a symlink takes
 // the process umask, so an install run under umask 077 used to leave the
 // launcher link lrwx------ and the login user could not resolve `k3sm`. The
 // already-correct early return kept such a link as it was. Both the fresh link

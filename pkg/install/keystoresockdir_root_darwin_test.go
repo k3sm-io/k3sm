@@ -39,7 +39,7 @@ import (
 // u104SockEnv carries the socket path to the service-uid child.
 const u104SockEnv = "K3SM_U104_SOCK"
 
-// U104, root-run: install's keystore step makes keystore-sock/ root:wheel
+// Root-run: install's keystore step makes keystore-sock/ root:wheel
 // 0755 in a data root of root's in another group (staff), with a real
 // chown; with a root-owned socket at keys.sock (as
 // launchd makes it), a process running as the service uid cannot unlink it
@@ -52,7 +52,7 @@ const u104SockEnv = "K3SM_U104_SOCK"
 // stubs that panic.
 func TestSocketDirRootOwnedServiceUIDCannotBind(t *testing.T) {
 	if os.Geteuid() != 0 {
-		t.Skip("root-run (U104): run as root through hack/acceptance/keystore.sh --root")
+		t.Skip("root-run: run as root through hack/acceptance/keystore.sh --root")
 	}
 	uid, gid := instServiceIDs(t)
 	setSeam(t, &euidSeam, os.Geteuid)

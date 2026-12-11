@@ -508,7 +508,7 @@ func TestMeshKeyDirLivesOutsideTheServiceUserRunDir(t *testing.T) {
 	})
 
 	t.Run("m: a run with the keys already moved and only an unknown file left is silent and succeeds", func(t *testing.T) {
-		// The state (l) leaves behind, and the lab's second run: every known
+		// The state (l) leaves behind, and a second run's: every known
 		// leaf is at MeshKeyDir, the legacy dir holds a hand-left file only.
 		shrinkRestartBudgets(t)
 		key := mintKey(t)

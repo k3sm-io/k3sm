@@ -3551,7 +3551,7 @@ func TestEnsureSymlinkNamesTheRemedyForAnUntrustedLinkDir(t *testing.T) {
 	})
 }
 
-// TestStockMacLinkDirCreationAndPreflight covers B1967:
+// TestStockMacLinkDirCreationAndPreflight covers a stock Mac with no /usr/local:
 //  1. on a stock Apple Silicon Mac /usr exists (root:wheel 0755) while neither
 //     /usr/local nor /usr/local/bin exists yet; under euid == 0 preflight
 //     trusts /usr without writing, and EnsureSymlink creates both directories

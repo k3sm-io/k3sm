@@ -33,7 +33,7 @@ import (
 )
 
 // The keystore's append-only files (docs/design/keystore.md § "The user-scope
-// floor", flag variant, which the K0 spike picked): keystore-run/ in the
+// floor", flag variant, the one chosen after a spike): keystore-run/ in the
 // root-owned data root, and the two logs, the user-scope floor and the audit
 // log, each in its own root-owned directory in keystore-logs/ (all root's
 // 0755). The logs are the service user's, mode 0600, flagged SF_APPEND,

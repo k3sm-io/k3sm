@@ -1171,7 +1171,7 @@ func ensureSymlinkVia(env linkDirEnv, target, link string) error {
 // chmodLauncherLink sets the launcher link's own mode to 0755 without following
 // it. A symlink takes the process umask, and macOS resolves a link only for
 // callers its mode admits, so a link made under umask 077 (lrwx------, root)
-// left the login user unable to run `k3sm` (B1384).
+// left the login user unable to run `k3sm`.
 func chmodLauncherLink(link string) error {
 	if err := unix.Fchmodat(unix.AT_FDCWD, link, 0o755, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return fmt.Errorf("chmod launcher link %s 0755: %w", link, err)

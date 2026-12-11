@@ -29,7 +29,7 @@ import (
 )
 
 // kern.maxfilesperproc scales with installed RAM. These are the values measured
-// on 2026-09-26 on macOS 26: the 64 GB studio and the 8 GB laptop.
+// on 2026-09-26 on macOS 26: a 64 GB Mac and an 8 GB Mac.
 const (
 	maxFilesPerProc64GB = 245760
 	maxFilesPerProc8GB  = 10240

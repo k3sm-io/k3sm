@@ -225,7 +225,7 @@ func TestUpdateReleaseBaseIsRecordedAndCarried(t *testing.T) {
 	})
 }
 
-// TestInPlaceUpdateReportsAServiceRangeReset is the B1404 gate: an in-place
+// TestInPlaceUpdateReportsAServiceRangeReset is the range-reset report gate: an in-place
 // update over a node whose netd plist records a non-default Service range (as
 // an earlier release that took --service-cidr wrote it) still rewrites netd to
 // the default, the range the apiserver uses, and says so: one Warn naming the

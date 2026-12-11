@@ -277,7 +277,7 @@ func TestStillCordonedMarkerIsStable(t *testing.T) {
 	}
 }
 
-// TestStartFlushesTheRangeTheOldPlistRecorded is the B1403 gate: install
+// TestStartFlushesTheRangeTheOldPlistRecorded is the old-range flush gate: install
 // --start over a node whose netd plist records a non-default Service range
 // (the stop fixture's, as an earlier release that took --service-cidr wrote
 // it) flushes that range's lo0 aliases, not the default the reinstall renders

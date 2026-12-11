@@ -40,7 +40,7 @@ import (
 //
 // HONEST SCOPE. The assertions that can go red on a moved owner are the one
 // binding the control-plane step to executor.StopBound here, and, for runtimed's
-// two unexported constants, hack/acceptance/B253.sh. The steps whose owners live
+// two unexported constants, the ExitTimeOut acceptance gate. The steps whose owners live
 // in package main are bound only by the expected list in the other test, which a
 // reader keeps in step with cmd/k3sm by hand.
 func TestExitTimeOutCoversTheDaemonTeardown(t *testing.T) {

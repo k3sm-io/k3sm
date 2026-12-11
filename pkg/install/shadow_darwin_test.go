@@ -35,7 +35,7 @@ import (
 )
 
 // TestCloneOrCopyRegularCrossVolumeSSVToData exercises the real SSV -> Data
-// cross-volume path that broke `sudo k3sm install` on macOS 26 Tahoe (B1965):
+// cross-volume path that broke `sudo k3sm install` on macOS 26 Tahoe:
 // /bin/bash sits on the Signed System Volume (/) while t.TempDir() sits on the
 // Data volume (/System/Volumes/Data), so unix.Clonefile returns kernel EXDEV
 // and cloneOrCopyRegular falls back to an exclusive byte copy that preserves
