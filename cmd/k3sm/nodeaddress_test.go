@@ -49,7 +49,7 @@ func testKubeletAuth(t *testing.T) *provider.KubeletEndpointAuth {
 }
 
 // upstreamProxyable is the apiserver node-proxy predicate, restated from
-// kubernetes v1.37.1 pkg/registry/core/node/strategy.go
+// upstream kubernetes pkg/registry/core/node/strategy.go
 // (isProxyableHostname, reached from ResourceLocation):
 //
 //	resp, err := net.DefaultResolver.LookupIPAddr(ctx, hostname)

@@ -27,26 +27,25 @@ import (
 	"k3sm.io/k3sm/pkg/executor"
 )
 
-// The two longest stages of a stopping `k3sm server`, and why they now overlap.
+// The two longest stages of a stopping `k3sm server`, and why they overlap.
 //
 // A daemon on its way out runs the embedded runtime's close (every vm host
 // helper, on runtimed's own 35s+2s bound — deferred by startNode) and the
 // control-plane stop (kine, the apiserver, the scheduler and the
-// controller-manager, on executor.StopBound — deferred by runServer). They sat on
-// opposite sides of the startNode/runServer boundary, so they ran strictly
-// serially and launchd's single ExitTimeOut had to cover their SUM — the daemon
-// spent 67 seconds of a 90-second budget doing two things that have nothing to say
-// to each other. They touch disjoint resources: vm host helper processes on one
-// side, the control-plane child processes on the other.
+// controller-manager, on executor.StopBound — deferred by runServer). They sit on
+// opposite sides of the startNode/runServer boundary; run one after the other,
+// launchd's single ExitTimeOut would have to cover their SUM, for two things that
+// have nothing to say to each other. They touch disjoint resources: vm host helper
+// processes on one side, the control-plane child processes on the other.
 //
 // The one thing they DO share is the mounted data root — it is the server plist's
 // WorkingDirectory and both stages hold it open — and neither stage unmounts it,
 // so overlapping them cannot race over it; the unmount is an operator step that
 // happens after the daemon is out (see hack/acceptance/B253.sh's on-hardware tier).
 //
-// The seam is additive, and deliberately so: nothing about the runtime close moves
-// or is reordered (its LIFO position relative to the control socket is
-// load-bearing — see startNode). startNode simply fires an optional hook at the
+// Nothing about the runtime close moves or is reordered (its LIFO position
+// relative to the control socket is load-bearing — see startNode). startNode
+// simply fires an optional hook at the
 // very START of its teardown, before the close; `k3sm server` is the only caller
 // that sets one, and its hook launches the control-plane stop so the stop is
 // already draining while the runtime closes. runServer's own defer then

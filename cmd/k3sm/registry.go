@@ -238,16 +238,17 @@ type ingestRegistry struct {
 // one component that knows both.
 //
 // The zero value is the complete, correct wiring for a node with no registry:
-// runtimed's classification is then byte-identical to its pre-seam behavior.
+// runtimed then classifies every reference as it would with no local registry.
 type registryPullerWiring struct {
 	// LocalHost is this node's ingest registry as a reference names it —
 	// "localhost:<port>". It makes a bare "app:v1" resolve here first instead of
 	// normalising straight to Docker Hub.
 	LocalHost string
 	// ClusterRegistries are NON-loopback spellings of the same registry that
-	// runtimed fetches over plain HTTP. It is empty: the relay now serves HTTPS
-	// only, and the flat name is mapped by the runtime itself, verifying
-	// against the cluster CA. The field stays so the seam is unchanged.
+	// runtimed would fetch over plain HTTP. It is always empty: the relay
+	// serves HTTPS only, and the flat name is mapped by the runtime itself,
+	// verifying against the cluster CA. The field stays so the seam to runtimed
+	// keeps its shape.
 	ClusterRegistries []string
 	// Flat is where this node's runtime fetches the cluster's one registry name
 	// from: on the bootstrap server this registry, on loopback

@@ -28,22 +28,21 @@ import (
 // TestRosettaLinuxWithheldWithoutGuestSupport is the k3sm half of the guest-support withholding: the node must
 // NOT advertise a capability it does not have.
 //
-// The regression this pins is specific and this-milestone. runtimed evaluates
+// The regression this pins is specific. runtimed evaluates
 // RosettaGuestAvailable only when the vm backend is available, and cmd/k3sm composes
 // k3sm.io/rosetta-linux as caps.VMBackend ∧ caps.RosettaGuest (applyRosettaLabels).
 // The moment the vm backend becomes Available on an entitled Mac, the SECOND conjunct
 // is the only thing standing between the node and a false linux/amd64 schedulability
 // claim — because pkg/image adds linux/amd64 as a pull candidate for every vm pod on a
-// node carrying that key, while the vmhost attaches no Rosetta share at v0.1. The
+// node carrying that key, while the vmhost attaches no Rosetta share. The
 // runtimed side withholds the guest capability unless the vmhost helper advertises it;
 // THIS is the node-side proof that a withheld capability produces a withheld label.
 //
 // It is deliberately distinct from TestRosettaLabelDeleteOnLoss's composition_guest_false
 // subtest rather than folded into it. That test's decisive row is the VZ-INCAPABLE host
 // (VMBackend false); this one's is the VZ-CAPABLE host whose guest cannot translate —
-// the corner that opens, which reaches production only once VMBackend goes true. It is
-// also the gate string the roadmap names, so it must be a top-level test that
-// `go test -run '^TestRosettaLinuxWithheldWithoutGuestSupport$'` selects.
+// the case a node with the vm backend reaches. It is a top-level test so that
+// `go test -run '^TestRosettaLinuxWithheldWithoutGuestSupport$'` selects it.
 //
 // Three properties, none of which the existing composition row asserts together:
 //

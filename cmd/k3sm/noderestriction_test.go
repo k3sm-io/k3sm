@@ -113,8 +113,9 @@ func isKubernetesLabelNamespace(ns string) bool {
 //
 // The defect was inherited, not authored: nodeutil.NewNode hard-codes
 // kubernetes.io/role=agent into its default Node object
-// (virtual-kubelet@v1.12.0 node/nodeutil/controller.go:296-302), configureNode runs
-// AFTER that defaulting (vkadapter.go:169-171), and kubernetes.io/role is not a
+// (virtual-kubelet@v1.14.0 nodeutil.NewNode, copied verbatim by vkadapter's
+// defaultNodeSpec), configureNode runs AFTER that defaulting
+// (NodeConfig.ConfigureNode), and kubernetes.io/role is not a
 // kubelet-settable label. The in-process server node escapes only because it acts as
 // system:masters, which NodeRestriction does not apply to.
 //
@@ -123,7 +124,7 @@ func isKubernetesLabelNamespace(ns string) bool {
 // production wiring, not a fixture — and requires each to be either allowed by
 // NodeRestriction or removed by configureNode. A virtual-kubelet bump that adds
 // another kubernetes.io-namespaced default label therefore reopens the defect
-// LOUDLY here rather than silently on a lab worker.
+// LOUDLY here rather than silently on a joined worker.
 //
 // Not t.Parallel: the subtests call configureNode, which reads the package-level
 // host-fact seams other tests in this package swap.

@@ -1049,8 +1049,9 @@ func noMeshTeardown(context.Context) error { return nil }
 //
 // 5s is a bound, not a budget: a handful of route deletes plus an anchor flush
 // plus a device close (or one RemoveMesh RPC) is sub-second. It is deliberately
-// small because it is SERIAL with the control plane's own 30s shutdown inside the
-// server's launchd ExitTimeOut — see the ExitTimeOut comment in pkg/install.
+// small because it runs AFTER both teardown lanes (on a server, after the wait for
+// the control-plane stop; on a worker, after the node lane), so it adds directly
+// to launchd's ExitTimeOut — see the teardown budget comment in pkg/install.
 const meshTeardownTimeout = 5 * time.Second
 
 // meshTeardownOnExit runs a mesh teardown on the node's way out. Both roles defer

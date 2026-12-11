@@ -45,18 +45,16 @@ func recordingAliasOps(have bool, presentErr, plumbErr error, plumbable bool) (m
 // TestEnsureMeshIPAliasDecision pins the whole decision the apiserver's bind
 // depends on.
 //
-// The defect: the apiserver is handed --mesh-ip as its BindAddress at step 1 of
-// bring-up, while the only code that ever plumbed that address was mesh.Start at
-// the mesh bring-up. The first real `--mesh-ip 100.64.0.1` boot died with `listen tcp
-// 100.64.0.1:6444: bind: can't assign requested address`, and the operator had to
-// run `ifconfig lo0 alias 100.64.0.1/32` by hand to get past it. The lab
-// tier booted --mesh-ip 127.0.0.1, an address every host already answers on, so no
-// gate could see it.
+// The apiserver is handed --mesh-ip as its BindAddress at step 1 of bring-up,
+// before the mesh bring-up runs. Without the alias plumbed first, a
+// `--mesh-ip 100.64.0.1` boot dies with `listen tcp 100.64.0.1:6444: bind: can't
+// assign requested address`. A boot with --mesh-ip 127.0.0.1, an address every
+// host already answers on, cannot show the failure.
 //
 // The legs are injected rather than exercised: this must be provable without root
 // and without a live k3sm-netd, and an environment-sensed "is 100.64.0.1 present?"
-// would pass or fail depending on whether the lab Mac still carries the hand-run
-// alias.
+// would pass or fail depending on whether the test Mac already carries an alias
+// someone plumbed by hand.
 func TestEnsureMeshIPAliasDecision(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("ifconfig: permission denied")

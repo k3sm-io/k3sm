@@ -38,7 +38,8 @@ import (
 )
 
 // The root-run tests of the maintenance verbs floor --rebuild and audit
-// --rotate (docs/design/keystore.md § "The swap"): planted names, the
+// --rotate (docs/design/keystore.md § "The user-scope floor", its "The
+// swap" item): planted names, the
 // service-user swap and the retired log. Each
 // runs only as root, through hack/acceptance/keystore.sh --root, with the
 // real file-attribute writer and SF_APPEND set for real; non-root it skips,
@@ -789,7 +790,8 @@ func (m *keysRootMaint) checkLive(v keysMaintVerb, what string, code int, stderr
 }
 
 // checkCrashed checks what a run of v that crashed before step leaves
-// (docs/design/keystore.md § "Crash and rerun"): the canonical log judged
+// (docs/design/keystore.md § "The user-scope floor", its "Crash and rerun"
+// item): the canonical log judged
 // and, from step 4 on (a crash before swap, clean or end), the marker
 // standing, root's 0644 regular file naming v and its swap; staging may
 // hold leftovers, which the next run cleans. Before step 4 the failure
@@ -1014,7 +1016,7 @@ func TestMaintenanceCrashAtEverySwapStepReruns(t *testing.T) {
 				if v.log == keystore.AuditLogName {
 					// The other verb replaced the first's marker, so the
 					// rerun runs from step 1 (docs/design/keystore.md §
-					// "Crash and rerun"): past the commit the first run's
+					// "The user-scope floor", its "Crash and rerun" item): past the commit the first run's
 					// rotation stands as .1, and the rerun's own shifts it
 					// to .2.
 					n := 1

@@ -545,7 +545,7 @@ func runServer(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	// 1b. The mesh IP must answer here before the apiserver binds it (fail-fast, unlike 4b).
+	// 1b. The mesh IP must answer here before the apiserver binds it (fail-fast, unlike the mesh enrol at 2b).
 	if err = ensureMeshIPAlias(stopCtx, opts.meshIP, mode, logger); err != nil {
 		return err
 	}
@@ -633,7 +633,9 @@ func runServer(args []string) (err error) {
 	}
 	stopAddons := startEmbeddedAddons(ctx, plan, restCfg, cs, logger)
 	defer timedTeardownStep(logger, "add-on-regate", stopAddons)
-	// 3c''/3c'/3c''', then the keystore (its socket fails off, never the server). Each starts here (a defer's arguments run now); each stop drains before exec.Stop's (LIFO).
+	// The helm controller, the manifest directory and keystore delivery, then the
+	// keystore socket (it fails off, never the server). Each starts here (a defer's
+	// arguments run now); each stop drains before exec.Stop's (LIFO).
 	stopHelm := startHelmController(ctx, plan, restCfg, cs, logger)
 	defer timedTeardownStep(logger, "helm-controller", stopHelm)
 	defer timedTeardownStep(logger, "manifest-dir", startManifestDir(ctx, restCfg, cs, logger))
@@ -901,11 +903,10 @@ func serverNodeOptions(plan serverPlan, restCfg *rest.Config, nodeAddressing nod
 		// is no proxy to feed.
 		transportOverrides: nodeTransportOverrides(w.net, mode),
 		// How runtimed spells this node's own ingest registry (step 3d): the
-		// loopback authority a bare "app:v1" resolves against first, and the
-		// non-loopback spellings of the same registry — a reference naming one of
-		// them is node-relative in exactly the sense a `localhost:<port>/…`
-		// reference is, so it gets the same plain-HTTP transport and the same
-		// peer-mirror brokering. Zero on a node with no registry.
+		// loopback authority a bare "app:v1" resolves against first. The
+		// non-loopback spelling set is always empty: the relay serves HTTPS
+		// only and the runtime maps the flat name itself (see
+		// registryPullerWiring.ClusterRegistries). Zero on a node with no registry.
 		localRegistryHost: w.registryPuller.LocalHost,
 		clusterRegistries: w.registryPuller.ClusterRegistries,
 		// The cluster's one registry name, fetched from this server's own
@@ -1237,9 +1238,9 @@ func serverKubeletServingIPs(nodeOpts nodeOptions, meshIP string) []net.IP {
 // on every topology (so any client that pinned the cluster CA verifies the
 // apiserver via its kubeconfig) with the names apiServerServingSANs assembles:
 // loopback, the kubernetes Service IP, the in-cluster DNS names, the canonical node
-// name, the mesh IP when there is one, the node IP when it is not loopback, and
-// the operator's --tls-san extras. An
-// invalid extra is refused before anything is written; a node name that cannot be
+// name, the mesh IP when there is one, the node IP when it names a remote-reachable
+// host (nodeIPSAN: not loopback, unspecified, multicast or link-local), and the
+// operator's --tls-san extras. An invalid extra is refused before anything is written; a node name that cannot be
 // a SAN is logged at Warn and left out. The key (0600) is written before the cert
 // (0644), each with atomicfile.Replace (temp file, fsync, rename), so a crash
 // mid-write leaves the previous file or the new one, never a torn one, and the
@@ -1332,13 +1333,10 @@ func provisionClusterPolicies(ctx context.Context, cs kubernetes.Interface, mode
 	}
 	// Honest-plumbing Warn advisory on Pods: a pod carrying a HAND-SET
 	// k3sm.io/internet-egress annotation (without the operator-managed discriminator
-	// label pkg/mlx.Render stamps) opts its sandbox into allow_internet_egress. The
-	// policy + its unit tests landed before any call site existed, so a running
-	// cluster provisioned six policies and hand-setting the annotation warned
-	// nothing — the same tests-pass-but-wiring-absent class as the operator's
-	// unwired GPU source above. Provisioned
-	// UNCONDITIONALLY like its siblings: the annotation is read on every runtime path,
-	// not only under MLX. Log-and-continue — it is advisory, never a boundary.
+	// label pkg/mlx.Render stamps) opts its sandbox into allow_internet_egress, and
+	// this policy makes that visible in kubectl. Provisioned UNCONDITIONALLY like
+	// its siblings: the annotation is read on every runtime path, not only under
+	// MLX. Log-and-continue — it is advisory, never a boundary.
 	if err := policy.EnsureEgressAnnotationWarn(ctx, cs); err != nil {
 		logger.Error("provision hand-set-internet-egress warn policy", "err", err)
 	}
@@ -1364,14 +1362,11 @@ func provisionClusterPolicies(ctx context.Context, cs kubernetes.Interface, mode
 	// Every pod runs as ONE uid (no per-pod uid isolation), so REJECT a pod
 	// requesting a foreign runAsUser/runAsGroup/fsGroup/supplementalGroups at
 	// admission rather than letting it wedge at spawn. Provisioned UNCONDITIONALLY,
-	// like its siblings: the ceiling is a product-wide property. It used to sit
-	// behind `if mode.UsesHelper()` — a deliberate choice, on the reasoning that a
-	// root server can honor a real drop and `none` is CI-only — but that made the
-	// networking-backend selector stand in for "can the runtime honor a uid drop",
-	// so `--network none`/`direct` clusters had NO policy object and admitted the
-	// pods the ceiling exists to reject. Accepted cost of the operator's ratified
-	// Option A: a root server no longer serves a foreign-fsGroup pod it could
-	// genuinely have honored.
+	// like its siblings: the ceiling is a product-wide property, so it does not
+	// depend on the networking backend (gating it on the backend would leave
+	// `--network none`/`direct` clusters admitting the pods the ceiling exists to
+	// reject). The accepted cost: a root server refuses a foreign-fsGroup pod it
+	// could genuinely have honored.
 	if err := policy.EnsureNoForeignUserAdmission(ctx, cs, allowedUID); err != nil {
 		logger.Error("provision foreign-user admission policy: a pod requesting a foreign runAsUser/fsGroup will now be ADMITTED and then wedge at spawn (or silently run as the wrong identity) instead of being rejected at the API", "err", err)
 	}

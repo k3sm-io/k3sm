@@ -46,18 +46,17 @@ func withHostArchFacts(t *testing.T, f hostArchFacts, err error) {
 
 // TestNodeArchLabelTruthful is the proof that the architecture this node reports —
 // BOTH the kubernetes.io/arch label and NodeInfo.Architecture — is DERIVED from host
-// facts through the readHostArchFacts seam, replacing the two hardcoded "arm64" literals
-// in configureNode.
+// facts through the readHostArchFacts seam, never a literal in configureNode.
 //
-// The gate is deliberately shaped to be red against a WRONG implementation, not merely
+// The test is deliberately shaped to be red against a WRONG implementation, not merely
 // against a missing one:
 //
 //  1. The table carries a REAL non-arm64 leg (genuineIntel ⇒ amd64) alongside the arm64
-//     legs, driven all the way through configureNode. Against the old hardcode the amd64
-//     leg fails BY VALUE, not by compile.
+//     legs, driven all the way through configureNode. Against a hardcoded "arm64" the
+//     amd64 leg fails BY VALUE, not by compile.
 //  2. Because the legs disagree, NO constant can satisfy the table — including
 //     runtime.GOARCH, which is a constant per build. That is the specific defect this
-//     item exists to prevent: a Go toolchain that is itself amd64-under-Rosetta is a real
+//     test exists to prevent: a Go toolchain that is itself amd64-under-Rosetta is a real
 //     configuration (`go env GOARCH` = amd64 on an arm64 Mac), so an implementation returning
 //     runtime.GOARCH would label an Apple Silicon node kubernetes.io/arch=amd64 and
 //     attract amd64-only workloads to a node whose native arch is arm64 — invisibly on a
@@ -67,14 +66,12 @@ func withHostArchFacts(t *testing.T, f hostArchFacts, err error) {
 //  3. The translated leg pins the hazard a bare hw.machine would ship: a daemon running
 //     under Rosetta reads hw.machine == "x86_64" on arm64 hardware.
 //
-// The gate invocation PINS GOARCH rather than trusting the ambient toolchain
-// (`GOARCH=arm64 CGO_ENABLED=1 go test ./cmd/k3sm/ -run '^TestNodeArchLabelTruthful$'`),
-// so the arch the test binary is built for is a stated input; the assertions themselves
-// are GOARCH-agnostic by construction, so the test is equally valid under either pin.
+// The assertions are GOARCH-agnostic by construction, so the test is equally valid
+// under `GOARCH=arm64` or `GOARCH=amd64`.
 //
-// Every assertion is a t.Run SUBTEST of this one function on purpose — the named gate
-// runs `-run '^TestNodeArchLabelTruthful$'`, so a sibling top-level test would be
-// silently filtered out and never run.
+// Every assertion is a t.Run SUBTEST of this one function on purpose — a run filtered
+// with `-run '^TestNodeArchLabelTruthful$'` then covers all of them, where a sibling
+// top-level test would be silently filtered out and never run.
 //
 // It is deliberately NOT t.Parallel: its subtests swap the readHostArchFacts package
 // var, which configureNode reads (the same reasoning TestNodeCapacityFromHostMemory and
@@ -151,9 +148,9 @@ func TestNodeArchLabelTruthful(t *testing.T) {
 		}
 	})
 
-	// The property that makes this gate non-vacuous: the reported arch is a function of
+	// The property that makes this test non-vacuous: the reported arch is a function of
 	// the HOST, not of the build. Two host-fact shapes must yield DIFFERENT answers, so
-	// any constant-valued implementation — `return "arm64"` (the retired hardcode) or
+	// any constant-valued implementation — `return "arm64"` or
 	// `return runtime.GOARCH` (a constant per build, and amd64 under a
 	// Rosetta-translated toolchain) — fails at least one leg.
 	t.Run("build_arch_independence", func(t *testing.T) {
@@ -198,8 +195,7 @@ func TestNodeArchLabelTruthful(t *testing.T) {
 		}
 	})
 
-	// The Rosetta label work must not regress THROUGH THIS CHANGE: Rosetta capability never widens the
-	// arch the node reports. The full four-corner proof lives in
+	// Rosetta capability never widens the arch the node reports. The full four-corner proof lives in
 	// TestRosettaLabelDeleteOnLoss; this leg pins the interaction the derivation could
 	// plausibly break — a Rosetta-host-capable Apple Silicon node still reports arm64.
 	t.Run("rosetta_capability_never_widens_arch", func(t *testing.T) {

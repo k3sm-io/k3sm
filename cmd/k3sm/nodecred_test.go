@@ -34,19 +34,18 @@ import (
 	"k3sm.io/k3sm/pkg/nodecred"
 )
 
-// The restart gate: a joined agent that restarts must present the credential it
-// already holds, not re-run its join.
+// A joined agent that restarts must present the credential it already holds, not
+// re-run its join.
 //
-// The defect: runAgent ran the full token join on EVERY start and persisted only
-// the kubeconfig, so a restart after the join token's TTL (24h by default) failed
-// with "join rejected (401)" — and under a KeepAlive LaunchDaemon that is a spawn
-// loop, not a stopped node. The two halves of the fix are both asserted here: the
-// store persists the whole join outcome and loads it back intact, and
-// agentStartPlan chooses reuse over a join whenever a usable credential exists.
+// A join on every start would fail once the join token's TTL (24h by default) has
+// passed, with "join rejected (401)" — and under a KeepAlive LaunchDaemon that is a
+// spawn loop, not a stopped node. Both halves are asserted here: the store
+// persists the whole join outcome and loads it back intact, and agentStartPlan
+// chooses reuse over a join whenever a usable credential exists.
 //
-// What this test is NOT: a live restart. A real server + agent bring-up is the lab
-// tier (TestIntegrationAgentRestartReusesItsNodeCredential, `integration &&
-// darwin`, root + K3SM_LAB=1). So this is the strongest HERMETIC version — real
+// What this test is NOT: a live restart. A real server + agent bring-up is the
+// integration test TestIntegrationAgentRestartReusesItsNodeCredential (`integration
+// && darwin`, run as root with K3SM_LAB=1). So this is the strongest HERMETIC version — real
 // CA-issued certificates through pkg/certs, a real work dir, the real writer and
 // the real reader — and it covers what a one-host test can actually decide: that
 // nothing is lost between save and load, that the node wiring a restart feeds

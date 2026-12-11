@@ -237,7 +237,7 @@ func TestAuditRotateKeepsFourArchives(t *testing.T) {
 		}
 	}
 	// read drops the verb's own audit-rotate line, which AuditRoot appends
-	// to the new log once the verb is done (step 7), and the newline each
+	// to the new log once the verb is done, and the newline each
 	// append leads with.
 	read := func(n int) string {
 		t.Helper()

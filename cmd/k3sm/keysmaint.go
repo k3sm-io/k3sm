@@ -27,7 +27,7 @@ import (
 
 // keysFloorRebuild is `k3sm keys floor --rebuild`, the root maintenance
 // verb that rebuilds the user-scope floor log (docs/design/keystore.md §
-// "Root maintenance verbs"). keysFloor hands it every floor invocation but
+// "The user-scope floor", its "Root maintenance verbs" item). keysFloor hands it every floor invocation but
 // floor merge, so its usage line names both forms.
 func keysFloorRebuild(ctx context.Context, args []string, env keysEnv) int {
 	v := newKeysVerb("floor", env)

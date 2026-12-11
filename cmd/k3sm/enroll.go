@@ -520,7 +520,7 @@ const meshEndpointChangedReason = "MeshEndpointChanged"
 // the state this asks for.
 //
 // The node's coordination Lease is deliberately NOT deleted here. Virtual
-// Kubelet's lease controller (v1.12.0 node/lease_controller_v1.go newLease) sets
+// Kubelet's lease controller (v1.14.0 node/lease_controller_v1.go newLease) sets
 // an OwnerReference to the Node — name and UID — on the lease it creates and
 // re-asserts it on every renew until it sticks, so kube-controller-manager's
 // garbage collector (which k3sm leaves enabled; see the executor's
