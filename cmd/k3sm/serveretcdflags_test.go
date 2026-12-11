@@ -53,7 +53,7 @@ func TestServerEtcdFlagSurface(t *testing.T) {
 // TestServerEtcdFlagValidation pins the refusals that run before any state is
 // touched: init and join together, and the etcd posture (or a reset) without a
 // non-loopback --etcd-peer-ip, a peer address outside that posture, and the
-// pre-split grammar that put the LAN address on --node-ip.
+// grammar that put the LAN address on --node-ip.
 func TestServerEtcdFlagValidation(t *testing.T) {
 	cases := []struct {
 		name string
@@ -67,7 +67,7 @@ func TestServerEtcdFlagValidation(t *testing.T) {
 		{"init on a loopback peer address", serverOptions{clusterInit: true, etcdPeerIP: "127.0.0.1"}, executor.ErrEtcdNeedsNodeIP},
 		{"init with no peer address", serverOptions{clusterInit: true, nodeIP: "127.0.0.1"}, executor.ErrEtcdNeedsNodeIP},
 		{"join with no peer address", serverOptions{serverJoin: true}, executor.ErrEtcdNeedsNodeIP},
-		{"join with the LAN address on --node-ip only (the pre-split grammar)", serverOptions{serverJoin: true, nodeIP: "192.0.2.11"}, executor.ErrEtcdNeedsNodeIP},
+		{"join with the LAN address on --node-ip only (the LAN address belongs on --etcd-peer-ip)", serverOptions{serverJoin: true, nodeIP: "192.0.2.11"}, executor.ErrEtcdNeedsNodeIP},
 		{"init on the unspecified address", serverOptions{clusterInit: true, etcdPeerIP: "0.0.0.0"}, executor.ErrEtcdNeedsNodeIP},
 		{"reset with no peer address", serverOptions{clusterReset: true, nodeIP: "127.0.0.1"}, executor.ErrEtcdNeedsNodeIP},
 		{"init with --node-ip equal to the peer address", serverOptions{clusterInit: true, nodeIP: "192.0.2.10", etcdPeerIP: "192.0.2.10"}, errAny},

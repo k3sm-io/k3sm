@@ -2761,9 +2761,9 @@ func (c committedStore) Adopt(ctx context.Context, name string, orphan keystore.
 	return v, fmt.Errorf("%w: injected failure after the commit point", keystore.ErrCommitted)
 }
 
-// TestKeysCommittedExitCode is review round 4, item 6: put, rotate and adopt
+// TestKeysCommittedExitCode pins that put, rotate and adopt
 // exit keysCommitted, not keysRefused, when the write committed and a step
-// after it failed, and the usage text names the code.
+// after it failed, and that the usage text names the code.
 func TestKeysCommittedExitCode(t *testing.T) {
 	h := newKeysHarness(t)
 	h.wrap = func(s keysStore) keysStore { return committedStore{s} }

@@ -219,7 +219,7 @@ func TestBuilderAndKubectlResolveAlike(t *testing.T) {
 	for _, in := range []kubectlInputs{
 		{workDir: serviceWorkDir, home: "/var/lib/k3sm", contextName: "k3sm", exists: setOf(serviceKubeconfig)},
 		{workDir: serviceWorkDir, home: userHome, contextName: "k3sm", exists: setOf(userKubeconfig)},
-		{workDir: serviceWorkDir, kubeconfigEnv: envKubeconfig, contextName: "lab", exists: setOf(envKubeconfig)},
+		{workDir: serviceWorkDir, kubeconfigEnv: envKubeconfig, contextName: "ctx", exists: setOf(envKubeconfig)},
 		{workDirOverride: serviceWorkDir, workDir: serviceWorkDir, home: userHome, contextName: "k3sm", exists: setOf(serviceKubeconfig, userKubeconfig)},
 	} {
 		want, err := resolveKubectlConfig(in)

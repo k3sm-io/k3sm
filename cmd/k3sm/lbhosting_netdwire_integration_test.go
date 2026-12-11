@@ -50,7 +50,7 @@ type fakeWireNetd struct {
 func newFakeWireNetd(t *testing.T) *fakeWireNetd {
 	t.Helper()
 	// A short path: a unix socket path is capped near 104 bytes.
-	dir, err := os.MkdirTemp("", "b556")
+	dir, err := os.MkdirTemp("", "netdwire")
 	if err != nil {
 		t.Fatal(err)
 	}

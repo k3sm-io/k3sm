@@ -52,7 +52,7 @@ func TestWorkerAPIServerURLTargetsTheServerMesh(t *testing.T) {
 		want       string
 	}{
 		{
-			// The live defect: the join advertises the mesh apiserver, so the
+			// The join advertises the mesh apiserver, so the
 			// underlay --server must NOT appear in the URL.
 			name:       "mesh cluster targets the advertised mesh apiserver",
 			res:        &bootstrap.JoinResult{APIServers: []string{labServerMeshIP + ":6444"}, MeshIP: "100.64.1.1"},

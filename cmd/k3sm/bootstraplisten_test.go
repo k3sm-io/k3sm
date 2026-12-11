@@ -26,11 +26,11 @@ import (
 // TestBootstrapListenAddrIsWildcardOnTheMeshPath pins the address the worker-join
 // supervisor listens on.
 //
-// The defect it fixes was invisible to every existing gate because the lab
-// tier booted with --mesh-ip 127.0.0.1: a supervisor bound to loopback is still
+// The defect it fixes was invisible to single-Mac tests because they
+// booted with --mesh-ip 127.0.0.1: a supervisor bound to loopback is still
 // reachable from the same host, so a single-Mac join succeeded while the only
 // posture that matters — a SECOND Mac dialing https://<underlay>:9345 — was
-// refused. The first real --mesh-ip 100.64.0.1 boot showed `lsof` reporting the
+// refused. With --mesh-ip 100.64.0.1, `lsof` shows the
 // supervisor listening on 100.64.0.1:9345 only, an address no un-joined worker can
 // route to. A worker has no mesh until this very join completes, which is why
 // `k3sm agent --server` documents the underlay and why EnrollSelf advertises an

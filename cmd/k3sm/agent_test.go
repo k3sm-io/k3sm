@@ -34,7 +34,7 @@ import (
 // config the worker now feeds netserve.New: the proxy's backend-dial source is this
 // node's assigned mesh-egress /32 (so cross-node dials are not blackholed by
 // wireguard), the routing locality is its assigned pod /24, and the privileged ops
-// route through the netd helper when unprivileged. The live join is the m3.sh lab leg.
+// route through the netd helper when unprivileged. The live join is exercised by the multi-node acceptance script hack/lab/m3.sh.
 func TestWorkerNetserveConfig(t *testing.T) {
 	t.Parallel()
 

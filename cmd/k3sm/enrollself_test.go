@@ -34,14 +34,13 @@ import (
 )
 
 // This file is the unit tier for the control-plane node's own index-0 enroll,
-// and the worker index assignment that had to be corrected in the same change.
+// and the worker index assignment that goes with it.
 //
-// The two are one defect, not two. `EnrollSelf` makes index 0 an OCCUPIED slot for
-// the first time; the worker allocator was a `len(existing)+1` counter, which is
-// only ever right while no peer exists at index 0. With the server enrolled, that
-// counter hands the first worker index 2 (skipping 1 forever) and the second
-// worker index 3 — an allocator whose answers depend on how many peers exist
-// rather than which indices are taken.
+// The two belong together. `EnrollSelf` makes index 0 an OCCUPIED slot; a
+// `len(existing)+1` counter is only right while no peer exists at index 0, and
+// with the server enrolled it would hand the first worker index 2 (skipping 1
+// forever) and the second worker index 3 — an allocator whose answers depend on
+// how many peers exist rather than which indices are taken.
 
 // testPubKey is a syntactically valid base64 wireguard public key. The enroller
 // never decodes it (only the wireguard device does), so a fixed literal keeps the
@@ -189,11 +188,10 @@ func TestLowestFreeNodeIndexExhaustsClosed(t *testing.T) {
 	}
 }
 
-// TestEnrollAssignsLowestFreeIndexAboveZero is the RED-WITHOUT-FIX leg for the
-// allocator: it drives the real enroller against a stub whose state already holds
+// TestEnrollAssignsLowestFreeIndexAboveZero pins the allocator: it drives the real enroller against a stub whose state already holds
 // the control-plane node's index-0 peer, exactly as it does once EnrollSelf runs.
 //
-// Against the replaced `len(existing)+1` counter the first worker is assigned
+// A `len(existing)+1` counter would assign the first worker
 // 100.64.2.0/24 and the second 100.64.3.0/24 — index 1 is skipped permanently, and
 // the numbering drifts further with every join.
 func TestEnrollAssignsLowestFreeIndexAboveZero(t *testing.T) {

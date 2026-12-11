@@ -110,7 +110,7 @@ func ociLayoutFixture(t *testing.T, refName string) []byte {
 
 // ociLayoutFixtureN is a tarred OCI image layout indexing one manifest per
 // refName — zero of them for an empty layout, several for the multi-image
-// archive v1 refuses. The count is the variable the refusal turns on, so it is
+// archive `k3sm image load` refuses. The count is the variable the refusal turns on, so it is
 // the fixture's parameter.
 func ociLayoutFixtureN(t *testing.T, refNames ...string) []byte {
 	t.Helper()

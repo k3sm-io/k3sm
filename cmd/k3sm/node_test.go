@@ -132,8 +132,8 @@ func TestRuntimedConfiguresPostureVIPs(t *testing.T) {
 // TestRuntimedConfigDeniesTheDataRootStatusDir pins which directory the status
 // record deny names on each role: the data root's, whichever root the runtime uses.
 // A default node's value is the runtime's own <WorkDir>/status, so its profile does
-// not move; a custom --pod-root leaves it at the data root, which is the case the
-// deny used to miss. The server builds its statusDir in serverNodeOptions from the
+// not move; a custom --pod-root leaves it at the data root, which is the case a deny of
+// only the default would miss. The server builds its statusDir in serverNodeOptions from the
 // same status.Dir the agent's comes from.
 func TestRuntimedConfigDeniesTheDataRootStatusDir(t *testing.T) {
 	t.Parallel()

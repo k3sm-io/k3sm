@@ -30,10 +30,10 @@ import (
 
 // TestStartServiceInformerStopsItsInformerOnFailure is the regression for netd's
 // endless `Unauthorized` log. activateServiceAuthorizer retries startServiceInformer
-// on a timer, and the informer used to be started against the DAEMON context — so
-// every attempt that failed to sync left its reflector running for the process's
-// life, re-listing with the credential it had read, while the next attempt started
-// another one. netd boots before the server rewrites its kubeconfig, so this fired
+// on a timer, and an informer started against the DAEMON context
+// would, on every attempt that failed to sync, leave its reflector running for
+// the process's life, re-listing with the credential it had read, while the next
+// attempt started another one. netd boots before the server rewrites its kubeconfig, so this fired
 // on every install.
 //
 // A failed attempt must leave nothing behind: after the error returns, the reflector

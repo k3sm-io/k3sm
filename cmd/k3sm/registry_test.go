@@ -231,8 +231,8 @@ func TestStartIngestRegistry(t *testing.T) {
 		// The separation is what earns the node identity's read grant its scope:
 		// an informer needs list and watch, RBAC's resourceNames constrains
 		// neither, so the namespace holding the advertisements IS the scope of
-		// what a node may read (pkg/rbac). Publishing both into kube-public — as
-		// this used to — would have made that grant read everything parked there.
+		// what a node may read (pkg/rbac). Publishing both into kube-public
+		// would make that grant read everything parked there.
 		if registrysvc.AdvertisementNamespace == registrysvc.HostingNamespace {
 			t.Fatalf("the advertisements share %q with the KEP-1755 document; the node read grant is no longer scoped to advertisements",
 				registrysvc.HostingNamespace)

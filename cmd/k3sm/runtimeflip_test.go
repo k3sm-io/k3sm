@@ -33,7 +33,7 @@ import (
 // resolves to it, and the single-node podCIDR derivation matches the enroller's
 // reserved index-0 /24.
 //
-// Fails-before: the three commands each hardcoded "hostprocess" as the default.
+// A command that hardcoded "hostprocess" as its default would fail this.
 func TestDefaultRuntimeIsRuntimed(t *testing.T) {
 	t.Parallel()
 

@@ -53,7 +53,7 @@ import (
 // can go wrong invisibly: a worker that silently inherited the server's verdict,
 // or that never ran ensure at all because the wiring sits on a path only
 // `k3sm server` takes, would look identical to a correct cluster on any
-// single-node gate. Every unit test in this repo, including the ones beside this
+// single-node test. Every unit test in this repo, including the ones beside this
 // file, runs one node in one process and cannot see that failure.
 //
 // # Why the assertions are two-sided
@@ -78,7 +78,7 @@ import (
 // moved instead (see agent_up's preconditions in hack/lib/clusterup.sh).
 
 // joinTestServerNode / joinTestAgentNode are the two node names, distinct from
-// every other gate's so a stale object from another run is never mistaken for
+// every other test's so a stale object from another run is never mistaken for
 // this run's.
 const (
 	joinTestServerNode = "k3sm-b108-server"

@@ -48,8 +48,8 @@ import (
 // helperMode is the fixture posture for the gate: the UNPRIVILEGED production
 // posture, where mode.UsesHelper() is TRUE.
 //
-// It is load-bearing. Under a root/direct fixture the privileged binder used to
-// resolve to netbind.Direct anyway, so a "no netd binder is wired" assertion
+// It is load-bearing. Under a root/direct fixture the privileged binder resolves
+// to netbind.Direct anyway, so a "no netd binder is wired" assertion
 // would be vacuous against exactly the wrong diff it exists to catch: a one-line
 // change of the ADDRESS that leaves the port-keyed privileged-binder selection
 // live, whereupon every <1024 tenant LoadBalancer port would route into netd,

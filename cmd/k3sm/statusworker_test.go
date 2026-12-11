@@ -693,7 +693,7 @@ func TestStatusKubeconfigDistinguishesAbsentFromUnreadable(t *testing.T) {
 // verdict. A worker runs no control plane and therefore no kine, so the row now
 // says so and reads nothing at all.
 func TestStatusOnAWorkerRendersNoControlPlaneRows(t *testing.T) {
-	// serverLog is the remedy string the stale directory used to produce here,
+	// serverLog is the remedy string a stale directory would produce here,
 	// and serverLabel the daemon this Mac does not run. Neither may appear
 	// anywhere in a worker's report.
 	const serverLog = "k3sm status logs server"
@@ -857,7 +857,7 @@ func TestStatusOnAWorkerRendersNoControlPlaneRows(t *testing.T) {
 	t.Run("a worker's repairs name its own daemon, never the server's", func(t *testing.T) {
 		// The two rows whose remedies restart a node daemon: the runtime daemon
 		// that did not answer, and the shadowed data root that has to be
-		// re-opened once it is mounted. Both used to name io.k3sm.server, a
+		// re-opened once it is mounted. Neither may name io.k3sm.server, a
 		// launchd job a worker's Mac does not have — `k3sm install --agent`
 		// never writes that plist, so the operator's kickstart fails with
 		// "could not find service".

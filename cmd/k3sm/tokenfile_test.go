@@ -120,7 +120,7 @@ func TestAgentTokenFile(t *testing.T) {
 }
 
 // TestAgentTokenFileMissingIsNotTerminal is the regression for what the
-// documented cleanup used to do to a joined worker.
+// documented cleanup would otherwise do to a joined worker.
 //
 // The agent is told to delete its token file once the node is Ready, and the
 // installed daemon still carries --token-file on its argv, so the steady state

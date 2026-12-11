@@ -50,7 +50,7 @@ import (
 //     Ready status alone is stale state that outlives a dead kubelet by a full
 //     node-monitor grace period, so it proves nothing on its own).
 //
-// Tier: lab. It is `integration && darwin` and additionally gated on root +
+// It is an on-hardware test. It is `integration && darwin` and additionally gated on root +
 // K3SM_LAB=1, like its sibling join test — it builds this repo, stages
 // pod-support artifacts under /Library, downloads a control plane, and runs two
 // daemons for minutes.
@@ -62,7 +62,7 @@ const (
 	restartTestAgentNode  = "k3sm-restart-agent"
 	// restartSettle is how long the restarted agent is watched before its files
 	// are hashed: long enough for the resume, the endpoint refresh and the node
-	// registration, short enough to stay inside a lab session.
+	// registration, short enough to stay inside one manual session.
 	restartSettle = 30 * time.Second
 	// restartHeartbeatWait bounds the wait for a POST-restart heartbeat.
 	restartHeartbeatWait = 120 * time.Second

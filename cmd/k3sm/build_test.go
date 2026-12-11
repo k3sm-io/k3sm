@@ -50,7 +50,7 @@ func mkfifo(t *testing.T, path string) {
 	}
 }
 
-// TestCopyOnlyDockerfileBuild is the acceptance gate. It proves, in one test:
+// TestCopyOnlyDockerfileBuild is the acceptance test. It proves, in one test:
 //
 //   - the Dockerfile subset parse table — every accepted verb, the RUN rejection
 //     (whose message must name the vm-backed builder), the known-but-unsupported
@@ -178,7 +178,7 @@ func testParseTable(t *testing.T) {
 		})
 	}
 
-	// The RUN rejection is the security boundary of this whole feature, so its
+	// The RUN rejection is the security boundary of this feature, so its
 	// message must route the operator to the RUN-capable path rather than just
 	// saying no. A bare non-nil error fails this row.
 	t.Run("reject/run-message-names-vm-builder", func(t *testing.T) {

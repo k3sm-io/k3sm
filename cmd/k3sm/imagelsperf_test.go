@@ -88,9 +88,9 @@ func largeRegistryEnv(t *testing.T, repos, tagsPerRepo int, delay time.Duration)
 // TestImageLsLargeRegistryIsFast is the listing's latency budget: 200 tags
 // over 10 repositories, 20 ms per request. Reading the tag lists one by one
 // and describing four tags at a time, fetching each index's children again
-// for every tag, took about 3.6 s here (611 requests, 10 serial tag
+// for every tag, is slow (611 requests, 10 serial tag
 // lists); the listing must finish well inside the app's 10 s deadline scaled
-// to this registry, which the old code exceeded.
+// to this registry.
 func TestImageLsLargeRegistryIsFast(t *testing.T) {
 	env, requests := largeRegistryEnv(t, 10, 20, 20*time.Millisecond)
 	o, err := parseImageArgs([]string{"ls", "-o", "json"}, io.Discard)
