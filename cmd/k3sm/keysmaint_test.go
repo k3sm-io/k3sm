@@ -181,7 +181,7 @@ func keysIno(t *testing.T, path string) uint64 {
 	return st.Ino
 }
 
-// U91: audit --rotate keeps four archives, .1 the newest; with .4 present
+// audit --rotate keeps four archives, .1 the newest; with .4 present
 // it refuses, changing nothing, unless --discard-oldest, which deletes .4
 // first; the swapped-in directory holds a fresh .1 with the old log's
 // bytes, the older archives carried by hard link as .2 to .4, root's 0600

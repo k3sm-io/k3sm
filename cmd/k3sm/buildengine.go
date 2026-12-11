@@ -79,7 +79,7 @@ func engineBuildPlatform(o buildOptions) (string, error) {
 }
 
 // engineBuildArgs is the buildx argv the engine path runs. Pure, so the exact
-// invocation is pinned by a test rather than discovered in a lab.
+// invocation is pinned by a test rather than discovered on real hardware.
 //
 // --provenance=false is deliberate: buildx attaches a provenance attestation to
 // an OCI export by default, which turns the exported layout into an index of an

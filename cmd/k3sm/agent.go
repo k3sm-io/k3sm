@@ -1097,7 +1097,7 @@ var activeMeshSeam = productionMeshSeam
 // bringUpMesh constructs a node's wireguard mesh for its assigned pod /24, brings
 // the device up (root utun), programs the initial peer snapshot, and starts the
 // MeshPeer watch so endpoint/key changes reconverge. The device Up/Apply calls are
-// the privileged legs exercised live (the two-Mac lab gate).
+// the privileged legs exercised live (the two-Mac hardware gate).
 //
 // It takes DISCRETE fields (meshBringUp) rather than the join result it was born
 // from, because BOTH node roles bring a mesh up: a worker off a network-received

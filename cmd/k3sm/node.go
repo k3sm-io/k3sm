@@ -1483,7 +1483,7 @@ func runEvictionManager(ctx context.Context, prov any, cfg provider.EvictionConf
 // nodeStartupTimeout bounds startNode's wait for the VK node to signal readiness.
 //
 // Picked against two measured numbers and deliberately far from both: a healthy
-// bring-up on the lab Macs signals Ready in SECONDS (provider construction plus
+// bring-up on the test Macs signals Ready in SECONDS (provider construction plus
 // the first Node registration), while the 2026-08-27 wedge was still sitting in
 // this wait at THREE MINUTES with the VK run loop alive and no Node object ever
 // created. 5m is ~2 orders of magnitude past the healthy path — a slow but

@@ -210,7 +210,7 @@ func TestKeysDeliverRefusals(t *testing.T) {
 // first is parked between its read and its write of the declaration; the
 // second is let go as soon as it either reads (no lock: it reads the stale
 // file, and one target is lost) or finds the lock held; once the first has
-// written, the second retries, reads both, and writes both (G19).
+// written, the second retries, reads both, and writes both.
 func TestKeysDeliverWritersSerialize(t *testing.T) {
 	h := newKeysHarness(t)
 	h.put("system/api-token", []byte("tok"))

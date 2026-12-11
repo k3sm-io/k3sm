@@ -75,7 +75,7 @@ func hostAliasOps(mode hostnet.Mode) meshAliasOps {
 // bring-up steps LATER. The first real `--mesh-ip 100.64.0.1` boot therefore died
 // with `listen tcp 100.64.0.1:6444: bind: can't assign requested address`, and a
 // human had to `ifconfig lo0 alias 100.64.0.1/32` by hand to get past it.
-// Earlier lab runs had masked it by booting with --mesh-ip 127.0.0.1, an address
+// Earlier hardware runs had masked it by booting with --mesh-ip 127.0.0.1, an address
 // every host already answers on.
 //
 // It is FAIL-FAST, unlike the log-and-continue mesh device bring-up further down:

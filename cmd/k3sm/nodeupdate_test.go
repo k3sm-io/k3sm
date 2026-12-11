@@ -423,7 +423,7 @@ func TestUpdateApplyVerifiesBeforeInstall(t *testing.T) {
 		p.URL = base + "/download/v0.2.0/k3sm_0.2.0_darwin_arm64.tar.gz"
 		r := runNodeUpdate(t, updateCase{node: handedOverNode(t, p, nil), base: base})
 		if len(r.netd.calls) != 1 || !slices.Equal(r.fetch.urls, []string{p.URL}) {
-			t.Fatalf("lab base: fetched %v, ApplyUpdate calls %d; want the archive fetched and installed", r.fetch.urls, len(r.netd.calls))
+			t.Fatalf("recorded base: fetched %v, ApplyUpdate calls %d; want the archive fetched and installed", r.fetch.urls, len(r.netd.calls))
 		}
 		p.URL = "https://example.com/k3sm_0.2.0_darwin_arm64.tar.gz"
 		r = runNodeUpdate(t, updateCase{node: handedOverNode(t, p, nil), base: base})
@@ -433,7 +433,7 @@ func TestUpdateApplyVerifiesBeforeInstall(t *testing.T) {
 		p.URL = base + "/download/v0.2.0/k3sm_0.2.0_darwin_arm64.tar.gz"
 		r = runNodeUpdate(t, updateCase{node: handedOverNode(t, p, nil)})
 		if got := phaseNames(phasesWritten(t, r.cs)); !slices.Equal(got, []string{"Failed"}) || len(r.fetch.urls) != 0 {
-			t.Fatalf("lab host with no recorded base: phases %v, fetched %v; want Failed and no fetch", got, r.fetch.urls)
+			t.Fatalf("host with no recorded base: phases %v, fetched %v; want Failed and no fetch", got, r.fetch.urls)
 		}
 	})
 

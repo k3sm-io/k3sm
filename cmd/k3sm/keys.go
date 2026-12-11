@@ -212,7 +212,7 @@ type keysStore interface {
 	MergePending() error
 }
 
-// keysAudit is what a root verb's audit line is made from (U52): the store
+// keysAudit is what a root verb's audit line is made from: the store
 // the verb opened, which a verb refused before it opens none leaves nil,
 // and the entry name it parsed. runKeysWith writes the line once the verb
 // returns.
@@ -1629,7 +1629,7 @@ func keysRewrap(ctx context.Context, args []string, env keysEnv) int {
 	if err != nil {
 		return v.failf(keysRefused, "%v", err)
 	}
-	// U101: while user scopes exist, say before the run and again after it
+	// While user scopes exist, say before the run and again after it
 	// that Rewrap does not re-key them. The closing check is made again once
 	// Rewrap returns, so a .user that appeared during the run is warned of.
 	users, err := s.UserScopesExist(ctx)

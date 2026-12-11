@@ -90,7 +90,7 @@ func TestDoctorKeystorePreFrameDropped(t *testing.T) {
 	}
 }
 
-// TestDoctorCountsUnauditedOps (U112): the keystore-logs row reads the
+// TestDoctorCountsUnauditedOps: the keystore-logs row reads the
 // server's persisted unaudited-operation count through its seam: none adds
 // nothing; some is WARN "N committed keystore revocation(s) have no audit
 // line", with the rotate that writes it as the remedy, beside any refusal

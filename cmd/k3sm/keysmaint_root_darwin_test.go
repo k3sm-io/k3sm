@@ -37,8 +37,9 @@ import (
 	"k3sm.io/k3sm/pkg/keystore"
 )
 
-// The root-run rows of the maintenance verbs floor --rebuild and audit
-// --rotate (docs/design/keystore.md § "The swap"): U68, U90 and U118. Each
+// The root-run tests of the maintenance verbs floor --rebuild and audit
+// --rotate (docs/design/keystore.md § "The swap"): planted names, the
+// service-user swap and the retired log. Each
 // runs only as root, through hack/acceptance/keystore.sh --root, with the
 // real file-attribute writer and SF_APPEND set for real; non-root it skips,
 // and the root-run row fails on a SKIP. Every failure names the step, the
@@ -112,10 +113,10 @@ type keysRootMaint struct {
 	links  int
 }
 
-func keysMaintRoot(t *testing.T, row string) *keysRootMaint {
+func keysMaintRoot(t *testing.T, what string) *keysRootMaint {
 	t.Helper()
 	if !keysAsRoot() {
-		t.Skip("root-run (" + row + "): run as root through hack/acceptance/keystore.sh --root")
+		t.Skip("root-run (" + what + "): run as root through hack/acceptance/keystore.sh --root")
 	}
 	h := newKeysHarness(t)
 	h.put("system/api-token", []byte("tok"))
@@ -863,7 +864,7 @@ func (m *keysRootMaint) checkArchives(n int, oldIno uint64, old string, sole boo
 	}
 }
 
-// TestMaintenanceSwapRefusesServiceUser is U90, root-run: a process
+// TestMaintenanceSwapRefusesServiceUser, root-run: a process
 // running as the service user holds, from before floor --rebuild or audit
 // --rotate, an O_APPEND descriptor on the old log, a descriptor on the
 // log's live directory and one on keystore-logs/. Before every step in
@@ -882,7 +883,7 @@ func (m *keysRootMaint) checkArchives(n int, oldIno uint64, old string, sole boo
 func TestMaintenanceSwapRefusesServiceUser(t *testing.T) {
 	for _, v := range keysMaintVerbs {
 		t.Run(v.name, func(t *testing.T) {
-			m := keysMaintRoot(t, "U90")
+			m := keysMaintRoot(t, "service-user swap")
 			r := m.runProbed(v, "", true)
 			r.report(t, v.name)
 			if r.code != v.code {
@@ -901,7 +902,7 @@ func TestMaintenanceSwapRefusesServiceUser(t *testing.T) {
 		})
 	}
 	t.Run("the wait for the store lock is bounded", func(t *testing.T) {
-		m := keysMaintRoot(t, "U90")
+		m := keysMaintRoot(t, "service-user swap")
 		lock, err := os.Open(filepath.Join(m.h.keystoreDir(), ".lock"))
 		if err != nil {
 			t.Fatal(err)
@@ -932,7 +933,7 @@ func TestMaintenanceSwapRefusesServiceUser(t *testing.T) {
 	})
 }
 
-// TestMaintenanceCrashAtEverySwapStepReruns is U90's crash half,
+// TestMaintenanceCrashAtEverySwapStepReruns, the crash half,
 // root-run: floor --rebuild and audit --rotate stopped at each step in
 // keystore.SwapSteps in turn, probed throughout as in
 // TestMaintenanceSwapRefusesServiceUser, leave a valid live log, and,
@@ -948,7 +949,7 @@ func TestMaintenanceCrashAtEverySwapStepReruns(t *testing.T) {
 	for _, v := range keysMaintVerbs {
 		var ref string
 		t.Run(v.name+"/uncrashed", func(t *testing.T) {
-			m := keysMaintRoot(t, "U90")
+			m := keysMaintRoot(t, "service-user swap")
 			r := m.runProbed(v, "", false)
 			r.report(t, "uncrashed")
 			if r.code != v.code {
@@ -958,7 +959,7 @@ func TestMaintenanceCrashAtEverySwapStepReruns(t *testing.T) {
 		})
 		for _, step := range keystore.SwapSteps {
 			t.Run(v.name+"/crash before "+step+"/rerun", func(t *testing.T) {
-				m := keysMaintRoot(t, "U90")
+				m := keysMaintRoot(t, "service-user swap")
 				r := m.runProbed(v, step, false)
 				r.report(t, "the crashed run")
 				if r.code == keysOK {
@@ -984,7 +985,7 @@ func TestMaintenanceCrashAtEverySwapStepReruns(t *testing.T) {
 				}
 			})
 			t.Run(v.name+"/crash before "+step+"/other verb", func(t *testing.T) {
-				m := keysMaintRoot(t, "U90")
+				m := keysMaintRoot(t, "service-user swap")
 				r := m.runProbed(v, step, false)
 				r.report(t, "the crashed run")
 				if r.code == keysOK {
@@ -1027,7 +1028,7 @@ func TestMaintenanceCrashAtEverySwapStepReruns(t *testing.T) {
 	}
 }
 
-// TestMaintenanceOldLogRetiredNeverReowned is U118, root-run: in floor
+// TestMaintenanceOldLogRetiredNeverReowned, root-run: in floor
 // --rebuild and audit --rotate the new log gets, in staging, between the
 // build and report steps, its fchown to the service user while root's,
 // its fchmod 0600 and then its flag; the old log's one attribute call is
@@ -1040,7 +1041,7 @@ func TestMaintenanceCrashAtEverySwapStepReruns(t *testing.T) {
 func TestMaintenanceOldLogRetiredNeverReowned(t *testing.T) {
 	for _, v := range keysMaintVerbs {
 		t.Run(v.name, func(t *testing.T) {
-			m := keysMaintRoot(t, "U118")
+			m := keysMaintRoot(t, "retired log")
 			var archives []keysFileState
 			if v.log == keystore.AuditLogName {
 				for n := 1; n <= 2; n++ {
@@ -1108,7 +1109,7 @@ func TestMaintenanceOldLogRetiredNeverReowned(t *testing.T) {
 	}
 }
 
-// keysPlant is a name U68 plants before a verb runs: at returns the
+// keysPlant is a name the planted-names test plants before a verb runs: at returns the
 // planted path from the data root; clean is true when the verb cleans it
 // (an entry inside keystore-staging/) and finishes, false when it refuses.
 type keysPlant struct {
@@ -1117,7 +1118,7 @@ type keysPlant struct {
 	clean bool
 }
 
-// keysPlants are U68's plants: a symlink, a FIFO and a swapped directory
+// keysPlants are the plants: a symlink, a FIFO and a swapped directory
 // at the marker, at keystore-staging/, inside keystore-staging/ and at
 // the verb's log directory.
 func keysPlants() []keysPlant {
@@ -1247,7 +1248,7 @@ func (m *keysRootMaint) allowRefusedAuditLine(before, after map[string]keysFileS
 	}
 }
 
-// TestMaintenanceRefusesPlantedNames is U68, root-run: floor --rebuild and
+// TestMaintenanceRefusesPlantedNames, root-run: floor --rebuild and
 // audit --rotate each meet a symlink, a FIFO and a swapped directory (the
 // service user's, holding a flagged log) at the marker, at
 // keystore-staging/ and at their log's directory in keystore-logs/, and
@@ -1261,7 +1262,7 @@ func TestMaintenanceRefusesPlantedNames(t *testing.T) {
 	for _, v := range keysMaintVerbs {
 		for _, pl := range keysPlants() {
 			t.Run(v.name+"/"+pl.name, func(t *testing.T) {
-				m := keysMaintRoot(t, "U68")
+				m := keysMaintRoot(t, "planted names")
 				decoyDir := t.TempDir()
 				decoy := filepath.Join(decoyDir, v.log)
 				if err := os.WriteFile(decoy, []byte("decoy\n"), 0o600); err != nil {

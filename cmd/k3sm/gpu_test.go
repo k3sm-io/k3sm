@@ -28,7 +28,7 @@ import (
 	"k3sm.io/k3sm/pkg/runtimeclass"
 )
 
-// TestNodeAdvertisesGPUExtendedResource is the proof of the M8 node GPU
+// TestNodeAdvertisesGPUExtendedResource is the proof of the node GPU
 // advertisement: the mlx.k3sm.io/gpu extended resource in BOTH Capacity and
 // Allocatable, and the mlx.k3sm.io presence/chip/chip-family/memory labels, derived
 // fail-closed from runtimed's GPUFacts and REMOVED on capability loss.

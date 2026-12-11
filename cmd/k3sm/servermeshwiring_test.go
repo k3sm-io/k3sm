@@ -157,7 +157,7 @@ func TestServerMeshBringUpIsLogAndContinue(t *testing.T) {
 // kernel default are dropped by the peer's wireguard as outside AllowedIPs.
 //
 // Asserted on the netserve.Config composite literal inside runServer, so a field
-// silently dropped in a later edit reddens here rather than in a two-Mac lab.
+// silently dropped in a later edit reddens here rather than in a two-Mac run.
 func TestServerNetserveWiresTheMeshEgressSource(t *testing.T) {
 	var cfg *ast.CompositeLit
 	runServerTrace(t).inspect(func(n ast.Node) bool {
@@ -207,7 +207,7 @@ func TestServerNetserveWiresTheMeshEgressSource(t *testing.T) {
 // at the mesh bring-up, several phases later. So a mesh IP that is not already a host address
 // dies at `listen tcp 100.64.0.1:6444: bind: can't assign requested address`
 // before any of this file's other pins can even be reached, and the operator has
-// to alias it by hand. The lab tier booted --mesh-ip 127.0.0.1, which every
+// to alias it by hand. The on-hardware tier booted --mesh-ip 127.0.0.1, which every
 // host already answers on, so the ordering was never exercised.
 //
 // The ensure must therefore precede BOTH the executor's construction and its
