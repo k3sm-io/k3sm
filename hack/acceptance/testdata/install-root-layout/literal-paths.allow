@@ -23,6 +23,7 @@
 allow k3sm:pkg/install/install.go | DefaultInstallDir = "/Library/k3sm" | 1 | the install root constant; the versioned tree lives under it
 allow k3sm:pkg/updater/layout/layout.go | DefaultRoot = "/Library/k3sm" | 1 | the versioned layout's root constant
 allow k3sm:pkg/datavol/guard.go | "/Library/k3sm"} | 1 | a refusal guard: the data volume may never be mounted over the install root
+allow runtimed:pkg/hostshare/hostshare.go | "/Library/k3sm", | 1 | a refusal guard (refusedRoots, runtimed 3490b28): no hostPath share may name, cover or sit under the install root, versions/ included
 allow k3sm:pkg/install/install.go | DatavolStagingDir = DefaultInstallDir + "/" | 1 | a staging directory, not a binary; it stays at the root across layouts
 allow k3sm:pkg/install/install.go | filepath.Join(c.InstallDir, datavolStagingName) | 1 | the same staging directory, per config
 
@@ -37,7 +38,7 @@ allow k3sm:pkg/install/install.go | filepath.Join(c.InstallDir, "k3sm-execshim")
 allow k3sm:pkg/install/install.go | filepath.Join(c.InstallDir, PathShimName) | 1 | installedPathShim: copy destination; the node resolves the shim beside its symlink-resolved executable
 allow k3sm:pkg/install/install.go | filepath.Join(c.InstallDir, DNSShimName) | 1 | installedDNSShim: copy destination; the node resolves the shim beside its symlink-resolved executable
 allow k3sm:pkg/install/install.go | filepath.Join(c.InstallDir, VMHostName) | 1 | installedVMHost: copy destination; the vm helper identity check accepts it, current/ and versions/<v>/ (isInstalledVMHost)
-allow k3sm:pkg/install/manifest.go | filepath.Join(cfg.InstallDir, "bin" | 9 | the control-plane payload's manifest entries: copy destinations removed by uninstall, not a peer identity
+allow k3sm:pkg/install/manifest.go | filepath.Join(cfg.InstallDir, "bin" | 8 | the control-plane payload's manifest entries: copy destinations removed by uninstall, not a peer identity
 allow k3sm:pkg/install/stage.go | filepath.Join(c.InstallDir, "bin", name) | 1 | a staging path for the control-plane payload, derived from the destination
 
 # Calls of the installed binary path accessors. Each names the flat path, which
@@ -55,9 +56,7 @@ allow k3sm:pkg/install/manifest.go | path: cfg.installedPathShim() | 1 | the man
 allow k3sm:pkg/install/manifest.go | path: cfg.installedDNSShim() | 1 | the manifest's DNS shim entry, covered by the sweep
 allow k3sm:pkg/install/manifest.go | path: cfg.installedVMHost() | 1 | the manifest's vm helper entry, covered by the sweep
 allow k3sm:pkg/install/stage.go | c.stagedPath(c.installed | 5 | the staged copy of each binary, derived from its destination; a staging path, never read as a peer identity
-allow k3sm:pkg/install/fromstaging.go | installed := cfg.installedBinary() | 1 | the signing continuity check reads the installed team id; codesign follows the compatibility link
-allow k3sm:pkg/install/developermode.go | installed := cfg.installedBinary() | 1 | the developer-mode off check reads the installed team id; codesign follows the compatibility link
-allow k3sm:pkg/install/releaseversion.go | installedPath := cfg.installedBinary() | 1 | the downgrade check runs the installed binary's version; exec follows the compatibility link
+allow k3sm:pkg/install/fromstaging.go | ResolveInstalled(cfg.installedBinary()) | 1 | --from-staging resolves the installed k3sm once (06dfe8ea): the flat link to a regular file inside versions/<v>/, and the signing continuity, downgrade and developer-mode off checks read only that resolved path
 allow k3sm:pkg/install/teardown.go | want := cfg.installedVMHost() | 1 | the expected path in a refusal message only; the identity decision is isInstalledVMHost
 allow k3sm:pkg/install/teardown.go | installed := cfg.installedVMHost() | 1 | isInstalledVMHost's flat form; current/ and the retained versions/<v>/ are accepted beside it
 
