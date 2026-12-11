@@ -390,9 +390,8 @@ sudo k3sm keys adopt system/signer-key
 ```
 
 The command prints the name, then the current version and the newer one (the orphan), one after
-the other. For each it shows the version number and kind, the fingerprint, the record digest, the
-time sealed inside a token or OAuth pair (`issuedAt`) and the created time, which is not
-authenticated. It never prints a value. If versions exist beyond the orphan, it lists them and
+the other. For each it shows the version number and kind, the fingerprint, the record digest and
+the created time, which is not authenticated. It never prints a value. If versions exist beyond the orphan, it lists them and
 refuses to adopt.
 
 Compare the two sides, then confirm. At a terminal it asks `make version N current? [y/N]`;
@@ -400,12 +399,7 @@ answer `y` or `yes`. Anywhere else, such as a script, pass `--yes`, or it change
 exits 2. Any other answer changes nothing and exits 1.
 
 On confirmation the orphan becomes the current version. The version that was current stays in
-the history, so you can still roll back to it (see [Rolling back](#rolling-back)). The exception
-is an OAuth pair, which keeps only the previous current version beside the new one. Older ones
-are removed.
-
-For an OAuth pair, the orphan may hold the only valid refresh token, because the old one may
-already be spent at the provider. Inspect it and adopt it. Do not delete its file.
+the history, so you can still roll back to it (see [Rolling back](#rolling-back)).
 
 ## Changing the Master Key
 
