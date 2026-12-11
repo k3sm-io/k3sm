@@ -391,10 +391,10 @@ What this does not cover:
 - **Isolation between Pods.** The directories are per Pod, but every Pod still runs as the same user
   (see "No Per-Pod uid Isolation" above).
 
-A native container whose image and Pod spec set no `PATH` starts with none, and `swift build` then
-fails at its last step with `unable to spawn process 'codesign'`. Set `PATH` in the container's
-`env`, with `/usr/bin` and `/bin` after the toolchain's `bin`, for example
-`/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin`.
+A native container whose image and Pod spec set no `PATH` gets the default
+`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, so `swift build` finds `codesign`.
+A `PATH` in the image or the container's `env` wins. To put the toolchain's `bin` first, set `PATH`
+yourself, for example `/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin`.
 
 One message on the way is not a failure, and it is worth recognising. On a node installed before
 k3sm shipped its `xcrun` copy, or one without Xcode, `xcrun` resolves its lookup cache in the shared
@@ -951,8 +951,8 @@ A `vm` Pod's kernel hostname follows the kubelet rules: `spec.hostnameOverride` 
 `spec.hostname`, else the Pod name, with `spec.subdomain` and `setHostnameAsFQDN` shaping the name
 when `hostnameOverride` is unset. Every container in the Pod reads it from `/etc/hostname` and from
 `hostname`. `HOSTNAME` is set to the same name in every container's environment, beneath the image's
-own environment, so a value from the image or from the Pod spec wins. The `container-vm` RuntimeClass
-does not honour the field yet.
+own environment, so a value from the image or from the Pod spec wins. `container-vm` is a planned
+RuntimeClass that no release includes yet.
 
 The guest `/etc/hosts` does not list the Pod's own name yet, so a lookup of that name from inside a
 `vm` Pod goes to the cluster DNS, which has no record for a bare Pod name. The next guest image adds
@@ -1488,7 +1488,7 @@ datastore operational model.
 ### Thunderbolt Interconnect
 
 The [interconnect](interconnects.md) lets opted-in Pods reach each other over a Thunderbolt cable
-between Macs. It is alpha and off until an admin arms it.
+between Macs. It is alpha, not yet run on real Macs, and off until an admin arms it.
 
 - Traffic on the cable is plaintext. Once armed, any device on a cabled port can reach and spoof
   interconnect addresses, because nothing on the wire ties an address to the Pod that owns it.

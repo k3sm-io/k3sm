@@ -129,6 +129,14 @@ record, so `k3sm status` from a newer binary would still report the node as stop
 Run `sudo k3sm start` with the newer `k3sm` before you install the older release, so the record is
 cleared first.
 
+## When the Mac Sleeps
+
+A running node holds a `PreventSystemSleep` power assertion, so a Mac on AC power does not
+idle-sleep under its Pods, and releases it when the node leaves or stops. When the Mac sleeps
+anyway, on battery or by a forced sleep, the node publishes a `Sleeping` condition and a
+`SystemSleep` Event before it sleeps, and a `SystemWake` Event with the sleep length when it wakes,
+so a node that goes NotReady while asleep says why.
+
 ## Next
 
 - [Install](install.md) covers `k3sm install` and `k3sm uninstall`.

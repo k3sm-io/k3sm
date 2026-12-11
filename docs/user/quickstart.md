@@ -14,7 +14,7 @@ curl -fsSL https://k3sm.io/install.sh | sh
 
 The script checks that this is an Apple silicon Mac on macOS 26+, downloads the release tarball and
 its checksums from GitHub Releases, verifies the sha256, prints exactly what it is about to do, and
-then runs `sudo k3sm install`. It installs the newest published release. To pin a particular one (the example names the release you are on today, so change it to the
+then runs `sudo k3sm install`. It installs the newest stable release. To pin a particular one (the example names the release you are on today, so change it to the
 version you want), put the variable after
 the pipe so it reaches `sh`:
 
@@ -38,7 +38,7 @@ Two alternatives:
 The one-time admin step (`sudo k3sm install`, which the script runs for you after printing what it
 is about to do) creates the unprivileged `_k3sm` user, installs the LaunchDaemons, and writes an
 admin kubeconfig to your home directory. After that, day-to-day use needs **no `sudo`**. See
-[Install](install.md) for the install-channel generations and the script's options.
+[Install](install.md) for the install channels and the script's options.
 
 ## 2. Confirm the Cluster Is Up
 

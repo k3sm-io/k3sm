@@ -127,9 +127,9 @@ restart model applied to a version bump.
 
 ## Upgrading a Single-Node Server
 
-Releases before this one let a single-node apiserver sign its own certificate in
-`apiserver-certs/`. This release serves a certificate signed by the cluster CA instead, so the
-trust anchor changes.
+Earlier releases let a single-node apiserver sign its own certificate in
+`apiserver-certs/`. A current release serves a certificate signed by the cluster CA instead, so
+upgrading a server that still has the old certificate changes the trust anchor.
 
 Back up both directories before you upgrade, because a rollback to the previous release relies on
 the old files:

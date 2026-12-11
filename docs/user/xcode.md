@@ -216,8 +216,8 @@ with no size limit and no eviction, so decide which Pods may use it. To keep bui
 - Nothing evicts a cache and there is no size limit. A snapshot stays until an operator removes
   `xcode-cache/<namespace>/<key>` under the node's state directory (`/var/lib/k3sm` by default).
 
-Not yet measured in a Pod. In a host simulation of the Pod profile on a Mac Studio (the Pod's
-Seatbelt profile applied with `sandbox-exec`, Xcode 27.1), a cold Debug build of the Yureisha app,
+Not yet measured in a Pod. In a host simulation of the Pod profile on a Mac (the Pod's
+Seatbelt profile applied with `sandbox-exec`, Xcode 27.1), a cold Debug build of an app,
 with its SwiftPM packages, macros and asset catalog, took 78 s. The warm figure and the in-Pod
 figures are added once they are measured on a node.
 
@@ -244,7 +244,7 @@ If a shell or tool in a Pod execs Xcode's `xcodebuild`, `actool`, `ibtool` or `i
 whose shadow set has no usable copy of it, the exec fails at once (`ENOEXEC`) with
 `k3sm: refusing to run <path> in this pod: the node has no usable re-signed copy …`, naming
 `sudo k3sm install`. When the install skipped the copy (an Xcode not owned by root, or not signed
-by Apple), `k3sm doctor` names the reason. Earlier releases started the original, which never
+by Apple), the exec is refused until the Xcode is owned by root and signed by Apple, and `sudo k3sm install` is run again. Earlier releases started the original, which never
 finished. A container whose own `command` is Xcode's `xcodebuild` starts through the node daemon
 instead, which logs a warning and falls back to Apple's binary; the Pod's
 `XcodebuildCopyUnavailable` Event is the signal there.
@@ -254,7 +254,7 @@ instead, which logs a warning and falls back to Apple's binary; the Pod's
 | Symptom | Cause | Fix |
 |---|---|---|
 | `xcodebuild -list` or a build sits at 0% CPU and never finishes | An older node whose profile does not read Xcode's `Contents/PlugIns`, or a node without the `xcodebuild` copy | Upgrade the node and run `sudo k3sm install`; check `k3sm doctor` |
-| `k3sm: refusing to run <path> in this pod: the node has no usable re-signed copy …` | No usable copy of that Xcode tool on the node | Run `sudo k3sm install`; if it skipped the copy, `k3sm doctor` says why |
+| `k3sm: refusing to run <path> in this pod: the node has no usable re-signed copy …` | No usable copy of that Xcode tool on the node | Run `sudo k3sm install`; if it skipped the copy, make the Xcode root-owned and Apple-signed first |
 | `XcodebuildCopyUnavailable` Event on the Pod | A tool copy is missing, stale after an Xcode or macOS update, or was skipped | Run `sudo k3sm install`; the Event names the copy |
 | `You don't have permission to save the file "repositories" in the folder "SourcePackages"`, or another write under `Library` | Xcode used the node user's home, `/var/lib/k3sm`, because `CFFIXED_USER_HOME` was not set | Upgrade the node, or set `HOME` and `CFFIXED_USER_HOME` to a directory under `$K3SM_ROOTFS` |
 | `You don't have permission to save the file` (Cocoa error 513) or `EXDEV` on an atomic save | The write was staged in a volume's shared `.TemporaryItems`: the file is on another disk, or a restricted tool lost the shim | Keep the build in the data volume; on an old node, run `sudo k3sm install` for the `actool` and `ibtool` copies |

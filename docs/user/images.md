@@ -331,8 +331,8 @@ A pulled image is ordinary cache content: `pull` records no operator root, so `k
 can reclaim it once no Pod uses it.
 
 `pull` of a public image also copies it, the whole index when there is one, into the cluster
-registry as `registry-k3sm:6450/<registry>/<repository>:<tag>` (Docker Hub is spelled
-`docker.io`). A node uses that copy only when the public registry cannot be reached at all: a
+registry as `registry-k3sm:6450/<registry>/<repository>:<tag>` (the default public registry is
+spelled `docker.io`). A node uses that copy only when the public registry cannot be reached at all: a
 DNS failure, a refused connection or a timeout. Any answer from the public registry, including
 a 404 or a certificate it cannot verify, stands. The copy uploads as you through your kubeconfig,
 the same way `push` does, and a copy that fails prints a warning naming the cause and does not

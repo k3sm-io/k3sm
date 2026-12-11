@@ -64,8 +64,8 @@ HTTPS, and when the serving certificate expires.
 ## The Name Must Carry the Port
 
 Write `registry-k3sm:6450/app:v1`, never `registry-k3sm/app:v1`. An image reference whose first part
-has no port and no dot is a Docker Hub repository by the OCI rule, so `registry-k3sm/app` is pulled
-from Docker Hub, not from this cluster.
+has no port and no dot is a repository on the default public registry by the OCI rule, so `registry-k3sm/app` is
+pulled from there, not from this cluster.
 
 ## Pushing From the Mac
 
@@ -275,7 +275,7 @@ The listing reads each model's manifest and its small config document, never the
 over your own credentials, as `k3sm image ls` does. **SHARDS** is the number of weight files: 1 for a
 single file, N for a split safetensors or GGUF set. **QUANT** and **PARAMS** are copied from the
 model's own `config.json` when it is pushed, and only when it records them: a string `quantization`,
-the Hugging Face `quantization_config.quant_method`, or MLX's `quantization.bits` (shown as `4bit`),
+the `quant_method` in a model's `quantization_config`, or MLX's `quantization.bits` (shown as `4bit`),
 and a string `paramSize`. A value is kept only when it is at most 64 characters of letters, digits and
 `. _ + -`. A `config.json` larger than 1 MiB, or one that is not a JSON object, gives no metadata and
 the push still succeeds. A model whose MLX quantization was pushed by an earlier k3sm shows `-` until it
@@ -474,7 +474,7 @@ crane push ./app.tar "$REG/team/app:v1"
 # oras
 oras push --ca-file "$CA" -u pod -p "$TOKEN" "$REG/team/app:v1" ./artifact.txt
 
-# buildctl: credentials from the Docker config file, the CA from buildkitd.toml (above)
+# buildctl: credentials from the container client's config file, the CA from buildkitd.toml (above)
 mkdir -p ~/.docker
 printf '{"auths":{"%s":{"auth":"%s"}}}' "$REG" "$(printf 'pod:%s' "$TOKEN" | base64 | tr -d '\n')" \
   > ~/.docker/config.json
@@ -550,7 +550,7 @@ Run it again when the token expires.
 crane copy alpine:3.20 localhost:6451/alpine:3.20     # on the server
 ```
 
-If your docker config keeps credentials in a credential store (Docker Desktop does), `login` stops
+If your docker config keeps credentials in a credential store (some desktop container clients do), `login` stops
 and tells you to feed the store instead:
 
 ```sh
