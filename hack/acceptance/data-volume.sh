@@ -68,7 +68,10 @@ fi
 # Six properties no unit test can pin, because each is a fact about where a
 # literal or a line lives rather than about a function's behaviour.
 w=ok
-grep -qE 'DatavolLabel[[:space:]]*=[[:space:]]*"io\.k3sm\.datavol"' "$K3SM_ROOT/pkg/install/install.go" || w=no
+# The literal lives in the order leaf (moved there by the restart-order refactor,
+# #928); pkg/install re-exports it, and both halves are pinned.
+grep -qE 'DatavolLabel[[:space:]]*=[[:space:]]*"io\.k3sm\.datavol"' "$K3SM_ROOT/pkg/install/order/order.go" || w=no
+grep -qE 'DatavolLabel[[:space:]]*=[[:space:]]*order\.DatavolLabel' "$K3SM_ROOT/pkg/install/install.go" || w=no
 grep -qE '^[[:space:]]*case DatavolLabel:' "$K3SM_ROOT/pkg/install/plist.go" || w=no
 grep -q 'SuccessfulExit' "$K3SM_ROOT/pkg/install/plist.go" || w=no
 ladder "$w" "data-volume.1  io.k3sm.datavol is a labelled daemon with a plistContent case and a KeepAlive SuccessfulExit dict"
