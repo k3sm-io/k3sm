@@ -181,9 +181,9 @@ line", below.
   (`system/<name>`), versions you can roll back to, and a record of deletions that keeps an old copy
   of an entry from coming back. `sudo k3sm keys deliver` hands an entry to the cluster as an `Opaque`
   Secret in a namespace you name, and the server keeps that Secret at the entry's current version, so
-  a rotation reaches it within a minute. The server also keeps a scope for each login account and
-  serves it on a Unix socket any account can reach without `sudo`; no `k3sm` command speaks to that
-  socket yet, and a Pod cannot connect to it.
+  a rotation reaches it within a minute. The keystore also has a scope for each login account, stored
+  encrypted under the same master key, and root maintains those scopes. v0.3.0 does not serve them:
+  no account can reach its own scope yet.
 - **Hardware names for the GPU and the chip.** A node advertises the GPU as the `k3sm.io/gpu`
   extended resource, with `k3sm.io/gpu.present` and `k3sm.io/gpu-memory-gb` labels on a node that can
   grant a Pod the GPU, and `k3sm.io/chip`, `k3sm.io/chip-family` and `k3sm.io/memory-gb` labels on any
@@ -289,9 +289,10 @@ line", below.
   convenience, not a security boundary.
 - **Typed credentials, and keys without sudo.** The keystore's record format already has token, SSH
   key and OAuth kinds, but no `k3sm keys` command creates or reads one yet, so v0.3.0 stores
-  `opaque` and `ed25519` entries only. Planned: storing typed credentials and delivering them to Pods,
-  and a person putting a key in their own scope without `sudo` so that only their namespaces' Pods
-  receive it.
+  `opaque` and `ed25519` entries only. Planned: storing typed credentials and delivering them to Pods.
+- **Keys in your own scope, without sudo.** The server serves a per-user socket so a login user
+  puts and reads keys in their own scope without `sudo`, and only that user's namespaces' Pods
+  receive them. The per-user scopes are stored in v0.3.0 and the socket is not served.
 - **darwin/amd64 pod payloads under host Rosetta.** The native path also runs darwin/amd64 pod
   payloads under the host's Rosetta. It was planned for v0.3 and v0.3.0 does not carry it.
 - **A cluster-wide node budget.** A cluster-wide `NodeBudget` resource and a node-local page that
