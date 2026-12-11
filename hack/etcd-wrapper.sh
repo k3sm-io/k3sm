@@ -67,6 +67,8 @@ mkwork() {
 #   github.com/klauspost/compress v1.20.2: GO-2026-6865 (the fse and huff0
 #   panic on two-block frames, reached through zstd from prometheus's promhttp,
 #   which the etcd server links; etcdutl links no compress package).
+#   golang.org/x/net v0.64.0: GO-2026-7051 and GO-2026-7052 (idna, reached from
+#   etcdmain.Main); it moves x/crypto, x/sys and x/text with it.
 OVERRIDES=(
 	go.opentelemetry.io/otel@v1.47.0
 	go.opentelemetry.io/otel/sdk@v1.47.0
@@ -76,6 +78,7 @@ OVERRIDES=(
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0
 	github.com/gorilla/websocket@v1.5.4-0.20250319132907-e064f32e3674
 	github.com/klauspost/compress@v1.20.2
+	golang.org/x/net@v0.64.0
 )
 
 # The govulncheck pin (GOVULNCHECK_VERSION in hack/ci.sh, read from there) and

@@ -509,7 +509,7 @@ func TestHelmBuildArgs(t *testing.T) {
 // values here.
 func TestHelmBuildVariantTracksGoSum(t *testing.T) {
 	sum := sha256.Sum256(append(append(append([]byte{}, helmchild.GoMod...), 0), helmchild.GoSum...))
-	if got, wantSum, wantVariant := hex.EncodeToString(sum[:]), "cdd6f49262602fb126b00333214096380578ffca8d4bf30d307ce12c72a78346", "nocgo+deps3"; got != wantSum || HelmBuildVariant != wantVariant {
+	if got, wantSum, wantVariant := hex.EncodeToString(sum[:]), "107de7cdd5bf68bb27a92a738fc556a3728670c41400ef05524aa511bbddf39c", "nocgo+deps4"; got != wantSum || HelmBuildVariant != wantVariant {
 		t.Errorf("go.mod.txt+go.sum.txt sha256 %s with variant %q; this test pins %s with %q: bump HelmBuildVariant with the dependency set", got, HelmBuildVariant, wantSum, wantVariant)
 	}
 }
