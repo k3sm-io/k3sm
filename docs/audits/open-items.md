@@ -22,7 +22,7 @@ list above means somebody decided, not that nobody looked.
 
 | Item | Decision |
 |---|---|
-| **No hosted CI** (the repo has no CI workflow; the gate is the local `hack/ci.sh`) | Deliberate, with a stated reason: "macOS runners are billable and we are not spending on CI for now (maintainer decision, 2026-07-02)." Not a defect. Item 6 above is about `hack/ci.sh`, the gate a developer runs by hand, and stands independently of this. |
+| **No hosted CI** (the repo has no CI workflow; the gate is the local `hack/ci.sh`) | Deliberate: no hosted CI runner is used. Not a defect. Item 6 above is about `hack/ci.sh`, the gate a developer runs by hand, and stands independently of this. |
 | Seven yaml modules in `go list -m all` | k3sm's own code imports exactly **one** (`sigs.k8s.io/yaml`, 10 sites). The rest are transitive, mostly inside `sigs.k8s.io/yaml`'s own vendored fork. |
 | `Embedded` / the `Executor` interface | An interface with no type position anywhere and a doc comment citing a "Strategy flag" that does not exist. Removal is ~98 LOC. Held as a documented deferred seam — a decision, not an oversight. |
 | `--node-ip` marked DORMANT in its own help text | Verified genuinely dormant: the privileged-port authorizer's terminal branch is a default-deny, so the unreachable arm is dead weight, not a hole. |

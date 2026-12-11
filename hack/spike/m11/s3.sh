@@ -18,8 +18,8 @@
 #   1 guest fsync -> host fsync(2) or F_FULLFSYNC on APFS, and pgbench on a
 #     virtiofs-backed PGDATA against the 0.25x-native bar. BELOW the bar the
 #     parked virtio-blk escape hatch un-parks as an OPT-IN k3sm-block
-#     StorageClass (R24c) — never as a replacement for the host-visible default,
-#     because PV host-visibility is a product requirement (R24a), not an
+#     StorageClass — never as a replacement for the host-visible default,
+#     because PV host-visibility is a product requirement, not an
 #     implementation accident. ABOVE the bar the hatch is DELETED.
 #   3 ownership-sidecar apply cost on a real image (thousands of non-root-owned
 #     files -> N metadata copy-ups into the tmpfs upper): latency and RAM.
@@ -61,7 +61,7 @@ cat <<'EOF'
   be rationalised after the fact:
 
     virtiofs TPS < 0.25 x native  => un-park virtio-blk as an OPT-IN
-                                     k3sm-block StorageClass (R24c)
+                                     k3sm-block StorageClass
     virtiofs TPS >= 0.25 x native => DELETE the escape hatch; virtiofs-PGDATA
                                      becomes a documented ceiling
 
