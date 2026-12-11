@@ -48,10 +48,10 @@ cmd/k3sm/servicesrecord_test.go:time.After seeded 2026-10-29, predates the lint 
 cmd/k3sm/servicesrecord_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-04
 cmd/k3sm/statusstream_test.go:time.After seeded 2026-10-29, predates the lint 2027-01-04
 cmd/k3sm/update_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-04
-e2e/b416_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
-e2e/b4_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
-e2e/b566_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
-e2e/b569_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
+e2e/servicelb_multinode_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
+e2e/node_identity_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
+e2e/daemonset_toleration_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
+e2e/metrics_server_addon_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
 e2e/conformance_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
 e2e/m0_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11
 e2e/m10_crashloop_test.go:time.Sleep seeded 2026-10-29, predates the lint 2027-01-11

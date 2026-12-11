@@ -75,6 +75,6 @@ directory.
 Later milestones add their criteria in `e2e/m10_*_test.go` and `e2e/m16_test.go`, registered through
 `hack/acceptance/m<n>.sh`. The helper binaries under `e2e/testdata/cmd/` are `hello-http`, `conftool`, `pullprobe` (the
 workload `TestM10_ImagePullSecret` pulls from its auth-gated registry: it prints the run's sentinel and checks that no
-forbidden credential string reaches its environment or rootfs) and `b411-echo` (a TLS stand-in extension apiserver that
+forbidden credential string reaches its environment or rootfs) and `request-header-echo` (a TLS stand-in extension apiserver that
 requests a client certificate and reports what the aggregator presented, so a test can check it chains to the
 request-header CA).

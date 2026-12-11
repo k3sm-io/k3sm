@@ -354,7 +354,7 @@ echo "    shipped kine pin: ${WANT_PIN:-<unreadable>}"
 # away. On a cold-ish cache that download outruns `dev up`'s 90s kubeconfig deadline
 # and the boot fails for a reason that has nothing to do with the soak. Pinning
 # GOMODCACHE to the shared one (which the child inherits through os.Environ) keeps the
-# build inside the deadline; hack/acceptance/B69.sh pins it for the same reason.
+# build inside the deadline; hack/acceptance/kine-pin.sh pins it for the same reason.
 export GOMODCACHE="${GOMODCACHE:-$(go env GOMODCACHE)}"
 
 echo "==> building k3sm (CGO_ENABLED=1)"

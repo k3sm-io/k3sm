@@ -41,7 +41,7 @@ import (
 // The one thing they DO share is the mounted data root — it is the server plist's
 // WorkingDirectory and both stages hold it open — and neither stage unmounts it,
 // so overlapping them cannot race over it; the unmount is an operator step that
-// happens after the daemon is out (see hack/acceptance/B253.sh's on-hardware tier).
+// happens after the daemon is out (see hack/acceptance/node-exit.sh's on-hardware tier).
 //
 // Nothing about the runtime close moves or is reordered (its LIFO position
 // relative to the control socket is load-bearing — see startNode). startNode

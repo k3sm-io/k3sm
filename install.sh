@@ -83,7 +83,7 @@ check_base_url() {
 }
 
 # Pin HTTPS fetches (and any redirects curl follows) to https:// only, while
-# keeping the loopback HTTP seam working unpinned for hack/acceptance/B137.sh.
+# keeping the loopback HTTP seam working unpinned for hack/acceptance/installer-mocked.sh.
 curl_fetch() {
 	case "$BASE_URL" in
 	https://*) curl --proto '=https' --proto-redir '=https' "$@" ;;

@@ -27,7 +27,7 @@ import (
 	"testing"
 )
 
-// helperBins maps a conformance helper name (hello-http, conftool, b411-echo) to the
+// helperBins maps a conformance helper name (hello-http, conftool, request-header-echo) to the
 // absolute path TestMain built it at. It is the set of native "images" the
 // conformance pods exec; empty until TestMain builds them (only when a cluster is
 // targeted — see TestMain).
@@ -39,7 +39,7 @@ var helperBins = map[string]string{}
 // Seatbelt profile. The list must name every subdirectory of testdata/cmd, since
 // hack/lib/conformance-stage.sh stages them all to the worker
 // (TestConformanceHelpersMatchTestdata enforces it).
-var conformanceHelpers = []string{"hello-http", "conftool", "b411-echo", "pullprobe"}
+var conformanceHelpers = []string{"hello-http", "conftool", "request-header-echo", "pullprobe"}
 
 // helperBin returns the absolute path of a built conformance helper, skipping the
 // test when TestMain did not build it (no $KUBECONFIG → the compile-smoke, where
