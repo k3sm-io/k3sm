@@ -48,11 +48,12 @@ limitations under the License.
 // world-readable, and is never copied anywhere else — a credential that outlives
 // the process that minted it is a credential nobody rotates.
 //
-// The credential and config files sit INSIDE the storage root. That is
-// deliberate (one directory to create, chmod and remove) and it is safe: the store
-// creates a repository as a DIRECTORY, so a push to a repository named after one
-// of these files fails on the collision rather than overwriting it, and the server
-// serves only the /v2/ dist-spec API — it never serves a file out of the storage root.
+// The credential files sit INSIDE the storage root; the serve config sits beside
+// it, in registry-state/. That is deliberate for the credentials (one directory to
+// create, chmod and remove) and it is safe: the store creates a repository as a
+// DIRECTORY, so a push to a repository named after one of these files fails on the
+// collision rather than overwriting it, and the server serves only the /v2/
+// dist-spec API — it never serves a file out of the storage root.
 //
 // # Access
 //
