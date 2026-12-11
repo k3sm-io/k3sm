@@ -73,7 +73,7 @@ func TestNodePortServingSANs(t *testing.T) {
 	}{
 		{name: "nothing known", wantDNS: nil, wantIPs: nil},
 		{
-			name: "a .local hostname and a mesh InternalIP", hostname: "Studio-Mac.local.",
+			name: "a .local hostname and a mesh InternalIP", hostname: "Mac-A.local.",
 			node:    node(corev1.NodeAddress{Type: corev1.NodeInternalIP, Address: "100.64.0.1"}, corev1.NodeAddress{Type: corev1.NodeHostName, Address: "k3sm-mac-a"}),
 			wantDNS: []string{"mac-a.local", "mac-a"}, wantIPs: []string{"100.64.0.1"},
 		},
