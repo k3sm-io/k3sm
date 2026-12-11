@@ -56,6 +56,10 @@ hack/acceptance/registry-ingest-child.sh
 pkg/install/legacy.go
 # The rollback leg drives a real zot over the k3sm store.
 hack/acceptance/registry-upgrade-rollback.sh
+# The lab catalog entry for that leg describes the upgrade over a zot store.
+hack/acceptance/phases.json
+# Guards that the docs no longer name zot, so it greps for the word.
+hack/acceptance/registry-docs.sh
 # Resolutions 4 and 5: the store stays in zot's on-disk layout, keeps zot's
 # databases, and is tested against a capture of a real zot.
 pkg/ociregistry/ref/ref.go
