@@ -365,7 +365,7 @@ first Put mints no master.
 - **Put:** write `generation`, `v1`, `current` (sequence 1), then set the floor entry.
 - **Rotate:** write the new version file, flip `current` (sequence + 1), then raise the
   floor to that sequence.
-- **Delete:** bury, then take `keystore/.lock` and judge `keystore/`, then remove
+- <a id="deletion"></a>**Delete:** bury, then take `keystore/.lock` and judge `keystore/`, then remove
   `current`, then the entry directory. The burial of the floor's live record comes first,
   under `keystore-lock` alone, because the service user controls everything after it: it
   owns `keystore/.lock` and can hold or replace it, it owns `keystore/` and can give it a
@@ -950,7 +950,10 @@ put system/<name> [--kind opaque|ed25519] [--in FILE|-]
 list [-o table|json]
       One line per entry: name, kind, current version, created, fingerprint
       and status. Values never printed. An entry that cannot be opened prints
-      "corrupt" and the command exits 1 after listing the rest.
+      "corrupt" and the command exits 1 after listing the rest. -o json
+      prints {"entries": [...]}, each entry with name, kind, version,
+      versions, created, fingerprint, status (ok, corrupt or error) and,
+      when it did not open, error.
 
 show system/<name> [--version N] [--reveal [--yes]]
       Metadata only by default. With --reveal, stdout carries exactly the
@@ -1914,10 +1917,10 @@ code points equals the byte count. The `maxLength` alone does not bound the name
 `user/1/` and a 254-byte name is under 269 bytes. On a KeyDelivery a third CRD CEL rule,
 `!self.startsWith('system/')`, refuses a system entry, since a system entry reaches a namespace
 only through root's `deliver` ("KeyDelivery"). `spec.entry` has `maxLength` 269, the longest valid entry
-(`user/4294967295/` and a 253-byte name: `len("user/")` + 10 + 1 + Phase A's `maxNameLen` of 253),
+(`user/4294967295/` and a 253-byte name: `len("user/")` + 10 + 1 + the system store's `maxNameLen` of 253),
 which also bounds the CEL rules' cost. The CRD pattern,
 the admission policy's CEL and the Go resolver all take the grammar from that package, and one
-shared vector table in it tests all three. Phase A's `checkName` is a
+shared vector table in it tests all three. The system store's `checkName` is a
 fourth consumer: it reads the name part of every vector whose scope part is valid and must give
 the vector's verdict. "Valid" means valid as an API
 entry; the CLI's short-name resolution runs before the grammar sees a name. The table holds at
@@ -1929,9 +1932,9 @@ least:
 | `user/501/claude-a` | yes | |
 | `user/1/a` | yes | the smallest uid |
 | `user/4294967295/a` | yes | the largest uid |
-| `user/501/registry.example-token` | yes | a dotted name, as Phase A's `checkName` accepts |
+| `user/501/registry.example-token` | yes | a dotted name, as the system store's `checkName` accepts |
 | `user/4294967295/` and a 253-byte name | yes | 269 bytes, the `maxLength` |
-| `user/4294967295/` and a 254-byte name | no | one over Phase A's name bound |
+| `user/4294967295/` and a 254-byte name | no | one over the system store's name bound |
 | `user/1/` and a 254-byte name | no | under the `maxLength`, refused by the name-length rule |
 | `system/` and a 254-byte name | no | under the `maxLength`, refused by the name-length rule |
 | `user/501/deliveries`, `user/501/scope.key` | yes | ordinary names: entries live under `entries/`, apart from the scope's own files |
@@ -2234,8 +2237,7 @@ stays.
 **Rewrap does not re-key `K_u`.** It re-seals each `scope.key` under the new `W`, but the
 `K_u` inside is the same 32 bytes, and every user record stays sealed under it. So an old master
 together with an old copy of a `scope.key` still opens that user's records, old and new
-(an accepted residual, "Threat model for the user scope"). A per-user re-key (a new `K_u`, re-sealing that user's records) is a non-goal
-for this release. Because of that, `sudo k3sm keys rewrap` prints a warning whenever `.user/`
+(an accepted residual, "Threat model for the user scope"). A per-user re-key (a new `K_u`, re-sealing that user's records) is a non-goal. Because of that, `sudo k3sm keys rewrap` prints a warning whenever `.user/`
 exists, before it starts and again when it finishes: Rewrap does not protect the user scopes
 against an exposed master, and the documented procedure after a suspected master exposure is
 that each user re-puts their values, with new credentials from each value's issuer.
@@ -2475,8 +2477,8 @@ service user can only add to.
   server logs at Warn when first seen. Skipping never removes a tombstone already read, and
   a forged valid line is the accepted same-uid model, but **a skipped line can be a
   tombstone**: a line the reader cannot parse may be the one that buried a generation. So
-  damage is classified, and scoped where it can be (**damage and taint**,
-  `userfloor_taint.go`): a skipped line, the torn last line included, is classified by what
+  damage is classified, and scoped where it can be (<a id="damage-and-taint"></a>**Damage and
+  taint**, `userfloor_taint.go`): a skipped line, the torn last line included, is classified by what
   of it still parses, its leading fields read strictly, each followed by its space.
   **Whether a line could be a tear decides how it is read, never whether it looks whole**: shape is itself data a flip can change. A tear only shortens an append
   buffer, and every buffer is `"\n" + line₁ + "\n" + line₂ …`, so a torn line is a strict
@@ -2582,7 +2584,7 @@ service user can only add to.
   revocation that re-seals a record (a `withdraw`), since that revocation would re-seal it
   checked against no floor. An `rm` over a floor that is absent, unreadable or past its
   bounds is refused before it removes anything (see "Bury, or remove nothing" below). `floor --rebuild`
-  and `audit --rotate` are built (the append-only files): each remedy names the verb that
+  and `audit --rotate` are built: each remedy names the verb that
   recovers, or the matched-set restore (`keystore/`, `keystore/.user/` and both logs, from
   one backup) followed by them, and `doctor`; no string says a verb is not yet available
   (`TestErrorsNameNoUnbuiltVerb`).
@@ -2701,8 +2703,8 @@ service user can only add to.
   newline**, in the same `write(2)`, never judged from the tail, since a foreign writer
   could still add an unterminated fragment between any check of the last byte and the
   write. Torn or foreign bytes before it become a line of their own, which the reader skips
-  as damage and charges to no uid, and every line of the append parses (U20, U23,
-  `TestForeignFragmentBeforeWriteIsOwnLine`); with no such bytes the newline is an empty
+  as damage and charges to no uid, and every line of the append parses
+  (`TestForeignFragmentBeforeWriteIsOwnLine`); with no such bytes the newline is an empty
   line, which the reader passes over as benign, never damage. **A torn tail is frozen where
   it was first read.** A foreign writer's bytes with no leading newline could still complete
   a torn last line into one that parses (a torn tombstone into a live line, a torn sequence
@@ -2751,7 +2753,7 @@ service user can only add to.
   torn tail among them, which the reader already skips), which it counts and names, never a
   tombstone or a sequence that parses, so a crash followed by a rebuild brings back no deleted
   entry. A torn or garbage line needs no rebuild: the reader skips it.
-- **Write order.** Phase A's: the record, the pointer, then the floor line. A crash between
+- **Write order.** The system store's: the record, the pointer, then the floor line. A crash between
   the last two leaves the floor one behind, which the rule accepts, and the next user-scope
   write to that entry appends the line. A `put` refuses, before its first write, a floor
   line the floor would refuse after the commit: under the lock it reads the floor and
@@ -2769,7 +2771,7 @@ service user can only add to.
   `put` its line. So a committed `put` or `deliver` without its floor line is left only by a
   crash, an I/O error, or a volume filled past the slack as well between that check and the
   append.
-- **Two variants; K0 picks; dated amendment.** Which one is built depends on a measured
+- **Two variants; the flag variant is built.** Which one is built depends on a measured
   platform fact, not on a preference:
   1. *The append-only flag.* `sudo k3sm install` creates the log owned by the service user,
      mode 0600, with the BSD system append-only flag (`chflags sappnd`), which only root can
@@ -2781,10 +2783,10 @@ service user can only add to.
      `mmap` of the file, `fcntl(F_PUNCHHOLE)`, `link()` to a new name, `fclonefileat` then a
      swap, a `renamex_np` swap (`RENAME_SWAP`) through the parent, `exchangedata`, `unlink` or
      `rename` through the parent, or a second open with `O_TRUNC`; and if `chmod` by the owner
-     widens nothing (measured, K0 amendment 2026-11-21). The kernel securelevel (`sysctl kern.securelevel`)
-     and whether root can clear the flag at it are recorded too (measured, K0 amendment 2026-11-21).
+     widens nothing (measured). The kernel securelevel (`sysctl kern.securelevel`)
+     and whether root can clear the flag at it are recorded too (measured).
 
-     The spike measures the list once; a standing integration row keeps measuring it. U50 runs
+     A standing root-run integration test keeps measuring the list. It runs
      every entry of the defeat list against the flagged files as the service user, through the
      same root-run mechanism as the gate's existing `--root` mode (the test binary is built as
      the invoking user and only it runs under `sudo -n`, dropping to the service user for each
@@ -2795,17 +2797,15 @@ service user can only add to.
      request over a root-owned socket that admits only the service uid, refusing every request
      but `append` and `read`.
 
-     **Binding on the helper variant.** If K0 picks the helper, the K0 amendment must add four
-     things before the change that builds the user-scope floor is built: (a) the helper's
+     **Binding on the helper variant.** The measurements chose the flag variant, so the helper
+     is not built. Had it been, it would have needed: (a) the helper's
      socket path; (b) its Pod deny, through the same `keystore-` prefix deny if the path is
      under it, else a deny of its own in runtimed's leaf; (c) a peer
      check beyond the uid, with the same pinning as the client's ("The client pins the
      server"): the helper reads the peer's audit token and admits only a peer whose cdhash is
      the installed binary's, running as the service uid, and the server pins the helper the
-     same way, as root and the installed binary; and (d) its own U and E rows. The pending
-     rows U70, U71 and E25 hold their places; they apply only in the helper variant, and the
-     amendment names their tests or drops them if K0 picks the flag.
-     2026-11-22: K0 picked the flag variant, so `keystore.sh` prints U70 and U71 as N/A, counted neither pending nor passed.
+     same way, as root and the installed binary; and (d) its own acceptance checks, which the
+     acceptance script prints as not applicable under the flag variant.
 - **The flag is checked, not assumed** (flag variant). The server reads `st_flags &
   SF_APPEND` on both logs at start and at every `doctor` run, through the chflags flag source,
   and refuses to start the listener if either flag is clear or either file is not the
@@ -2831,7 +2831,7 @@ service user can only add to.
   `current`, a `current` that fails to open, or one that names a missing version) is recorded
   as present at sequence 0 for the generation its `generation` file holds. A floor line for
   the entry's generation is what makes a pointerless directory damage rather than an
-  interrupted put (Phase A's rule, G16), so after a rebuild such an entry still reads
+  interrupted put (the system store's rule), so after a rebuild such an entry still reads
   `ErrCorrupt` and is never turned into `ErrNotFound`, which the reconciler would read as a
   deletion. A directory with no `generation` file is the shape a crashed put leaves before
   its first step and gets no line.
@@ -2995,7 +2995,7 @@ service user can only add to.
   verb creates directories inside the service user's `keystore/` (`mkdirAt`) root-owned at 0700
   before it hands them over, so an inheritable entry the service user put on `keystore/` would
   be copied onto one and let it move that root-owned directory to `.user/<uid>` and put a
-  freshly minted key in it. U195 pins these facts root-run (`TestRmScopeMeasuredPremiseAsRoot`).
+  freshly minted key in it. A root-run test pins these facts (`TestRmScopeMeasuredPremiseAsRoot`).
   Three closures:
 
   1. `mkdirAt` removes any inherited extended ACL from the new directory on its descriptor
@@ -3196,8 +3196,7 @@ service user can only add to.
   listed; it does not prove that no other scope of this uid is held elsewhere. Closing it needs
   revocation by uid (an authenticated per-uid epoch bound into the key record, a serving-path
   change) or a server-side refusal to create a second scope for a uid whose creation line lies
-  past its last listing (a mint-path change, with an availability cost). Both are follow-up
-  work, not in this change.
+  past its last listing (a mint-path change, with an availability cost). Neither is built.
 
   *The delivery check.* The judged path reads the delivery record through the floored reader a
   withdraw uses: a record below the floor (a rolled-back authentic copy) is a rollback, which
@@ -3246,7 +3245,7 @@ service user can only add to.
   note in its error. A user locking
   flag (`uchg`, `uappnd`, `uunlnk`), which makes root's `unlinkat` fail with `EPERM`, is cleared
   first on any entry in the tree, whoever owns it, when the entry carries no system flag and has
-  one link: a flagged file cannot be hard-linked (measured as root, U195, for `UF_IMMUTABLE`,
+  one link: a flagged file cannot be hard-linked (measured as root, for `UF_IMMUTABLE`,
   `UF_APPEND` and `SF_APPEND`, whoever owns the file), so a flagged entry with one link is debris
   of the tree being removed. The service user's own regular file or symlink is cleared at any
   link count too: a link outside the tree shares the flag, but its owner could clear it itself,
@@ -3261,7 +3260,7 @@ service user can only add to.
   another file in at the name between the `fstatat` and the write. The write is still exactly
   `0`, so it can never set a flag (a write of the entry's flags less the locking ones would set
   `hidden` or `nodump` on whatever file is at the name), and still re-checked, as defence in
-  depth; U195 measured the link refusal for `UF_IMMUTABLE`, `UF_APPEND` and `SF_APPEND` only,
+  depth; the root-run measurement covers the link refusal for `UF_IMMUTABLE`, `UF_APPEND` and `SF_APPEND` only,
   not for every flag. Clearing the entry's other user flags costs nothing: it is about to be
   unlinked. A second `fstatat` then checks the device, inode and owner: a changed name logs a
   warning naming the scope, counts as not cleared, and is read again by the rescan. Measured as root: the
@@ -3324,8 +3323,8 @@ service user can only add to.
   scope directory, one descriptor a level, and stops at a deeper tree: the error names the
   directory past the limit relative to the scope directory, for reading only, says rm-scope
   removed nothing below it, and offers no command, not even a rerun, which would stop there
-  again. The later rows extend this record with the bound GeneratedUID and the delivered Secrets; this
-  slice holds only the uid, the key identities and the floor offset.
+  again. The record holds only the uid, the key identities and the floor offset (the bound
+  GeneratedUID and the delivered Secrets are design, not in v0.3.0).
 - **Rebuild never lowers.** Rebuild opens every scope under `.user/` before it writes the new
   file's first line, and a line it cannot write is a floor it would lower:
   - *Rebuild skips the owner check.* Rebuild reads every scope whose `scope.key` opens under
@@ -3344,7 +3343,7 @@ service user can only add to.
     hierarchy"), so a copied-back older record is refused after a rebuild as before it.
 - **SF_APPEND, as measured.** Two probes run as root on 2026-11-23 (macOS 27.2.1, APFS, the
   service user `_k3sm`) measured what the flag refuses. The swap below rests on both tables,
-  and U195 pins them, root-run: `TestSappndMeasuredFacts` the first, `TestSappndDirectorySwap`
+  and root-run tests pin them: `TestSappndMeasuredFacts` the first, `TestSappndDirectorySwap`
   the second.
 
   The first probe, on files:
@@ -3421,7 +3420,7 @@ service user can only add to.
      user owns is refused, since any descriptor it held could have rewritten it. A second link
      is a Warn, and so is an extended ACL: the swap carries no ACL forward (the new log is
      created in root-only staging and judged with none; rotate's archive is a clone that leaves
-     none, measured in U195, or a copy into a fresh file), and refusing would name `chmod -N`,
+     none, measured as root, or a copy into a fresh file), and refusing would name `chmod -N`,
      which fails with `EPERM` on a flagged log. Read it once, bounded by its size at open: rebuild streams it; rotate copies it.
   3. **The replacement, built and flagged in staging** (`buildLogDir`). Create
      `keystore-staging/<dir>.new`, open it `O_DIRECTORY|O_NOFOLLOW` and judge it; create the
@@ -3469,7 +3468,7 @@ service user can only add to.
   rebuilt. `doctor`'s `keystore-maintenance` row is WARN while a marker stands, naming the
   verb that left it and the verb to run (that verb again; `install` for a marker naming no
   verb this build knows). A marker whose swap never committed reports nothing.
-- **A lossy report outlives the marker.** The marker holds a report only until the next run
+- <a id="the-maintenance-report"></a>**A lossy report outlives the marker.** The marker holds a report only until the next run
   replaces or removes it. So a committed run whose report drops any line or key appends one
   record to `keystore-maintenance-runs` in the data root, after the swap committed and before
   the marker goes: the run id, the verb, the UTC time to the second, the drop counts by
@@ -3507,7 +3506,7 @@ service user can only add to.
   group and other writes, with no file flag and no extended ACL, refuses the verb, naming
   `sudo k3sm install`, which removes it unread; a second link on it is a Warn.
   *Root-written files and hard links.* Any local user can `link(2)` a root-owned unflagged
-  file into a directory of its own (measured, U195). The removed-scopes record, the marker
+  file into a directory of its own (measured). The removed-scopes record, the marker
   and the floor acknowledgement are root's, written only by rename and closed to group and
   other writes, so an alias gives nobody write power: it keeps an old copy, never a way in.
   Their judge (type, owner, mode, flags, ACL) therefore never refuses on the link count, and
@@ -3521,7 +3520,7 @@ service user can only add to.
   `renameatx_np(RENAME_EXCL)`, so nothing is renamed over. A log that passes the judge is left
   alone; anything else, an unflagged log among them, is refused and left as found. Install
   refuses, changing nothing, while a maintenance verb holds `keystore-lock`, and removes a
-  stale marker once the live set is ensured (U21; root-run, U90). `keystore-run/` is the
+  stale marker once the live set is ensured. `keystore-run/` is the
   service user's, so it can set a user flag (`uchg`, `uappnd`) on it, which would make root's
   fchmod and fchown fail and wedge install: install clears the user-settable flags (`UF_*`) on
   its judged descriptor first, for a directory the service user or root owns, and makes the
@@ -3529,11 +3528,11 @@ service user can only add to.
   service-owned paths the step touches, are never chmodded or chowned once they exist: one
   carrying a user flag fails the judge and is refused and left as found, as any other log the
   judge refuses is (`floor --rebuild` or `audit --rotate` replaces it).
-- **The hand-over order was not measured before 2026-11-23.** The order this design first
-  named, flag the new file and then `fchown` it to the service user, rested on an unmeasured
-  assumption (K0 measured the service user's operations on a flagged file, not root's). The
-  first root run of the verbs on 2026-11-23 failed at that hand-over, and the first probe
-  measured why; the second probe measured the directory swap that replaced the design.
+- **The hand-over order is measured.** An earlier order, flag the new file and then `fchown` it
+  to the service user, rested on an unmeasured assumption (only the service user's operations
+  on a flagged file had been measured, not root's). It failed at that hand-over when first run
+  as root; the first probe measured why, and the second measured the directory swap that
+  replaced it.
 - **Root never acts by path where the service user can write.** `server/` and `.user/` are
   the service user's (and so is `keystore-sock/` in the deny-plus-pin fallback), so a name
   root created there could be a symlink or a swapped file the service user planted. The
@@ -3549,7 +3548,7 @@ service user can only add to.
   Warn naming it: they always swap in a fresh inode, and the other link keeps only the old
   file. The steady-state check (`judgeLog`) still refuses a canonical log with more than one
   link, and its error, and `doctor`, name the verb that repairs it: `floor --rebuild` for the
-  floor, `audit --rotate` for the audit log. Rebuild is the user-scope twin of Phase A's
+  floor, `audit --rotate` for the audit log. Rebuild is the user-scope twin of the system store's
   "remove `keystore-floor.json`, then run any root verb".
 - **The residuals of the swap.**
   - *Lines appended after the read.* The read in step 2 is bounded by the old log's size at
@@ -3586,7 +3585,7 @@ service user can only add to.
   the clone holds the whole file and keeps the flag, so on its own descriptor, in the root-only
   directory, its flag is cleared, it is made root's 0600, and, reopened for writing and checked
   as the same inode, truncated to the size at open (the snapshot rule still holds) and
-  verified (measured as root, U195). The clone carries everything the source's owner could
+  verified (measured as root). The clone carries everything the source's owner could
   set that clonefile copies: measured, it carries the source's extended attributes and not its
   ACL. Whatever it carries, every extended attribute is removed on the clone's descriptor
   (`flistxattr`, then `fremovexattr` of each, skipping none; one that cannot be removed, or any
@@ -3624,8 +3623,8 @@ service user can only add to.
   file as above, judges the new descriptor, and recounts every uid's share from the new file
   before it appends. A server that never saw the marker therefore never writes into a renamed
   archive or an unlinked file, and its counts follow the file it writes to.
-- **Size caps.** Each log has a soft cap (`keystore.logSoftCap`, default 64 MiB) and a hard cap
-  (`keystore.logHardCap`, default 256 MiB). Past the soft cap `doctor` shows the size and the
+- **Size caps.** Each log has a soft cap (default 64 MiB) and a hard cap (default 256 MiB),
+  fixed in this build (`Config.LogSoftCap`, `Config.LogHardCap`). Past the soft cap `doctor` shows the size and the
   rotate hint; past the hard cap the server refuses every mutating user operation with
   `ErrLogFull` until root rotates or rebuilds, except the revocation class below, which draws
   on its uid's own revocation budgets above the hard cap. A line is at most 1 KiB: every
@@ -3642,14 +3641,14 @@ service user can only add to.
   the socket margin, `Config.LogRevocationBudget`, counted per uid from the lines that start at
   or past the hard cap; only a revocation's line draws on it, and any other line found past
   the hard cap at append time is refused, never charged to the budget. The reconciler
-  allowance and the per-uid shares arrive with the reconciler and the socket.
-  **The user scope must not be exported, to the socket or any other caller outside
-  `pkg/keystore`, before the per-uid shares are built:** until then one uid can fill
-  either log to the hard cap for everyone. `TestUserScopeIsUnexported` holds that gate, and
-  holds it mechanically: once any exported identifier reaches the user scope, it fails
-  unless the tests of U51 (the per-uid byte shares, in `pkg/keystore/socket`), of U193
-  (the rebuild, `pkg/keystore::TestRebuildCarriesTombstonesForward`) and of U194 (the rebuild
-  after `rm-scope`, `pkg/keystore::TestRebuildDropsRemovedScopeKeys`) exist, found with `go/ast`
+  allowance and the per-uid shares are under "Per-uid fairness".
+  **The user scope is exported, to the socket or any other caller outside `pkg/keystore`,
+  only with the per-uid shares:** without them one uid can fill either log to the hard cap for
+  everyone. `TestUserScopeIsUnexported` holds that rule mechanically: once any exported
+  identifier reaches the user scope, it fails unless the tests of the per-uid byte shares (in
+  `pkg/keystore/socket`), of the rebuild
+  (`pkg/keystore::TestRebuildCarriesTombstonesForward`) and of the rebuild after `rm-scope`
+  (`pkg/keystore::TestRebuildDropsRemovedScopeKeys`) exist, found with `go/ast`
   over each package's test files; the test and its comment list them. A prerequisite counts
   only if its body calls `t.Error*` or `t.Fatal*` and never `t.Skip`, `t.SkipNow` or
   `t.Skipf`, so an empty or skipped stub does not satisfy the gate. An exported identifier
@@ -3664,9 +3663,8 @@ service user can only add to.
   are an explicit allowlist in the test, each with its reason, and the methods on
   `UserScope` are left out by their receiver. A prerequisite test counts only if it calls
   `t.Error*` or `t.Fatal*` on its `*testing.T` parameter outside a constant-false branch.
-  The scan is a guardrail, not a proof; the socket slice's mandatory security review is the
-  backstop. The socket slice lifts
-  its ban on references, never that check. The
+  The scan is a guardrail, not a proof; a security review of the socket is the backstop. The
+  socket's references are on the allowlist; the check itself stays. The
   `ErrLogFull` texts name the log and which bound was met (the hard cap, the key bound, the
   reader's bound or the caller's revocation budget), never a size, a key count, a cap or a
   uid: they reach the socket, and the figures are root's, through `doctor` (`LogSizes`). So
@@ -3741,20 +3739,14 @@ service user can only add to.
   without limit: a log larger than the hard cap plus 1024 uids' revocation budgets plus 1 MiB
   (1,233 MiB at the defaults) is damage (`logReadBound`; the configuration is bounded from
   above, a hard cap of at most 2^40 bytes and a revocation budget of at most 2^30, refused
-  at `checkConfig` past either, so the sum cannot overflow). *`logReadBound` grows with the
-  budgets still to land.* Today it holds the hard cap, `maxRevokeUIDs` (1024) uids' two
-  revocation budgets (the 720 KiB socket margin and the 256 KiB reconciler allowance) and
-  the 1 MiB margin, 1,233 MiB at the defaults; the reconciler's 1 MiB budget, all but its
-  pre-frame part, is still to land. With the socket's 720 KiB margin, the
-  reconciler's 256 KiB per-uid allowance and its 1 MiB budget ("Per-uid fairness"), each
-  is a line class written past the hard cap, so the bound becomes the hard cap plus 1024 ×
-  (720 KiB + 256 KiB) plus the 1 MiB reconciler budget plus the 1 MiB margin: the most the
-  server itself can write past the hard cap, 1024 uids at both their budgets and the
-  reconciler at its own, with the margin above it, so no log the server wrote reads as
-  damage. Each budget's change raises the bound in the same change. The first to land is the
-  reconciler budget's 256 KiB pre-frame part (`keystore.PreFrameBudget`): the audit log's bound
-  is `logReadBound` plus `PreFrameBudget`, and the floor's, to which no pre-frame line is
-  written, stays `logReadBound` (`readBoundOf`). A floor holding more distinct
+  at `checkConfig` past either, so the sum cannot overflow). The bound is the hard cap,
+`maxRevokeUIDs` (1024) uids' two revocation budgets (the 720 KiB socket margin and the
+256 KiB reconciler allowance) and the 1 MiB margin, 1,233 MiB at the defaults: the most the
+server itself writes past the hard cap, so no log the server wrote reads as damage. The audit
+log's bound adds the 256 KiB pre-frame budget (`keystore.PreFrameBudget`), and the floor's, to
+which no pre-frame line is written, is `logReadBound` alone (`readBoundOf`). **Design, not in
+v0.3.0:** the rest of the reconciler's 1 MiB budget ("Per-uid fairness"), which raises the
+bound by its own size when it is built. A floor holding more distinct
   `(scope, name, generation)` keys than its key bound is damage too, the key bound being that size bound over the shortest line
   that adds a key (55 bytes, its checksum included), held to a ceiling of 2^18 (262,144) keys whatever the caps are
   configured to (larger caps do not raise it), plus the revocation headroom of 1/16 of that ("Per-uid fairness"): 278,528
@@ -3788,9 +3780,9 @@ service user can only add to.
   `O_NONBLOCK`, so a FIFO at its name is refused on its descriptor instead of blocking the
   open.
 - **Per-uid fairness.** The logs are shared, so one user must not be able to fill them for
-  everyone. Each uid gets a budget in each log, a fixed byte count: `keystore.logUIDShare`,
-  default 16 MiB, which is 1/16 of the default hard cap. The share is at most 1/16 of the hard
-  cap: a configured share above `logHardCap / 16` is refused at server start. At the default
+  everyone. Each uid gets a budget in each log, a fixed byte count (`Config.LogUIDShare`, 16 MiB in
+  this build), which is 1/16 of the default hard cap. The share is at most 1/16 of the hard
+  cap: a share above the hard cap / 16 is refused at server start. At the default
   caps, fewer than 16 uids cannot by themselves bring a log to the hard cap: 15 uids at their
   shares and both their revocation budgets, with the reconciler budget below, come to
   15 × (16 MiB + 976 KiB) + 1 MiB = 261,424 KiB, about 255.3 MiB, under the 256 MiB. Root's own lines, charged to
