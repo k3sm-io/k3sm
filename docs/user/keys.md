@@ -51,16 +51,13 @@ name.
 
 A user scope is a separate store for one login user, under the same master key. Its entries are
 named `user/<uid>/<name>`, where `<uid>` is a login uid (501 or above) and never the service
-user's. A user reaches only their own scope, and never `system/` or another user's.
+user's. Once served, a user reaches only their own scope, and never `system/` or another user's.
 
 The `k3sm keys` verbs above run as root and refuse a `user/...` name, so they do not read or write
-a user scope. A user reaches theirs through the server's per-user socket,
-`<data root>/keystore-sock/keys.sock`, which launchd creates when `sudo k3sm install` has set it up
-and hands to the server. The server admits a peer by its uid: root, the service user and any Pod
-sandboxed by the node's profile are refused, so a native Pod, which runs as the service user,
-cannot open a user scope. This release ships the server side of that socket; the `k3sm keys`
-verbs do not talk to it. Root maintains the scopes with `rm-scope` and `floor --rebuild`, and
-`k3sm doctor` reports whether the socket is in place (see
+a user scope. A user would reach theirs through a per-user socket on the server. This release does
+not serve that socket: `sudo k3sm install` creates no socket and the server listens on none, so no
+user can reach a scope yet. Root maintains the scopes with `rm-scope` and `floor --rebuild`, and
+`k3sm doctor` says the user scope is not served (see
 [The keystore user scope row in `k3sm doctor`](#the-keystore-user-scope-row-in-k3sm-doctor)).
 
 ## The Verbs
@@ -158,77 +155,17 @@ log) and names `sudo k3sm keys audit --rotate` for the audit log or
 
 ### The keystore user scope row in `k3sm doctor`
 
-The server creates `/var/lib/k3sm/server/keystore/` when it starts, as its own user at mode 0700,
-the way the first `put` would. So on a fresh install the user scope comes up once the server
-has started, without a `sudo k3sm keys put` first. The master key is still created only by the
-first root `put` (see the table above), so until then a user's `put` fails.
+This release does not serve the user scope's socket, so on a server the `keystore-user-scope`
+row is a SKIP that says so:
 
-`doctor` runs in its own process and cannot ask the server whether the listener is serving, so
-its `keystore-user-scope` row says only what it can check:
+```
+keystore user scope: not served in this release (no per-user socket); root maintains user scopes with `sudo k3sm keys rm-scope` and `sudo k3sm keys floor --rebuild`
+```
 
-- `keystore user scope: start checks pass; a root-owned <mode> socket is at <path> (path facts
-  only: whether the server is serving it is not checked)` (PASS):
-  every check the server makes before it starts the listener passes, and the socket at the path
-  is owned by root, in the daemon group, at the mode the server's LaunchDaemon plist names (the
-  row prints it), in a directory owned by root:wheel that only root can write to. launchd
-  creates the socket, as root, from the `Sockets` entry that `sudo k3sm install` writes into
-  that plist, and hands it to the server. `doctor` looks at the path; it never connects, since
-  the server refuses root and the service user.
-- `keystore user scope: start checks pass, but no listening socket at <path>` (WARN): the
-  checks pass but nothing, something other than a socket, a socket with another owner, group
-  or mode, or a socket in a directory with another owner or mode is at the path. The remedy
-  depends on the installed server plist:
-  - without the `Sockets` entry (a plist written by an install from before the socket existed)
-    it names `run sudo k3sm install (it rewrites the server plist and re-bootstraps the job)`;
-    launchd reads that entry only when the job is bootstrapped, and a server whose plist lacks
-    it is refused the socket (measured). The server logs one warning, `launchd activated no
-    socket for this server`, and does not retry.
-  - with the entry, launchd has no `keys` socket for this job: its loaded definition has no
-    such entry, or a parent of the socket path is missing; or the server has not started yet
-    or is restarting. It names `run sudo k3sm install (it rewrites and reloads the server's
-    definition); if the data root is on a volume that is not mounted, mount it first`. The
-    server logs one warning, ``launchd has no `keys` socket for this job: its loaded definition
-    has no such entry, or a parent of the socket path is missing``, and does not retry until it
-    is restarted.
-  The PASS line states path facts only. `doctor` cannot see inside the server, so it cannot
-  tell whether the server is serving the socket. A socket stays at the path in two cases where
-  nothing serves it: after the job is unloaded (`launchctl bootout` leaves `keys.sock`), and
-  after the server refused the socket it was handed (a wrong descriptor or path, or one
-  without `FD_CLOEXEC`); the server's log names that refusal.
-- `keystore user scope: off (<reason>)` (WARN): a check fails, with the server's own reason.
-  For a missing, wrong or unflagged log or socket directory it adds `run sudo k3sm install`;
-  for `more than one server registered` it names the servers (up to 8, then how many more);
-  for `the append-only logs cannot be opened (logs-unavailable)` it shows the error;
-  for `the store directory is missing or refused` it shows why: before the server's first start
-  there is no `/var/lib/k3sm/server/keystore/` yet, and the row says the server creates the store
-  directory at start; once the server has started, the row passes. A directory that is there but
-  not the server's user's at mode 0700, or that carries an extended ACL, is refused, by the server
-  and by `doctor`, and the server never repairs it: as root, make it the server's user's at 0700
-  with no ACL (`sudo chmod -N` on it removes one), or remove it if it holds
-  nothing, and the server creates it again;
-  `the service uid is in the login range` means the service user's uid is 501 or above, where
-  login users' uids start, and the listener does not start until the service user is a system
-  account below 501;
-  for `the user scope's start step failed` it shows the store's error (the log bounds check
-  the server runs before it serves).
-- `keystore user scope: the server count cannot be read as this user` (WARN): run
-  `sudo k3sm doctor`; this does not mean the user scope is off.
-
-The server makes one check `doctor` does not repeat: before it serves the socket, it renders the
-Pod profile its built-in runtime gives Pods on this node and checks that the profile denies Pods
-the socket under this node's data root. If it does not, the user scope stays off for the life of
-the server, with `this build's Pod profile does not deny the keystore socket`. The server logs
-one warning naming the remedy, `install a k3sm built with a matching runtimed`, and keeps
-running; reinstalling or restarting the same build does not change it. If instead the runtime
-refuses to render the profile for this node's settings (an invalid `--pod-logs-dir`, pod root,
-data root or state dir), the user scope is off with `the Pod profile does not render for this
-node's configuration`, the warning names the setting's error and "fix the flag, then
-`sudo k3sm restart`", and the server keeps retrying the check. If a path those settings name
-resolves somewhere other than its spelling on disk (a symlink changed under the data root or
-the status directory), the user scope is off with `a path the node's flags name resolves
-somewhere unexpected` instead: fix the path and the next retry clears it, with no restart; a
-fixed flag still needs `sudo k3sm restart`. `doctor` does not render the
-profile, so neither state shows in its row; the server log names it.
+If the installed server plist still has a keystore `Sockets` entry, written by an earlier build,
+the row is a WARN and names `sudo k3sm install`, which rewrites the plist without the entry and
+reloads the server's job. An upgrade does the same. On a worker the row is a SKIP: a worker runs
+no keystore listener.
 
 ### When a user scope blocks the rebuild
 
@@ -706,12 +643,8 @@ the same warning, and the merge keeps each deletion it records. An `rm` at this 
 the deletion, but the restored entry's files are still in `pre-restore.d/restored`, out of its
 reach. The merge removes those files before it moves the restored copy into place, so you do not
 need to run `rm` again. A server started before the merge delivers no keys to the cluster and
-deletes no delivered Secret: it logs an error and tries again until the merge has run. The
-server enforces the rest too: until the merge has run, its keystore user scope stays off, naming
-`keys floor merge` (`sudo k3sm doctor` shows the same), it creates no
-`/var/lib/k3sm/server/keystore`, and a user's `put`, `rotate`, `rm` or delivery change is refused
-with the same message, changing nothing. Keeping the server stopped until the merge has run is
-still the recipe. Once it has, the server deletes the Secret delivered from each entry the merge or an `rm` deleted, as
+deletes no delivered Secret: it logs an error and tries again until the merge has run. Keeping
+the server stopped until the merge has run is still the recipe. Once it has, the server deletes the Secret delivered from each entry the merge or an `rm` deleted, as
 after any `rm`: once the restore hold has passed and unless the breaker holds (see [Delivering
 an Entry as a Secret](#delivering-an-entry-as-a-secret)). Merge those deletions into the restored floor:
 

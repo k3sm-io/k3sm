@@ -633,12 +633,11 @@ func runServer(args []string) (err error) {
 	}
 	stopAddons := startEmbeddedAddons(ctx, plan, restCfg, cs, logger)
 	defer timedTeardownStep(logger, "add-on-regate", stopAddons)
-	// Helm controller, manifest dir, keystore delivery, then the keystore socket (fails off, never the server); each starts now (defer args run now) and stops before exec.Stop (LIFO).
+	// Helm controller, manifest dir, keystore delivery; each starts now (defer args run now) and stops before exec.Stop (LIFO). This release does not serve the keystore's user socket (startKeystoreSocket stays unwired).
 	stopHelm := startHelmController(ctx, plan, restCfg, cs, logger)
 	defer timedTeardownStep(logger, "helm-controller", stopHelm)
 	defer timedTeardownStep(logger, "manifest-dir", startManifestDir(ctx, restCfg, cs, logger))
 	defer timedTeardownStep(logger, "keystore-delivery", startKeystoreDelivery(ctx, plan, cs, logger))
-	defer timedTeardownStep(logger, "keystore-socket", startKeystoreSocket(ctx, plan.opts.workDir, serverPodPostureSource(plan.opts, logger), cs, keystoreSocketListener(plan.opts.workDir), logger))
 	vmCapable := vmBackendAvailable() // can this node host vm guests? (3d registry, 4c datapath)
 	// 3d. The ingest registry; torn down EARLY, on cpStop's lane, and the defer is its backstop.
 	stopRegistry, registryPuller := startServerRegistry(ctx, plan, restCfg, cs, vmCapable, cpStop, logger)

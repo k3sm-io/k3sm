@@ -25,7 +25,6 @@ import (
 	"strconv"
 
 	"k3sm.io/k3sm/pkg/dataroot"
-	"k3sm.io/runtimed/pkg/keystorepaths"
 )
 
 // The two LaunchDaemon plist modes, and why the control plane's is not the
@@ -253,23 +252,21 @@ func ServerPlist(cfg Config) []byte {
 		// is not a relay host). Binds at bootstrap, not on kickstart -k — see the
 		// serverFileLimit reload contract above.
 		SoftFileLimit: serverFileLimit,
-		// The keystore's user socket, which launchd creates and binds as root
-		// in the root-owned keystore-sock/ before it starts the job, and
-		// which the server takes with launch_activate_socket
-		// (docs/design/keystore.md § "The socket's directory is root's").
-		// Like the file limit it binds at bootstrap, which install's
-		// bootout and bootstrap of the job does.
-		Sockets: []launchdSocket{{
-			Name:     KeystoreSocketsEntry,
-			PathName: keystorepaths.SocketPath(cfg.DataRoot),
-			PathMode: KeystoreSocketMode,
-		}},
+		// No Sockets entry: this release does not serve the keystore's
+		// user socket, so launchd creates none. A release that serves it
+		// adds one here, named KeystoreSocketsEntry, at
+		// keystorepaths.SocketPath(cfg.DataRoot) and KeystoreSocketMode,
+		// which launchd creates and binds as root in the root-owned
+		// keystore-sock/ before it starts the job and the server takes with
+		// launch_activate_socket (docs/design/keystore.md § "The socket's
+		// directory is root's"). Like the file limit it binds at bootstrap,
+		// which install's bootout and bootstrap of the job does.
 	})
 }
 
 // KeystoreSocketsEntry is the key of the server plist's Sockets entry for
-// the keystore's user socket: the name the server passes to
-// launch_activate_socket.
+// the keystore's user socket in a release that serves it: the name the
+// server passes to launch_activate_socket.
 const KeystoreSocketsEntry = "keys"
 
 // KeystoreSocketMode is the keystore socket's SockPathMode, 0666: every

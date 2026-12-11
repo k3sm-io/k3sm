@@ -61,6 +61,8 @@ func serverPodPosture(opts serverOptions) (sandbox.Posture, error) {
 // opts configures: serverPodPosture, derived afresh on every call. It logs
 // once, now, when the Pod-profile check does not apply to the node's Pods
 // (notePodProfileCheckScope).
+//
+//lint:ignore U1000 runServer passes it to startKeystoreSocket again in a release that serves the user socket; until then the tests hold it.
 func serverPodPostureSource(opts serverOptions, log *slog.Logger) func() (sandbox.Posture, error) {
 	notePodProfileCheckScope(opts.rtName, log)
 	return func() (sandbox.Posture, error) { return serverPodPosture(opts) }

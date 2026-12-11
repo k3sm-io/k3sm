@@ -255,8 +255,9 @@ func artifactManifest(cfg Config) []artifact {
 			items = append(items, artifact{kind: kindFile, disp: dispRemove, path: p, assertExists: false})
 		}
 		// The keystore socket's directory, REMOVED after the server daemon is
-		// booted out: it holds only keys.sock, the socket launchd made for that
-		// job, which names no state; the next install creates it again, root's
+		// booted out: it holds at most keys.sock, the socket launchd made for
+		// that job under an earlier build's plist (this release's plist names
+		// none), which names no state; the next install creates it again, root's
 		// 0755. assertExists is false: an install that predates the keystore
 		// socket has none.
 		// It is removed only when the server's bootout succeeded in that pass:

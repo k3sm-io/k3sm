@@ -755,6 +755,8 @@ func checkKeystoreSocketPath(path string) error {
 // server launchd did not start, or whose plist predates the entry, gets
 // socket.ErrNotActivated, and the user scope stays off for the life of the
 // process; the server never binds keys.sock itself.
+//
+//lint:ignore U1000 runServer passes it to startKeystoreSocket again in a release that serves the user socket; until then the tests hold it.
 func keystoreSocketListener(workDir string) socket.ListenerSource {
 	return keystoreActivation.source(workDir, socket.LaunchdActivator{})
 }
@@ -793,7 +795,10 @@ func notePodProfileCheckScope(runtime string, log *slog.Logger) {
 // build failure is logged and retried with backoff
 // (superviseKeystoreSocket); the stop is never nil. Everything it runs is
 // in its own goroutine with recover, so nothing it does stops the
-// apiserver or kine.
+// apiserver or kine. runServer does not call it in this release, which
+// does not serve the user socket.
+//
+//lint:ignore U1000 runServer calls it again in a release that serves the user socket; until then the tests hold it.
 func startKeystoreSocket(ctx context.Context, workDir string, posture func() (sandbox.Posture, error), cs kubernetes.Interface, listen socket.ListenerSource, logger *slog.Logger) (stop func()) {
 	deps := keystoreSocketDeps{
 		workDir:          workDir,
