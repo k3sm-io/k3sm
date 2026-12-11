@@ -31,8 +31,8 @@ const ScratchPrefix = "k3sm-hf-import-"
 
 // StaleScratchAge is how long a scratch directory must have gone with no
 // change anywhere inside it before an import sweeps it as abandoned. A live
-// import writes all the time, and stops after two minutes without
-// progress, so nothing live is that quiet.
+// import writes as its transfers arrive; a day with no write anywhere inside
+// is far past any transfer still making progress.
 const StaleScratchAge = 24 * time.Hour
 
 // maxSweepWalk bounds the entries inspected inside one candidate. A
