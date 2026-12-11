@@ -154,20 +154,32 @@ else
 	ladder no "request-header-ca.L1  client-auth-proxy.key is '$got', want '600 $owner'"
 fi
 
-# run_live <label> <regexp> <log>: the named e2e tests, which must all run (no SKIP).
+# run_live <label> <regexp> <log> <TestName>...: the named e2e tests, which must all run
+# (no SKIP) and each print `--- PASS: <TestName>`. `go test -run` exits 0 when the filter
+# matches nothing, so a renamed test would otherwise pass vacuously.
 run_live() {
-	local label="$1" run="$2" log="$3"
+	local label="$1" run="$2" log="$3" t
+	shift 3
+	local expected=("$@")
 	if (cd "$K3SM_ROOT" && K3SM_REQUEST_HEADER_CA_WORK_DIR="$WORK_DIR" K3SM_REQUEST_HEADER_CA_SERVER_NODE="$K3SM_REQUEST_HEADER_CA_SERVER_NODE" \
 		GOARCH=arm64 CGO_ENABLED=1 go test -tags e2e -count=1 -v -timeout 20m -run "$run" ./e2e) >"$log" 2>&1 &&
 		! grep -q -- '--- SKIP' "$log"; then
+		local missing=""
+		for t in "${expected[@]}"; do
+			grep -q -- "--- PASS: $t " "$log" || missing="$missing $t"
+		done
+		if [ -n "$missing" ]; then
+			ladder no "$label (no PASS line for:$missing; see $log)"
+			return 0
+		fi
 		ladder ok "$label"
 	else
 		ladder no "$label (see $log)"
 	fi
 }
 run_live "request-header-ca.L2  the request-header trust, the aggregator's proxy cert, the forged-proxy negatives" \
-	'^TestB411_(ExtensionAPIServerAuthenticationCarriesRequestHeaderCA|AggregatorPresentsProxyClientCert|ForgedFrontProxyRejected)$' \
-	"$EVIDENCE/L2-e2e.log"
+	'^TestRequestHeaderCA_(ExtensionAPIServerAuthenticationCarriesRequestHeaderCA|AggregatorPresentsProxyClientCert|ForgedFrontProxyRejected)$' \
+	"$EVIDENCE/L2-e2e.log" TestRequestHeaderCA_ExtensionAPIServerAuthenticationCarriesRequestHeaderCA TestRequestHeaderCA_AggregatorPresentsProxyClientCert TestRequestHeaderCA_ForgedFrontProxyRejected
 
 # request-header-ca.L3 — scheduler and controller-manager healthy with request-header authn on.
 health() { curl -sk --max-time 5 "https://127.0.0.1:$1/healthz" 2>/dev/null || true; }
@@ -209,8 +221,8 @@ else
 	ladder no "request-header-ca.L5a k3sm certificate rotate --restart failed (see $EVIDENCE/L5-rotate.log)"
 fi
 run_live "request-header-ca.L5b after the rotation: the request-header trust and the aggregator's proxy cert" \
-	'^TestB411_(ExtensionAPIServerAuthenticationCarriesRequestHeaderCA|AggregatorPresentsProxyClientCert)$' \
-	"$EVIDENCE/L5-e2e.log"
+	'^TestRequestHeaderCA_(ExtensionAPIServerAuthenticationCarriesRequestHeaderCA|AggregatorPresentsProxyClientCert)$' \
+	"$EVIDENCE/L5-e2e.log" TestRequestHeaderCA_ExtensionAPIServerAuthenticationCarriesRequestHeaderCA TestRequestHeaderCA_AggregatorPresentsProxyClientCert
 
 summary
 [ "$FAIL" -eq 0 ] || exit 1
