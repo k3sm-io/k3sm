@@ -185,7 +185,7 @@ spec:
         - --kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname
         - --kubelet-use-node-status-port
         - --metric-resolution=15s
-        image: ghcr.io/k3sm-io/metrics-server@sha256:6fac8d3b40e13eed21a57101083ce9a7ebbb7d136e946deec1b6511c11620005
+        image: ghcr.io/k3sm-io/metrics-server@sha256:a3403b2fe59832e0f5106c867cbaf30d6cec2c8585e2a6fafa66e77563113667
         imagePullPolicy: IfNotPresent
         livenessProbe:
           failureThreshold: 3
