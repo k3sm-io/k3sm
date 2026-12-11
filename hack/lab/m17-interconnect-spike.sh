@@ -313,9 +313,9 @@ for side in local peer; do
 	payload "$side" info 0 <<'EOF' || true
 br="$(ifconfig bridge0 2>/dev/null)" || { echo BRIDGE=absent; exit 0; }
 echo BRIDGE=present
-echo "BRIDGE_MAC=$(printf '%s\n' "$br" | awk '$1=="ether"{print $2; exit}')"
-echo "BRIDGE_STATUS=$(printf '%s\n' "$br" | awk '$1=="status:"{print $2; exit}')"
-echo "BRIDGE_MTU=$(printf '%s\n' "$br" | awk '{for(i=1;i<NF;i++) if($i=="mtu"){print $(i+1); exit}}')"
+echo "BRIDGE_MAC=$(awk '$1=="ether"{print $2; exit}' <<<"$br")"
+echo "BRIDGE_STATUS=$(awk '$1=="status:"{print $2; exit}' <<<"$br")"
+echo "BRIDGE_MTU=$(awk '{for(i=1;i<NF;i++) if($i=="mtu"){print $(i+1); exit}}' <<<"$br")"
 members="$(printf '%s\n' "$br" | awk '$1=="member:"{print $2}')"
 tbdevs="$(networksetup -listallhardwareports 2>/dev/null | awk '/^Hardware Port:/{tb=($0 ~ /Thunderbolt/ && $0 !~ /Bridge/)} /^Device:/{if(tb) print $2; tb=0}')"
 tbm="" tba="" macs=""
@@ -448,8 +448,8 @@ check_ping() {
 	local out recv avg
 	out="$(on "$1" "ping -c 3 -t 8 -S $2 $3" 2>&1)"
 	printf '%s\n' "--- ping $4 from $1: -S $2 $3" "$out" >>"$EVIDENCE_DIR/form-$FORM.log"
-	recv="$(printf '%s\n' "$out" | awk '/packets received/{print $4; exit}')"
-	avg="$(printf '%s\n' "$out" | awk -F/ '/round-trip/{print $5; exit}')"
+	recv="$(awk '/packets received/{print $4; exit}' <<<"$out")"
+	avg="$(awk -F/ '/round-trip/{print $5; exit}' <<<"$out")"
 	if [ "${recv:-0}" -gt 0 ] 2>/dev/null; then
 		ok "form $FORM ping $4 ($1 -> $(other "$1")): $recv/3 replies, avg ${avg:-?} ms"
 	else
@@ -506,7 +506,7 @@ check_arp() {
 	local side="$1" dst="$2" label="$3" line mac nm mine theirs
 	line="$(on "$side" "arp -n $dst" 2>&1)"
 	printf '%s\n' "--- arp $label on $side: $line" >>"$EVIDENCE_DIR/form-$FORM.log"
-	mac="$(printf '%s\n' "$line" | awk '{print $4; exit}')"
+	mac="$(awk '{print $4; exit}' <<<"$line")"
 	if [ "$side" = local ]; then mine="$MACS_local" theirs="$MACS_peer"; else mine="$MACS_peer" theirs="$MACS_local"; fi
 	nm="$(norm_mac "$mac")"
 	if grep -q permanent <<<"$line"; then
@@ -555,7 +555,7 @@ check_unscoped() {
 	local out ifc
 	out="$(on "$1" "route -n get $2" 2>&1)"
 	printf '%s\n' "--- route -n get $2 ($3) on $1" "$out" >>"$EVIDENCE_DIR/form-$FORM.log"
-	ifc="$(printf '%s\n' "$out" | awk '/interface:/{print $2; exit}')"
+	ifc="$(awk '/interface:/{print $2; exit}' <<<"$out")"
 	if [ "$ifc" = bridge0 ]; then
 		ok "form $FORM unscoped $3 on $1: route -n get $2 names bridge0"
 	else

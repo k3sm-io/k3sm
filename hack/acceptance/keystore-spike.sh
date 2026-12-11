@@ -182,7 +182,7 @@ status() {
 	printf 'leg %s %s %s\n' "$1" "$2" "$3" >>"$OUT/status.txt"
 }
 # field <line> <key>: the value of the first key=value in line.
-field() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -n 1; }
+field() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | sed -n 1p; }
 
 WORK=""
 NS=""
@@ -398,7 +398,7 @@ leg3() {
 	cold_max="$(printf '%s' "$colds" | sort -n | tail -n 1)"
 	warm_med="$(sed -n 's/.*warm_med_ns=\([0-9]*\).*/\1/p' "$ev" | sort -n | awk '{a[NR]=$1} END {if (NR) print a[int((NR+1)/2)]}')"
 	ms() { awk -v n="${1:-0}" 'BEGIN {printf "%.3fms", n/1000000}'; }
-	u="$(printf '%s' "$uuids" | head -n 1)"
+	u="$(head -n 1 <<<"$uuids")"
 	local fact
 	fact="uuid=$u dscl=$ds; cold first=$(ms "$first_cold") cold max=$(ms "$cold_max") (20 processes); warm median=$(ms "$warm_med")"
 	if [ -n "$u" ] && [ "$distinct" = 1 ] && [ "$stable_all" = 20 ] &&
@@ -529,14 +529,14 @@ pod_run() {
 }
 
 # result <label-prefix>: the class of the RESULT line whose label starts with it.
-result() { printf '%s\n' "$POD_LOG" | awk -v p="$1" '$1 == "RESULT" && index($2, p) == 1 {print $3; exit}'; }
+result() { awk -v p="$1" '$1 == "RESULT" && index($2, p) == 1 {print $3; exit}' <<<"$POD_LOG"; }
 
 leg4() {
 	if ! pod_run; then
 		status 4 FAIL "pod reach not measured: $POD_PHASE"
 		return
 	fi
-	if ! printf '%s\n' "$POD_LOG" | grep -q '^DONE$'; then
+	if ! grep -q '^DONE$' <<<"$POD_LOG"; then
 		status 4 FAIL "the probe did not finish (phase $POD_PHASE; see leg4-pod-log.txt)"
 		return
 	fi
@@ -563,7 +563,7 @@ leg5() {
 		return
 	fi
 	local id uid name peer
-	id="$(printf '%s\n' "$POD_LOG" | grep '^ID ' | head -n 1)"
+	id="$(printf '%s\n' "$POD_LOG" | grep '^ID ' | sed -n 1p)"
 	uid="$(field "$id" uid)"
 	name="$(field "$id" name)"
 	peer="$(sed -n 's/.*saw-euid=\([0-9]*\).*/\1/p' "$OUT/leg4-listener.txt" 2>/dev/null | sort -u | tr '\n' ' ')"

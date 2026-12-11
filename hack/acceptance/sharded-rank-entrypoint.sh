@@ -155,7 +155,7 @@ python3 -m py_compile "$WORK/lib/k3sm_shard.py" || { echo "sharded-rank-entrypoi
 # only against the checkout, whose selftest pins the stand-in engine's run.
 if [ $# -eq 1 ]; then
 	out="$(bash "$K3SM_ROOT/hack/images/mlx-serve/selftest.sh" 2>&1)" || {
-		printf '%s\n' "$out" | grep -E '^FAIL ' | head -40; echo "sharded-rank-entrypoint: FAIL: mlx-serve selftest"; exit 1; }
+		printf '%s\n' "$out" | grep -E '^FAIL ' | sed -n 1,40p; echo "sharded-rank-entrypoint: FAIL: mlx-serve selftest"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^PASS  7\.(alias\.runshape|serve|count) '
 fi
 

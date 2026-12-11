@@ -3011,7 +3011,7 @@ for side in local peer; do
 br="$(ifconfig bridge0 2>/dev/null)" || { echo BRIDGE=absent; exit 0; }
 echo BRIDGE=present
 tbdevs="$(networksetup -listallhardwareports 2>/dev/null | awk '/^Hardware Port:/{tb=($0 ~ /Thunderbolt/ && $0 !~ /Bridge/)} /^Device:/{if(tb) print $2; tb=0}')"
-macs="$(printf '%s\n' "$br" | awk '$1=="ether"{print $2; exit}')" tba=""
+macs="$(awk '$1=="ether"{print $2; exit}' <<<"$br")" tba=""
 for m in $(printf '%s\n' "$br" | awk '$1=="member:"{print $2}'); do
   macs="$macs $(ifconfig "$m" 2>/dev/null | awk '$1=="ether"{print $2; exit}')"
   grep -qx "$m" <<<"$tbdevs" && grep -q 'status: active' <<<"$(ifconfig "$m")" && tba="$tba $m"

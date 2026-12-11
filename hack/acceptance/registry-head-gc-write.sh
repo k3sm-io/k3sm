@@ -42,7 +42,7 @@ out="$(go test -race -count=1 -v -run "^(${test}|TestTouchFailsIsBounded)\$" ./p
 printf '%s\n' "$out" | grep -E '^(--- |    --- |ok|PASS)'
 # A test that does not run is not a pass, and every case must run.
 for t in "$test" TestTouchFailsIsBounded; do
-	printf '%s\n' "$out" | grep -q -- "^--- PASS: $t " || { echo "registry-head-gc-write: FAIL: $t did not run"; exit 1; }
+	grep -q -- "^--- PASS: $t " <<<"$out" || { echo "registry-head-gc-write: FAIL: $t did not run"; exit 1; }
 done
 n="$(printf '%s\n' "$out" | grep -c -- "^    --- PASS: $test/" || true)"
 [ "$n" -eq 8 ] || { echo "registry-head-gc-write: FAIL: $test ran $n cases, want 8"; exit 1; }

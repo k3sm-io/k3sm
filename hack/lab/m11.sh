@@ -595,7 +595,7 @@ fi
 GUEST_IP=""
 if [ "$BOOT_OK" -eq 1 ]; then
 	ADDR_OUT="$(gexec "$POD_BOOT" 'ip -4 -o addr show eth0 2>/dev/null || ifconfig eth0' 2>/dev/null || true)"
-	GUEST_IP="$(printf '%s\n' "$ADDR_OUT" | awk '{for (i = 1; i <= NF; i++) if ($i == "inet") {split($(i+1), a, "/"); print a[1]; exit}}')"
+	GUEST_IP="$(awk '{for (i = 1; i <= NF; i++) if ($i == "inet") {split($(i+1), a, "/"); print a[1]; exit}}' <<<"$ADDR_OUT")"
 	LINK_OUT="$(gexec "$POD_BOOT" 'ip -o link show eth0 2>/dev/null || ifconfig eth0' 2>/dev/null || true)"
 	if [ -n "$GUEST_IP" ] && [ "$(in_cidr "$GUEST_IP" "$VMNET_CIDR")" = "yes" ] && grep -q UP <<<"$LINK_OUT"; then
 		ladder ok "m11.7-a  guest eth0 is UP with $GUEST_IP, inside the node's vmnet segment $VMNET_CIDR"
