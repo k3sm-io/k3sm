@@ -104,7 +104,7 @@ release engineering. What ships:
   pulls. A whole multi-part app's containers run this way, as unmodified images with a three-line
   manifest adaptation (`kubernetes.io/os: darwin` + `runtimeClassName: vm`).
   *(it was run and passed against the released build, see What the v0.1 line ships, above;
-  published performance figures and the remaining gaps are in v0.2, below)*
+  published performance figures and the remaining gaps are under Not yet assigned, below)*
 - linux/amd64 images do not run on any path yet. Running them needs Rosetta-for-Linux
   translation inside the guest, cut from the first release so the arm64 path could
   ship on its own. There is no emulation fallback, because no user-mode x86 emulator exists for a Darwin host. An
@@ -168,45 +168,96 @@ v0.2.3 was released on 2026-10-29.
   annotation, a sharded `MLXModel` places its ranks on it with `spec.distributed.interconnect`, and
   `k3sm doctor` and `k3sm status` report it. Experimental.
 
-## v0.3 (planned)
+## v0.3 (shipped)
 
-- **darwin/amd64 pod payloads under host Rosetta.** The native path also runs darwin/amd64 pod
-  payloads under the host's Rosetta.
+v0.3.0 is released with this tag. [CHANGELOG.md](CHANGELOG.md) has its notes. Two capabilities
+this line was planned to carry are not in v0.3.0 and are listed under "Still planned for the v0.3
+line", below.
+
+### What v0.3.0 ships
+
+- **An encrypted keystore on the server.** `sudo k3sm keys put|list|show|rotate|rm|rewrap` keeps key
+  material encrypted at rest under a master key k3sm creates, with scope-qualified names
+  (`system/<name>`), versions you can roll back to, and a record of deletions that keeps an old copy
+  of an entry from coming back. `sudo k3sm keys deliver` hands an entry to the cluster as an `Opaque`
+  Secret in a namespace you name, and the server keeps that Secret at the entry's current version, so
+  a rotation reaches it within a minute. The server also keeps a scope for each login account and
+  serves it on a Unix socket any account can reach without `sudo`; no `k3sm` command speaks to that
+  socket yet, and a Pod cannot connect to it.
+- **Hardware names for the GPU and the chip.** A node advertises the GPU as the `k3sm.io/gpu`
+  extended resource, with `k3sm.io/gpu.present` and `k3sm.io/gpu-memory-gb` labels on a node that can
+  grant a Pod the GPU, and `k3sm.io/chip`, `k3sm.io/chip-family` and `k3sm.io/memory-gb` labels on any
+  node with a usable Metal device. A chip label alone does not mean a Pod can have the GPU; request
+  `k3sm.io/gpu` for that. The `mlx.k3sm.io/*` names are unchanged and still advertised beside the new
+  ones, so a hand-written Pod keeps working while you move it over. They retire in v0.4 (see below).
+- **The app checks for new releases.** The k3sm app checks a release index signed with the
+  project's Developer ID for a newer release of itself and of k3sm, and says so. On a server, the app
+  can also roll the cluster to the k3sm release it carries with `k3sm update apply --version <tag>
+  --pin-sha256 <digest>`, the digest taken from the app's signed record. Installing a release in
+  place comes after it. A Privacy page lists what the check sends.
+- **Developer mode.** A build from source can be installed over an existing install: `k3sm install
+  --developer-mode on` stops comparing the signature of the k3sm that runs as root with the installed
+  one, a development build of the app opens beside it, and `k3sm status` shows a `developer-mode` row
+  while it is on. `k3sm install --developer-mode off` turns it off, and so does installing a signed
+  release (through the app, every program must be signed by one Developer ID team, the installed
+  build's team if it has one).
+- **Update channels.** `stable` (the default, tagged releases only) and `rc` (release candidates
+  too), set once for the cluster with `k3sm update channel`. `k3sm update check`, `k3sm update apply`
+  and `k3sm status` follow the cluster's channel, and a channel changes what is offered and never
+  starts a roll.
+- **Developer builds rank in the version order.** A k3sm built from source reads as a pre-release of
+  the next patch (`0.2.4-0.<stamp>-<commit>`), below every release candidate and release of that
+  version. The app's developer build uses the same shape instead of `0.0.0`, so a developer app and a
+  developer k3sm rank against releases the same way.
+- **Terminals inside native Pods.** A process in a native Pod can allocate its own pseudo-terminals
+  and open `/dev/tty`, so terminal UIs and terminal multiplexers run inside a Pod. A Pod can open only
+  the terminals it allocated.
+- **Publishing a Pod's volume to a Mac user.** An `expose.k3sm.io` inline volume puts a Pod's files
+  at a path on the host that one named account can reach. The node admin grants it per account and
+  namespace with `sudo k3sm expose allow`, takes it back with `sudo k3sm expose revoke`, and lists
+  grants with `k3sm expose list`.
+- **Scheduling that notices a busy Mac.** New unpinned Pods prefer a node whose Mac is not CPU-busy.
+  Each node reports a `HostCPUBusy` condition and a `PreferNoSchedule` taint while it is.
+- **A cooperative node budget, first part.** Nodes report a `SoftPressure` condition: an early
+  warning, graded on a ladder of available memory, the memory compressor, swap growth, free space on
+  the swap and data volumes, and free process IDs, which taints and evicts nothing. A node also
+  publishes its budget on its own Node and in `k3sm status -o json`, and a node under memory pressure
+  refuses a new BestEffort Pod. Nothing sets a node's budget policy yet.
+- **A registry k3sm owns.** The cluster registry is k3sm's own OCI registry server, served by the
+  `k3sm` binary itself in place of the bundled third-party server, with the same pushes, pulls, tags
+  and cross-repository mounts, garbage collection that runs while pushes continue, and an image prune
+  that leaves alone anything a push changed in the meantime. A layer pushed to several repositories is
+  stored once, so the move does not cost more disk, and images already in the registry stay where
+  they are across the upgrade.
+- **Models in the cluster registry.** `k3sm model push` stores a model once in the cluster registry,
+  one layer per weight file, with quantization variants under one name. `k3sm model import
+  hf://<org>/<repo>` imports a model repository from a public model hub at a pinned revision and
+  verifies every file, and `k3sm model ls` lists models with their size and quantization. A Pod can
+  mount a stored artifact read-only, an `MLXModel` serves a stored model from `spec.artifact`, and the
+  registry caps and reclaims artifact space by type.
+- **LAN access that expires and says what it exposes.** `sudo k3sm network lan on --for <duration>`
+  turns LAN access on for at most 24 hours, after which the node turns it off by itself. `k3sm
+  network lan status` lists the sockets a LAN peer can reach that LAN access does not move:
+  host-network pods, pod processes bound to an explicit address, macOS services, and the node
+  daemon's own control-plane ports.
+- **Nodes that sleep say so.** A node holds a power assertion so a Mac on AC power does not
+  idle-sleep under its Pods. When the Mac sleeps anyway (on battery, or a forced sleep), the node
+  publishes a `Sleeping` condition and sleep and wake Events, so a node that goes NotReady while
+  asleep says why.
+
+### Still planned for the v0.3 line
+
 - **llama.cpp serving.** A second native model-serving engine beside MLX: a model resource names a
   GGUF model and its serving settings (context size, parallel slots, GPU layers), and k3sm runs
   llama.cpp's own server, which speaks the common chat-completions API, for it as a native Pod on
   the Mac's GPU, behind a Service, the same way `MLXModel` runs an MLX model.
-- **Hardware resources named for the hardware.** The GPU becomes one engine-neutral resource that
-  every Metal workload requests, whether it runs MLX, llama.cpp, PyTorch or another framework, and
-  the media engines become countable resources for video work. Node labels report the chip, the
-  memory the GPU can use, and whether the Neural Engine and Apple's on-device model are available.
-  In this release a node advertises the new names (`k3sm.io/gpu` and the chip and memory labels)
-  beside the unchanged `mlx.k3sm.io/*` names, so a hand-written Pod keeps working while you move it
-  over. The new GPU, chip and memory names are built, not yet released; the media-engine resources
-  and the Neural Engine labels are still planned. The old names retire in v0.4 (see below).
-
-- **The app finds its own new releases.** The k3sm app checks a release index signed with the
-  project's Developer ID for a newer release of itself and of k3sm, says how far behind it is, and
-  points to the download. On a server, the app can also roll the cluster to the k3sm release it
-  carries, pinned to the digest in its signed record, once every node is Ready. Installing a
-  release in place comes after it.
-- **Developer mode.** A build from source can be installed and driven from the app: `k3sm install
-  --developer-mode on` turns the signature checks off on that Mac, with a warning in `k3sm status`
-  and in the app while it is on. A developer build of the app then installs, updates, stops and
-  starts that k3sm. `k3sm install --developer-mode off` turns it off, and so does installing a
-  signed release (through the app, every program must be signed by one Developer ID team, the
-  installed build's team if it has one). A release build of the app never uses it.
-- **Update channels.** `stable` (the default, tagged releases only) and `rc` (release candidates
-  too), set once for the cluster. `k3sm update check` and the app's Update button follow the
-  cluster's channel.
-- **Developer builds rank in the version order.** A k3sm built from source already reads as a
-  pre-release of the next patch (`0.2.4-0.<stamp>-<commit>`), below every release candidate and
-  release of that version. The app's developer build takes the same shape instead of `0.0.0`, so a
-  developer app and a developer k3sm rank against releases the same way.
+- **Media engines and the Neural Engine.** The media engines become countable resources for video
+  work, and node labels report whether the Neural Engine and Apple's on-device model are available.
+  The GPU, chip and memory names are in v0.3.0 (above); these are not.
 
 ## v0.4 (planned)
 
-- **De-EXPERIMENTAL HA.** The headline of this line, once it has been run on two Macs with Postgres.
+- **De-EXPERIMENTAL HA.** The headline of this line, once it has been run on two Macs on embedded etcd.
 - **Multi-node graduates.** Multi-node clusters leave EXPERIMENTAL together with the two-server
   control plane.
 - **The old GPU names retire.** `mlx.k3sm.io/gpu` and the `mlx.k3sm.io/*` node labels are removed
@@ -236,39 +287,20 @@ v0.2.3 was released on 2026-10-29.
   Mac joins a new or open Wi-Fi network, and posts a notification with an Allow on this network
   action that remembers the network. Workloads keep running for this Mac and the mesh. It is a
   convenience, not a security boundary.
-- **A cooperative node budget.** Nodes already report a `SoftPressure` condition (built, not yet
-  released): an early warning graded on a ladder of available memory, the memory compressor, swap
-  growth, free space on the swap and data volumes, and free process IDs, which taints and evicts
-  nothing. A node also publishes its budget on its own Node and in `k3sm status -o json`, and a
-  node under memory pressure refuses a new BestEffort Pod (both built, not yet released). Planned
-  on top of it: a cluster-wide `NodeBudget` resource and a node-local page that
+- **Typed credentials, and keys without sudo.** The keystore's record format already has token, SSH
+  key and OAuth kinds, but no `k3sm keys` command creates or reads one yet, so v0.3.0 stores
+  `opaque` and `ed25519` entries only. Planned: storing typed credentials and delivering them to Pods,
+  and a person putting a key in their own scope without `sudo` so that only their namespaces' Pods
+  receive it.
+- **darwin/amd64 pod payloads under host Rosetta.** The native path also runs darwin/amd64 pod
+  payloads under the host's Rosetta. It was planned for v0.3 and v0.3.0 does not carry it.
+- **A cluster-wide node budget.** A cluster-wide `NodeBudget` resource and a node-local page that
   applications read through C++ and Swift client libraries, so batch work can slow down or be asked
-  to stop gracefully before the node's hard eviction fires.
-- **A registry k3sm owns.** In v0.2 the cluster registry is a bundled third-party server run as a
-  child process. The unreleased build replaces it with k3sm's own OCI registry server, served by
-  the `k3sm` binary itself over the same on-disk store, with the same pushes, pulls, tags and
-  cross-repository mounts, garbage collection that runs while pushes continue, and an image prune
-  that leaves alone anything a push changed in the meantime. A layer pushed to several repositories
-  is stored once, so moving off the bundled server does not cost more disk, and images already in
-  the registry stay where they are across the upgrade. It is built and not yet in a release.
-- **Models in the cluster registry.** `k3sm model push` stores a model once in the cluster
-  registry, one layer per weight file, with quantization variants under one name. `k3sm model
-  import hf://<org>/<repo>` imports a model repository from a public model hub at a pinned revision and verifies
-  every file, and `k3sm model ls` lists models with their size and quantization. A node can mount a
-  stored artifact read-only into a Pod, and the registry caps and reclaims artifact space by type.
-  These are built, not yet released. Planned on top: an `MLXModel` that serves a model from the
-  cluster store with the Pod's network egress off, and a sharded rank that fetches only the weight
-  files its shard needs.
-- **LAN access that expires and says what it exposes.** `sudo k3sm network lan on --for
-  <duration>` turns LAN access on for at most 24 hours, after which the node turns it off by
-  itself. `k3sm network lan status` lists the sockets a LAN peer can reach that LAN access does not
-  move: host-network pods, pod processes bound to an explicit address, macOS services, and the node
-  daemon's own control-plane ports. The app warns in its Network pane while LAN access is on.
-  Built, not yet released.
-- **Nodes that sleep say so.** A node holds a power assertion so a Mac on AC power does not
-  idle-sleep under its Pods. When the Mac sleeps anyway (on battery, or a forced sleep), the node
-  publishes a `Sleeping` condition and sleep and wake Events, so a node that goes NotReady while
-  asleep says why. Built, not yet released.
+  to stop gracefully before the node's hard eviction fires. It builds on the `SoftPressure` signal
+  v0.3.0 ships.
+- **Serving a model with its network off.** An `MLXModel` that serves a model from the cluster store
+  with the Pod's network egress off, and a sharded rank that fetches only the weight files its shard
+  needs.
 - **A dedicated root updater.** Managed updates are unpacked today by the root network helper. The
   planned updater is a separate small root program that checks every binary against the project's
   Developer ID requirement and the cluster's signing certificate before it activates a version,
