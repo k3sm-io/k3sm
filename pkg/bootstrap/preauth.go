@@ -28,7 +28,7 @@ import (
 // source address may send back to back, and how long one spent unit takes to
 // come back.
 //
-// The burst is sized for the most a LEGITIMATE source does in one go: a lab of
+// The burst is sized for the most a LEGITIMATE source does in one go: a room of
 // Macs behind one NAT onboarded as a batch. They all present the same
 // RemoteAddr host, so they share this bucket, and sixteen covers a batch plus
 // the retries a few of them make. The refill (one unit per 2s, a sustained 30

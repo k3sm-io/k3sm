@@ -235,7 +235,7 @@ func TestJoinPreAuthBoundRefusesFloods(t *testing.T) {
 		}
 	})
 
-	t.Run("a lab batch behind one NAT all reaches verification", func(t *testing.T) {
+	t.Run("a batch behind one NAT all reaches verification", func(t *testing.T) {
 		t.Parallel()
 		rig := newPreAuthRig(t)
 		for i := range PreAuthSourceBurst {
