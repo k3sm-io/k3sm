@@ -5133,8 +5133,8 @@ it may change and that a conversion is owed if it does. The Go type is
   owner's real declaration. **The claim survives a transient fault.** An object whose
   check is `Indeterminate` counts as honoured for precedence, so it keeps the claim until a
   definitive deleting outcome for it (on two consecutive sweeps, "Every deleting outcome counts
-  only twice in a row"), and an outage never hands the target to another object, however old
- . The one exception is a scope listed in `keystore-removed-scopes.json` for the
+  only twice in a row"), and an outage never hands the target to another object, however old.
+ The one exception is a scope listed in `keystore-removed-scopes.json` for the
 GeneratedUID it was bound to: that listing is root's own definitive record, so the scope's
 objects lose their claim at once, whatever their check reads.
 **The annotation never decides.** The Secret's owner annotation is read only to test
@@ -5694,8 +5694,8 @@ are design, not in v0.3.0: they come with the `KeyDelivery` reconciler.
 **Root walks service-user trees by descriptor.** `.user/<uid>/` is the service user's, so
 every name in it may be a symlink, a FIFO or a directory swapped mid-walk. Every root path that
 reads or changes a keystore tree therefore walks it by descriptor: `rm-scope`, `floor
---rebuild`, Rewrap of each `scope.key` and every other root write under `server/keystore/`
-, `sudo k3sm install` over an existing tree (which judges and keeps what it finds),
+--rebuild`, Rewrap of each `scope.key` and every other root write under `server/keystore/`,
+`sudo k3sm install` over an existing tree (which judges and keeps what it finds),
 `uninstall --purge` (which clears the logs' flags and removes the trees) and `doctor` (which
 reads sizes, flags and scopes). The purge walks the data root off one descriptor with a
 device and inode check (`purgeTree`, `pkg/install/install_darwin.go`); the keystore trees
@@ -5738,8 +5738,8 @@ as the root-file delivery does; the impersonated create is the only new use of i
 never the user. An admin binds it per user and namespace to `k3sm:local:<uid>`. Because check 3
 asks whether the user may write the target Secret, an admin who lets a user deliver into a
 namespace also grants that: the built-in `edit` ClusterRole, or a Role with `create` on
-`secrets` and `update` and `delete` on `secrets` limited by `resourceNames` to the target names
-. No ServiceAccount is granted anything.
+`secrets` and `update` and `delete` on `secrets` limited by `resourceNames` to the target names.
+No ServiceAccount is granted anything.
 
 **The `k3sm:local:*` usernames are reserved** for the server's impersonation. A client
 certificate whose CN is `k3sm:local:<anything>`, or whose organisation is `k3sm:local-users`,
@@ -5860,8 +5860,8 @@ no datastore migration. The skew window:
 | CLI new, server old (between the symlink flip and the restart; design, with the non-root client) | `HELLO` finds no common version; the CLI says restart the server |
 | more than one server registered | the user scope stays off, with a `doctor` row and `UserScopeOff` |
 
-**Before deploying:** the cluster runs with `--secrets-encryption`, or delivery is refused
-; the cluster has one server, or the user scope stays off; and `sudo k3sm install` runs
+**Before deploying:** the cluster runs with `--secrets-encryption`, or delivery is refused;
+the cluster has one server, or the user scope stays off; and `sudo k3sm install` runs
 after the upgrade, since it creates `keystore-sock/`, the server plist's `Sockets` entry and
 the two append-only files. Without it
 the user scope stays off: a missing or wrong directory or log Warns at start and on every
