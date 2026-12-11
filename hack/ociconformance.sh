@@ -125,7 +125,7 @@ regen() {
 	gover="$(sed -n 's/^go //p' "$WRAPPER/go.mod.txt")"
 	printf 'module k3sm.io/ociconformance-child\n\ngo %s\n\nrequire %s %s\n' "$gover" "$MODULE" "$PIN" >"$work/go.mod"
 	cp "$WRAPPER/wrapper.go.txt" "$work/wrapper.go"
-	(cd "$work" && GOWORK=off GOFLAGS=-mod=mod go get "${OVERRIDES[@]}") || die "go get of the overrides failed"
+	(cd "$work" && GOWORK=off go get "${OVERRIDES[@]}") || die "go get of the overrides failed"
 	(cd "$work" && GOWORK=off go mod tidy) || die "go mod tidy failed"
 	cp "$work/go.mod" "$WRAPPER/go.mod.txt"
 	cp "$work/go.sum" "$WRAPPER/go.sum.txt"
