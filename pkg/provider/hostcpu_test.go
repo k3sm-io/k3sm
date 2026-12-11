@@ -74,7 +74,7 @@ func TestHostCPUBusyTrackerNoConditionBeforeARate(t *testing.T) {
 	}
 }
 
-// TestHostCPUBusyTrackerHysteresis is the node half of the B1855 unit gate: a
+// TestHostCPUBusyTrackerHysteresis is the node half of the busy-host unit gate: a
 // busy Mac reads busy from the first rate, a short dip does not clear it, and it
 // clears only once the average is under the leave threshold; a short burst on a
 // calm Mac does not raise it.

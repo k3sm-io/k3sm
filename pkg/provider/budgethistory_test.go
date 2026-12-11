@@ -112,7 +112,7 @@ func exitStatus(id string, exit int32, reason string, restarts int32, finishedAt
 	return &runtimev1.PodStatus{PodId: id, Phase: runtimev1.PodPhase_POD_PHASE_RUNNING, ContainerStatuses: []*runtimev1.ContainerStatus{cs}}
 }
 
-// TestBudgetHistorySurvivesProviderRestart is the B784 gate: the eviction
+// TestBudgetHistorySurvivesProviderRestart is the budget-history gate: the eviction
 // manager and the container lifecycle append to the persisted history, its
 // per-band totals and windows survive a provider restart over the same work
 // dir, a re-delivered exit is counted once (before and after the restart), an

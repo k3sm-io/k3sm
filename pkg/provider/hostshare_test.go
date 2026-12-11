@@ -143,7 +143,7 @@ func TestCreatePodHostShareNamespace(t *testing.T) {
 		}
 	}
 	entries := []hostshare.Entry{
-		{Mode: hostshare.ModeReadWrite, Path: scoped, Namespaces: []string{"yurei-system", "yurei-p-*"}},
+		{Mode: hostshare.ModeReadWrite, Path: scoped, Namespaces: []string{"acme-system", "acme-p-*"}},
 		{Mode: hostshare.ModeReadWrite, Path: open},
 	}
 	run := func(t *testing.T, ns, path string) (int, []string, error) {
@@ -163,10 +163,10 @@ func TestCreatePodHostShareNamespace(t *testing.T) {
 		return f.createCalls, pendingEvents(rec.Events), err
 	}
 	for _, tc := range []struct{ ns, path string }{
-		{"yurei-system", scoped},
-		{"yurei-p-app", scoped},
+		{"acme-system", scoped},
+		{"acme-p-app", scoped},
 		{"default", open},
-		{"yurei-p-app", open},
+		{"acme-p-app", open},
 	} {
 		t.Run("granted/"+tc.ns+"/"+filepath.Base(tc.path), func(t *testing.T) {
 			t.Parallel()
@@ -179,7 +179,7 @@ func TestCreatePodHostShareNamespace(t *testing.T) {
 			}
 		})
 	}
-	for _, ns := range []string{"default", "yurei-q-app", "yurei-systemx"} {
+	for _, ns := range []string{"default", "acme-q-app", "acme-systemx"} {
 		t.Run("refused/"+ns, func(t *testing.T) {
 			t.Parallel()
 			creates, events, err := run(t, ns, scoped)
@@ -194,7 +194,7 @@ func TestCreatePodHostShareNamespace(t *testing.T) {
 			if !strings.Contains(ev, fmt.Sprintf("namespace %q", ns)) {
 				t.Errorf("event %q does not name the pod's namespace %q", ev, ns)
 			}
-			if strings.Contains(ev, "yurei-p-*") || strings.Contains(ev, `"yurei-system"`) {
+			if strings.Contains(ev, "acme-p-*") || strings.Contains(ev, `"acme-system"`) {
 				t.Errorf("event %q reveals the namespaces the share admits", ev)
 			}
 		})
@@ -202,8 +202,8 @@ func TestCreatePodHostShareNamespace(t *testing.T) {
 }
 
 // TestCreatePodHostShareNamespaceSamePath pins one path on two lines: rw for
-// yurei-system and ro for every yurei-* namespace. A project pod mounts it
-// read-only and is refused read-write; yurei-system mounts it read-write; a
+// acme-system and ro for every acme-* namespace. A project pod mounts it
+// read-only and is refused read-write; acme-system mounts it read-write; a
 // default pod is refused.
 func TestCreatePodHostShareNamespaceSamePath(t *testing.T) {
 	t.Parallel()
@@ -213,16 +213,16 @@ func TestCreatePodHostShareNamespaceSamePath(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(code) })
 	entries := []hostshare.Entry{
-		{Mode: hostshare.ModeReadWrite, Path: code, Namespaces: []string{"yurei-system"}},
-		{Mode: hostshare.ModeReadOnly, Path: code, Namespaces: []string{"yurei-*"}},
+		{Mode: hostshare.ModeReadWrite, Path: code, Namespaces: []string{"acme-system"}},
+		{Mode: hostshare.ModeReadOnly, Path: code, Namespaces: []string{"acme-*"}},
 	}
 	for _, tc := range []struct {
 		name, ns string
 		ro, ok   bool
 	}{
-		{"project_ro", "yurei-foo", true, true},
-		{"project_rw_refused", "yurei-foo", false, false},
-		{"system_rw", "yurei-system", false, true},
+		{"project_ro", "acme-foo", true, true},
+		{"project_rw_refused", "acme-foo", false, false},
+		{"system_rw", "acme-system", false, true},
 		{"default_refused", "default", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

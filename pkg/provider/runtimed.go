@@ -1405,7 +1405,7 @@ func (r *runtimedRuntime) StartLogMaintenance(ctx context.Context) {
 // the socket's 0700-dir / 0600-node posture admits the daemon's own uid, and a
 // confined pod runs as that same uid, so the filesystem permissions alone do not
 // fence a pod out of the node's control API. The deny is what does. It also
-// fences the standalone k3sm-runtimed posture used in a lab.
+// fences a standalone k3sm-runtimed run outside an installed node.
 //
 // WHAT IT DOES NOT COVER. A Seatbelt path-deny is not a capability boundary:
 //
@@ -1476,7 +1476,7 @@ var evalDataRoot = filepath.EvalSymlinks
 // leave the two out of step. An empty root means the runtime default work-dir,
 // for which the result is exactly runtimed.DefaultSocketPath — so a stock
 // install serves the very path `k3sm image` dials by default, and a second
-// instance with its own root (a `k3sm dev` cluster, a lab node) serves beside
+// instance with its own root (a `k3sm dev` cluster, a test node under a custom data root) serves beside
 // its own image store instead of contending for the shared one.
 //
 // It is EXPORTED and used by baseSocketDenies so there is exactly one derivation

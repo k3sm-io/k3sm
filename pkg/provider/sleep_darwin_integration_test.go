@@ -48,7 +48,7 @@ func pmsetHolds(t *testing.T, name string) bool {
 // integration-tier because it changes this Mac's power state while it runs.
 func TestIOKitSleepAssertionHeldAndReleased(t *testing.T) {
 	host := newPowerHost()
-	name := "k3sm B1044 test assertion"
+	name := "k3sm sleep test assertion"
 	release, err := host.PreventSleep(name)
 	if err != nil {
 		t.Fatalf("PreventSleep: %v", err)
