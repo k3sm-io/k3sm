@@ -302,7 +302,7 @@ usage: K3SM_LAB=1 hack/acceptance/registry-upgrade-rollback.sh --lab \
   --server-ssh  ssh name of the server, or `local` when this runs on it
   --worker-ssh  ssh name of the worker, or `local`
   --server-lan  the server's LAN address, which the worker joins (port 9345)
-  --evidence    absolute, empty or absent: ../k3sm-io.scratch/registry-upgrade-rollback-evidence-<date>/
+  --evidence    absolute, empty or absent: a scratch directory outside the repo, registry-upgrade-rollback-evidence-<date>/
   --server-work / --worker-work  absolute scratch directory on that host, empty or
                 absent (default /tmp/registry-upgrade-rollback-<run>-server and -worker); removed at the end
   --gc-wait     seconds from the new server's start to wait for its first GC sweep

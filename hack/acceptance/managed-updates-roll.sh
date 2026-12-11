@@ -1098,7 +1098,7 @@ WORKER_FROM_SERVER="${K3SM_MANAGED_UPDATES_ROLL_WORKER_FROM_SERVER:-$WORKER}"
 CONTEXT="${K3SM_MANAGED_UPDATES_ROLL_CONTEXT:-k3sm}"
 MIN_FREE_SERVER="${K3SM_MANAGED_UPDATES_ROLL_MIN_FREE_GB_SERVER:-16}"
 MIN_FREE_WORKER="${K3SM_MANAGED_UPDATES_ROLL_MIN_FREE_GB_WORKER:-8}"
-[ "$#" = 1 ] || refuse "name one evidence directory, an absolute path under ../k3sm-io.scratch/ (got $# arguments)"
+[ "$#" = 1 ] || refuse "name one evidence directory, an absolute path in a scratch directory outside the repo (got $# arguments)"
 case "$1" in /*) ;; *) refuse "the evidence directory must be absolute (got '$1')" ;; esac
 EVIDENCE="$1"
 for p in "$SERVER_WORK" "$WORKER_WORK" "$SETS"; do
