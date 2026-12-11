@@ -27,7 +27,7 @@ spec:
   # Both are required on every k3sm Pod: the nodeSelector is enforced at
   # admission (the os=darwin intent guard) and the toleration clears the
   # provider taint the node carries. Omit either and the Pod is rejected or
-  # never scheduled — see [Quickstart](quickstart.md).
+  # never scheduled; see [Quickstart](quickstart.md).
   nodeSelector:
     kubernetes.io/os: darwin
   tolerations:
@@ -121,7 +121,7 @@ DOCKERFILE
 #    registry, and in this node's cache, when this returns
 k3sm build --tag myapp:v1 .
 
-# 3. run it — a manifest, not `kubectl run`, which cannot set the
+# 3. run it: a manifest, not `kubectl run`, which cannot set the
 #    nodeSelector and toleration every k3sm Pod requires
 kubectl apply -f - <<'EOF'
 apiVersion: v1

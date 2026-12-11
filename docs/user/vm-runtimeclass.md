@@ -284,9 +284,9 @@ kind: Pod
 metadata:
   name: legacy-amd64-job
 spec:
-  runtimeClassName: vm                # REQUIRED for rosetta-linux — translation happens in a guest
+  runtimeClassName: vm                # REQUIRED for rosetta-linux: translation happens in a guest
   nodeSelector:
-    kubernetes.io/os: darwin          # REQUIRED — do not drop this
+    kubernetes.io/os: darwin          # REQUIRED: do not drop this
     k3sm.io/rosetta-linux: "true"     # the capability you need
   containers:
     - name: app
@@ -321,7 +321,7 @@ softwareupdate --install-rosetta --agree-to-license
 
 # 2. restart the k3sm daemon so the capability probes re-run
 #    (io.k3sm.server is the installed control-plane/node LaunchDaemon; use the label
-#     your role installed — see the Troubleshooting page)
+#     your role installed: see the Troubleshooting page)
 sudo launchctl kickstart -k system/io.k3sm.server
 
 # 3. confirm the label appeared

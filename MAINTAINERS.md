@@ -7,6 +7,6 @@ the decision-making model.
 |-------------|-------|
 | @kitsumiko  | all   |
 
-> k3sm currently has a **single founding maintainer** — the project is in early
+> k3sm currently has a **single founding maintainer**, and the project is in early
 > development. GOVERNANCE.md describes the council model the project intends to
 > grow into; this list will expand as maintainers are added.
