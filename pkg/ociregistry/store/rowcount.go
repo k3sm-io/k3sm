@@ -32,7 +32,8 @@ import (
 // the row count the store recorded for its index.json.
 //
 // The record lives in the state directory, not beside index.json, for two
-// reasons. The repository layout stays exactly the one zot writes and reads.
+// reasons. The repository layout stays exactly the one the package doc
+// describes, which the previous release's registry still reads after a rollback.
 // And a fault that replaces the repository directory as a whole (a restore of
 // it from an older copy, a foreign writer) rolls back a record kept inside it
 // along with the rows, so only one kept outside it can tell.

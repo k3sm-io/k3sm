@@ -98,9 +98,12 @@ ladder "$abi" "bind-discipline.1  darwin-net podnet exports BindDisciplineEnv + 
 # A later change widened the call site to also thread the cluster CIDRs (clusterCIDRs) through
 # to podnet.BindDisciplineEnvWithCIDRs (the additive superset of BindDisciplineEnv) —
 # these two pins were updated to match; the gated-on-distinct-/32 pin below is
-# unchanged, since that change did not touch that guard.
+# unchanged, since that change did not touch that guard. The Service-CIDR scope is now
+# derived from serviceVIP, the node's resolver VIP toPodBox takes explicitly, because
+# dnsCfg.ClusterDNSIP is empty for a dnsPolicy None pod; the value is the same cluster
+# DNS Service IP for every other pod.
 w=ok
-grep -qE 'injectBindDisciplineEnv\(box, podIP, nodeIP, clusterCIDRs\(dnsCfg\.ClusterDNSIP\), log\)' "$TRANSLATE" || w=no
+grep -qE 'injectBindDisciplineEnv\(box, podIP, nodeIP, clusterCIDRs\(serviceVIP\), log\)' "$TRANSLATE" || w=no
 grep -qE 'podIP == "" \|\| podIP == nodeIP' "$TRANSLATE" || w=no
 grep -qE 'podnet\.BindDisciplineEnvWithCIDRs\(addr, cidrs\)' "$TRANSLATE" || w=no
 ladder "$w" "bind-discipline.2  toPodBox calls injectBindDisciplineEnv, gated on podIP != nodeIP (distinct /32)"

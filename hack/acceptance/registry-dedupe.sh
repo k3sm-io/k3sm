@@ -39,7 +39,9 @@ rd_upload() {
 	[ -n "$loc" ] || return 1
 	case "$loc" in http*) ;; *) loc="$BASE$loc" ;; esac
 	case "$loc" in *\?*) loc="$loc&digest=$digest" ;; *) loc="$loc?digest=$digest" ;; esac
-	"${CURL[@]}" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Length: 0' "$loc" | grep -q '^201$'
+	local code
+	code="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Length: 0' "$loc")" || return 1
+	grep -q '^201$' <<<"$code"
 }
 
 # rd_put_manifest <dir> <repo> <tag> <layer digest> <layer size> - uploads a config
@@ -50,7 +52,9 @@ rd_put_manifest() {
 	cd="$(rd_sha_of "$cfg")"
 	rd_upload "$repo" "$cfg" "$cd" || return 1
 	printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"%s","size":%s},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"%s","size":%s}]}' "$cd" "$(wc -c <"$cfg" | tr -d ' ')" "$ld" "$ls" >"$dir/m.json"
-	"${CURL[@]}" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary "@$dir/m.json" "$BASE/v2/$repo/manifests/$tag" | grep -q '^201$'
+	local code
+	code="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary "@$dir/m.json" "$BASE/v2/$repo/manifests/$tag")" || return 1
+	grep -q '^201$' <<<"$code"
 }
 
 # rd_lines <file> - its line count, 0 when it is not there.

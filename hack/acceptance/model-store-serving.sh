@@ -106,6 +106,9 @@
 # (the run log names it); 2 usage; 3 not run (K3SM_LAB unset or a p.0 refusal), the
 # rig untouched.
 #
+# With no argument it runs --self-test, then prints LAB-PENDING and exits 3: the
+# rungs are owed on the rig, never a pass.
+#
 # Usage:  <this script> --plan
 #         <this script> --self-test
 #         K3SM_LAB=1 <this script> --lab --model-dir DIR --model-sums FILE --evidence DIR
@@ -488,7 +491,7 @@ while :; do
 	[ -d "$work" ] || { echo "MISSED stopped: the scratch dir is gone"; exit 0; }
 	sleep "$poll"
 done
-pid0="$(launchctl print "system/$label" | awk "/^[[:space:]]*pid = /{print \$3; exit}")"
+pid0="$(launchctl print "system/$label" | awk "/^[[:space:]]*pid = / && !f {print \$3; f = 1}")"
 ino0="$(stat -f %i "$p")"
 echo "BEFORE $s $ino0 ${pid0:-none}"
 launchctl kickstart -k "system/$label"
@@ -852,7 +855,7 @@ t5() {
 		esac
 		out="$(kc exec -n "$NS" "$pod" -- "$PYBIN" -c "$PROBE_COPYRUN" 2>&1 || true)"
 		printf '%s\n' "$out" >"$EV/t.5.$pod.copyrun"
-		measure "t5_${m}_copied_chmod_x_file" "$(grep -o 'COPYRUN-[A-Z]*' <<<"$out" | head -n 1 || echo unread)"
+		measure "t5_${m}_copied_chmod_x_file" "$(grep -o 'COPYRUN-[A-Z]*' <<<"$out" | sed -n 1p || echo unread)"
 	done
 	ph="$(wait_done mst-egress-control)" || { bad "the egress control did not finish ($ph)"; return 1; }
 	logs="$(kc logs mst-egress-control -n "$NS" 2>&1 || true)"
@@ -1612,6 +1615,11 @@ usage() {
 }
 
 case "${1:-}" in
+"")
+	[ $# -eq 0 ] || usage
+	self_test
+	echo "LAB-PENDING  $GATE: not a pass: the self-test ran; the rungs need K3SM_LAB=1 --lab on the rig"
+	exit 3 ;;
 --plan) [ $# -eq 1 ] || usage; plan; exit 0 ;;
 --self-test) [ $# -eq 1 ] || usage; self_test; exit 0 ;;
 --lab) shift ;;

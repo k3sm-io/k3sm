@@ -68,7 +68,10 @@ fi
 # Six properties no unit test can pin, because each is a fact about where a
 # literal or a line lives rather than about a function's behaviour.
 w=ok
-grep -qE 'DatavolLabel[[:space:]]*=[[:space:]]*"io\.k3sm\.datavol"' "$K3SM_ROOT/pkg/install/install.go" || w=no
+# The literal lives in the order leaf (moved there by the restart-order refactor,
+# #928); pkg/install re-exports it, and both halves are pinned.
+grep -qE 'DatavolLabel[[:space:]]*=[[:space:]]*"io\.k3sm\.datavol"' "$K3SM_ROOT/pkg/install/order/order.go" || w=no
+grep -qE 'DatavolLabel[[:space:]]*=[[:space:]]*order\.DatavolLabel' "$K3SM_ROOT/pkg/install/install.go" || w=no
 grep -qE '^[[:space:]]*case DatavolLabel:' "$K3SM_ROOT/pkg/install/plist.go" || w=no
 grep -q 'SuccessfulExit' "$K3SM_ROOT/pkg/install/plist.go" || w=no
 ladder "$w" "data-volume.1  io.k3sm.datavol is a labelled daemon with a plistContent case and a KeepAlive SuccessfulExit dict"
@@ -76,12 +79,17 @@ ladder "$w" "data-volume.1  io.k3sm.datavol is a labelled daemon with a plistCon
 # The mount daemon must be TORN DOWN LAST and BROUGHT UP FIRST, which the
 # manifest expresses as an ordering: the data volume carries everything netd and
 # the server write, so a manifest that put netd first would unmount the volume
-# out from under the daemons still using it.
+# out from under the daemons still using it. Since #928 the manifest derives its
+# daemon entries from order.Start, so the order is pinned there: the datavol job
+# is appended before LongRunning, whose first job is netd.
 o=ok
-dv_line="$(grep -nE 'label: DatavolLabel' "$K3SM_ROOT/pkg/install/manifest.go" | sed -n 1p | cut -d: -f1)"
-nd_line="$(grep -nE 'label: NetdLabel' "$K3SM_ROOT/pkg/install/manifest.go" | sed -n 1p | cut -d: -f1)"
+ORDER_GO="$K3SM_ROOT/pkg/install/order/order.go"
+grep -q 'order\.Start(' "$K3SM_ROOT/pkg/install/manifest.go" || o=no
+dv_line="$(grep -nE 'Job\{Label: DatavolLabel' "$ORDER_GO" | sed -n 1p | cut -d: -f1 || true)"
+nd_line="$(grep -nE 'append\(jobs, LongRunning\(r\)' "$ORDER_GO" | sed -n 1p | cut -d: -f1 || true)"
 if [ -z "$dv_line" ] || [ -z "$nd_line" ] || [ "$dv_line" -ge "$nd_line" ]; then o=no; fi
-ladder "$o" "data-volume.1  the datavol artifact precedes the netd artifact in artifactManifest (lines ${dv_line:-?} < ${nd_line:-?})"
+grep -qE 'return \[\]Job\{\{Label: NetdLabel\}' "$ORDER_GO" || o=no
+ladder "$o" "data-volume.1  the datavol job precedes netd in order.Start, which artifactManifest uses (lines ${dv_line:-?} < ${nd_line:-?})"
 
 r=ok
 grep -q 'k3sm datavol mount' <<<"$(grep -A4 'func Refusal' "$K3SM_ROOT/pkg/dataroot/dataroot.go")" || r=no

@@ -18,12 +18,14 @@
 # Then py_compile over the module and the module's own selftest driver, which
 # needs no staged tree for its entrypoint rung.
 #
-# Usage: hack/acceptance/sharded-rank-entrypoint.sh --check [<k3sm_shard.py>]
+# Usage: hack/acceptance/sharded-rank-entrypoint.sh [--check [<k3sm_shard.py>]]
 #   The optional path checks another copy of the module (a red-before proof).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
+# No argument is a --check run.
+[ $# -eq 0 ] && set -- --check
 [ "${1:-}" = "--check" ] && [ $# -le 2 ] || { echo "usage: $0 --check [<k3sm_shard.py>]" >&2; exit 2; }
 MODULE="${2:-$K3SM_ROOT/hack/images/mlx-serve/k3sm_shard.py}"
 [ -f "$MODULE" ] || { echo "sharded-rank-entrypoint: FAIL: no module at $MODULE"; exit 1; }
@@ -33,6 +35,11 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/sharded-rank-entrypoint.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/lib/mlx_lm" "$WORK/podvol"
 cp "$MODULE" "$WORK/lib/k3sm_shard.py"
+# k3sm_shard imports k3sm_serve, its one local module: the copy beside the
+# checked module when there is one, else the tree's.
+SERVE="$(dirname "$MODULE")/k3sm_serve.py"
+[ -f "$SERVE" ] || SERVE="$K3SM_ROOT/hack/images/mlx-serve/k3sm_serve.py"
+cp "$SERVE" "$WORK/lib/k3sm_serve.py"
 : > "$WORK/lib/mlx_lm/__init__.py"
 cat > "$WORK/lib/mlx_lm/server.py" <<'PY'
 """A stand-in for mlx_lm.server: 0.32.2's hook signatures, not its run body."""
@@ -155,7 +162,7 @@ python3 -m py_compile "$WORK/lib/k3sm_shard.py" || { echo "sharded-rank-entrypoi
 # only against the checkout, whose selftest pins the stand-in engine's run.
 if [ $# -eq 1 ]; then
 	out="$(bash "$K3SM_ROOT/hack/images/mlx-serve/selftest.sh" 2>&1)" || {
-		printf '%s\n' "$out" | grep -E '^FAIL ' | head -40; echo "sharded-rank-entrypoint: FAIL: mlx-serve selftest"; exit 1; }
+		printf '%s\n' "$out" | grep -E '^FAIL ' | sed -n 1,40p; echo "sharded-rank-entrypoint: FAIL: mlx-serve selftest"; exit 1; }
 	printf '%s\n' "$out" | grep -E '^PASS  7\.(alias\.runshape|serve|count) '
 fi
 

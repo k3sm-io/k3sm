@@ -27,12 +27,16 @@
 #                                   map evicts the entry whose window ends
 #                                   first and forgets a closed window
 #
-# Usage: hack/acceptance/registry-head-gc-write.sh --check
+# Usage: hack/acceptance/registry-head-gc-write.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 cd "$K3SM_ROOT"
 export CGO_ENABLED=1
@@ -42,7 +46,7 @@ out="$(go test -race -count=1 -v -run "^(${test}|TestTouchFailsIsBounded)\$" ./p
 printf '%s\n' "$out" | grep -E '^(--- |    --- |ok|PASS)'
 # A test that does not run is not a pass, and every case must run.
 for t in "$test" TestTouchFailsIsBounded; do
-	printf '%s\n' "$out" | grep -q -- "^--- PASS: $t " || { echo "registry-head-gc-write: FAIL: $t did not run"; exit 1; }
+	grep -q -- "^--- PASS: $t " <<<"$out" || { echo "registry-head-gc-write: FAIL: $t did not run"; exit 1; }
 done
 n="$(printf '%s\n' "$out" | grep -c -- "^    --- PASS: $test/" || true)"
 [ "$n" -eq 8 ] || { echo "registry-head-gc-write: FAIL: $test ran $n cases, want 8"; exit 1; }

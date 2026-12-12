@@ -218,7 +218,9 @@ ladder "$g" "install-publish.1  the publish logs which path is live and which ho
 r=ok
 grep -q 'func revertInstallRoot(' "$RESTART_GO" || r=no
 grep -q 'daemonStates(sys, longRunningDaemonLabels(m))' "$RESTART_GO" || r=no
-grep -q 'revertInstallRoot(ctx, sys, cfg, m, previous, err)' "$INSTALL_GO" || r=no
+# The call carries the publish's own previous + cause first; the trailing
+# arguments (the stuck-marker flag and the swapped-back hook, #979) are not pinned.
+grep -q 'revertInstallRoot(ctx, sys, cfg, m, previous, err,' "$INSTALL_GO" || r=no
 ladder "$r" "install-publish.1  the post-publish rollback is revertInstallRoot, in restart.go's own reporting shape"
 
 # The trust check before any privileged removal of the staging path.

@@ -60,7 +60,7 @@ run_tests() { # <tags> <regex> <name>...
 	printf '%s\n' "$out" | grep -E '^(--- |    --- |ok|PASS)'
 	# A test that does not run is not a pass.
 	for t in "$@"; do
-		printf '%s\n' "$out" | grep -q -- "--- PASS: $t" || { echo "node-sleep-assertion: FAIL: $t did not run"; exit 1; }
+		grep -q -- "--- PASS: $t" <<<"$out" || { echo "node-sleep-assertion: FAIL: $t did not run"; exit 1; }
 	done
 }
 
@@ -95,7 +95,9 @@ grep -q 'Sleep: *sleepReporter' cmd/k3sm/node.go && grep -q 'sleepReporter.Run(c
 
 if [ "${K3SM_LAB:-}" = 1 ]; then
 	: "${NODE:?K3SM_LAB=1 needs NODE=<the node name>}"
-	pmset -g assertions | grep 'PreventSystemSleep' | grep -q 'k3sm node: pods are scheduled on this Mac' || {
+	pss="$(pmset -g assertions || true)"
+	pss="$(grep 'PreventSystemSleep' <<<"$pss" || true)"
+	grep -q 'k3sm node: pods are scheduled on this Mac' <<<"$pss" || {
 		echo "node-sleep-assertion: FAIL: the joined node holds no PreventSystemSleep assertion"; exit 1; }
 	st="$(kubectl get node "$NODE" -o jsonpath='{.status.conditions[?(@.type=="Sleeping")].status}')"
 	[ "$st" = False ] || { echo "node-sleep-assertion: FAIL: node $NODE Sleeping condition is '$st', want False while awake"; exit 1; }

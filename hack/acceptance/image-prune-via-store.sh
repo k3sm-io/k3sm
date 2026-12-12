@@ -20,18 +20,26 @@
 # then the registrysvc and store package tests, all under -race, and asserts
 # prune.go opens no layout file itself.
 #
-# Usage: hack/acceptance/image-prune-via-store.sh --check
+# Usage: hack/acceptance/image-prune-via-store.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 cd "$K3SM_ROOT"
 export CGO_ENABLED=1
 
-# One parser: prune.go reads through the store, never the filesystem.
-if grep -nE '"(os|io/fs|path/filepath|regexp)"|index\.json"|"blobs"' pkg/registrysvc/prune.go; then
+# One parser: prune.go reads through the store, never the filesystem. It may
+# ask whether a repository's directory still exists (repoDirAbsent, added in
+# 587d70d9 so a repository deleted since the plan reads as gone, not as
+# damaged): that is an os.Lstat on the directory and parses nothing. What it
+# must not do is open, list or walk the layout, or name its files.
+if grep -nE '"regexp"|index\.json"|"blobs"|\bos\.(Open|OpenFile|ReadFile|ReadDir|Stat|DirFS)\(|\bfs\.(ReadFile|ReadDir|WalkDir|Glob|Sub|Stat)\(|\bfilepath\.(Walk|WalkDir|Glob)\(' pkg/registrysvc/prune.go; then
 	echo "image-prune-via-store: FAIL: prune.go reads the layout itself"; exit 1
 fi
 grep -q 'store.OpenReader' pkg/registrysvc/prune.go || { echo "image-prune-via-store: FAIL: prune.go does not read through the store"; exit 1; }

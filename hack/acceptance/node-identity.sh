@@ -117,7 +117,7 @@ if [ "${K3SM_LAB:-}" != 1 ]; then
 	# cluster's signing CA, both under the server work dir.
 	export K3SM_WORK_DIR="$SERVER_WORKDIR"
 	export K3SM_NODE_IDENTITY_NODE="$K3SM_NODE_IDENTITY_NODE_NAME"
-	if run_conformance_slice "$REPO_ROOT" '^TestNodeIdentity_InProcessNodeIdentityScoped$' 900s K3SM_NODE_IDENTITY_InProcessNodeIdentityScoped; then
+	if run_conformance_slice "$REPO_ROOT" '^TestNodeIdentity_InProcessNodeIdentityScoped$' 900s NodeIdentity_InProcessNodeIdentityScoped; then
 		ladder ok "node-identity.I  the in-process server node runs as system:node:$K3SM_NODE_IDENTITY_NODE_NAME, scoped by the Node authorizer (legs 1-5)"
 	else
 		ladder no "node-identity.I  the in-process server node runs as system:node:$K3SM_NODE_IDENTITY_NODE_NAME, scoped by the Node authorizer (legs 1-5)"
@@ -145,7 +145,7 @@ KUBECTL="${KUBECTL:-kubectl}"
 echo "==> k3sm node-identity lab tier (nodes: $K3SM_NODE_IDENTITY_NODES; workers: $K3SM_NODE_IDENTITY_WORKERS)"
 
 for n in $K3SM_NODE_IDENTITY_NODES; do
-	if K3SM_NODE_IDENTITY_NODE="$n" run_conformance_slice "$REPO_ROOT" '^TestNodeIdentity_ServerNodeResolvesReferencedSecret$' 900s K3SM_NODE_IDENTITY_ServerNodeResolvesReferencedSecret; then
+	if K3SM_NODE_IDENTITY_NODE="$n" run_conformance_slice "$REPO_ROOT" '^TestNodeIdentity_ServerNodeResolvesReferencedSecret$' 900s NodeIdentity_ServerNodeResolvesReferencedSecret; then
 		ladder ok "node-identity.L1  pods pinned to $n resolve secretKeyRef env + Secret and ConfigMap volumes; a Never pod Succeeds; a Secret update lands within two ticks"
 	else
 		ladder no "node-identity.L1  pods pinned to $n resolve secretKeyRef env + Secret and ConfigMap volumes; a Never pod Succeeds; a Secret update lands within two ticks"

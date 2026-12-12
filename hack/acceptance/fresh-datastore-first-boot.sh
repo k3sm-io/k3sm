@@ -1231,7 +1231,7 @@ leg_end() {
 	sv="$(on_server 'k3sm version' 2>/dev/null)"
 	printf 'server %s:\n%s\nworker %s:\n%s\n' "$SERVER" "$sv" "$WORKER" "$wv" | tee "$EVIDENCE/final-versions.txt" >>"$RUNLOG"
 	if [ "$wv" != "$PRE_WORKER_VERSION" ]; then
-		DETAIL="the worker runs '$(printf '%s' "$wv" | head -1)', not '$(printf '%s' "$PRE_WORKER_VERSION" | head -1)'"
+		DETAIL="the worker runs '$(head -1 <<<"$wv")', not '$(head -1 <<<"$PRE_WORKER_VERSION")'"
 		return 1
 	fi
 	out="$(as_root worker facts-final "$(facts_script "$WK3SM")" 2>&1)" || true

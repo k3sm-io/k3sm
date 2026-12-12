@@ -207,7 +207,8 @@ if [ -n "$go_pkgs" ]; then
 		echo "==> [k3sm] go test -race (quarantine tier: $test_tier)"
 		CGO_ENABLED=$CGO go build -o "$ci_tmp/testresults" hack/lib/testresults.go
 		set +e
-		CGO_ENABLED=$CGO go test -race -count=1 -json "${test_set[@]}" 2>"$ci_tmp/gotest.err" \
+		# 20m, not the default 10m: pkg/keystore under -race runs close to 10m on a loaded build host.
+		CGO_ENABLED=$CGO go test -race -count=1 -timeout 20m -json "${test_set[@]}" 2>"$ci_tmp/gotest.err" \
 			| "$ci_tmp/testresults" -registry hack/quarantine.txt -tier "$test_tier" ${edited_pkgs[@]+"${edited_pkgs[@]}"}   # e2e/ is //go:build e2e — excluded here
 		st=("${PIPESTATUS[@]}")
 		set -e
@@ -373,7 +374,9 @@ fi
 # A lone clone without origin/main skips, saying so; a synced main checks nothing.
 echo "==> [k3sm] DCO sign-off (commits not on origin/main)"
 dco_signed() { # <author-email> <message>: exit 0 iff a Signed-off-by line names the email
-	printf '%s\n' "$2" | grep -iE '^Signed-off-by: ' | grep -qiF "<$1>"
+	local so
+	so="$(grep -iE '^Signed-off-by: ' <<<"$2" || true)"
+	grep -qiF "<$1>" <<<"$so"
 }
 dco_signed 'a+b@users.noreply.github.com' 'x
 

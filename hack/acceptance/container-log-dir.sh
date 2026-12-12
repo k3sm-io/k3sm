@@ -89,7 +89,7 @@ fi
 n=1
 for fn in server_up node_up agent_up; do
 	b=ok
-	l="$(body "$fn" | launch)"
+	l="$(launch <<<"$(body "$fn")")"
 	stmt="${l#*$'\t'}"
 	root="$(flagval "$stmt" --pod-root)"
 	logs="$(flagval "$stmt" --pod-logs-dir)"
@@ -107,15 +107,15 @@ done
 # ---- container-log-dir.4 — server_up: flag on the common launch, not in the runtimed block
 b4=ok
 sb="$(body server_up)"
-if_ln="$(printf '%s\n' "$sb" | awk -F'\037' '$2 ~ /^\tif \[ "\$runtime" = runtimed \]; then$/ { print $1; exit }')"
+if_ln="$(awk -F'\037' '$2 ~ /^\tif \[ "\$runtime" = runtimed \]; then$/ { print $1; exit }' <<<"$sb")"
 fi_ln=""
-[ -n "$if_ln" ] && fi_ln="$(printf '%s\n' "$sb" | awk -F'\037' -v s="$if_ln" '$1 > s && $2 ~ /^\tfi$/ { print $1; exit }')"
-l="$(printf '%s\n' "$sb" | launch)"
+[ -n "$if_ln" ] && fi_ln="$(awk -F'\037' -v s="$if_ln" '$1 > s && $2 ~ /^\tfi$/ { print $1; exit }' <<<"$sb")"
+l="$(launch <<<"$sb")"
 launch_ln="${l%%$'\t'*}"
 if [ -z "$if_ln" ] || [ -z "$fi_ln" ]; then
 	b4=no; echo "  server_up: cannot locate the if [ \"\$runtime\" = runtimed ] ... fi block"
 else
-	if grep -q -- '--pod-logs-dir' <<<"$(printf '%s\n' "$sb" | awk -F'\037' -v s="$if_ln" -v e="$fi_ln" '$1 > s && $1 < e')"; then
+	if grep -q -- '--pod-logs-dir' <<<"$(awk -F'\037' -v s="$if_ln" -v e="$fi_ln" '$1 > s && $1 < e' <<<"$sb")"; then
 		b4=no; echo "  server_up: --pod-logs-dir appears inside the runtimed-only block"
 	fi
 	if [ -z "$launch_ln" ] || [ "$launch_ln" -le "$fi_ln" ]; then
@@ -135,12 +135,12 @@ for spec in 'server_up|^[[:space:]]*cluster_reset( |$)' \
 	fn="${spec%%|*}"; re="${spec#*|}"
 	b=ok
 	bd="$(body "$fn")"
-	l="$(printf '%s\n' "$bd" | launch)"
+	l="$(launch <<<"$bd")"
 	launch_ln="${l%%$'\t'*}"
 	logs="$(flagval "${l#*$'\t'}" --pod-logs-dir)"
-	reset_ln="$(printf '%s\n' "$bd" | RE="$re" awk -F'\037' '$2 ~ ENVIRON["RE"] { print $1; exit }')"
+	reset_ln="$(RE="$re" awk -F'\037' '$2 ~ ENVIRON["RE"] { print $1; exit }' <<<"$bd")"
 	mk_ln=""
-	[ -n "$logs" ] && mk_ln="$(printf '%s\n' "$bd" | awk -F'\037' -v d="\"$logs\"" '$2 ~ /(^|[;[:space:]])mkdir -p / && index($2, d) { print $1; exit }')"
+	[ -n "$logs" ] && mk_ln="$(awk -F'\037' -v d="\"$logs\"" '$2 ~ /(^|[;[:space:]])mkdir -p / && index($2, d) { print $1; exit }' <<<"$bd")"
 	if [ -z "$logs" ]; then
 		b=no; echo "  $fn: no --pod-logs-dir to find a mkdir for"
 	elif [ -z "$reset_ln" ]; then

@@ -287,7 +287,7 @@ icp_route_iface() { awk '$1=="interface:"{print $2; exit}' "$1"; }
 # peer address must be one of the peer's MACs, never a local one, never permanent.
 icp_arp_verdict() {
 	local line="$1" mine=" $2 " theirs=" $3 " mac nm
-	mac="$(printf '%s\n' "$line" | awk '{print $4; exit}')"
+	mac="$(awk '{print $4; exit}' <<<"$line")"
 	nm="$(norm_mac "$mac")"
 	if grep -q permanent <<<"$line"; then
 		echo "FAIL a permanent ARP entry ($mac): the self-ARP trap"

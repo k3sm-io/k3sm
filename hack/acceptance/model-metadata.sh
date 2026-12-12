@@ -34,7 +34,10 @@ K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 SELF="$HERE/model-metadata.sh"
 export CGO_ENABLED=1
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 PASS=0; FAIL=0; PENDING=0
 ladder() {
@@ -76,4 +79,4 @@ ladder "$(run ./cmd/k3sm/ TestModelLsPrintsNoControlBytes TestModelLsStopsAtTheC
 echo "----------------------------------------"
 echo "model-metadata: $PASS passed, $FAIL failed, $PENDING pending"
 [ "$FAIL" = 0 ] || exit 1
-[ "$PENDING" = 0 ] || { echo "model-metadata: PENDING: not a pass" >&2; exit 3; }
+[ "$PENDING" = 0 ] || { echo "model-metadata: LAB-PENDING: not a pass ($PENDING listed test(s) not in the tree yet)" >&2; exit 3; }

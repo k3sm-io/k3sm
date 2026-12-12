@@ -22,15 +22,16 @@
 #            A tree really signed with a Developer ID needs the attended signing
 #            pipeline, which runs the same mode over the same policy.
 #
-# Usage: hack/acceptance/registry-zot-removal.sh --check
+# Usage: hack/acceptance/registry-zot-removal.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
-if [ "${1:-}" != "--check" ] || [ $# -ne 1 ]; then
-	echo "usage: $0 --check" >&2
-	exit 2
-fi
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 # ALLOWED: every file under cmd, pkg and hack that may still say zot, by exact
 # path, grouped by why. A row whose file no longer mentions zot is printed as a
@@ -55,6 +56,10 @@ hack/acceptance/registry-ingest-child.sh
 pkg/install/legacy.go
 # The rollback leg drives a real zot over the k3sm store.
 hack/acceptance/registry-upgrade-rollback.sh
+# The lab catalog entry for that leg describes the upgrade over a zot store.
+hack/acceptance/phases.json
+# Guards that the docs no longer name zot, so it greps for the word.
+hack/acceptance/registry-docs.sh
 # Resolutions 4 and 5: the store stays in zot's on-disk layout, keeps zot's
 # databases, and is tested against a capture of a real zot.
 pkg/ociregistry/ref/ref.go

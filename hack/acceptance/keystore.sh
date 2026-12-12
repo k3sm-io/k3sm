@@ -122,7 +122,16 @@
 # with origin/main). KEYSTORE_SKIP_G22=1 marks G22 PENDING instead of running
 # hack/ci.sh, for a run inside a sandbox that cannot run it.
 #
-# Usage: hack/acceptance/keystore.sh --check|--<unit mode> [--lab]|--lab|--listed|--root
+# No argument is the release gate's hermetic keystore check: the --check rows,
+# except that G22 prints SKIP, uncounted, instead of running hack/ci.sh. The
+# gate's tier (a) runs hack/ci.sh itself, and running it again here took most
+# of a half-hour bare run. --check still runs G22.
+#
+# Whenever the exit status is 3 because rows are pending (any mode but
+# --listed), the summary is preceded by a LAB-PENDING line, which is how the
+# release gate tells an owed row from a failure.
+#
+# Usage: hack/acceptance/keystore.sh [--check]|--<unit mode> [--lab]|--lab|--listed|--root
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
@@ -179,10 +188,13 @@ MODES="$MODES kd-author kd-reconcile kd-lifecycle grammar credential typed typed
 MODES="$MODES expiry mount-audit refresh-profiles refresh typed-docs docs lab listed root"
 
 usage() {
-	echo "usage: $0 --check|--rewrap|--verbs|--delivery|--sandbox|--api|--scope|--scope-store|--files|--socket|--socket-ops|--exec|--kd-author|--kd-reconcile|--kd-lifecycle|--grammar|--credential|--typed|--typed-cli|--projection|--expiry|--mount-audit|--refresh-profiles|--refresh|--typed-docs|--docs|--lab|--listed|--root" >&2
+	echo "usage: $0 [--check]|--rewrap|--verbs|--delivery|--sandbox|--api|--scope|--scope-store|--files|--socket|--socket-ops|--exec|--kd-author|--kd-reconcile|--kd-lifecycle|--grammar|--credential|--typed|--typed-cli|--projection|--expiry|--mount-audit|--refresh-profiles|--refresh|--typed-docs|--docs|--lab|--listed|--root" >&2
 	echo "       $0 --<unit mode> --lab   (a unit mode's rows, then only its rig legs)" >&2
 	exit 2
 }
+# No argument is the release gate's run: --check without G22 (see above).
+bare=0
+if [ $# -eq 0 ]; then bare=1; set -- --check; fi
 [ $# -ge 1 ] && [ $# -le 2 ] || usage
 mode=""
 for m in $MODES; do
@@ -1334,7 +1346,7 @@ if [ "$mode" = listed ]; then
 	while IFS='|' read -r cid phrase; do
 		[ -n "$cid" ] || continue
 		nclaims=$((nclaims + 1))
-		drow="$(grep -E -- "^\| $cid \| " "$doc" | head -n 1 | tr -d '`' || true)"
+		drow="$(grep -E -- "^\| $cid \| " "$doc" | sed -n 1p | tr -d '`' || true)"
 		k="$(row_index "$cid")"
 		sdesc=""
 		if [ -n "$k" ]; then sdesc="${R_DESC[$k]}"; fi
@@ -1348,7 +1360,7 @@ if [ "$mode" = listed ]; then
 		case "$cid" in ks-*) ;; *) continue ;; esac
 		k="$(row_index "$cid")"
 		[ -n "$k" ] || continue
-		drow="$(grep -E -- "^\| $cid \| " "$doc" | head -n 1 || true)"
+		drow="$(grep -E -- "^\| $cid \| " "$doc" | sed -n 1p || true)"
 		if [ -z "$drow" ]; then
 			drift="$drift; $cid has no row in the design's table"
 			continue
@@ -1511,7 +1523,9 @@ judge_g1() {
 }
 # hack/ci.sh does not run this script, so G22 cannot recurse into it.
 judge_g22() {
-	if [ "${KEYSTORE_SKIP_G22:-}" = 1 ]; then
+	if [ "$bare" = 1 ]; then
+		row G22 SKIP "hack/ci.sh is green (not run: a bare run is the release gate's keystore check, and the gate's tier (a) runs hack/ci.sh; --check runs it; not counted)"
+	elif [ "${KEYSTORE_SKIP_G22:-}" = 1 ]; then
 		pending_row G22 "hack/ci.sh is green (not run: KEYSTORE_SKIP_G22=1)"
 	elif hack/ci.sh >/dev/null 2>&1; then
 		pass G22 "hack/ci.sh is green"
@@ -1594,6 +1608,7 @@ if [ "$failed" -gt 0 ]; then
 elif [ "$pending" -gt 0 ]; then
 	final=3
 	msg="keystore: PENDING ($pending pending, none failed)"
+	echo "keystore: LAB-PENDING: $pending row(s) pending, none failed; a pending row is owed, never a pass"
 else
 	msg="keystore: PASS"
 fi

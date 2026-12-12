@@ -45,6 +45,7 @@
 #   K3SM_LAB=1 hack/acceptance/registry-baseline.sh --lab --zot PATH --k3sm PATH --work DIR \
 #       [--layer-mib N] [--load-wait SECONDS] [--pass-wait SECONDS]
 #   hack/acceptance/registry-baseline.sh --self-test
+#   hack/acceptance/registry-baseline.sh   (the self-test, then LAB-PENDING, exit 3)
 # Requires: curl, python3 (free port), shasum, htpasswd, awk, ps, sysctl.
 # shellcheck disable=SC2034,SC2153  # R_*, Z_* and K_* are set and read indirectly (bash 3.2 has no associative arrays)
 set -euo pipefail
@@ -99,6 +100,12 @@ self_test() {
 }
 
 if [ "${1:-}" = "--self-test" ] && [ $# -eq 1 ]; then self_test; exit 0; fi
+# No argument: the self-test, then LAB-PENDING (exit 3); the measurement is owed on the rig.
+if [ $# -eq 0 ]; then
+	self_test
+	echo "LAB-PENDING  $GATE_NAME: not a pass: the self-test ran; the measurement needs K3SM_LAB=1 --lab on the rig"
+	exit 3
+fi
 
 usage() { echo "usage: $0 --lab --zot PATH --k3sm PATH --work DIR [--layer-mib N] [--load-wait S] [--pass-wait S] | --self-test" >&2; exit 2; }
 LAB=0; ZOT=""; K3SM=""; WORK=""; LAYER_MIB=1024; LOAD_WAIT=120; PASS_WAIT=4500
@@ -261,8 +268,10 @@ measure() {
 	local td; td="$(sha_of "$d/tag-layer")"
 	upload bench/tags "$d/tag-layer" "$td"
 	put_manifest bench/tags t1 "$td" "$(wc -c <"$d/tag-layer" | tr -d ' ')"
+	local code
 	for i in $(seq 2 200); do
-		"${CURL[@]}" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary "@$RUN/m.json" "$BASE/v2/bench/tags/manifests/t$i" | grep -q '^201$'
+		code="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary "@$RUN/m.json" "$BASE/v2/bench/tags/manifests/t$i")"
+		grep -q '^201$' <<<"$code"
 	done
 	t0="$(now)"
 	"${CURL[@]}" "$BASE/v2/bench/tags/tags/list?n=1000" >"$RUN/tags.json"

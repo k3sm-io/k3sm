@@ -11,14 +11,19 @@
 #   - uninstall names an unretained vm helper and prints the manual kill hint
 #   - a plain install accepts any Developer ID team, an app update needs one team
 #   - a first GC sweep stopped by the brake still records that it ran
-#   - the magic-word note says a same-major resume stays recognised, which is why readers retry
+#   - the magic-word note says a mid-rewrite header over a valid page stays recognised and
+#     readers rely on the store order and the retry
 #
-# Usage: hack/acceptance/release-notes-budget-note.sh --check
+# Usage: hack/acceptance/release-notes-budget-note.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 
-[ "${1:-}" = "--check" ] && [ $# -eq 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 CL="${K3SM_CHANGELOG:-$K3SM_ROOT/CHANGELOG.md}"
 DOC="${K3SM_BUDGET_DOC:-$K3SM_ROOT/../apis/budget/v1alpha1/doc.go}"
@@ -30,7 +35,9 @@ miss() { echo "release-notes-budget-note: FAIL: $1"; fail=1; }
 
 # Each pattern is matched against the whole file with newlines folded to spaces.
 has() { # file pattern label
-	tr '\n' ' ' <"$1" | tr -s ' ' | grep -qE -- "$2" || miss "$3"
+	local flat
+	flat="$(tr '\n' ' ' <"$1" | tr -s ' ')"
+	grep -qE -- "$2" <<<"$flat" || miss "$3"
 }
 
 n="$(grep -c 'A pinned sharded `MLXModel` answers to its `spec.model` name too' "$CL" || true)"
@@ -43,8 +50,9 @@ has "$CL" 'A first sweep that the brake stops still records that it ran, so the 
 if [ "$SKIP_DOC" -eq 1 ]; then
 	echo "release-notes-budget-note: note: budget doc assertion skipped, no ../apis sibling and K3SM_BUDGET_DOC unset"
 elif [ -f "$DOC" ]; then
-	tr '\n' ' ' <"$DOC" | sed 's#// ##g' | tr -s ' ' | grep -q 'On a same-major resume the magic word already holds, so the page stays recognised while the other header words are rewritten, which is why readers retry' || miss "budget doc magic-word note not narrowed"
-	tr '\n' ' ' <"$DOC" | sed 's#// ##g' | tr -s ' ' | grep -q 'so a page whose header is mid-rewrite is not yet recognised' && miss "budget doc keeps the broad magic-word sentence"
+	flat_doc="$(tr '\n' ' ' <"$DOC" | sed 's#// ##g' | tr -s ' ')"
+	grep -q "Over a valid page the old magic and word 8's abiMajor and headerSize are the same values and stand throughout, so a reader checks a mid-rewrite header as this ABI and relies on the store order and the retry above" <<<"$flat_doc" || miss "budget doc magic-word note not narrowed"
+	grep -q 'so a page whose header is mid-rewrite is not yet recognised' <<<"$flat_doc" && miss "budget doc keeps the broad magic-word sentence"
 else
 	miss "budget doc not found: $DOC"
 fi

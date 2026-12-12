@@ -33,20 +33,17 @@
 # are the ones the k3sm build resolves (go list -m), so a workspace build checks
 # the workspace's checkouts.
 #
-# Usage: hack/acceptance/install-root-layout.sh --check
+# Usage: hack/acceptance/install-root-layout.sh [--check]
+# No argument and --check are the same run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 ALLOW="$HERE/testdata/install-root-layout/literal-paths.allow"
 
-check=0
-while [ $# -gt 0 ]; do
-	case "$1" in
-	--check) check=1; shift ;;
-	*) echo "usage: $0 --check" >&2; exit 2 ;;
-	esac
-done
-[ "$check" = 1 ] || { echo "usage: $0 --check" >&2; exit 2; }
+case "${1:-}:$#" in
+:0 | --check:1) ;;
+*) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
 
 cd "$K3SM_ROOT"
 export CGO_ENABLED=1

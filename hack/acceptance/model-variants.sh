@@ -22,7 +22,8 @@
 # and apis rows run in the sibling checkouts the k3sm module resolves through
 # go.work.
 #
-# Usage: model-variants.sh --check | --self-test
+# Usage: model-variants.sh [--check] | --self-test
+# No argument and --check are the same run.
 # Exit 0 pass, 1 fail, 2 usage, 3 PENDING (everything present passed, and at
 # least one listed test does not exist yet).
 set -euo pipefail
@@ -97,7 +98,7 @@ check() {
 	echo "model-variants: $PASS passed, $FAIL failed, $PENDING pending"
 	local rc
 	rc="$(verdict "$PASS" "$FAIL" "$PENDING")"
-	[ "$rc" != 3 ] || echo "model-variants: PENDING: not a pass" >&2
+	[ "$rc" != 3 ] || echo "model-variants: LAB-PENDING: not a pass ($PENDING listed test(s) not in the tree yet)" >&2
 	exit "$rc"
 }
 
@@ -157,7 +158,7 @@ GO
 }
 
 case "${1:-}:$#" in
---check:1) check ;;
+:0 | --check:1) check ;;
 --self-test:1) self_test ;;
-*) echo "usage: $0 --check | --self-test" >&2; exit 2 ;;
+*) echo "usage: $0 [--check] | --self-test" >&2; exit 2 ;;
 esac

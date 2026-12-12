@@ -283,7 +283,7 @@ fi
 DENIALS="$(/usr/bin/log show --style compact --start "$T0" --predicate 'process == "kernel" AND eventMessage CONTAINS "deny"' 2>/dev/null \
   | grep -E 'xcrun|xcodebuild|swift|clang|ld\(|lldb|xcode|Xcode|sh\(' | sed -E 's/.*Sandbox: //' | sort | uniq -c | sort -rn | head -40 || true)"
 if [ -n "$DENIALS" ]; then rung 5 REC "seatbelt denials ($(printf '%s\n' "$DENIALS" | wc -l | tr -d ' ') distinct):"; printf '%s\n' "$DENIALS" | sed 's/^/      /'; else rung 5 REC "no toolchain-related seatbelt denials in the kernel log for this window"; fi
-echo "----- pod log (first 80 lines) -----"; printf '%s\n' "$LOGS" | head -80 | sed 's/^/      /'
+echo "----- pod log (first 80 lines) -----"; head -80 <<<"$LOGS" | sed 's/^/      /'
 echo "----------------------------------------"
 echo "${GATE_NAME}: $PASS passed, $FAIL failed, $REC recorded, $SKIP skipped"
 [ "$SKIP" -eq 0 ] || echo "${GATE_NAME}: $SKIP rung(s) skipped for a host precondition — reported, never counted as a pass"

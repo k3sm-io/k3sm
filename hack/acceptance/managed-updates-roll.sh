@@ -905,7 +905,9 @@ self_test() {
 	wait "$code" || true
 	out="$(cat "$tmp/held.code")"
 	check "$([ "$out" = 404 ] && echo ok)" "index: a GET gated across a withdrawal answers 404 ($out)"
-	if lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN 2>/dev/null | grep -q "127.0.0.1:$port"; then check ok "index: binds loopback only"; else check no "index: binds loopback only"; fi
+	local listening
+	listening="$(lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN 2>/dev/null || true)"
+	if grep -q "127.0.0.1:$port" <<<"$listening"; then check ok "index: binds loopback only"; else check no "index: binds loopback only"; fi
 	kill "$pid" 2>/dev/null || true
 	wait "$pid" 2>/dev/null || true
 
@@ -996,7 +998,7 @@ self_test() {
 	check "$(grep -q '^apiVersion' "$tmp/green/.kube/config" && echo ok)" "green run: the live kubeconfig stays, refreshed"
 	f="$tmp/green/calls.log"
 	v="$(grep -n 'kubectl delete updates\.' "$f" | cut -d: -f1 | tr '\n' ' ')"
-	u="$(grep -n 'update apply --yes' "$f" | head -1 | cut -d: -f1)"
+	u="$(grep -n 'update apply --yes' "$f" | sed -n 1p | cut -d: -f1)"
 	check "$([ -n "$u" ] && [ "${v%% *}" -gt "$u" ] && [ "${v#* }" = "" ] && echo ok)" "green run deletes the Update once, after it created one (deleted at line $v, created at $u)"
 	check "$([ "$(grep -c 'kubectl delete updatepolic' "$f")" = 1 ] && echo ok)" "green run deletes the UpdatePolicy once"
 	if grep -q 'clear-pin' "$f"; then check no "green run clears no release pin"; else check ok "green run clears no release pin"; fi
@@ -1738,7 +1740,9 @@ run_probes() {
 			case "$ph" in Succeeded | Failed) break ;; esac
 			sleep "$POLL"
 		done
-		if [ "$ph" != Succeeded ] || ! kc logs "$pod" -n "$NS" </dev/null 2>/dev/null | grep -q 'managed-updates-roll probe ran'; then
+		local plog=""
+		[ "$ph" != Succeeded ] || plog="$(kc logs "$pod" -n "$NS" </dev/null 2>/dev/null || true)"
+		if [ "$ph" != Succeeded ] || ! grep -q 'managed-updates-roll probe ran' <<<"$plog"; then
 			uid="$(kc get pod "$pod" -n "$NS" -o json </dev/null 2>/dev/null | J 'd["metadata"]["uid"]')" || uid=""
 			kc get events -n "$NS" --field-selector "involvedObject.uid=$uid" -o wide </dev/null >"$EVIDENCE/pods/$pod.events.txt" 2>&1 || true
 			log "the probe on $n ended '$ph' ($EVIDENCE/pods/$pod.events.txt)"
@@ -2103,7 +2107,7 @@ leg_end() {
 	read_nodes || true
 	base_left=""
 	for h in "$SERVER" "$WORKER"; do
-		if rsh_raw "$h" "cat $PLIST_DIR/io.k3sm.server.plist $PLIST_DIR/io.k3sm.agent.plist 2>/dev/null | grep -q '127.0.0.1:$PORT'" </dev/null >/dev/null 2>&1; then
+		if rsh_raw "$h" "grep -qs '127.0.0.1:$PORT' $PLIST_DIR/io.k3sm.server.plist $PLIST_DIR/io.k3sm.agent.plist" </dev/null >/dev/null 2>&1; then
 			base_left="$base_left $h"
 		fi
 	done
