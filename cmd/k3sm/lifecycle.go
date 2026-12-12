@@ -37,6 +37,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
 
 	"k3sm.io/darwin-net/pkg/netd/wire"
@@ -209,7 +210,7 @@ func joinedWorkers(sys install.System, dataRoot string) func(ctx context.Context
 		if err != nil {
 			return 0, err
 		}
-		_, cs, err := kubeclient.FromPath(kubeconfig)
+		_, cs, err := lifecycleClient(dataRoot, kubeconfig)
 		if err != nil {
 			return 0, fmt.Errorf("load kubeconfig %s: %w", kubeconfig, err)
 		}
@@ -258,14 +259,34 @@ func nodeMarker(sys install.System, dataRoot string) func(ctx context.Context, s
 			// Read from local files, so a start's uncordon does not retry it.
 			return fmt.Errorf("%w: %w", install.ErrNodeIdentity, err)
 		}
-		return markNodeThroughKubeconfig(ctx, kubeconfigClient, kubeconfig, name, stopped, actor, reason)
+		return markNodeThroughKubeconfig(ctx, func(path string) (kubernetes.Interface, error) {
+			_, cs, err := lifecycleClient(dataRoot, path)
+			return cs, err
+		}, kubeconfig, name, stopped, actor, reason)
 	}
 }
 
-// kubeconfigClient is the client a kubeconfig file gives.
-func kubeconfigClient(path string) (kubernetes.Interface, error) {
-	_, cs, err := kubeclient.FromPath(path)
-	return cs, err
+// lifecycleClient builds the client for the kubeconfig lifecycleNodeIdentity chose.
+// As root, on either role, the file gives the address and the credential, and the
+// root-only cluster CA and kubeclient.APIServerName the trust. A copy that cannot be
+// read is install.ErrNodeIdentity, since retrying cannot fix a local file. Another
+// account uses the file's own CA, a worker's credential with that name.
+func lifecycleClient(dataRoot, kubeconfig string) (*rest.Config, kubernetes.Interface, error) {
+	if processEuid() == 0 {
+		caPEM, err := readClusterAnchor(install.AgentClusterCAPath, clusterAnchorFile)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %w; %s", install.ErrNodeIdentity, err, clusterAnchorRemedy)
+		}
+		cfg, cs, err := kubeclient.FromCheckedPathWithCA(kubeconfig, caPEM)
+		if errors.Is(err, kubeclient.ErrCAUnusable) {
+			return nil, nil, fmt.Errorf("%w: %w; %s", install.ErrNodeIdentity, err, clusterAnchorRemedy)
+		}
+		return cfg, cs, err
+	}
+	if kubeconfig == install.AgentCredentialPath(dataRoot) {
+		return kubeclient.FromCheckedWorkerPath(kubeconfig)
+	}
+	return kubeclient.FromCheckedPath(kubeconfig)
 }
 
 // markNodeThroughKubeconfig is one MarkNode attempt. It loads the kubeconfig

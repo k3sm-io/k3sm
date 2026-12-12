@@ -46,9 +46,15 @@ limitations under the License.
 // A resolver with precedence would change which credential, or which cluster,
 // each of those trusts — so the one shared helper deliberately has none.
 //
-// It also always builds a clientset, so two sites keep clientcmd directly:
-// cmd/k3sm's nodeRESTConfig, which pins a request timeout on the config before
-// anything is built from it, and the mesh watcher, which needs only a
-// *rest.Config and would otherwise construct and discard a client it never
-// dials with.
+// FromCheckedPath is the same one-file load for a caller that accepts only inline
+// credentials, so the file alone says everything the client will use.
+// FromCheckedPathWithCA adds a CA the caller holds, which with APIServerName then
+// decides alone which server the client accepts. FromCheckedWorkerPath requires that
+// name with the file's own CA. CheckedConfig is the checked load with no clientset.
+//
+// FromPath always builds a clientset, so cmd/k3sm's agentRESTConfig keeps clientcmd
+// directly when not root, for its two kinds of site: nodeRESTConfig, which pins a
+// request timeout on the config before anything is built from it, and the mesh
+// watcher, which needs only a *rest.Config and would otherwise construct and discard
+// a client it never dials with.
 package kubeclient

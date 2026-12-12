@@ -37,7 +37,6 @@ import (
 	"time"
 
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	netv1 "k3sm.io/apis/net/v1"
 	"k3sm.io/darwin-net/pkg/dns"
@@ -49,7 +48,6 @@ import (
 	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/hostnet"
 	"k3sm.io/k3sm/pkg/install"
-	"k3sm.io/k3sm/pkg/kubeclient"
 	"k3sm.io/k3sm/pkg/netserve"
 	"k3sm.io/k3sm/pkg/ports"
 	"k3sm.io/k3sm/pkg/update"
@@ -420,6 +418,7 @@ func agentStart(ctx context.Context, opts agentOptions, breaker *crashBreaker, l
 	}
 	logStartPlan(logger, plan, status, tokenPresent, tokenParses, tokenCAHash, storedCAHash)
 	warnCredentialAddressMismatch(logger, plan, status, cred, opts.server, opts.tokenFile)
+	warnReservedNodeName(logger, plan, opts.nodeName)
 
 	// node-password: mint once, persist 0600, reuse across restarts so the
 	// first-write-wins binding keeps matching.
@@ -461,6 +460,9 @@ func agentStart(ctx context.Context, opts agentOptions, breaker *crashBreaker, l
 	}
 	if plan == startModeTokenJoin {
 		res, meshEndpoint, err = agentTokenJoin(ctx, opts, password, meshPriv, joinHost, logger)
+		if errors.Is(err, bootstrap.ErrReservedNodeName) {
+			return agentTerminal(ctx, breaker, logger, err)
+		}
 		if err != nil {
 			return err
 		}
@@ -657,6 +659,19 @@ func agentTokenJoin(ctx context.Context, opts agentOptions, password, meshPriv, 
 	}
 	logger.Info("joined", "nodeIP", res.NodeIP, "podCIDR", res.PodCIDR, "meshIP", res.MeshIP, "peers", len(res.Peers))
 	return res, meshEndpoint, nil
+}
+
+// warnReservedNodeName tells the operator of a node already running under a name
+// the join now refuses. Such a node keeps its identity: a restart reuses the stored
+// credential and no join runs. Only a new join under the name is refused, so this
+// says so while there is time to act.
+func warnReservedNodeName(logger *slog.Logger, plan startMode, nodeName string) {
+	if plan != startModeReuseCredential {
+		return
+	}
+	if err := bootstrap.CheckReservedNodeName(nodeName, nil); err != nil {
+		logger.Warn("this node keeps running on its stored credential, but a new join under this name will be refused; rejoin under another name before the credential expires", "node", nodeName, "err", err)
+	}
 }
 
 // joinRateLimitGrace bounds how long ONE agent start keeps re-trying a join the
@@ -1161,7 +1176,7 @@ func bringUpMesh(ctx context.Context, in meshBringUp, mode hostnet.Mode, logger 
 	// peer out of the seed. Its error is CARRIED rather than returned here: on the
 	// join path the initial program has always run before a bad kubeconfig ends the
 	// bring-up, and that order is preserved exactly.
-	restCfg, restErr := clientcmd.BuildConfigFromFlags("", in.kubeconfig)
+	restCfg, restErr := agentRESTConfig(in.kubeconfig)
 	if in.resume {
 		// The resume path reports it IMMEDIATELY. A kubeconfig that will not load is
 		// a bring-up that cannot list peers and cannot start a watcher, so spending
@@ -1458,7 +1473,7 @@ func restConfigHost(cfg *rest.Config) string {
 // process (rot.start): the datapath is never restarted for a
 // renewal, its connections are.
 func startWorkerNetserve(ctx context.Context, opts agentOptions, res *bootstrap.JoinResult, mode hostnet.Mode, netserveKubeconfig string, rot workerNetserveRotation, logger *slog.Logger) (*netserve.Server, error) {
-	restCfg, _, err := kubeclient.FromPath(netserveKubeconfig)
+	restCfg, err := agentRESTConfig(netserveKubeconfig)
 	if err != nil {
 		return nil, fmt.Errorf("load the netserve kubeconfig for the node-local datapath: %w", err)
 	}

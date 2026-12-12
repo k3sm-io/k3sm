@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -41,12 +42,15 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	corev1listers "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 
 	"k3sm.io/darwin-net/pkg/dns"
 	"k3sm.io/darwin-net/pkg/netd"
 
+	"k3sm.io/k3sm/pkg/certs"
 	"k3sm.io/k3sm/pkg/dataroot"
+	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/ingresshost"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/kubeclient"
@@ -99,7 +103,7 @@ func netdFlags(opts *netdOptions) *flag.FlagSet {
 	fs.StringVar(&opts.serviceCIDR, "service-cidr", install.DefaultServiceCIDR, "cluster Service CIDR (REQUIRED so the proxy's ClusterIP VIP aliases are admitted)")
 	fs.IntVar(&opts.serviceUID, "service-uid", -1, "the _k3sm uid the daemon admits as a peer (default: look up _k3sm)")
 	fs.StringVar(&opts.meshKeyDir, "mesh-key-dir", install.MeshKeyDir, "root-only directory the mesh key resolver reads (empty disables ConfigureMesh)")
-	fs.StringVar(&opts.clusterCA, "cluster-ca", "", "the cluster CA certificate a managed update's signer must chain to; empty refuses every managed update")
+	fs.StringVar(&opts.clusterCA, "cluster-ca", "", "the root-owned cluster CA certificate a managed update's signer must chain to, and the CA its Service and Pod informers accept the apiserver with")
 	fs.StringVar(&opts.kubeconfig, "kubeconfig", "", "kubeconfig the privileged-port authorizer reads with: Services (VIP and ingress binds), and this node's Pods and EndpointSlices (relay binds on published vm pod addresses) — the control plane's admin kubeconfig on a server, the node credential the join wrote on a worker (empty denies every <1024 bind)")
 	fs.StringVar(&opts.dnsVIP, "dns-vip", dns.DefaultDNSVIP, "cluster DNS VIP the node resolver entry routes svc and the cluster domain to")
 	fs.StringVar(&opts.clusterDomain, "cluster-domain", dns.DefaultClusterDomain, "cluster DNS domain the node resolver entry registers as a match domain")
@@ -192,7 +196,8 @@ func runNetd(args []string) error {
 		return err
 	}
 
-	declares, lbDeclarers, synced, gid := buildServiceSet(ctx, opts.kubeconfig, logger)
+	kube := opts.authorizerKube()
+	declares, lbDeclarers, synced, gid := buildServiceSet(ctx, kube, logger)
 
 	cfg, err := netdsvc.BuildConfig(netdsvc.Options{
 		NodePodCIDR:        nodeCIDR,
@@ -203,7 +208,7 @@ func runNetd(args []string) error {
 		Synced:             synced,
 		NodeAddressService: canonicalLBService(),
 		NodeIP:             nodeIP,
-		VMPodPorts:         buildVMPodSet(ctx, opts.kubeconfig, logger),
+		VMPodPorts:         buildVMPodSet(ctx, kube, logger),
 		LBPrivilegedPorts:  lbPorts,
 		InterfaceAddrs:     netdInterfaceAddrs,
 		MeshKeyDir:         opts.meshKeyDir,
@@ -343,6 +348,94 @@ func canonicalLBService() netdsvc.ServiceRef {
 	return netdsvc.ServiceRef{Namespace: ingresshost.ServiceNamespace, Name: ingresshost.ServiceName}
 }
 
+// authorizerKube is what netd's informers read the cluster with.
+type authorizerKube struct {
+	// kubeconfig is --kubeconfig: the server's admin kubeconfig, or a worker's
+	// node credential. "" denies every <1024 bind.
+	kubeconfig string
+	// clusterCA is the root-owned cluster CA that decides which apiserver the
+	// informers accept; the kubeconfig then gives only the address and the
+	// credential. It is "" only for an account other than root that names no CA.
+	clusterCA string
+	// readFile reads clusterCA with its owner and mode (readOwnedFile when nil).
+	readFile func(path string) (sudoKubeconfigFile, error)
+	// refuseUnpinned is root holding a kubeconfig with no CA to check it against:
+	// no client is built from it.
+	refuseUnpinned bool
+}
+
+// errNoClusterCAFlag marks a root helper given a kubeconfig that is not one an
+// install wrote, with no --cluster-ca.
+var errNoClusterCAFlag = errors.New("this kubeconfig is not one an install wrote and netd was given no --cluster-ca")
+
+// authorizerKube is the informers' source for these flags. The helper knows its
+// role from its own argv, which only root can write, in a plist or on a command
+// line:
+//
+//   - --cluster-ca names the root-only copy: every plist from this release, and a
+//     worker's from earlier ones.
+//   - --kubeconfig is the default data root's worker credential or server
+//     kubeconfig: an older plist with no --cluster-ca.
+//   - --kubeconfig and --cluster-ca are one server work dir's pair: a server plist
+//     from an earlier release, on any data root. That PKI copy is the service
+//     user's, so it is never the CA used.
+//
+// Otherwise, as root, --cluster-ca is taken as a CA the person holds (readClusterAnchor
+// requires root to own it), and with none the helper refuses. Another account has
+// no privilege to protect and keeps the file's own trust.
+func (o netdOptions) authorizerKube() authorizerKube {
+	k := authorizerKube{kubeconfig: o.kubeconfig}
+	switch {
+	case o.kubeconfig == "":
+	case o.installedHelper():
+		k.clusterCA = install.AgentClusterCAPath
+	case processEuid() != 0:
+	case o.clusterCA != "":
+		k.clusterCA = o.clusterCA
+	default:
+		k.refuseUnpinned = true
+	}
+	return k
+}
+
+// installedHelper reports flags only an install renders.
+func (o netdOptions) installedHelper() bool {
+	workDir := filepath.Dir(o.kubeconfig)
+	return o.clusterCA == install.AgentClusterCAPath ||
+		o.kubeconfig == install.AgentCredentialPath(install.DefaultDataRoot) ||
+		o.kubeconfig == executor.KubeconfigPath(executor.DefaultWorkDir) ||
+		(o.kubeconfig == executor.KubeconfigPath(workDir) && o.clusterCA == certs.ClusterCACertPath(workDir))
+}
+
+// load checks that the kubeconfig is there and builds the informers' client. Each
+// attempt reads the files again, so a corrected one is picked up on the next retry.
+func (k authorizerKube) load() (*rest.Config, kubernetes.Interface, error) {
+	if k.refuseUnpinned {
+		return nil, nil, errNoClusterCAFlag
+	}
+	if _, err := os.Stat(k.kubeconfig); err != nil {
+		return nil, nil, fmt.Errorf("stat kubeconfig: %w", kubeconfigUnusableError{err: err, missing: errors.Is(err, fs.ErrNotExist)})
+	}
+	var (
+		cfg *rest.Config
+		cs  kubernetes.Interface
+		err error
+	)
+	if k.clusterCA == "" {
+		cfg, cs, err = kubeclient.FromCheckedPath(k.kubeconfig)
+	} else {
+		var caPEM []byte
+		if caPEM, err = readClusterAnchor(k.clusterCA, k.readFile); err != nil {
+			return nil, nil, err
+		}
+		cfg, cs, err = kubeclient.FromCheckedPathWithCA(k.kubeconfig, caPEM)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("load kubeconfig: %w", kubeconfigUnusableError{err: err})
+	}
+	return cfg, cs, nil
+}
+
 // buildServiceSet returns the privileged-port authorizer's two predicates —
 // declares (some Service declares a given port; the Service-CIDR-VIP branch)
 // and lbDeclarers (WHICH Services of TYPE LoadBalancer declare it, by
@@ -356,9 +449,9 @@ func canonicalLBService() netdsvc.ServiceRef {
 // worker the installed plist passes the node kubeconfig the join wrote, because
 // nothing on a worker ever writes the control plane's admin kubeconfig and a
 // credential that never loads is indistinguishable here from deny-all.
-func buildServiceSet(ctx context.Context, kubeconfig string, logger *slog.Logger) (declares func(int) bool, lbDeclarers func(int) []netdsvc.ServiceRef, synced func() bool, gid int) {
+func buildServiceSet(ctx context.Context, kube authorizerKube, logger *slog.Logger) (declares func(int) bool, lbDeclarers func(int) []netdsvc.ServiceRef, synced func() bool, gid int) {
 	gid = serviceGID()
-	if kubeconfig == "" {
+	if kube.kubeconfig == "" {
 		logger.Warn("no --kubeconfig: privileged-port (<1024) binds will be denied (no authoritative Service set)")
 		return nil, nil, nil, gid
 	}
@@ -398,7 +491,7 @@ func buildServiceSet(ctx context.Context, kubeconfig string, logger *slog.Logger
 		return lbServicesDeclaringPort(l, port)
 	}
 
-	go activateServiceAuthorizer(ctx, kubeconfig, logger, func(l corev1listers.ServiceLister) {
+	go activateServiceAuthorizer(ctx, kube, logger, func(l corev1listers.ServiceLister) {
 		mu.Lock()
 		lister = l
 		mu.Unlock()
@@ -413,16 +506,16 @@ func buildServiceSet(ctx context.Context, kubeconfig string, logger *slog.Logger
 // set. It RETRIES until the informer syncs (the kubeconfig may be absent, or the
 // apiserver not yet up) or ctx is cancelled — netd must self-heal after the boot
 // race, never permanently deny.
-func activateServiceAuthorizer(ctx context.Context, kubeconfig string, logger *slog.Logger, install func(corev1listers.ServiceLister)) {
+func activateServiceAuthorizer(ctx context.Context, kube authorizerKube, logger *slog.Logger, install func(corev1listers.ServiceLister)) {
 	const retry = 2 * time.Second
 	var failures authorizerFailureLog
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		lister, err := startServiceInformer(ctx, kubeconfig)
+		lister, err := startServiceInformer(ctx, kube)
 		if err != nil {
-			failures.note(logger, kubeconfig, err)
+			failures.note(logger, kube.kubeconfig, err)
 			select {
 			case <-ctx.Done():
 				return
@@ -432,7 +525,7 @@ func activateServiceAuthorizer(ctx context.Context, kubeconfig string, logger *s
 		}
 		install(lister)
 		logger.Info("Service authorizer ready: privileged (<1024) infra-VIP binds now authorized against the live Service set",
-			"kubeconfig", kubeconfig)
+			"kubeconfig", kube.kubeconfig)
 		return
 	}
 }
@@ -455,6 +548,40 @@ func (e kubeconfigUnusableError) Unwrap() error { return e.err }
 // The case it is written for is a Mac that changed role by hand: netd's plist
 // still names the previous role's credential, and only an install rewrites it.
 const authorizerRoleRemedy = "if this Mac changed role, netd still holds the previous role's credential: run `sudo k3sm uninstall`, then `sudo k3sm install` for the role this Mac should have"
+
+// authorizerInlineRemedy is the remedy named beside a kubeconfig refused for
+// credentials that are not inline. netd retries, so a corrected file is picked up
+// without a restart.
+const authorizerInlineRemedy = "give every user and cluster in the file inline credentials (token, client-certificate-data, client-key-data, certificate-authority-data), or restore the file k3sm wrote: on a server `sudo k3sm restart` writes it again; on a worker run `sudo k3sm uninstall`, then `sudo k3sm install` with its join arguments"
+
+// authorizerClusterCARemedy is the remedy named beside errNoClusterCAFlag.
+const authorizerClusterCARemedy = "pass --cluster-ca with a root-owned copy of that cluster's CA, or leave out --kubeconfig to deny every privileged bind; an installed helper needs neither, so if this is one, run `sudo k3sm install` to write its plist again"
+
+// authorizerRemedy picks the remedy for a failure authorizerFailureReason
+// classified as worth a WARN.
+func authorizerRemedy(err error) string {
+	switch {
+	case errors.Is(err, errNoClusterCAFlag):
+		return authorizerClusterCARemedy
+	case isClusterAnchorError(err), isServerNotTrusted(err):
+		return clusterAnchorRemedy
+	case errors.Is(err, kubeclient.ErrCredentialsNotInline):
+		return authorizerInlineRemedy
+	}
+	return authorizerRoleRemedy
+}
+
+// isClusterAnchorError reports a failure of the root-only cluster CA itself.
+func isClusterAnchorError(err error) bool {
+	return errors.Is(err, errClusterAnchor) || errors.Is(err, kubeclient.ErrCAUnusable)
+}
+
+// isServerNotTrusted reports a server whose certificate does not chain to the CA
+// the client holds.
+func isServerNotTrusted(err error) bool {
+	var unknown x509.UnknownAuthorityError
+	return errors.As(err, &unknown)
+}
 
 // missingKubeconfigWarnAfter is how many CONSECUTIVE failed attempts may find
 // the kubeconfig absent before that absence is logged at WARN. netd is started
@@ -559,7 +686,7 @@ func (l *authorizerFailureLog) note(logger *slog.Logger, kubeconfig string, err 
 	if msg != l.lastWarned || l.sinceWarn >= authorizerRewarnEvery {
 		l.lastWarned, l.sinceWarn = msg, 0
 		logger.Warn("Service authorizer cannot start; <1024 binds stay denied until it does",
-			"kubeconfig", kubeconfig, "reason", reason, "remedy", authorizerRoleRemedy)
+			"kubeconfig", kubeconfig, "reason", reason, "remedy", authorizerRemedy(err))
 		return
 	}
 	logger.Debug("Service authorizer still cannot start", "kubeconfig", kubeconfig, "reason", reason)
@@ -579,8 +706,20 @@ func authorizerFailureReason(err error) (reason string, class authorizerFailureC
 	}
 	var unusable kubeconfigUnusableError
 	switch {
+	case errors.Is(err, errNoClusterCAFlag):
+		return "netd is root and has no cluster CA to check this kubeconfig's server against, so it starts no informers", failImmediate, 0
+	case isClusterAnchorError(err) && errors.Is(err, fs.ErrNotExist):
+		// A first install writes the copy seconds after the control plane's CA
+		// appears, so a missing one is the boot race until it has held.
+		return "this node's root-only cluster CA is missing or unusable, and netd starts its informers only with it", failWindowed, missingKubeconfigWarnAfter
+	case isClusterAnchorError(err):
+		return "this node's root-only cluster CA is missing or unusable, and netd starts its informers only with it", failImmediate, 0
+	case isServerNotTrusted(err):
+		return "the apiserver's certificate does not chain to this node's root-only cluster CA", failWindowed, credentialRejectedWarnAfter
 	case !errors.As(err, &unusable):
 		return "", failDebug, 0
+	case errors.Is(err, kubeclient.ErrCredentialsNotInline):
+		return "the kubeconfig netd was handed has credentials that are not inline, and netd accepts only inline credentials", failImmediate, 0
 	case unusable.missing:
 		return "the kubeconfig netd was handed still does not exist, long after a server boot would have written it", failWindowed, missingKubeconfigWarnAfter
 	default:
@@ -593,16 +732,15 @@ func authorizerFailureReason(err error) (reason string, class authorizerFailureC
 // hang. activateServiceAuthorizer retries the whole attempt on its own timer.
 const serviceInformerSyncTimeout = 10 * time.Second
 
-// startServiceInformer loads kubeconfig, builds a client, and hands off to
+// startServiceInformer loads the kube source, builds a client, and hands off to
 // runServiceInformer. It returns a retryable error if the kubeconfig is
-// absent/unreadable, the client can't be built, or the cache doesn't sync in time.
-func startServiceInformer(ctx context.Context, kubeconfig string) (corev1listers.ServiceLister, error) {
-	if _, err := os.Stat(kubeconfig); err != nil {
-		return nil, fmt.Errorf("stat kubeconfig: %w", kubeconfigUnusableError{err: err, missing: errors.Is(err, fs.ErrNotExist)})
-	}
-	_, cs, err := kubeclient.FromPath(kubeconfig)
+// absent/unreadable, holds credentials that are not inline, a node's root-only
+// cluster CA is missing or unusable, the client can't be built, or the cache
+// doesn't sync in time.
+func startServiceInformer(ctx context.Context, kube authorizerKube) (corev1listers.ServiceLister, error) {
+	_, cs, err := kube.load()
 	if err != nil {
-		return nil, fmt.Errorf("load kubeconfig: %w", kubeconfigUnusableError{err: err})
+		return nil, err
 	}
 	return runServiceInformer(ctx, cs, serviceInformerSyncTimeout)
 }

@@ -40,7 +40,6 @@ import (
 	coordinationv1client "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	netv1 "k3sm.io/apis/net/v1"
 	"k3sm.io/darwin-net/pkg/podnet"
@@ -657,7 +656,7 @@ func listMeshPeers(ctx context.Context, client rest.Interface) ([]netv1.MeshPeer
 // refuse to bring the mesh up.
 func meshPeerLister(kubeconfig string) func(context.Context) ([]netv1.MeshPeerSpec, error) {
 	var client rest.Interface
-	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	cfg, err := agentRESTConfig(kubeconfig)
 	if err != nil {
 		err = fmt.Errorf("load kubeconfig for the MeshPeer list: %w", err)
 	} else {
@@ -802,12 +801,15 @@ type bootstrapServerDeps struct {
 	// issue anything for (bootstrap.ServerConfig.SelfNodeName). It is carried
 	// per-process, from the supervisor's own options, so an HA sibling protects
 	// its own name and no server needs a list of the others'.
-	selfNodeName  string
-	tokens        bootstrap.TokenVerifier
-	nodePasswords bootstrap.NodePasswordStore
-	enroller      bootstrap.Enroller
-	serverAuth    bootstrap.ServerAuthorizer
-	bundle        bootstrap.BundleSource
+	selfNodeName string
+	// reservedNodeNames are this server's --tls-san DNS names, which the join
+	// handler refuses as node names and as requested SANs.
+	reservedNodeNames []string
+	tokens            bootstrap.TokenVerifier
+	nodePasswords     bootstrap.NodePasswordStore
+	enroller          bootstrap.Enroller
+	serverAuth        bootstrap.ServerAuthorizer
+	bundle            bootstrap.BundleSource
 	// members drives the server-class etcd member routes (the etcd posture only).
 	members    bootstrap.MemberJoiner
 	apiServers []string
@@ -910,26 +912,27 @@ func startBootstrapServer(ctx context.Context, deps bootstrapServerDeps, log *sl
 	h := deps.hierarchy
 	meshIP := deps.meshIP
 	srv, err := bootstrap.NewServer(bootstrap.ServerConfig{
-		ClusterCA:      h.Cluster,
-		SigningCA:      h.Signing,
-		Tokens:         deps.tokens,
-		NodePasswords:  deps.nodePasswords,
-		SelfNodeName:   deps.selfNodeName,
-		Enroller:       deps.enroller,
-		APIServers:     deps.apiServers,
-		APIServersFunc: deps.apiServersFunc,
-		ServerMesh:     deps.serverMesh,
-		ServerAuth:     deps.serverAuth,
-		Bundle:         deps.bundle,
-		Members:        deps.members,
-		Logger:         log,
+		ClusterCA:         h.Cluster,
+		SigningCA:         h.Signing,
+		Tokens:            deps.tokens,
+		NodePasswords:     deps.nodePasswords,
+		SelfNodeName:      deps.selfNodeName,
+		ReservedNodeNames: deps.reservedNodeNames,
+		Enroller:          deps.enroller,
+		APIServers:        deps.apiServers,
+		APIServersFunc:    deps.apiServersFunc,
+		ServerMesh:        deps.serverMesh,
+		ServerAuth:        deps.serverAuth,
+		Bundle:            deps.bundle,
+		Members:           deps.members,
+		Logger:            log,
 	})
 	if err != nil {
 		return fmt.Errorf("build bootstrap server: %w", err)
 	}
 
 	servingChain, err := h.Cluster.ServingChainTLS("k3sm-supervisor",
-		[]string{"localhost"}, []net.IP{net.ParseIP(meshIP), net.ParseIP("127.0.0.1")}, 365*24*time.Hour)
+		[]string{"localhost"}, withoutKubernetesServiceIP([]net.IP{net.ParseIP(meshIP), net.ParseIP("127.0.0.1")}), 365*24*time.Hour)
 	if err != nil {
 		return fmt.Errorf("supervisor serving cert: %w", err)
 	}
