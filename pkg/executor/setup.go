@@ -335,14 +335,6 @@ func verifyControlPlaneDownload(logger *slog.Logger, dir, kubeVersion string, re
 // in for `gh` without a network, the way runKineBuild stands in for the kine build.
 var runControlPlaneDownload = ghReleaseDownload
 
-// ghReleaseDownload runs `gh release download <tag>` from kwok-ci/k8s into dir and
-// returns the combined output so a failure carries gh's own diagnostic.
-func ghReleaseDownload(ctx context.Context, tag, dir string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "gh", "release", "download", tag,
-		"--repo", "kwok-ci/k8s", "--dir", dir, "--clobber")
-	return cmd.CombinedOutput()
-}
-
 // lookPathGh resolves the dev-shell download tool. Like lookPathGo it reads PATH at
 // call time, so a test drives it with t.Setenv rather than a seam.
 func lookPathGh() (string, error) { return exec.LookPath("gh") }
