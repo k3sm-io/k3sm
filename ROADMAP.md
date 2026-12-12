@@ -133,7 +133,7 @@ release engineering. What ships:
 
 ## v0.2 (shipped)
 
-v0.2.3 was released on 2026-10-29.
+v0.2.3 (2026-10-29) was the last release of the v0.2 line.
 
 - **One image store and one name for it.** The server's registry becomes the single place the
   cluster's images live, under one flat reference, `registry-k3sm:6450/<repo>:<tag>`, that works
@@ -170,7 +170,7 @@ v0.2.3 was released on 2026-10-29.
 
 ## v0.3 (shipped)
 
-v0.3.0 is released with this tag. [CHANGELOG.md](CHANGELOG.md) has its notes. Two capabilities
+v0.3.0 was released on 2026-12-10. [CHANGELOG.md](CHANGELOG.md) has its notes. Two capabilities
 this line was planned to carry are not in v0.3.0 and are listed under "Still planned for the v0.3
 line", below.
 

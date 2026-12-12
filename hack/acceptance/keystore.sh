@@ -1083,7 +1083,8 @@ work=""
 if [ -f "$(dirname "$K3SM_ROOT")/go.work" ]; then work="$(dirname "$K3SM_ROOT")/go.work"; fi
 # gotest pkg args... runs go test in package pkg's repo, CGO and GOWORK set for
 # this run only: -race under cgo, none without; k3sm runs as it is, a sibling
-# through the go.work beside the root when there is one.
+# through the go.work beside the root when there is one. Every run is -count=1:
+# an acceptance check is never served from the test cache.
 gotest() {
 	local pkg="$1" dir cgo=1 race=-race
 	shift
@@ -1091,11 +1092,11 @@ gotest() {
 	if nocgo "$pkg"; then cgo=0 race=""; fi
 	if [ "${norace:-0}" = 1 ]; then race=""; fi
 	if [ "$dir" = "$K3SM_ROOT" ]; then
-		(cd "$dir" && CGO_ENABLED="$cgo" go test ${race:+"$race"} "$@")
+		(cd "$dir" && CGO_ENABLED="$cgo" go test -count=1 ${race:+"$race"} "$@")
 	elif [ -n "$work" ]; then
-		(cd "$dir" && CGO_ENABLED="$cgo" GOWORK="$work" go test ${race:+"$race"} "$@")
+		(cd "$dir" && CGO_ENABLED="$cgo" GOWORK="$work" go test -count=1 ${race:+"$race"} "$@")
 	else
-		(cd "$dir" && CGO_ENABLED="$cgo" go test ${race:+"$race"} "$@")
+		(cd "$dir" && CGO_ENABLED="$cgo" go test -count=1 ${race:+"$race"} "$@")
 	fi
 }
 
@@ -1495,7 +1496,7 @@ while [ "$j" -lt "${#P_PKG[@]}" ]; do
 		rc=absent
 	else
 		if nocgo "$pkg"; then echo "keystore: $pkg: CGO_ENABLED=0, run without -race"; fi
-		gotest "$pkg" -count=1 -v ${run[@]+"${run[@]}"} "$(pkg_rel "$pkg")" >"$out_dir/$j.out" 2>&1 || rc=$?
+		gotest "$pkg" -v ${run[@]+"${run[@]}"} "$(pkg_rel "$pkg")" >"$out_dir/$j.out" 2>&1 || rc=$?
 	fi
 	P_RC[j]="$rc"
 	j=$((j + 1))
