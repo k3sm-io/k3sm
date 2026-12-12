@@ -32,7 +32,9 @@
 #                    or is an archive, every Go Mach-O a shipped main:
 #                    buildinfo_set_problems), and the k3sm-vmhost
 #                    virtualization-entitlement read-back) over a tree that already
-#                    exists. This is the seam a release gate run from the parent
+#                    exists. It also permits the release archive's own text
+#                    members at the tree root (ARCHIVE_NON_MACHO_FILES), so the
+#                    extracted archive verifies; staging never does. This is the seam a release gate run from the parent
 #                    checkout of all the repos drives so the artifact-quality tier re-uses THESE checks over
 #                    the extracted archive rather than growing a second copy of
 #                    them that can drift from what staging asserts. Ad-hoc
@@ -1304,20 +1306,36 @@ cp-payload/etcd.version
 cp-payload/etcdutl.version
 cp-payload/helm.version"
 
+# The text members the release archives add at their root, on top of the staged
+# set: LICENSE and NOTICE (both release paths, stage-artifact.sh and the
+# goreleaser archive), INSTALL.txt and the sha256sums manifest (stage-artifact.sh).
+# Only --verify-only permits them, since it runs over an extracted archive; the
+# staging path verifies the set before they exist and still refuses them. Each
+# must sit at exactly this path, be a file file(1) calls text and not
+# "executable" (a #! script is refused), and have no exec bit in its mode; it
+# gets the same hack-package byte scan as every other file. These are checks of
+# the member's name, type and mode only: its text content is not reviewed.
+ARCHIVE_NON_MACHO_FILES="INSTALL.txt
+LICENSE
+NOTICE
+sha256sums"
+
 # A hack package of any k3sm module (k3sm, runtimed, darwin-net, apis, ...), as
 # an extended regex matched against the bytes of every staged file. The
 # build-info rule below matches module paths with
 # ^k3sm.io/<module>(/v<n>)?/hack(/|$).
 HACK_BYTES_RE='k3sm\.io/[A-Za-z0-9._-]+(/v[0-9]+)?/hack[/.]'
 
-# buildinfo_set_problems <tree> [stub]: the artifact check that nothing staged was built
+# buildinfo_set_problems <tree> [stub|archive]: the artifact check that nothing staged was built
 # from, or links, a hack package of a k3sm module (test tooling such as the OCI
 # conformance launcher, which is never shipped). Reads the artifacts rather than
 # the scripts that built them, so no spelling of a build command can get around
 # it. For every regular file in <tree>:
 #   - file(1) must classify it, and a file that is not a Mach-O must be a text
-#     file NON_MACHO_FILES names (stub staging, <stub> = "stub": or a cp-payload
-#     placeholder); an archive, a compressed or encoded blob, or raw data at any
+#     file NON_MACHO_FILES names (stub staging, <mode> = "stub": or a cp-payload
+#     placeholder; an extracted archive, <mode> = "archive": or a root text file
+#     ARCHIVE_NON_MACHO_FILES names that file(1) does not call executable and
+#     whose mode has no exec bit); an archive, a compressed or encoded blob, or raw data at any
 #     other path is refused, since its contents cannot be scanned;
 #   - its bytes may not match HACK_BYTES_RE, which is how a hack package linked
 #     into a main of its own module shows (build info lists modules, not
@@ -1330,7 +1348,7 @@ HACK_BYTES_RE='k3sm\.io/[A-Za-z0-9._-]+(/v[0-9]+)?/hack[/.]'
 # NON_GO_MACHOS names it. Prints one line per problem; returns 0 only when there
 # are none.
 buildinfo_set_problems() {
-	local tree="$1" stub="${2:-}" f rel desc text mains bad=0 hits rc
+	local tree="$1" mode="${2:-}" f rel desc text mains bad=0 hits rc perm
 	while IFS= read -r f; do
 		[ -n "$f" ] || continue
 		rel="${f#"$tree"/}"
@@ -1347,11 +1365,26 @@ buildinfo_set_problems() {
 		case "$desc" in
 		*Mach-O*) ;;
 		*)
-			if [ "$stub" = stub ] && [ "${rel#cp-payload/}" != "$rel" ] && cmp -s "$f" <(printf 'stub\n'); then
+			if [ "$mode" = stub ] && [ "${rel#cp-payload/}" != "$rel" ] && cmp -s "$f" <(printf 'stub\n'); then
 				continue
 			fi
 			case "$desc" in
-			*text*) grep_text "$NON_MACHO_FILES" -qxF -- "$rel" && continue ;;
+			*text*)
+				grep_text "$NON_MACHO_FILES" -qxF -- "$rel" && continue
+				if [ "$mode" = archive ] && grep_text "$ARCHIVE_NON_MACHO_FILES" -qxF -- "$rel"; then
+					case "$desc" in
+					*executable*)
+						echo "    $rel: an archive member file(1) calls executable ($desc)"; bad=1; continue ;;
+					esac
+					if ! perm="$(stat -f '%Lp' "$f")" || [ -z "$perm" ]; then
+						echo "    $rel: cannot read the archive member's mode"; bad=1; continue
+					fi
+					if (( 8#$perm & 8#111 )); then
+						echo "    $rel: an archive member with an exec bit (mode $perm)"; bad=1; continue
+					fi
+					continue
+				fi
+				;;
 			esac
 			echo "    $rel: a non-Mach-O file NON_MACHO_FILES does not permit ($desc)"; bad=1; continue ;;
 		esac
@@ -1608,6 +1641,22 @@ cat "%s" >&2
 		bi_expect "a raw data blob" "$tmp/bi-raw" cp-payload/blob "cp-payload/blob: $na (data)"
 		bi_expect "raw data at a listed name" "$tmp/bi-raw" cp-payload/kine.version "cp-payload/kine.version: $na (data)"
 		bi_expect "an unlisted text file" "$tmp/bi-note" cp-payload/README "cp-payload/README: $na (ASCII text"
+		# The release archive's root text members: permitted only in archive mode,
+		# only at the root, only as text.
+		bt arch; printf 'text\n' >"$tmp/bi-arch-text"
+		while IFS= read -r f; do cp "$tmp/bi-arch-text" "$tmp/bi-arch/$f"; done <<<"$ARCHIVE_NON_MACHO_FILES"
+		if out="$(buildinfo_set_problems "$tmp/bi-arch" archive)"; then ok "archive mode permits the archive's root text members"; else bad "archive mode refused an archive member: $out"; fi
+		if out="$(buildinfo_set_problems "$tmp/bi-arch")"; then bad "the archive's text members passed outside archive mode"; elif grep_text "$out" -qF "LICENSE: $na"; then ok "the archive's text members are refused outside archive mode"; else bad "archive member refusal not named: $out"; fi
+		bt arch-nested; mkdir -p "$tmp/bi-arch-nested/cp-payload"; cp "$tmp/bi-arch-text" "$tmp/bi-arch-nested/cp-payload/LICENSE"
+		if out="$(buildinfo_set_problems "$tmp/bi-arch-nested" archive)"; then bad "archive mode permitted an archive member name below the root"; elif grep_text "$out" -qF "cp-payload/LICENSE: $na"; then ok "archive mode permits the members only at the root"; else bad "nested archive member refusal not named: $out"; fi
+		bt arch-raw; cp "$tmp/bi-raw" "$tmp/bi-arch-raw/sha256sums"
+		if out="$(buildinfo_set_problems "$tmp/bi-arch-raw" archive)"; then bad "archive mode permitted raw data at an archive member name"; elif grep_text "$out" -qF "sha256sums: $na (data)"; then ok "archive mode permits the members only as text"; else bad "raw archive member refusal not named: $out"; fi
+		bt arch-script; printf '#!/bin/sh\necho planted\n' >"$tmp/bi-arch-script/LICENSE"; chmod 0644 "$tmp/bi-arch-script/LICENSE"
+		if out="$(buildinfo_set_problems "$tmp/bi-arch-script" archive)"; then bad "archive mode permitted a #!/bin/sh LICENSE"; elif grep_text "$out" -qF "LICENSE: an archive member file(1) calls executable"; then ok "archive mode refuses a script at an archive member name"; else bad "script archive member refusal not named: $out"; fi
+		bt arch-exec; cp "$tmp/bi-arch-text" "$tmp/bi-arch-exec/LICENSE"; chmod 0755 "$tmp/bi-arch-exec/LICENSE"
+		if out="$(buildinfo_set_problems "$tmp/bi-arch-exec" archive)"; then bad "archive mode permitted a LICENSE with mode 0755"; elif grep_text "$out" -qF "LICENSE: an archive member with an exec bit (mode 755)"; then ok "archive mode refuses an archive member with an exec bit"; else bad "exec-bit archive member refusal not named: $out"; fi
+		bt arch-hack; cp "$tmp/bi-note" "$tmp/bi-arch-hack/NOTICE"
+		if out="$(buildinfo_set_problems "$tmp/bi-arch-hack" archive)"; then bad "archive mode permitted an archive member naming a hack package"; elif grep_text "$out" -qF "NOTICE: names a k3sm hack package (in its bytes)"; then ok "archive mode still byte-scans the members"; else bad "hack-naming archive member refusal not named: $out"; fi
 		if command -v compression_tool >/dev/null 2>&1 && printf 'plant\n' | compression_tool -encode -a lzfse >"$tmp/bi-lzfse" 2>/dev/null; then
 			bi_expect "an lzfse blob" "$tmp/bi-lzfse" cp-payload/blob "cp-payload/blob: $na (lzfse"
 		else
@@ -1639,11 +1688,13 @@ cat "%s" >&2
 		rm -rf "$vt"; mkdir -p "$vt/cp-payload"
 		cp "$tmp/bi-ok/k3sm" "$tmp/bi-ok/libk3sm_pathrebase_shim.dylib" "$tmp/bi-ok/libk3sm_getaddrinfo_shim.dylib" "$vt/"
 		cp "$tmp/bi-ok/k3sm" "$vt/cp-payload/kube-apiserver"
+		# The extracted-archive members ride along: --verify-only must pass them.
+		while IFS= read -r f; do cp "$tmp/bi-arch-text" "$vt/$f"; done <<<"$ARCHIVE_NON_MACHO_FILES"
 		for f in "$vt/k3sm" "$vt/cp-payload/kube-apiserver"; do codesign -s - -f "$f" >/dev/null 2>&1 || die "self-test: ad-hoc codesign failed for $f"; done
 		if out="$("$me" "$vt" --verify-only 2>&1)"; then
 			bad "--verify-only passed a tree with no k3sm-vmhost (the control tree is wrong)"
 		elif grep_text "$out" -qF "k3sm-vmhost is not in the tree" && ! grep_text "$out" -qF "names a k3sm hack package"; then
-			ok "control: a clean tree passes the build-info step and stops later, at k3sm-vmhost"
+			ok "control: a clean tree with the archive's text members passes the build-info step and stops later, at k3sm-vmhost"
 		else
 			bad "control: the clean tree stopped somewhere else: $out"
 		fi
@@ -2474,7 +2525,13 @@ verify_tree() {
 
 	echo "==> verify every file: no k3sm hack package, no archive; every Go Mach-O a shipped main"
 	local bi_out
-	if ! bi_out="$(buildinfo_set_problems "$OUT" "$([ "$STUB_PAYLOAD" = 1 ] && echo stub)")"; then
+	# --verify-only runs over an extracted release archive, so it also permits the
+	# archive's own root text members (ARCHIVE_NON_MACHO_FILES); staging and
+	# --verify-release run over a staged set, which never carries them.
+	local bi_mode=""
+	[ "$STUB_PAYLOAD" = 1 ] && bi_mode=stub
+	[ "$VERIFY_ONLY" = 1 ] && bi_mode=archive
+	if ! bi_out="$(buildinfo_set_problems "$OUT" "$bi_mode")"; then
 		printf '%s\n' "$bi_out" >&2
 		die "a staged file names a k3sm hack package or is an archive, or a Mach-O is not a shipped main (above)"
 	fi
