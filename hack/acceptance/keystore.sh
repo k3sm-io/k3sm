@@ -125,7 +125,14 @@
 # No argument is the release gate's hermetic keystore check: the --check rows,
 # except that G22 prints SKIP, uncounted, instead of running hack/ci.sh. The
 # gate's tier (a) runs hack/ci.sh itself, and running it again here took most
-# of a half-hour bare run. --check still runs G22.
+# of a half-hour bare run. --check still runs G22. A bare run also runs only
+# the tests the rows name, as a unit mode does, and runs the untagged package
+# runs without -race: the tests no row names, and the race detector over every
+# k3sm and runtimed test, are the gate's tier (a), whose hack/ci.sh runs each
+# repo's own go test -race ./... in its full tier. Under -race the keystore
+# package alone took most of the rest of the bare run. A tagged run keeps
+# -race, as tier (a) does not run that tag. Every row's verdict is still judged
+# here: the gate's keystore rung reads the rows' kinds, not their results.
 #
 # Whenever the exit status is 3 because rows are pending (any mode but
 # --listed), the summary is preceded by a LAB-PENDING line, which is how the
@@ -1082,6 +1089,7 @@ gotest() {
 	shift
 	dir="$(repo_dir "$pkg")"
 	if nocgo "$pkg"; then cgo=0 race=""; fi
+	if [ "${norace:-0}" = 1 ]; then race=""; fi
 	if [ "$dir" = "$K3SM_ROOT" ]; then
 		(cd "$dir" && CGO_ENABLED="$cgo" go test ${race:+"$race"} "$@")
 	elif [ -n "$work" ]; then
@@ -1460,6 +1468,9 @@ while [ "$i" -lt "$nrows" ]; do
 	i=$((i + 1))
 done
 
+if [ "$bare" = 1 ]; then
+	echo "keystore: bare run: only the tests the rows name, and the untagged runs without -race; the tests no row names, -race and G22 are left to the release gate's tier (a) hack/ci.sh, and the gate's keystore rung reads these rows' kinds; --check runs them all"
+fi
 out_dir=""
 if [ "${#P_PKG[@]}" -gt 0 ]; then
 	out_dir="$(mktemp -d "${TMPDIR:-/tmp}/keystore-gate.XXXXXX")"
@@ -1475,8 +1486,10 @@ while [ "$j" -lt "${#P_PKG[@]}" ]; do
 	dir="$(repo_dir "$pkg")"
 	: >"$out_dir/$j.out"
 	run=()
-	if [ "$mode" != check ] || [ -n "${P_TAGS[$j]}" ]; then run=(-run "^($(tr ' ' '|' <<<"${P_TESTS[$j]}"))\$"); fi
+	if [ "$mode" != check ] || [ "$bare" = 1 ] || [ -n "${P_TAGS[$j]}" ]; then run=(-run "^($(tr ' ' '|' <<<"${P_TESTS[$j]}"))\$"); fi
 	if [ -n "${P_TAGS[$j]}" ]; then run+=(-tags "${P_TAGS[$j]}"); fi
+	norace=0
+	if [ "$bare" = 1 ] && [ -z "${P_TAGS[$j]}" ]; then norace=1; fi
 	rc=0
 	if [ ! -d "$dir" ]; then
 		rc=absent
