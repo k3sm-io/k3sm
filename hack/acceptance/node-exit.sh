@@ -128,10 +128,10 @@ ladder "$r" "node-exit.1  the startup re-attach and pod reap are still wired int
 # moves it. Reading runtimed's source through `go list` rather than a relative path
 # keeps it correct in a lane, a module cache, or a sibling checkout.
 b=ok
-grep -qE '^\s*teardownRuntimedClose = 2$' "$PLIST_GO" || b=no
+grep -qE '^[[:space:]]*teardownRuntimedClose[[:space:]]+= 2$' "$PLIST_GO" || b=no
 grep -qF 'ExitTimeOut: serverExitTimeOut,' "$PLIST_GO" || b=no
 grep -qF 'ExitTimeOut:      agentExitTimeOut,' "$PLIST_GO" || b=no
-grep -qE '^\s*teardownControlPlane  = 30$' "$PLIST_GO" || b=no
+grep -qE '^[[:space:]]*teardownControlPlane[[:space:]]+= 30$' "$PLIST_GO" || b=no
 # The literal the lab tier falls back on when the installed plist cannot be read.
 grep -qE '^const serverExitTimeOutSeconds = [0-9]+$' "$PLIST_GO" || b=no
 # The stage literals are bound to their owners by assertions, not by trust. This
@@ -147,7 +147,7 @@ if [ -z "$RUNTIMED_DIR" ] || [ ! -f "$RUNTIMED_DIR/pkg/runtime/close.go" ]; then
 	echo "    could not locate runtimed's pkg/runtime/close.go (go list -m said '${RUNTIMED_DIR:-<nothing>}')"
 else
 	close_grace="$(grep -oE 'defaultCloseGrace = [0-9]+' "$RUNTIMED_DIR/pkg/runtime/close.go" | grep -oE '[0-9]+' || true)"
-	budget="$(grep -oE 'teardownRuntimedClose = [0-9]+' "$PLIST_GO" | grep -oE '[0-9]+' || true)"
+	budget="$(grep -oE 'teardownRuntimedClose[[:space:]]+= [0-9]+' "$PLIST_GO" | grep -oE '[0-9]+' || true)"
 	if [ -z "$close_grace" ] || [ -z "$budget" ]; then
 		d=no
 		echo "    could not read one of the bounds (defaultCloseGrace='${close_grace:-}' budget='${budget:-}')"
