@@ -18,9 +18,11 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -126,12 +128,95 @@ func TestGhReleaseDownloadKeepsOtherFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	out, err := ghReleaseDownload(context.Background(), "v0.0.0-kwok.0-darwin-arm64", t.TempDir())
+	out, err := ghReleaseDownload(context.Background(), "v0.0.0", t.TempDir())
 	if err == nil || strings.Contains(err.Error(), "anonymous") {
 		t.Fatalf("err = %v, want gh's own failure", err)
 	}
 	if !strings.Contains(string(out), "release not found") {
 		t.Fatalf("out = %q, want gh's diagnostic", out)
+	}
+}
+
+// TestGhReleaseDownloadUnpinnedNoFallback: gh's 401 for a kube version with no
+// pinned digests returns gh's error unchanged and starts no anonymous download,
+// since nothing would vouch for bytes fetched outside gh.
+func TestGhReleaseDownloadUnpinnedNoFallback(t *testing.T) {
+	const unpinned = "v0.0.0"
+	if _, pinned := PinnedPayloadDigests(unpinned); pinned {
+		t.Fatalf("%s is pinned; the test needs an unpinned version", unpinned)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'non-200 OK status code: 401 Unauthorized body: \"Bad credentials\"'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	dir := t.TempDir()
+	out, err := ghReleaseDownload(context.Background(), unpinned, dir)
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || strings.Contains(err.Error(), "anonymous") {
+		t.Fatalf("err = %v, want gh's own exit error unchanged", err)
+	}
+	if !strings.Contains(string(out), "401 Unauthorized") {
+		t.Fatalf("out = %q, want gh's 401 diagnostic", out)
+	}
+	assertOnlyFiles(t, dir)
+}
+
+// TestCheckReleaseRedirect: the anonymous client follows an https redirect to an
+// allowlisted asset host and refuses one to any other host or scheme.
+func TestCheckReleaseRedirect(t *testing.T) {
+	const repo, tag = "kwok-ci/k8s", "v1.37.3-kwok.0-darwin-arm64"
+	redirectingClient := func(t *testing.T, location string) *http.Client {
+		return &http.Client{
+			CheckRedirect: checkReleaseRedirect,
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				rec := httptest.NewRecorder()
+				if r.URL.Host == "github.com" {
+					http.Redirect(rec, r, location, http.StatusFound)
+					return rec.Result(), nil
+				}
+				if r.URL.Host != "release-assets.githubusercontent.com" {
+					t.Errorf("request reached host %q", r.URL.Host)
+				}
+				_, _ = rec.WriteString("asset bytes")
+				return rec.Result(), nil
+			}),
+		}
+	}
+
+	t.Run("an allowlisted https asset host is followed", func(t *testing.T) {
+		dir := t.TempDir()
+		client := redirectingClient(t, "https://release-assets.githubusercontent.com/asset/1")
+		if err := anonymousReleaseDownload(context.Background(), client, releaseDownloadBase, repo, tag, dir, []string{"kubectl"}); err != nil {
+			t.Fatalf("anonymousReleaseDownload: %v", err)
+		}
+		assertOnlyFiles(t, dir, "kubectl")
+	})
+
+	for _, loc := range []string{
+		"https://evil.example/asset/1",
+		"https://release-assets.githubusercontent.com.evil.example/asset/1",
+		"http://release-assets.githubusercontent.com/asset/1",
+	} {
+		t.Run("refuses "+loc, func(t *testing.T) {
+			dir := t.TempDir()
+			client := redirectingClient(t, loc)
+			err := anonymousReleaseDownload(context.Background(), client, releaseDownloadBase, repo, tag, dir, []string{"kubectl"})
+			if err == nil || !strings.Contains(err.Error(), "refuse") {
+				t.Fatalf("err = %v, want the redirect refused", err)
+			}
+			assertOnlyFiles(t, dir)
+		})
+	}
+}
+
+// TestAnonymousReleaseClientIgnoresProxy: the environment's proxy settings never
+// route the anonymous fetch.
+func TestAnonymousReleaseClientIgnoresProxy(t *testing.T) {
+	tr, ok := anonymousReleaseClient().Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatalf("transport = %#v, want an *http.Transport with Proxy nil", anonymousReleaseClient().Transport)
 	}
 }
 

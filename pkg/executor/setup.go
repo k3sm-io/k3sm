@@ -296,8 +296,8 @@ func ensureControlPlaneBinariesVerified(ctx context.Context, logger *slog.Logger
 // executable, verifies it (verifyControlPlaneDownload), and signs the set. It does
 // not write the marker: each caller writes it once the set is where it belongs.
 func downloadControlPlane(ctx context.Context, logger *slog.Logger, dir, kubeVersion string, requirePin bool) error {
-	tag := kubeVersion + "-kwok.0-darwin-arm64"
-	if out, err := runControlPlaneDownload(ctx, tag, dir); err != nil {
+	tag := controlPlaneReleaseTag(kubeVersion)
+	if out, err := runControlPlaneDownload(ctx, kubeVersion, dir); err != nil {
 		return fmt.Errorf("download control-plane binaries %s: %w: %s", tag, err, out)
 	}
 	if err := chmodExec(dir); err != nil {
@@ -331,7 +331,8 @@ func verifyControlPlaneDownload(logger *slog.Logger, dir, kubeVersion string, re
 	return nil
 }
 
-// runControlPlaneDownload runs the release download. It is a var so a test can stand
+// runControlPlaneDownload runs the release download of kubeVersion's
+// control-plane binaries into dir. It is a var so a test can stand
 // in for `gh` without a network, the way runKineBuild stands in for the kine build.
 var runControlPlaneDownload = ghReleaseDownload
 
