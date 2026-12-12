@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -116,18 +117,30 @@ func TestCommitGivesNoCrossRepositorySignal(t *testing.T) {
 	hit.image(t, holder, "v1", layer)
 	miss.image(t, holder, "v1", strings.ToUpper(layer))
 
-	run := func(t *testing.T, store *fixture, shape func(*signalPush), after func(*fixture)) []signalAnswer {
+	// signalAttempts bounds the tries of one shape. The no-read check judges by
+	// directory access times, and on a loaded host something outside the test (a
+	// Spotlight or fsevents indexer listing the new temp tree) can read the same
+	// directories mid-push and move them. That outside read lands on one attempt and
+	// not the next; a read by the push itself lands on every attempt. So each attempt
+	// starts from a fresh clone, the first attempt with no reads passes, and only
+	// reads that survive every attempt fail the test. The proof that a read would
+	// show stays strict, and the control below pins that a real read of the other
+	// repository is reported every time.
+	const signalAttempts = 3
+
+	run := func(t *testing.T, store *fixture, shape func(*signalPush), after func(*fixture)) ([]signalAnswer, []string) {
 		t.Helper()
 		f := store.clone(t)
 		watched := watchRepository(t, f.root, holder)
 		p := &signalPush{f: f, t: t}
 		p.do(http.MethodHead, blob, nil)
 		shape(p)
-		watched.check(t)
+		reads := watched.reads(t)
+		watched.proveReadsShow(t)
 		after(f)
 		p.do(http.MethodHead, blob, nil)
 		p.do(http.MethodGet, blob, nil)
-		return p.answers
+		return p.answers, reads
 	}
 
 	for _, tc := range shapes {
@@ -148,8 +161,23 @@ func TestCommitGivesNoCrossRepositorySignal(t *testing.T) {
 					}
 				}
 			}
-			got := run(t, hit, tc.push, unshared)
-			wanted := run(t, miss, tc.push, unshared)
+			var got, wanted []signalAnswer
+			for attempt := 1; ; attempt++ {
+				var gotReads, wantedReads []string
+				got, gotReads = run(t, hit, tc.push, unshared)
+				wanted, wantedReads = run(t, miss, tc.push, unshared)
+				reads := append(gotReads, wantedReads...)
+				if len(reads) == 0 {
+					break
+				}
+				if attempt == signalAttempts {
+					for _, r := range reads {
+						t.Errorf("%s (attempt %d of %d)", r, attempt, signalAttempts)
+					}
+					break
+				}
+				t.Logf("attempt %d saw %q; retrying on a fresh clone", attempt, reads)
+			}
 			if !reflect.DeepEqual(got, wanted) {
 				t.Errorf("another repository holding the blob changed the answers:\nheld: %+v\nnot:  %+v", got, wanted)
 			}
@@ -158,6 +186,26 @@ func TestCommitGivesNoCrossRepositorySignal(t *testing.T) {
 			}
 		})
 	}
+
+	// The negative control: a listing of the other repository is a read, and the
+	// watch reports it on every attempt, so the retry above cannot pass one away.
+	t.Run("a listing of the other repository is seen", func(t *testing.T) {
+		for attempt := 1; attempt <= signalAttempts; attempt++ {
+			f := hit.clone(t)
+			dir := filepath.Join(f.root, holder)
+			watched := watchRepository(t, f.root, holder)
+			if _, err := os.ReadDir(dir); err != nil {
+				t.Fatal(err)
+			}
+			reads := watched.reads(t)
+			if !watched.proveReadsShow(t) {
+				t.Skip("this volume does not move access times, so the control proves nothing")
+			}
+			if !slices.Contains(reads, "the push read "+dir) {
+				t.Errorf("attempt %d: a listing of %s was not reported; reads: %q", attempt, dir, reads)
+			}
+		}
+	})
 }
 
 // blobFile is the path of blob d in repo under root.
@@ -218,23 +266,37 @@ func watchRepository(t *testing.T, root, repo string) *repositoryWatch {
 	return w
 }
 
-// check fails for a path read since the watch began, then proves that a read here
-// would have shown: a volume that never moves an access time proves nothing, and
-// says so.
-func (w *repositoryWatch) check(t *testing.T) {
+// reads names each path read, or written, since the watch began. It reports and
+// does not fail, so a caller can tell a read that repeats from one that does not.
+func (w *repositoryWatch) reads(t *testing.T) []string {
 	t.Helper()
-	var file string
+	var out []string
 	for _, p := range w.paths {
 		fi, err := os.Lstat(p)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !fileAtime(fi).Equal(w.at) {
-			t.Errorf("the push read %s", p)
+			out = append(out, "the push read "+p)
 		}
 		// A root gains an entry for a new repository; everything else stays put.
 		if p != w.paths[0] && !fi.ModTime().Equal(w.mtime[p]) {
-			t.Errorf("the push wrote %s", p)
+			out = append(out, "the push wrote "+p)
+		}
+	}
+	return out
+}
+
+// proveReadsShow proves that a read here would have shown: a volume that never
+// moves an access time proves nothing, and says so. It reports whether access
+// times move.
+func (w *repositoryWatch) proveReadsShow(t *testing.T) bool {
+	t.Helper()
+	var file string
+	for _, p := range w.paths {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
 		}
 		if fi.Mode().IsRegular() {
 			file = p
@@ -252,5 +314,7 @@ func (w *repositoryWatch) check(t *testing.T) {
 	}
 	if fileAtime(fi).Equal(w.at) {
 		t.Log("this volume does not move access times, so the no-read check proved nothing")
+		return false
 	}
+	return true
 }
