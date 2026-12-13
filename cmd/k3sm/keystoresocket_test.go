@@ -19,6 +19,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +47,7 @@ import (
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/keystore"
 	"k3sm.io/k3sm/pkg/keystore/socket"
+	"k3sm.io/k3sm/pkg/kubeclient"
 	"k3sm.io/k3sm/pkg/provider/podlogs"
 	"k3sm.io/runtimed/pkg/sandbox"
 )
@@ -672,6 +674,115 @@ func TestDoctorKeystoreKubeconfigPermission(t *testing.T) {
 	if _, err := readAdminKubeconfig(p); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("readAdminKubeconfig = %v, want a permission error", err)
 	}
+}
+
+// TestDoctorKeystoreKubeconfigAsRootRefusesExec checks root's doctor never
+// loads an admin kubeconfig whose credentials are not inline, so a credential
+// program written into it by the service user does not run as root.
+func TestDoctorKeystoreKubeconfigAsRootRefusesExec(t *testing.T) {
+	prev := processEuid
+	processEuid = func() int { return 0 }
+	t.Cleanup(func() { processEuid = prev })
+	anchor := regular(0, 0o644, string(fixtureCA(t)))
+	withClusterAnchor(t, func(string) (sudoKubeconfigFile, error) { return anchor, nil })
+	p := filepath.Join(t.TempDir(), "admin.kubeconfig")
+	if err := os.WriteFile(p, []byte(kubeconfigWithUser(execUser)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readAdminKubeconfig(p); !errors.Is(err, kubeclient.ErrCredentialsNotInline) {
+		t.Fatalf("readAdminKubeconfig = %v, want an inline-credentials refusal", err)
+	}
+}
+
+// adminKubeconfigWithCA writes an admin kubeconfig with an inline token whose
+// cluster embeds caPEM, and returns its path.
+func adminKubeconfigWithCA(t *testing.T, caPEM []byte) string {
+	t.Helper()
+	body := fmt.Sprintf(`apiVersion: v1
+kind: Config
+current-context: k3sm
+clusters:
+- name: k3sm
+  cluster: {server: "https://192.0.2.1:6443", certificate-authority-data: %s}
+contexts:
+- name: k3sm
+  context: {cluster: k3sm, user: admin}
+users:
+- name: admin
+  user: {token: inline-token}
+`, base64.StdEncoding.EncodeToString(caPEM))
+	p := filepath.Join(t.TempDir(), "admin.kubeconfig")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// withRootAnchor makes the process read as root, with caPEM as the root-only
+// cluster CA copy.
+func withRootAnchor(t *testing.T, caPEM []byte) {
+	t.Helper()
+	prev := processEuid
+	processEuid = func() int { return 0 }
+	t.Cleanup(func() { processEuid = prev })
+	anchor := regular(0, 0o644, string(caPEM))
+	withClusterAnchor(t, func(string) (sudoKubeconfigFile, error) { return anchor, nil })
+}
+
+// TestDoctorKeystoreKubeconfigAsRootAcceptsInline checks root's doctor builds
+// its admin client from an inline-only admin kubeconfig, at the file's address.
+func TestDoctorKeystoreKubeconfigAsRootAcceptsInline(t *testing.T) {
+	ca := fixtureCA(t)
+	withRootAnchor(t, ca)
+	p := adminKubeconfigWithCA(t, ca)
+	if _, err := readAdminKubeconfig(p); err != nil {
+		t.Fatalf("readAdminKubeconfig = %v, want a client", err)
+	}
+	cfg, cs, err := adminKubeconfigClient(p)
+	if err != nil || cs == nil {
+		t.Fatalf("adminKubeconfigClient = %v, %v", cs, err)
+	}
+	if cfg.Host != "https://192.0.2.1:6443" || cfg.BearerToken != "inline-token" {
+		t.Errorf("host %q, token %q, want the file's", cfg.Host, cfg.BearerToken)
+	}
+}
+
+// TestDoctorKeystoreKubeconfigAsRootTrustsTheRootCopy checks that as root a CA
+// embedded in the service user's admin kubeconfig decides nothing: the client
+// trusts only the root-only copy and the apiserver's Service name, and with no
+// copy there is no client at all rather than one trusting the file.
+func TestDoctorKeystoreKubeconfigAsRootTrustsTheRootCopy(t *testing.T) {
+	anchor, planted := fixtureCA(t), fixtureCA(t)
+	if bytes.Equal(anchor, planted) {
+		t.Fatal("the fixture's two CAs are one, so this would prove nothing")
+	}
+	p := adminKubeconfigWithCA(t, planted)
+
+	t.Run("a different embedded CA", func(t *testing.T) {
+		withRootAnchor(t, anchor)
+		cfg, _, err := adminKubeconfigClient(p)
+		if err != nil {
+			t.Fatalf("adminKubeconfigClient: %v", err)
+		}
+		if bytes.Equal(cfg.CAData, planted) || !bytes.Equal(cfg.CAData, anchor) || cfg.CAFile != "" || cfg.Insecure {
+			t.Errorf("trusts the file's CA %t, the root copy %t, CAFile %q, insecure %t",
+				bytes.Equal(cfg.CAData, planted), bytes.Equal(cfg.CAData, anchor), cfg.CAFile, cfg.Insecure)
+		}
+		if cfg.ServerName != kubeclient.APIServerName() {
+			t.Errorf("ServerName %q, want %q", cfg.ServerName, kubeclient.APIServerName())
+		}
+	})
+
+	t.Run("no root copy", func(t *testing.T) {
+		prev := processEuid
+		processEuid = func() int { return 0 }
+		t.Cleanup(func() { processEuid = prev })
+		withClusterAnchor(t, absentFile)
+		_, err := readAdminKubeconfig(p)
+		if !errors.Is(err, errClusterAnchor) || !strings.Contains(err.Error(), "sudo k3sm install") {
+			t.Fatalf("readAdminKubeconfig = %v, want the root copy's refusal and its remedy", err)
+		}
+	})
 }
 
 // TestKeystoreSocketDataRootPerPass checks that each start-check pass opens

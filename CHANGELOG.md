@@ -10,6 +10,56 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Fixed
+
+- A server now holds a root-owned copy of the cluster CA at `/var/lib/k3sm/keys/cluster-ca.crt`, as a worker
+  does. `sudo k3sm install` writes it: on an upgrade before the new binary goes live and before `k3sm-netd`
+  restarts, on a first install once the control plane has made its CA. `k3sm-netd`, `sudo k3sm kubectl`,
+  `k3sm stop` and `k3sm start` use that copy and the `10.43.0.1` name on a server and on a worker, on either
+  role connecting to the address in the kubeconfig. A node whose binary was replaced without an install has no
+  copy: privileged binds stay denied, `sudo k3sm kubectl` refuses, and each says to run `sudo k3sm install`.
+  `k3sm kubectl` without sudo is not affected. A valid copy that differs from the server's CA is kept and install
+  warns, also when the control plane has just made a new CA. To start a new cluster on a node that has a copy, a
+  former worker or one whose work dir was removed, run `sudo rm /var/lib/k3sm/keys/cluster-ca.crt` and then
+  `sudo k3sm install`; until then its root commands and `k3sm-netd` keep checking the apiserver against the old CA.
+  Before writing a server's first copy, install checks that a running apiserver's certificate chains to the CA and
+  writes nothing, with a warning, if it does not. A worker's first copy, taken from its node credential, is checked
+  the same way against a root-owned join token's CA hash. With nothing to check against, install writes the copy as
+  before and logs it as unverified.
+- `k3sm netd` as root with a `--kubeconfig` an install did not write now needs `--cluster-ca` naming a root-owned
+  CA. Without one it starts no informers, denies privileged binds, and logs what to pass.
+- An agent run as root accepts only inline credentials in the kubeconfigs its mesh watcher, MeshPeer list,
+  node-local datapath, node client and flat registry lookup read, and so does `k3sm node` run as root. A server run
+  as root does the same for its admin client. `sudo k3sm server` and `sudo k3sm agent` are not affected: the
+  kubeconfigs k3sm writes are all inline.
+- A kubeconfig that a root command loads with the inline-credentials check is also refused when a cluster entry
+  sets `proxy-url`.
+- `sudo k3sm kubectl`, `sudo k3sm status` and the other root verbs that read a person's kubeconfig use that same list
+  for the context they select, so `proxy-url`, `as`, `as-uid`, `as-groups` and `as-user-extra` are refused there too.
+  Other contexts in the file are not checked or used.
+- `sudo k3sm kubectl --kubeconfig <file>` now reads the file as root and applies the same checks as any other
+  kubeconfig root reads: one regular file owned by root or the person who ran sudo, no credential plugin, no token,
+  certificate or CA path, no `proxy-url`. kubectl gets the checked context, not the path. The file keeps its own
+  CA, so it may name another cluster. `--kubeconfig` given twice, a path list, `-` and `--kuberc` are refused. To
+  use such a file as it stands, run `kubectl` directly without sudo.
+- `sudo k3sm kubectl config set-context`, `use-context` and the other `kubectl config` verbs that edit a kubeconfig
+  now say they change nothing as root and to run them without sudo, in place of an error about a `/dev/fd` lock
+  file. `config view`, `current-context`, `get-contexts`, `get-clusters` and `get-users` keep working.
+- A worker's root helper, `sudo k3sm kubectl` and the other root verbs on a worker, and `k3sm stop` and `k3sm start`
+  there, verify the apiserver's certificate against the kubernetes Service address, `10.43.0.1`, which
+  every apiserver certificate carries and no other certificate of the cluster does. They still connect to the
+  address in the kubeconfig. `sudo k3sm kubectl` on a worker also uses the root-held cluster CA for that check.
+- A join is refused, with a message naming the name and `--node-name`, for a node named `kubernetes`, a
+  `kubernetes.default` form, `localhost`, or a DNS name in the server's `--tls-san`. A node already running
+  under such a name keeps its credential across restarts and logs a warning each start; only a new join
+  under that name is refused. A join request listing one of those names as a SAN is refused too, and a joined
+  node's kubelet certificate no longer carries `localhost`. Released agents can still join.
+- Hardening: as root, k3sm uses only checked, inline kubeconfigs and the installed kubectl, and netd on a
+  worker trusts only its own copy of the cluster CA. A refusal says what to do. Under sudo, your kubectl
+  plugins and `k3sm kubectl config` writes do not work; run without sudo for those. As root, kubectl keeps
+  only locale and terminal settings from your environment, so `kubectl edit` and `kubectl diff` under sudo
+  ignore `EDITOR`, `KUBE_EDITOR` and `KUBECTL_EXTERNAL_DIFF`.
+
 ## v0.3.0 — 2026-12-10
 
 This release keeps keys on the server in an encrypted keystore, managed with `k3sm keys` and

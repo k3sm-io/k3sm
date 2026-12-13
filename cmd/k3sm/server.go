@@ -52,7 +52,6 @@ import (
 	"k3sm.io/k3sm/pkg/hostnet"
 	"k3sm.io/k3sm/pkg/install"
 	keydeliver "k3sm.io/k3sm/pkg/keystore/deliver"
-	"k3sm.io/k3sm/pkg/kubeclient"
 	"k3sm.io/k3sm/pkg/mlx/operator"
 	"k3sm.io/k3sm/pkg/netserve"
 	"k3sm.io/k3sm/pkg/nodecred"
@@ -611,7 +610,7 @@ func runServer(args []string) (err error) {
 	healthyReset := time.AfterFunc(executor.CrashLoopWindow, breaker.resetIfHealthy)
 	defer healthyReset.Stop()
 	// 2. Client for the post-bring-up provisioning + Service watch.
-	restCfg, cs, err := kubeclient.FromPath(exec.Kubeconfig())
+	restCfg, cs, err := rootCheckedClient(exec.Kubeconfig())
 	if err != nil {
 		return fmt.Errorf("load kubeconfig: %w", err)
 	}
@@ -1227,7 +1226,7 @@ func serverKubeletServingIPs(nodeOpts nodeOptions, meshIP string) []net.IP {
 		}
 		ips = append(ips, ip)
 	}
-	return ips
+	return withoutKubernetesServiceIP(ips)
 }
 
 // writeAPIServerServingCert issues the apiserver's serving cert from the cluster CA

@@ -40,7 +40,6 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -560,6 +559,10 @@ type System interface {
 	// not answer inside timeout. It proves reachability and nothing else — the
 	// cluster's identity is FetchJoinCA's question.
 	DialJoinServer(addr string, timeout time.Duration) error
+	// DialAPIServer opens a TCP connection to addr (a host:port, this server's
+	// apiserver), for checkServedCA to read the certificate it serves. ctx bounds
+	// the dial.
+	DialAPIServer(ctx context.Context, addr string) (net.Conn, error)
 	// FetchJoinCA returns the cluster CA PEM the bootstrap listener at addr
 	// serves on bootstrap.CACertPath — the unauthenticated, deliberately public
 	// endpoint a node with no credential reads to learn which cluster it is
@@ -845,7 +848,7 @@ type System interface {
 	//
 	// It is WriteServiceUserFile's opposite number and exists for the files root
 	// alone may place: the root-only copy of this node's wireguard private key in
-	// MeshKeyDir, the worker's cluster CA copy, the LAN network record and the
+	// MeshKeyDir, a node's cluster CA copy, the LAN network record and the
 	// shadow manifest. The service-user seam cannot be reused for it, because handing
 	// that copy to _k3sm would erase the only difference between the two copies —
 	// see MeshKeyDirMode.
@@ -1538,6 +1541,14 @@ type Config struct {
 	// restart step, where an install with Start runs the start precondition
 	// and removes it.
 	userStop *userStopState
+	// servedCA is what the running apiserver said about a server's first root-only
+	// CA copy, asked before the daemons stop; nil when it was not asked. Install
+	// sets it (checkServedCABeforeStop).
+	servedCA *servedCACheck
+	// heldTokenPin is the CA hash of a worker's root-held join token, read before
+	// the work dir's files change hands; empty when there is none. Install sets it
+	// (rootHeldTokenPin).
+	heldTokenPin string
 }
 
 func (c Config) withDefaults() Config {
@@ -2069,6 +2080,9 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 				stopAttrs(marker, cfg)...)
 		}
 	}
+	// A server's first root-only CA copy is checked here (step 2e writes it), since
+	// the stop below takes the apiserver away.
+	cfg.servedCA = checkServedCABeforeStop(ctx, sys, cfg, serverArgs)
 	stopped, err := stopRunningDaemons(ctx, sys, m, cfg.Logger)
 	// Until step 4 takes over restarting them, a failure leaves the stopped
 	// daemons stopped, and the error says so rather than leaving the operator
@@ -2191,6 +2205,9 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	//     node-password, and for why this is a migration to the fresh-install
 	//     posture rather than a widening of it.
 	if cfg.Role == RoleAgent {
+		if len(joinCA) == 0 {
+			cfg.heldTokenPin = rootHeldTokenPin(sys, cfg)
+		}
 		if err := adoptLegacyAgentFiles(sys, cfg, uid); err != nil {
 			return err
 		}
@@ -2241,9 +2258,9 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	if err := provisionMeshKey(sys, cfg, uid); err != nil {
 		return err
 	}
-	// 1g′. On a worker, the root-only copy of the cluster CA its netd checks a
-	//      managed update's signer against (--cluster-ca), beside the mesh key
-	//      in the root-only directory 1g has just ensured.
+	// 1g′. On a worker or a joining server, the root-only copy of the cluster CA
+	//      its netd checks a managed update's signer against (--cluster-ca), beside
+	//      the mesh key in the root-only directory 1g has just ensured.
 	if err := provisionAgentClusterCA(sys, cfg, joinCA); err != nil {
 		return err
 	}
@@ -2403,12 +2420,20 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	//     upgrade it is already on disk. On a first install the control plane has not
 	//     booted yet, so it is absent here and step 5 waits for the daemon to mint it.
 	//     A worker writes no admin kubeconfig and reads nothing.
+	//
+	//     The CA found here also gives an upgraded server its root-only copy, before
+	//     the publish below, so no helper restarted on the new tree goes without it.
+	//     The daemons are stopped by now, so a first copy goes by the check made
+	//     before they stopped (cfg.servedCA).
 	if cfg.Role != RoleAgent {
 		caPath := certs.ClusterCACertPath(cfg.serverWorkDir())
 		ca, err := sys.ReadFile(caPath)
 		switch {
 		case err == nil:
 			cfg.ClusterCA = ca
+			if err := provisionServerClusterCA(ctx, sys, cfg, ca); err != nil {
+				return err
+			}
 		case errors.Is(err, fs.ErrNotExist):
 			cfg.Logger.Info("cluster CA not on disk yet; the admin kubeconfig is written once the control plane has minted it", "path", caPath)
 		default:
@@ -2522,7 +2547,7 @@ func writeAdminKubeconfig(ctx context.Context, sys System, cfg *Config) error {
 	if cfg.Role == RoleAgent {
 		return nil
 	}
-	if err := awaitClusterCA(ctx, sys, cfg, clusterCAWaitBudget); err != nil {
+	if err := awaitServerClusterCA(ctx, sys, cfg, clusterCAWaitBudget); err != nil {
 		return err
 	}
 	kubeconfig, err := AdminKubeconfig(*cfg)
@@ -2970,35 +2995,6 @@ var ErrClusterCATimeout = errors.New("the control plane did not write the cluste
 // insecure-skip-tls-verify.
 var ErrNoClusterCA = errors.New("no cluster CA to pin in the admin kubeconfig")
 
-// awaitClusterCA fills cfg.ClusterCA with the cluster CA the control plane mints on
-// its first boot, reading certs.ClusterCACertPath every b.poll for at most
-// b.running. A CA already read (step 2e, an upgrade) returns at once. A read error
-// other than not-exist fails at once. A timeout is ErrClusterCATimeout naming the
-// path and the recovery.
-func awaitClusterCA(ctx context.Context, sys System, cfg *Config, b restartBudget) error {
-	if len(cfg.ClusterCA) > 0 {
-		return nil
-	}
-	caPath := certs.ClusterCACertPath(cfg.serverWorkDir())
-	ctx, cancel := context.WithTimeout(ctx, b.running)
-	defer cancel()
-	for {
-		ca, err := sys.ReadFile(caPath)
-		switch {
-		case err == nil && len(ca) > 0:
-			cfg.ClusterCA = ca
-			return nil
-		case err != nil && !errors.Is(err, fs.ErrNotExist):
-			return fmt.Errorf("install: read cluster CA %s: %w", caPath, err)
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("install: %w: waited %s for %s; check the server log, then run `sudo k3sm install` again", ErrClusterCATimeout, b.running, caPath)
-		case <-time.After(b.poll):
-		}
-	}
-}
-
 // AdminKubeconfig renders the admin kubeconfig (the apiserver's EFFECTIVE
 // address + the shared static token) written to the human's home so `kubectl`
 // works once the server is up. It pins the cluster CA (Config.ClusterCA) as
@@ -3014,11 +3010,7 @@ func AdminKubeconfig(cfg Config) ([]byte, error) {
 	if len(cfg.ClusterCA) == 0 {
 		return nil, ErrNoClusterCA
 	}
-	host := adminLoopbackHost
-	if mesh := cfg.meshIP(); mesh != "" {
-		host = mesh
-	}
-	server := "https://" + net.JoinHostPort(host, strconv.Itoa(cfg.APIServerPort))
+	server := "https://" + cfg.apiServerAddr()
 	return []byte(fmt.Sprintf(`apiVersion: v1
 kind: Config
 clusters:

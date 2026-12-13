@@ -34,6 +34,7 @@ import (
 	"golang.org/x/sys/unix"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/install"
@@ -949,18 +950,39 @@ func installedPlistHasSockets() (bool, error) {
 
 // readAdminKubeconfig loads the admin kubeconfig at path, opening it first
 // so that a file this user may not read is an error wrapping
-// fs.ErrPermission.
+// fs.ErrPermission (adminKubeconfigClient).
 func readAdminKubeconfig(path string) (kubernetes.Interface, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("read the admin kubeconfig: %w", err)
 	}
 	_ = f.Close() // opened only to learn whether this user may read it
-	_, cs, err := kubeclient.FromPath(path)
+	_, cs, err := adminKubeconfigClient(path)
 	if err != nil {
 		return nil, fmt.Errorf("load the admin kubeconfig: %w", err)
 	}
 	return cs, nil
+}
+
+// adminKubeconfigClient builds the doctor's admin client. As root the service
+// user can rewrite the file, so it gives only the address and an inline
+// credential, and the root-only cluster CA and kubeclient.APIServerName the
+// trust, as lifecycleClient does; a copy that cannot be read is an error naming
+// clusterAnchorRemedy, not a fall back to the file's own CA. Another account
+// keeps rootCheckedClient's full loader.
+func adminKubeconfigClient(path string) (*rest.Config, kubernetes.Interface, error) {
+	if processEuid() != 0 {
+		return rootCheckedClient(path)
+	}
+	caPEM, err := readClusterAnchor(install.AgentClusterCAPath, clusterAnchorFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w; %s", err, clusterAnchorRemedy)
+	}
+	cfg, cs, err := kubeclient.FromCheckedPathWithCA(path, caPEM)
+	if errors.Is(err, kubeclient.ErrCAUnusable) {
+		return nil, nil, fmt.Errorf("%w; %s", err, clusterAnchorRemedy)
+	}
+	return cfg, cs, err
 }
 
 // doctorKeystoreUserScope is doctor's view of the user scope's start checks
