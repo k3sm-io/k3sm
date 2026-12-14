@@ -22,6 +22,10 @@ join token and every node's kubeconfig; re-minting the signing CA would invalida
 certificate at once. There is no CA-replacement flow. `k3sm certificate rotate-ca` exists only
 to say so explicitly. Replacing a CA means recreating the cluster.
 
+A node that held the old cluster keeps a root-owned copy of its CA at `/var/lib/k3sm/keys/cluster-ca.crt`.
+Recreating the cluster on that node needs `sudo rm /var/lib/k3sm/keys/cluster-ca.crt` before
+`sudo k3sm install`, unless you remove the whole data root.
+
 ## The Request-Header CA
 
 One more CA, `tls/request-header-ca.crt`, backs the Kubernetes aggregation layer. The apiserver trusts

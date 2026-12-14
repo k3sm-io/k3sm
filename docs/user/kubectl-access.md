@@ -14,8 +14,11 @@ k3sm kubectl get pods -A
 This is the simplest path and needs no extra setup after install, because it picks whichever
 credentials exist for the account running it:
 
-- As root, or as the `_k3sm` service user the control plane runs as, it uses the admin kubeconfig in
-  the server's own work directory, run through the `kubectl` the server downloaded there.
+- As the `_k3sm` service user the control plane runs as, it uses the admin kubeconfig in the server's
+  own work directory, run through the `kubectl` the server downloaded there.
+- As root, it runs the root-owned `kubectl` that `sudo k3sm install` put under `/Library/k3sm`. On a
+  server it uses the admin kubeconfig in the server's work directory. On a worker it uses a checked
+  kubeconfig of yours, never the node credential.
 - As you, it uses the `k3sm` context that `sudo k3sm install` merged into your `~/.kube/config` (or
   into `$KUBECONFIG`, if you set one), run through the `kubectl` the installer put under
   `/Library/k3sm`. The server's work directory belongs to the service user and is not readable by
@@ -25,6 +28,21 @@ credentials exist for the account running it:
 `k3sm` context for you, but only as a default that your own arguments override, so
 `k3sm kubectl --context=prod get nodes` talks to `prod`. Set `K3SM_WORK_DIR` to name a server started
 with a non-default `--work-dir`; that pins its work-dir kubeconfig and never falls back to yours.
+
+Under sudo a few things differ:
+
+- Your kubectl plugins do not run.
+- `kubectl config` verbs that write a kubeconfig change nothing and tell you to run them without
+  sudo. `config view`, `current-context`, `get-contexts`, `get-clusters` and `get-users` work.
+- `kubectl edit` and `kubectl diff` ignore `EDITOR`, `KUBE_EDITOR` and `KUBECTL_EXTERNAL_DIFF`.
+- Root reads only the first existing entry of `$KUBECONFIG`.
+- A kubeconfig root reads must be one regular file, owned by root or by the person who ran sudo, that
+  others cannot write. It must hold its credentials inline: no credential plugin, no token file,
+  certificate file, key file or CA file, no `proxy-url` and no impersonation fields.
+- `--kubeconfig` follows the same rules. Given twice, as a path list, as `-`, or with `--kuberc`, it
+  is refused.
+- On a server whose binary was replaced without `sudo k3sm install`, `sudo k3sm kubectl` refuses
+  until you run that command.
 
 ## Using a Standalone kubectl
 

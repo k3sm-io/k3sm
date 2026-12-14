@@ -292,6 +292,10 @@ Mac, 10240 on an 8 GB one). When it is below the limit k3sm requests, the instal
 the node's UDP Service flow capacity drops toward its floor. `sudo sysctl -w kern.maxfiles=131072
 kern.maxfilesperproc=131072` raises it until the next reboot.
 
+Replacing the binary by hand without `sudo k3sm install` leaves a server with no root-owned copy of
+the cluster CA. Privileged binds are then denied and `sudo k3sm kubectl` refuses, and each tells you
+to run `sudo k3sm install`.
+
 > **The k3sm app** is a second upgrade channel: a signed, notarized download from k3sm.io. It checks the signed release index and tells you when a newer app exists; it does not replace itself, so a new app version is a new download from the release page.
 
 ## Multi-Node Rolling Upgrade
@@ -322,8 +326,10 @@ annotations carry the payload (`k3sm.io/update-payload`), the signature
 
 A node can write its own annotations, so the annotations alone prove nothing. The `k3sm-netd` root
 helper, which installs the release as root, checks that the signer chains to the cluster CA it was
-started with (`--cluster-ca`). That CA is the server's own cluster CA certificate on a server, and on
-a worker a root-owned copy `sudo k3sm install` writes from the CA the join token pins. The helper
+started with (`--cluster-ca`). That CA is the root-owned copy at `/var/lib/k3sm/keys/cluster-ca.crt`
+on every node. `sudo k3sm install` writes it, on a server from the control plane's cluster CA and on a
+worker from the CA the join token pins. A node whose binary was replaced without `sudo k3sm install`
+has no copy, so its helper refuses managed updates and privileged binds until you run that command. The helper
 also checks the subject and the signature over the exact payload bytes, and that the archive matches
 the signed sha256, before it unpacks or runs anything. Only the holder of the cluster CA key, the
 server, can produce a payload a node will install. The signer is valid for a day, and the server
