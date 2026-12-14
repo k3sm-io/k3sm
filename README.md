@@ -8,7 +8,7 @@ too, in a per-pod Virtualization.framework micro-VM, through an opt-in RuntimeCl
 (`runtimeClassName: vm`). The `vm` path runs `linux/arm64` images; `linux/amd64` images do not
 run on any path yet.
 
-The latest release is v0.3.0 (2026-12-10). The control plane on `main` embeds
+The latest release is v0.3.1 (2026-12-15). The control plane on `main` embeds
 Kubernetes v1.37.3. Multi-node clusters, two Macs joined over a wireguard mesh, and a control plane shared by
 two servers are experimental; both graduate in a later release. Models served on
 the Mac's GPU with MLX have their own CRD (`MLXModel`) and request the GPU as `k3sm.io/gpu` or

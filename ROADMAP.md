@@ -170,7 +170,7 @@ v0.2.3 (2026-10-29) was the last release of the v0.2 line.
 
 ## v0.3 (shipped)
 
-v0.3.0 was released on 2026-12-10. [CHANGELOG.md](CHANGELOG.md) has its notes. Two capabilities
+v0.3.1 was released on 2026-12-15. [CHANGELOG.md](CHANGELOG.md) has its notes. Two capabilities
 this line was planned to carry are not in v0.3.0 and are listed under "Still planned for the v0.3
 line", below.
 

@@ -10,6 +10,12 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+## v0.3.1 — 2026-12-15
+
+The first published v0.3 release. v0.3.0 was tagged but never published: release signing could
+not yet produce the signed release index that the app checks before it installs an update. v0.3.1
+is v0.3.0 with the fixes below, so every change listed under v0.3.0 ships in it.
+
 ### Fixed
 
 - A server now holds a root-owned copy of the cluster CA at `/var/lib/k3sm/keys/cluster-ca.crt`, as a worker
