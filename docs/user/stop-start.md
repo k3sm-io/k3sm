@@ -36,7 +36,7 @@ down until you start it. Nothing reschedules them elsewhere.
 
 `k3sm stop` and `k3sm start` check the apiserver against the node's root-owned copy of the cluster
 CA. If the copy is missing, `k3sm stop` logs that it could not cordon the Node and still stops the
-node, and `k3sm start` brings the daemons up but exits 1 with the Node still cordoned. Both messages
+node, and `k3sm start` brings the daemons up but exits 1 because it cannot uncordon the Node. Both messages
 say to run `sudo k3sm install`, and then `sudo k3sm start` uncordons the Node.
 
 ## Server and Worker

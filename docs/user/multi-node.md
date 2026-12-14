@@ -89,8 +89,10 @@ sudo k3sm install --agent \
 
 A node cannot join under the name `kubernetes`, a `kubernetes.default` form, `localhost` or any DNS
 name in the server's `--tls-san` list, because a client could take those names for the apiserver. A
-node already running under such a name keeps its credential and logs a warning at each start. Only a
-new join under that name is refused. An installed worker takes its node name from the Mac's
+node already running under such a name keeps its credential. Only a new join under that name is
+refused. Under `kubernetes`, a `kubernetes.default` form or `localhost` the node also logs a warning
+at each start. Under a `--tls-san` name it logs none, because a worker does not know the server's
+list. An installed worker takes its node name from the Mac's
 hostname, and `k3sm install` has no flag to set another. To change it, give the Mac a different
 hostname and then join it again with a fresh token.
 

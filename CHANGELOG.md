@@ -58,8 +58,9 @@ is v0.3.0 with the fixes below, so every change listed under v0.3.0 ships in it.
   address in the kubeconfig. `sudo k3sm kubectl` on a worker also uses the root-held cluster CA for that check.
 - A join is refused, with a message naming the name and `--node-name`, for a node named `kubernetes`, a
   `kubernetes.default` form, `localhost`, or a DNS name in the server's `--tls-san`. A node already running
-  under such a name keeps its credential across restarts and logs a warning each start; only a new join
-  under that name is refused. A join request listing one of those names as a SAN is refused too, and a joined
+  under such a name keeps its credential across restarts; only a new join under that name is refused. For
+  the first three it also logs a warning each start. A worker does not know the server's `--tls-san` names,
+  so it logs none for those. A join request listing one of those names as a SAN is refused too, and a joined
   node's kubelet certificate no longer carries `localhost`. Released agents can still join.
 - Hardening: as root, k3sm uses only checked, inline kubeconfigs and the installed kubectl, and netd on a
   worker trusts only its own copy of the cluster CA. A refusal says what to do. Under sudo, your kubectl
