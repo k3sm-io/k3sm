@@ -964,12 +964,12 @@ func readAdminKubeconfig(path string) (kubernetes.Interface, error) {
 	return cs, nil
 }
 
-// adminKubeconfigClient builds the doctor's admin client. As root the service
-// user can rewrite the file, so it gives only the address and an inline
-// credential, and the root-only cluster CA and kubeclient.APIServerName the
-// trust, as lifecycleClient does; a copy that cannot be read is an error naming
-// clusterAnchorRemedy, not a fall back to the file's own CA. Another account
-// keeps rootCheckedClient's full loader.
+// adminKubeconfigClient builds the doctor's admin client. The service user can
+// rewrite the admin kubeconfig, so as root the file gives only the address and an
+// inline credential, and the root-only cluster CA and kubeclient.APIServerName
+// give the trust, as lifecycleClient does. A copy that cannot be read, or holds
+// no usable certificate, is an error naming clusterAnchorRemedy, not a fall back
+// to the file's own CA. Another account keeps rootCheckedClient's full loader.
 func adminKubeconfigClient(path string) (*rest.Config, kubernetes.Interface, error) {
 	if processEuid() != 0 {
 		return rootCheckedClient(path)
