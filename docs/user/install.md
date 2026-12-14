@@ -54,6 +54,10 @@ and one residual limitation remains (no per-pod uid isolation).
   Because that plist is `0600`, `k3sm status` run without `sudo` reports the server's launchd
   arguments row as unreadable as this user, which never changes the verdict, and `sudo k3sm status`
   shows it.
+- A root-owned copy of the cluster CA at **`/var/lib/k3sm/keys/cluster-ca.crt`**, mode `0644`, which
+  `sudo k3sm install` writes on a server and on a worker. The root helper, `sudo k3sm kubectl`,
+  `k3sm stop` and `k3sm start` check the apiserver against it. A plain `k3sm uninstall` keeps it and
+  `--purge` removes it.
 - The kine/SQLite datastore under the server work directory (see [Backup & restore](backup-restore.md)).
 - The managed update's working directory, **`/var/lib/k3sm/updates`**, owned by `_k3sm`, mode `0700`,
   on both roles (see [Upgrade](upgrade.md#on-each-node)).

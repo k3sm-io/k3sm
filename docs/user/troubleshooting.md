@@ -11,7 +11,7 @@ fixes whatever is down sits at the bottom.
 A healthy cluster looks like this:
 
 ```
-k3sm running: 1/1 nodes ready                               v0.3.0 · kube v1.37.3 · macOS 26.1
+k3sm running: 1/1 nodes ready                               v0.3.1 · kube v1.37.3 · macOS 26.1
 
     install     ok          /Library/k3sm/k3sm · launcher /usr/local/bin/k3sm · 2 LaunchDaemons in /Library/LaunchDaemons
     netd        running     pid 512 · socket /var/lib/k3sm/run/netd.sock
@@ -30,7 +30,7 @@ A control plane that will not start looks like this. The verdict names the cause
 quotes the last line of its log:
 
 ```
-k3sm stopped: io.k3sm.server is crash-looping (12 runs, last exit 1)  v0.3.0 · kube v1.37.3 · macOS 26.1
+k3sm stopped: io.k3sm.server is crash-looping (12 runs, last exit 1)  v0.3.1 · kube v1.37.3 · macOS 26.1
 
     install     ok          /Library/k3sm/k3sm · launcher /usr/local/bin/k3sm · 2 LaunchDaemons in /Library/LaunchDaemons
     netd        running     pid 512 · socket /var/lib/k3sm/run/netd.sock
@@ -89,8 +89,9 @@ could not.
 
 Under `sudo`, the view reads with your own `~/.kube/config` and the installed k3sm context when it
 can list nodes, because a worker's node credential may read only its own node; it refuses that file
-if you do not own it, if others can write it, or if it runs a credential plugin or reads its
-credential from another file, and when no credential can list nodes it says to run the view
+unless root or you own it, if others can write it, if it runs a credential plugin, if it reads a
+credential or CA from another file, or if the selected context sets `proxy-url` or an impersonation
+field, and when no credential can list nodes it says to run the view
 without `sudo`.
 
 The exit code is the verdict, so a script can branch on it. `k3sm status --help` lists the codes.
@@ -503,6 +504,9 @@ The node advertises a capability label only when its start-time probe said yes.
 ## Multi-Node Join Fails
 
 - Re-mint the token (`sudo k3sm token create`); tokens expire.
+- A join is refused when the node's name is `kubernetes`, a `kubernetes.default` form, `localhost` or a
+  DNS name in the server's `--tls-san` list. See
+  [Joining an Agent](multi-node.md#joining-an-agent).
 - Confirm the agent can reach the server on `9345` (the join) and `6444` (the apiserver) and the wireguard mesh is up. See
   [Multi-node](multi-node.md).
 

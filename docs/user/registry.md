@@ -616,7 +616,7 @@ that file. The file has to meet three requirements:
 - The server address is `https`, and the file does not skip TLS verification.
 - It carries an inline CA that matches the cluster this worker joined.
 - Its credentials are inline. A token file, a client certificate or key given by path, an `exec`
-  plugin or an auth provider is refused.
+  plugin or an auth provider is refused. So is a `proxy-url` or an impersonation field.
 
 Instead of the copy, an admin can bind the `k3sm:registry-builder-token` Role to you with a
 RoleBinding in `k3sm-registry`.

@@ -34,6 +34,11 @@ touched.
 Pods that use a local-path volume are pinned to this node (see [Storage](storage.md)), so they stay
 down until you start it. Nothing reschedules them elsewhere.
 
+`k3sm stop` and `k3sm start` check the apiserver against the node's root-owned copy of the cluster
+CA. If the copy is missing, `k3sm stop` logs that it could not cordon the Node and still stops the
+node, and `k3sm start` brings the daemons up but exits 1 with the Node still cordoned. Both messages
+say to run `sudo k3sm install`, and then `sudo k3sm start` uncordons the Node.
+
 ## Server and Worker
 
 On a server, the node daemon is the control plane. Stopping it halts the cluster's control plane,

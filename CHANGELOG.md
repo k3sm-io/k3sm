@@ -44,8 +44,9 @@ is v0.3.0 with the fixes below, so every change listed under v0.3.0 ships in it.
   for the context they select, so `proxy-url`, `as`, `as-uid`, `as-groups` and `as-user-extra` are refused there too.
   Other contexts in the file are not checked or used.
 - `sudo k3sm kubectl --kubeconfig <file>` now reads the file as root and applies the same checks as any other
-  kubeconfig root reads: one regular file owned by root or the person who ran sudo, no credential plugin, no token,
-  certificate or CA path, no `proxy-url`. kubectl gets the checked context, not the path. The file keeps its own
+  kubeconfig root reads: one regular file owned by root or the person who ran sudo, no credential plugin, no token
+  file, client certificate file, client key file or CA file, no `proxy-url`, no impersonation fields. Inline
+  credentials are accepted. kubectl gets the checked context, not the path. The file keeps its own
   CA, so it may name another cluster. `--kubeconfig` given twice, a path list, `-` and `--kuberc` are refused. To
   use such a file as it stands, run `kubectl` directly without sudo.
 - `sudo k3sm kubectl config set-context`, `use-context` and the other `kubectl config` verbs that edit a kubeconfig
@@ -67,6 +68,8 @@ is v0.3.0 with the fixes below, so every change listed under v0.3.0 ships in it.
   ignore `EDITOR`, `KUBE_EDITOR` and `KUBECTL_EXTERNAL_DIFF`.
 
 ## v0.3.0 — 2026-12-10
+
+v0.3.0 was tagged and never published. Its changes ship in v0.3.1.
 
 This release keeps keys on the server in an encrypted keystore, managed with `k3sm keys` and
 delivered into the cluster as Secrets. It adds the `stable` and `rc` update channels and a developer
