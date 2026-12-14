@@ -170,11 +170,11 @@ v0.2.3 (2026-10-29) was the last release of the v0.2 line.
 
 ## v0.3 (shipped)
 
-v0.3.1 was released on 2026-12-15. [CHANGELOG.md](CHANGELOG.md) has its notes. Two capabilities
-this line was planned to carry are not in v0.3.0 and are listed under "Still planned for the v0.3
-line", below.
+v0.3.1 was released on 2026-12-15. It is the first published v0.3 release.
+[CHANGELOG.md](CHANGELOG.md) has its notes. Two capabilities this line was planned to carry are not
+in v0.3.1 and are listed under "Still planned for the v0.3 line", below.
 
-### What v0.3.0 ships
+### What v0.3.1 ships
 
 - **An encrypted keystore on the server.** `sudo k3sm keys put|list|show|rotate|rm|rewrap` keeps key
   material encrypted at rest under a master key k3sm creates, with scope-qualified names
@@ -182,7 +182,7 @@ line", below.
   of an entry from coming back. `sudo k3sm keys deliver` hands an entry to the cluster as an `Opaque`
   Secret in a namespace you name, and the server keeps that Secret at the entry's current version, so
   a rotation reaches it within a minute. The keystore also has a scope for each login account, stored
-  encrypted under the same master key, and root maintains those scopes. v0.3.0 does not serve them:
+  encrypted under the same master key, and root maintains those scopes. v0.3.1 does not serve them:
   no account can reach its own scope yet.
 - **Hardware names for the GPU and the chip.** A node advertises the GPU as the `k3sm.io/gpu`
   extended resource, with `k3sm.io/gpu.present` and `k3sm.io/gpu-memory-gb` labels on a node that can
@@ -253,7 +253,7 @@ line", below.
   the Mac's GPU, behind a Service, the same way `MLXModel` runs an MLX model.
 - **Media engines and the Neural Engine.** The media engines become countable resources for video
   work, and node labels report whether the Neural Engine and Apple's on-device model are available.
-  The GPU, chip and memory names are in v0.3.0 (above); these are not.
+  The GPU, chip and memory names are in v0.3.1 (above); these are not.
 
 ## v0.4 (planned)
 
@@ -288,17 +288,17 @@ line", below.
   action that remembers the network. Workloads keep running for this Mac and the mesh. It is a
   convenience, not a security boundary.
 - **Typed credentials, and keys without sudo.** The keystore's record format already has token, SSH
-  key and OAuth kinds, but no `k3sm keys` command creates or reads one yet, so v0.3.0 stores
+  key and OAuth kinds, but no `k3sm keys` command creates or reads one yet, so v0.3.1 stores
   `opaque` and `ed25519` entries only. Planned: storing typed credentials and delivering them to Pods.
 - **Keys in your own scope, without sudo.** The server serves a per-user socket so a login user
   puts and reads keys in their own scope without `sudo`, and only that user's namespaces' Pods
-  receive them. The per-user scopes are stored in v0.3.0 and the socket is not served.
+  receive them. The per-user scopes are stored in v0.3.1 and the socket is not served.
 - **darwin/amd64 pod payloads under host Rosetta.** The native path also runs darwin/amd64 pod
-  payloads under the host's Rosetta. It was planned for v0.3 and v0.3.0 does not carry it.
+  payloads under the host's Rosetta. It was planned for v0.3 and v0.3.1 does not carry it.
 - **A cluster-wide node budget.** A cluster-wide `NodeBudget` resource and a node-local page that
   applications read through C++ and Swift client libraries, so batch work can slow down or be asked
   to stop gracefully before the node's hard eviction fires. It builds on the `SoftPressure` signal
-  v0.3.0 ships.
+  v0.3.1 ships.
 - **Serving a model with its network off.** An `MLXModel` that serves a model from the cluster store
   with the Pod's network egress off, and a sharded rank that fetches only the weight files its shard
   needs.

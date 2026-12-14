@@ -87,6 +87,13 @@ sudo k3sm install --agent \
   --token-file /var/root/k3sm-join-token
 ```
 
+A node cannot join under the name `kubernetes`, a `kubernetes.default` form, `localhost` or any DNS
+name in the server's `--tls-san` list, because a client could take those names for the apiserver. A
+node already running under such a name keeps its credential and logs a warning at each start. Only a
+new join under that name is refused. An installed worker takes its node name from the Mac's
+hostname, and `k3sm install` has no flag to set another. To change it, give the Mac a different
+hostname and then join it again with a fresh token.
+
 `--server` is the control-plane Mac's **underlay** address (a LAN IP or DNS name, no scheme, no
 port). The join dials `<server>:9345`, not the apiserver's `:6444`.
 
@@ -378,6 +385,18 @@ sudo k3sm install --agent \
 
 Going the other way is the same two steps, ending in a plain `sudo k3sm install`. An install while
 the other role is still on disk is refused and tells you to uninstall first.
+
+Going from worker to server starts a new cluster. The node still holds a copy of the old cluster's
+CA at `/var/lib/k3sm/keys/cluster-ca.crt`. Remove it before the install, or the node's root commands
+and networking helper keep checking the apiserver against the old CA:
+
+```sh
+sudo k3sm uninstall
+sudo rm /var/lib/k3sm/keys/cluster-ca.crt
+sudo k3sm install
+```
+
+A worker that joins another cluster with `--token-file` replaces the copy by itself.
 
 Uninstall keeps the data root, the daemon logs and the node's wireguard key, so the Mac keeps its
 mesh identity and nothing you configured is lost. It removes the pod address range this Mac's
