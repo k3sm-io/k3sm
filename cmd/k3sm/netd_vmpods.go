@@ -145,7 +145,7 @@ func buildVMPodSet(ctx context.Context, kube authorizerKube, logger *slog.Logger
 
 // activateVMPodSet retries startVMPodInformers until it syncs or ctx ends. A
 // failure stays at Debug except a 403, which is an RBAC fact rather than the
-// boot race, and a worker's unusable root-only cluster CA; each is warned once
+// boot race, and a node's unusable root-only cluster CA; each is warned once
 // per distinct error. Until it clears, a vm pod's privileged relay ports stay
 // refused while every other netd verb works.
 func activateVMPodSet(ctx context.Context, kube authorizerKube, logger *slog.Logger, install func(pods, eps cache.Indexer)) {

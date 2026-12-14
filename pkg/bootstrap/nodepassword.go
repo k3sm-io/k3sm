@@ -89,7 +89,7 @@ var ErrReservedNodeName = errors.New("reserved node name")
 // any cluster domain, localhost, and the configured DNS names (a server's --tls-san).
 func CheckReservedNodeName(name string, configured []string) error {
 	if isReservedName(name, configured) {
-		return fmt.Errorf("%w: %s belongs to the apiserver or the local host; set another with --node-name", ErrReservedNodeName, quoteNodeName(name))
+		return fmt.Errorf("%w: %s belongs to the apiserver or the local host; set another with --node-name, or rename this Mac if the name came from its hostname", ErrReservedNodeName, quoteNodeName(name))
 	}
 	return nil
 }

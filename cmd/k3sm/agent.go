@@ -670,7 +670,7 @@ func warnReservedNodeName(logger *slog.Logger, plan startMode, nodeName string) 
 		return
 	}
 	if err := bootstrap.CheckReservedNodeName(nodeName, nil); err != nil {
-		logger.Warn("this node keeps running on its stored credential, but a new join under this name will be refused; rejoin under another name before the credential expires", "node", nodeName, "err", err)
+		logger.Warn("this node keeps running on its stored credential, but a new join under this name will be refused; before the credential expires, rejoin with a fresh token under another --node-name, or with none to take the name from this Mac's hostname", "node", nodeName, "err", err)
 	}
 }
 

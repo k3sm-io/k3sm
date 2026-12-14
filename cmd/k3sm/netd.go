@@ -103,7 +103,7 @@ func netdFlags(opts *netdOptions) *flag.FlagSet {
 	fs.StringVar(&opts.serviceCIDR, "service-cidr", install.DefaultServiceCIDR, "cluster Service CIDR (REQUIRED so the proxy's ClusterIP VIP aliases are admitted)")
 	fs.IntVar(&opts.serviceUID, "service-uid", -1, "the _k3sm uid the daemon admits as a peer (default: look up _k3sm)")
 	fs.StringVar(&opts.meshKeyDir, "mesh-key-dir", install.MeshKeyDir, "root-only directory the mesh key resolver reads (empty disables ConfigureMesh)")
-	fs.StringVar(&opts.clusterCA, "cluster-ca", "", "the root-owned cluster CA certificate a managed update's signer must chain to, and the CA its Service and Pod informers accept the apiserver with")
+	fs.StringVar(&opts.clusterCA, "cluster-ca", "", "the root-owned cluster CA certificate a managed update's signer must chain to (empty refuses every managed update); as root, also the CA its Service and Pod informers accept the apiserver with, except that on an install's own flags they always use the installed root-only copy")
 	fs.StringVar(&opts.kubeconfig, "kubeconfig", "", "kubeconfig the privileged-port authorizer reads with: Services (VIP and ingress binds), and this node's Pods and EndpointSlices (relay binds on published vm pod addresses) — the control plane's admin kubeconfig on a server, the node credential the join wrote on a worker (empty denies every <1024 bind)")
 	fs.StringVar(&opts.dnsVIP, "dns-vip", dns.DefaultDNSVIP, "cluster DNS VIP the node resolver entry routes svc and the cluster domain to")
 	fs.StringVar(&opts.clusterDomain, "cluster-domain", dns.DefaultClusterDomain, "cluster DNS domain the node resolver entry registers as a match domain")
@@ -355,7 +355,10 @@ type authorizerKube struct {
 	kubeconfig string
 	// clusterCA is the root-owned cluster CA that decides which apiserver the
 	// informers accept; the kubeconfig then gives only the address and the
-	// credential. It is "" only for an account other than root that names no CA.
+	// credential. It is "" when there is no kubeconfig, and for an account other
+	// than root whose flags are not ones an install renders, which keeps the
+	// file's own trust whatever --cluster-ca names. Root with no CA to pin also
+	// leaves it "", but refuseUnpinned then builds no client.
 	clusterCA string
 	// readFile reads clusterCA with its owner and mode (readOwnedFile when nil).
 	readFile func(path string) (sudoKubeconfigFile, error)
@@ -733,10 +736,10 @@ func authorizerFailureReason(err error) (reason string, class authorizerFailureC
 const serviceInformerSyncTimeout = 10 * time.Second
 
 // startServiceInformer loads the kube source, builds a client, and hands off to
-// runServiceInformer. It returns a retryable error if the kubeconfig is
-// absent/unreadable, holds credentials that are not inline, a node's root-only
-// cluster CA is missing or unusable, the client can't be built, or the cache
-// doesn't sync in time.
+// runServiceInformer. It returns a retryable error if the kubeconfig is absent
+// or unreadable or holds credentials that are not inline, if a node's root-only
+// cluster CA is missing or unusable, if the client can't be built, or if the
+// cache doesn't sync in time.
 func startServiceInformer(ctx context.Context, kube authorizerKube) (corev1listers.ServiceLister, error) {
 	_, cs, err := kube.load()
 	if err != nil {
