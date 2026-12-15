@@ -374,10 +374,16 @@ fi
 # A lone clone without origin/main skips, saying so; a synced main checks nothing.
 echo "==> [k3sm] DCO sign-off (commits not on origin/main)"
 dco_signed() { # <author-email> <message>: exit 0 iff a Signed-off-by line names the email
+	# With pipefail, grep -q can close a pipe early and turn a match into SIGPIPE.
 	local so
-	so="$(grep -iE '^Signed-off-by: ' <<<"$2" || true)"
+	so="$(grep -iE '^Signed-off-by: ' <<<"$2")" || return 1
 	grep -qiF "<$1>" <<<"$so"
 }
+# Put the match before more trailers than fit in a pipe.
+dco_signed 'a@example.com' "$(awk 'BEGIN {
+	print "Signed-off-by: A <a@example.com>"
+	for (i = 0; i < 4096; i++) print "Signed-off-by: B <b@example.com>"
+}')" || { echo "FAIL: [k3sm] DCO self-test: early sign-off in a long message rejected"; exit 1; }
 dco_signed 'a+b@users.noreply.github.com' 'x
 
 Signed-off-by: A <a+b@users.noreply.github.com>' || { echo "FAIL: [k3sm] DCO self-test: a signed commit was rejected"; exit 1; }
@@ -390,7 +396,7 @@ Co-authored-by: A <a@example.com>' || { echo "FAIL: [k3sm] DCO self-test: an uns
 # exemption nobody reviews), and an entry that is malformed or whose commit is not
 # reachable from HEAD (stale) fails the stage, naming it.
 dco_exceptions_valid() { # <file> <rev>: exit 0 iff every entry is well formed and reachable from rev; prints each
-	local line re='^([0-9a-f]{40})[[:space:]]+(.{20,})$' skip='^[[:space:]]*(#.*)?$' bad=0
+	local line re='^([0-9a-f]{40})[[:space:]]+([^[:space:]].{18,}[^[:space:]])[[:space:]]*$' skip='^[[:space:]]*(#.*)?$' bad=0
 	[ -f "$1" ] || return 0
 	while IFS= read -r line || [ -n "$line" ]; do
 		[[ $line =~ $skip ]] && continue
@@ -406,11 +412,12 @@ dco_exceptions_valid() { # <file> <rev>: exit 0 iff every entry is well formed a
 	return "$bad"
 }
 dco_exempt() { # <file> <sha>: exit 0 iff the file lists the full sha
-	[ -f "$1" ] && awk -v s="$2" '$1 == s { found = 1; exit } END { exit !found }' "$1"
+	[ -f "$1" ] && awk -v s="$2" '"x" $1 == "x" s { found = 1; exit } END { exit !found }' "$1"
 }
 dco_check() { # <file> <range>: exit 0 iff every non-merge commit in range is signed off or listed; names each that is not
-	local sha bad=0
-	for sha in $(git rev-list --no-merges "$2"); do
+	local sha commits bad=0
+	commits="$(git rev-list --no-merges "$2")" || return 1
+	for sha in $commits; do
 		dco_exempt "$1" "$sha" && continue
 		dco_signed "$(git show -s --format='%ae' "$sha")" "$(git show -s --format='%B' "$sha")" \
 			|| { echo "    UNSIGNED: $(git show -s --format='%h %s' "$sha")"; bad=1; }
@@ -431,11 +438,13 @@ dco_fx="$(mktemp -d "${TMPDIR:-/tmp}/dco-exceptions.XXXXXX")"
 		&& git update-ref refs/heads/m "$m" && git update-ref refs/heads/ok "$s" && git update-ref refs/heads/bad "$u2" \
 		&& printf '# reviewed\n\n%s fixture: an unsigned commit kept on purpose\n' "$u1" >"$dco_fx/listed" \
 		&& printf '%s fixture: a commit no branch under test reaches\n' "$z" >"$dco_fx/stale" \
-		&& printf '%s short\n' "$u1" >"$dco_fx/malformed"
+		&& printf '%s short                    \n' "$u1" >"$dco_fx/malformed"
 ) >/dev/null 2>&1 || { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: could not build the exceptions fixture"; exit 1; }
 dco_fx_run() { (cd "$dco_fx/r" && export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null && "$@") >/dev/null 2>&1; }
 dco_fx_run dco_exceptions_valid "$dco_fx/listed" ok && dco_fx_run dco_check "$dco_fx/listed" m..ok \
 	|| { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: a listed commit was not skipped"; exit 1; }
+! dco_fx_run dco_check "$dco_fx/listed" m..missing \
+	|| { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: invalid range passed"; exit 1; }
 ! dco_fx_run dco_check "$dco_fx/listed" m..bad \
 	|| { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: an unlisted unsigned commit passed"; exit 1; }
 ! dco_fx_run dco_exceptions_valid "$dco_fx/stale" ok \
