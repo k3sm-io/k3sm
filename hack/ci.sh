@@ -424,11 +424,12 @@ dco_check() { # <file> <range>: exit 0 iff every non-merge commit in range is si
 	done
 	return "$bad"
 }
+dco_fixture_config() { export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null; }
 dco_fx="$(mktemp -d "${TMPDIR:-/tmp}/dco-exceptions.XXXXXX")"
 ( # hermetic fixture: m <- u1 (unsigned, listed) <- s (signed) = ok <- u2 (unsigned, unlisted) = bad; m <- z = off
 	mkdir "$dco_fx/r" && cd "$dco_fx/r" || exit 1
-	export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-		GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+	dco_fixture_config
+	export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 	git init -q . && t="$(git hash-object -t tree -w /dev/null)" \
 		&& m="$(git commit-tree -m m "$t")" \
 		&& u1="$(git commit-tree -p "$m" -m u1 "$t")" \
@@ -440,8 +441,8 @@ dco_fx="$(mktemp -d "${TMPDIR:-/tmp}/dco-exceptions.XXXXXX")"
 		&& printf '%s fixture: a commit no branch under test reaches\n' "$z" >"$dco_fx/stale" \
 		&& printf '%s short                    \n' "$u1" >"$dco_fx/malformed"
 ) >/dev/null 2>&1 || { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: could not build the exceptions fixture"; exit 1; }
-dco_fx_run() { (cd "$dco_fx/r" && export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null && "$@") >/dev/null 2>&1; }
-dco_fx_run dco_exceptions_valid "$dco_fx/listed" ok && dco_fx_run dco_check "$dco_fx/listed" m..ok \
+dco_fx_run() { (cd "$dco_fx/r" && dco_fixture_config && "$@") >/dev/null 2>&1; }
+{ dco_fx_run dco_exceptions_valid "$dco_fx/listed" ok && dco_fx_run dco_check "$dco_fx/listed" m..ok; } \
 	|| { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: a listed commit was not skipped"; exit 1; }
 ! dco_fx_run dco_check "$dco_fx/listed" m..missing \
 	|| { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: invalid range passed"; exit 1; }
