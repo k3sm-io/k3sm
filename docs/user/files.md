@@ -1,10 +1,10 @@
 # Files (beta)
 
 k3sm keeps state on your Mac for every Pod it runs: the Pod's own directory, the images it was
-started from, the data of its volumes, its logs. `k3sm files` shows where that space goes. It is
-a beta, and in this step it only reads: nothing is moved, changed or removed.
+started from, the data of its volumes, its logs. `k3sm files` shows where that space goes. Use `usage` and
+`orphans` to inspect it. Only `reclaim --yes` requests permanent removal.
 
-Both commands read the node's data root (`/var/lib/k3sm` on an installed node), which only root
+All three commands read the node's data root (`/var/lib/k3sm` on an installed node), which only root
 and the k3sm service user can read, so run them with `sudo`.
 
 ## Where the Space Goes
@@ -61,7 +61,7 @@ were not examined.
 |---|---|
 | `-o json` | one JSON document instead of the table |
 | `--data-root` | the data root to read (default `/var/lib/k3sm`) |
-| `--grace` | `orphans` only: how old an unlisted directory must be (default `1h`) |
+| `--grace` | minimum age for `orphans` and `reclaim` (default `1h`, also the minimum for reclaim) |
 | `--max-entries`, `--max-time` | bound the scan; a scan that hits a bound says so, and its sizes are lower bounds |
 | `--kubeconfig` | `orphans` only: the kubeconfig to list Pods with (default: the one `k3sm kubectl` uses) |
 
@@ -70,5 +70,27 @@ inside a Pod's directory is not counted.
 
 ## Removing Orphans
 
-Removal is not part of this step. It comes with `k3sm files reclaim` in a later beta step, which
-asks the node's runtime to remove each directory only after re-checking it.
+On an installed server, preview the candidates first.
+
+```sh
+sudo k3sm files reclaim
+sudo k3sm files reclaim -o json
+```
+
+The preview and the live run each perform a fresh scan. The set can change between runs.
+Reclaim uses the installed data root and the installed server's pinned cluster CA.
+It refuses a truncated scan, an incomplete Pod listing, or a listing with no local match
+when Pod directories exist. It skips incompletely measured directories and uses the
+kernel's directory status-change time for the grace period. This can give a shorter list
+than `orphans`, which uses modification time.
+
+**There is no undo.** To ask runtimed to remove eligible directories permanently, run
+`sudo k3sm files reclaim --yes`. Use `--max-count` (default 20), `--max-bytes`
+(default 10737418240, or 10 GiB) and `--max-time` (default 10 minutes) to limit a run.
+The byte count is the logical size of candidates, not a prediction of free space.
+
+The command repeats the scan and cluster listing for each candidate. It skips a changed
+directory. The runtime refuses a held Pod and checks directory identity again. An older
+runtime may leave everything in place. If a removal is unconfirmed, the directory might
+be partly empty. The command exits nonzero on a refusal or failure. Check the runtime
+logs and run the preview again before retrying.

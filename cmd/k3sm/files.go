@@ -31,25 +31,26 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"k3sm.io/runtimed/pkg/files"
 
+	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/provider/podlogs"
 )
 
-const filesUsage = `Usage: k3sm files <usage|orphans> [flags]   (beta)
+const filesUsage = `Usage: k3sm files <usage|orphans|reclaim> [flags]   (beta)
 
-Read-only views of the state k3sm keeps in this node's data root. Both read
-a directory only root and the k3sm service user can read, so run them with
-sudo. Neither removes anything; removal comes with 'k3sm files reclaim' in a
-later beta step.
+Run with sudo. Usage and orphans only read. Reclaim previews removals
+unless you supply --yes. There is no undo.
 
   usage     the data root split by class (pod-root, images, storage, logs,
             vm, other) with logical sizes and entry counts
   orphans   pod directories whose pod the cluster no longer has and that are
             older than --grace, with their age, size and whether their image
             reference record is still there
+  reclaim   preview eligible directories or ask runtimed to remove them with --yes
 
 Sizes are logical: a cloned or hard-linked file is counted in full each time,
 so the totals can exceed the space the volume uses.
@@ -87,11 +88,15 @@ type filesOptions struct {
 	maxEntries int64
 	maxTime    time.Duration
 	kubeconfig string
+	yes        bool
+	maxCount   int
+	maxBytes   int64
 }
 
 // filesEnv is what the files verbs touch, as seams so the verbs are tested
 // without root, a data root or a cluster.
 type filesEnv struct {
+	remove   func(context.Context, files.PodRoot) error
 	geteuid  func() int
 	scan     func(root string, opts files.Options) (files.Report, error)
 	listPods func(ctx context.Context, kubeconfig string) (map[string]bool, error)
@@ -101,6 +106,7 @@ type filesEnv struct {
 // realFilesEnv is the production wiring.
 func realFilesEnv() filesEnv {
 	return filesEnv{
+		remove:   reclaimPodRoot,
 		geteuid:  os.Geteuid,
 		scan:     files.Scan,
 		listPods: listClusterPodUIDs,
@@ -139,6 +145,8 @@ func runFilesWith(ctx context.Context, args []string, stdout, stderr io.Writer, 
 		return exitInternalError
 	}
 	switch o.verb {
+	case "reclaim":
+		return runReclaim(ctx, env, o, stdout, stderr)
 	case "usage":
 		rep, err := env.scan(o.dataRoot, o.scanOptions(true))
 		if err != nil {
@@ -183,23 +191,28 @@ func parseFilesArgs(args []string, errOut io.Writer) (filesOptions, error) {
 	fs.StringVar(&o.logsDir, "pod-logs-dir", o.logsDir, "usage: the container-log root counted as the logs class")
 	fs.StringVar(&o.output, "o", "", "json, for one document instead of the table")
 	fs.StringVar(&o.output, "output", "", "alias for -o")
-	fs.DurationVar(&o.grace, "grace", o.grace, "orphans: how old an unlisted pod directory must be to be reported")
+	fs.DurationVar(&o.grace, "grace", o.grace, "orphans and reclaim: minimum age (reclaim requires at least 1h)")
 	fs.Int64Var(&o.maxEntries, "max-entries", o.maxEntries, "stop the scan after this many entries and report it as truncated")
-	fs.DurationVar(&o.maxTime, "max-time", o.maxTime, "stop the scan after this long and report it as truncated")
+	fs.DurationVar(&o.maxTime, "max-time", o.maxTime, "scan time limit, or total time limit for reclaim")
 	fs.StringVar(&o.kubeconfig, "kubeconfig", "", "orphans: the kubeconfig to list pods with (default: the one k3sm kubectl uses)")
+	if len(args) > 0 && args[0] == "reclaim" {
+		fs.BoolVar(&o.yes, "yes", false, "permanently remove eligible directories through runtimed")
+		fs.IntVar(&o.maxCount, "max-count", 20, "maximum directories per run")
+		fs.Int64Var(&o.maxBytes, "max-bytes", 10<<30, "maximum logical bytes per run")
+	}
 	if len(args) == 0 {
 		fs.Usage()
-		return o, errors.New("missing subcommand (want: usage, orphans)")
+		return o, errors.New("missing subcommand (want: usage, orphans, reclaim)")
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
 		fs.Usage()
 		return o, flag.ErrHelp
-	case "usage", "orphans":
+	case "usage", "orphans", "reclaim":
 		o.verb = args[0]
 	default:
 		fs.Usage()
-		return o, fmt.Errorf("unknown subcommand %q (want: usage, orphans)", args[0])
+		return o, fmt.Errorf("unknown subcommand %q (want: usage, orphans, reclaim)", args[0])
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return o, err
@@ -209,6 +222,12 @@ func parseFilesArgs(args []string, errOut io.Writer) (filesOptions, error) {
 	}
 	if o.output != "" && o.output != "json" {
 		return o, fmt.Errorf("-o %q: want json", o.output)
+	}
+	if o.verb == "reclaim" {
+		if o.dataRoot != install.DefaultDataRoot || o.kubeconfig != "" || o.grace < files.ReclaimGrace || o.maxCount <= 0 || o.maxBytes <= 0 {
+			return o, errors.New("reclaim requires the installed root and cluster, at least one hour of grace and positive limits")
+		}
+		o.kubeconfig = executor.KubeconfigPath(executor.DefaultWorkDir)
 	}
 	if o.grace < 0 {
 		return o, fmt.Errorf("--grace %s: must not be negative", o.grace)
@@ -313,6 +332,7 @@ func writeFilesScanNotes(out io.Writer, truncated bool, reason string, crossDevi
 // orphanRow is one orphaned pod directory. It carries only the validated
 // UID and numbers: nothing read from inside a pod tree is ever printed.
 type orphanRow struct {
+	root          files.PodRoot
 	UID           string `json:"uid"`
 	AgeSeconds    int64  `json:"ageSeconds"`
 	Bytes         int64  `json:"bytes"`
@@ -366,6 +386,12 @@ func findOrphans(ctx context.Context, env filesEnv, o filesOptions) (orphanRepor
 	if rep.PodRootsNotExamined != "" {
 		return out, nil
 	}
+	if o.verb == "reclaim" && rep.Truncated {
+		return orphanReport{}, errors.New("incomplete scan")
+	}
+	if err := ctx.Err(); err != nil {
+		return orphanReport{}, err
+	}
 	live, err := env.listPods(ctx, o.kubeconfig)
 	if err != nil {
 		return orphanReport{}, fmt.Errorf("no complete pod listing, so no directory is reported: %w", err)
@@ -382,6 +408,18 @@ func findOrphans(ctx context.Context, env filesEnv, o filesOptions) (orphanRepor
 			return orphanReport{}, fmt.Errorf("the pod listing is empty, but %d pod directories here changed in the last %s: the kubeconfig points at another cluster or the API server is broken, so no directory is reported", recent, filesRecentUse)
 		}
 	}
+	if o.verb == "reclaim" {
+		matched := false
+		for _, p := range rep.PodRoots {
+			if live[p.UID] {
+				matched = true
+				break
+			}
+		}
+		if !matched && len(rep.PodRoots) > 0 {
+			return orphanReport{}, errors.New("no local pod directory matches the installed cluster")
+		}
+	}
 	out.PodRoots = len(rep.PodRoots)
 	out.ListedPods = len(live)
 	for _, p := range rep.PodRoots {
@@ -389,11 +427,18 @@ func findOrphans(ctx context.Context, env filesEnv, o filesOptions) (orphanRepor
 			continue
 		}
 		age := now.Sub(p.ModTime)
+		if o.verb == "reclaim" {
+			if p.Changed.IsZero() || !p.Complete || p.Bytes < 0 {
+				continue
+			}
+			age = now.Sub(p.Changed)
+		}
 		if age < o.grace {
 			out.WithinGrace++
 			continue
 		}
 		row := orphanRow{
+			root:          p,
 			UID:           p.UID,
 			AgeSeconds:    max(int64(age/time.Second), 0),
 			Bytes:         clampBytes(p.Bytes),
@@ -482,7 +527,17 @@ func yesNo(b bool) string {
 // listClusterPodUIDs lists every pod in the cluster through the CLI's
 // kubeconfig and returns their UIDs.
 func listClusterPodUIDs(ctx context.Context, kubeconfig string) (map[string]bool, error) {
-	cfg, err := cliRESTConfig("k3sm files orphans", kubeconfig)
+	var cfg *rest.Config
+	var err error
+	if kubeconfig == executor.KubeconfigPath(executor.DefaultWorkDir) {
+		role, _ := installedNodeCredential()
+		if role == install.RoleAgent {
+			return nil, errors.New("reclaim requires an installed server")
+		}
+		cfg, err = filesServerConfig(rootKubeSourcesFromEnv())
+	} else {
+		cfg, err = cliRESTConfig("k3sm files orphans", kubeconfig)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -492,6 +547,24 @@ func listClusterPodUIDs(ctx context.Context, kubeconfig string) (map[string]bool
 		return nil, err
 	}
 	return listAllPodUIDs(ctx, cs.CoreV1().Pods(metav1.NamespaceAll).List)
+}
+
+// filesServerConfig pins the installed cluster CA. There is no fallback to
+// an environment variable or a user context for a destructive operation.
+func filesServerConfig(root *rootKubeSources) (*rest.Config, error) {
+	if root == nil {
+		return nil, errFilesNeedRoot
+	}
+	path := executor.KubeconfigPath(executor.DefaultWorkDir)
+	f, err := root.readFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c, err := root.loadWorkDir(path, f)
+	if err != nil {
+		return nil, err
+	}
+	return c.restConfig()
 }
 
 // listAllPodUIDs follows a paged pod listing to its end. The first page is

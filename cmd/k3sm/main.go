@@ -59,7 +59,7 @@ Commands ("server", "agent", "node", "netd", "install", "uninstall", "stop", "st
   builder     manage the in-cluster buildkitd engine (builder up|down|delete|status|buildx)
   image       ingest, publish and reclaim this node's images (image load|import|push|pull|tag|untag|inspect|save|prune|ls|df|migrate)
   files       what the data root holds, by class, and the pod directories no pod owns
-              (files usage|orphans; beta, read-only, run as root via sudo)
+              (files usage|orphans|reclaim; beta, dry run by default, run as root via sudo)
   model       store models in the cluster registry as ModelPack OCI artifacts (model push|import|ls|rm)
   registry    mint the cluster registry's push token for any OCI tool, through your kubeconfig (registry token|login)
   kubectl     run the bundled kubectl against this cluster (KUBECONFIG preset); under sudo your own kubectl plugins do not run

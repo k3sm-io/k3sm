@@ -30,6 +30,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"k3sm.io/k3sm/pkg/executor"
+	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/runtimed/pkg/files"
 )
 
@@ -320,5 +322,115 @@ func TestFilesUsageSaturatesTotal(t *testing.T) {
 	}
 	if got := addSatBytes(math.MaxInt64, math.MaxInt64); got != math.MaxInt64 {
 		t.Errorf("addSatBytes = %d, want math.MaxInt64", got)
+	}
+}
+
+func TestFilesReclaimDryRunByDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		flags       []string
+		wantCalls   int
+		wantFailure bool
+	}{
+		{"preview", nil, 0, false},
+		{"confirmed", []string{"--yes"}, 1, false},
+		{"size cap", []string{"--yes", "--max-bytes=199"}, 0, false},
+		{"count cap", []string{"--yes", "--max-count=1"}, 1, false},
+		{"too young", []string{"--yes"}, 0, false},
+		{"reappeared", []string{"--yes"}, 0, true},
+		{"replaced", []string{"--yes"}, 0, true},
+		{"grew", []string{"--yes"}, 0, true},
+		{"truncated", []string{"--yes"}, 0, true},
+		{"incomplete", []string{"--yes"}, 0, false},
+		{"wrong cluster", []string{"--yes"}, 0, true},
+		{"refused", []string{"--yes"}, 1, true},
+		{"short grace", []string{"--yes", "--grace=1s"}, 0, true},
+		{"wrong root", []string{"--yes", "--data-root=/tmp"}, 0, true},
+		{"wrong config", []string{"--yes", "--kubeconfig=other"}, 0, true},
+		{"timeout", []string{"--yes"}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live := map[string]bool{uidListed: true}
+			env, scans := fakeFilesEnv(live, nil)
+			scan := env.scan
+			env.scan = func(root string, opts files.Options) (files.Report, error) {
+				rep, err := scan(root, opts)
+				p := &rep.PodRoots[1]
+				p.Changed = p.ModTime
+				switch tc.name {
+				case "too young":
+					p.Changed = filesTestNow
+				case "count cap":
+					rep.PodRoots[2].Changed = p.Changed
+				case "truncated":
+					rep.Truncated = true
+				case "incomplete":
+					p.Complete = false
+				case "wrong cluster":
+					delete(live, uidListed)
+					live["elsewhere"] = true
+				}
+				if *scans == 2 {
+					switch tc.name {
+					case "reappeared":
+						live[uidOld] = true
+					case "replaced":
+						p.Inode++
+					case "grew":
+						p.Bytes++
+					}
+				}
+				return rep, err
+			}
+			calls := 0
+			env.remove = func(ctx context.Context, p files.PodRoot) error {
+				calls++
+				if *scans != 2 || p.UID != uidOld || ctx.Err() != nil {
+					t.Fatal("missing fresh check")
+				}
+				if tc.name == "refused" {
+					return errors.New("private runtime details")
+				}
+				return nil
+			}
+			var out, stderr bytes.Buffer
+			args := append([]string{"reclaim", "-o", "json"}, tc.flags...)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.name == "timeout" {
+				cancel()
+			}
+			rc := runFilesWith(ctx, args, &out, &stderr, env)
+			if (rc != 0) != tc.wantFailure || calls != tc.wantCalls || strings.Contains(out.String()+stderr.String(), "private runtime details") {
+				t.Fatalf("rc=%d calls=%d out=%s err=%s", rc, calls, out.String(), stderr.String())
+			}
+			if tc.name == "preview" {
+				var m reclaimManifest
+				if err := json.Unmarshal(out.Bytes(), &m); err != nil || !m.DryRun || m.Bytes != 200 || len(m.Entries) != 1 || m.Entries[0].UID != uidOld || *scans != 1 {
+					t.Fatalf("manifest: %s", out.String())
+				}
+			}
+		})
+	}
+}
+
+func TestFilesReclaimPinsInstalledCA(t *testing.T) {
+	path := executor.KubeconfigPath(executor.DefaultWorkDir)
+	anchor := fixtureCA(t)
+	cfgs := map[string]sudoKubeconfigFile{
+		path:                       regular(299, 0600, kubeconfigWithUser("{token: inline-token}")),
+		install.AgentClusterCAPath: regular(0, 0644, string(anchor)),
+	}
+	root := fakeRootSources("alice", cfgs, nil)
+	cfg, err := filesServerConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(cfg.CAData, anchor) {
+		t.Fatal("client did not pin the root CA")
+	}
+	delete(cfgs, install.AgentClusterCAPath)
+	if _, err := filesServerConfig(root); err == nil {
+		t.Fatal("accepted missing CA")
 	}
 }
