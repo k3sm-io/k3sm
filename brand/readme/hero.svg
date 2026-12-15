@@ -75,13 +75,13 @@
     <text x="86" y="57" fill="#7d97ff" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.4">SINGLE-BINARY DISTRIBUTION  ·  GO</text>
     <text x="36" y="98" fill="#f3f4f6" font-family="Georgia, 'Times New Roman', serif" font-size="29" font-weight="700">k3sm distribution.</text>
     <text x="36" y="131" fill="#7d97ff" font-family="Georgia, 'Times New Roman', serif" font-size="29" font-weight="700">Control plane on Mac.</text>
-    <text x="36" y="159" fill="#9aa1a9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5">Embeds Kubernetes v1.37.1, Virtual Kubelet, MLX GPU, and kine.</text>
+    <text x="36" y="159" fill="#9aa1a9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5">Embeds Kubernetes, Virtual Kubelet, MLX GPU, and kine.</text>
     <text x="36" y="178" fill="#9aa1a9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5">Native arm64 Mach-O pods with opt-in linux/arm64 micro-VMs.</text>
 
     <g transform="translate(36, 196)">
       <rect x="0" y="0" width="160" height="24" rx="12" fill="#1a1d24" stroke="#23262c"/>
       <circle cx="14" cy="12" r="3.5" fill="#7d97ff"/>
-      <text x="25" y="16" fill="#f3f4f6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">Kubernetes v1.37.1</text>
+      <text x="25" y="16" fill="#f3f4f6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">Embedded Kubernetes</text>
       <rect x="170" y="0" width="112" height="24" rx="12" fill="#1a1d24" stroke="#23262c"/>
       <circle cx="184" cy="12" r="3.5" fill="#6f88fe"/>
       <text x="195" y="16" fill="#f3f4f6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">MLX GPU CRD</text>
@@ -116,7 +116,7 @@
       <rect x="16" y="120" width="264" height="26" rx="6" fill="#0a0b0d" stroke="#23262c"/>
       <circle class="mf-status-ring" cx="30" cy="133" r="3.2" fill="none" stroke="#4cc287" stroke-width="1.2"/>
       <circle cx="30" cy="133" r="3" fill="#4cc287"/>
-      <text x="41" y="137" fill="#9aa1a9" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10">latest v0.2.3 · hack/ci.sh</text>
+      <text x="41" y="137" fill="#9aa1a9" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10">hack/ci.sh gate</text>
     </g>
   </g>
   <rect x="0.5" y="0.5" width="859" height="237" rx="14" stroke="#23262c"/>

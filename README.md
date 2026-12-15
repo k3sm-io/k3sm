@@ -1,6 +1,6 @@
-<!-- markframe:start -->
+<!-- readme-header:start -->
 <p align="center">
-  <img src="./brand/readme/hero.svg" width="100%" alt="k3sm -- k3sm distribution. Control plane on Mac."/>
+  <img src="./brand/readme/hero.svg" width="100%" alt="k3sm: k3sm distribution. Control plane on Mac."/>
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 </p>
 
 ---
-<!-- markframe:end -->
+<!-- readme-header:end -->
 
 # k3sm
 

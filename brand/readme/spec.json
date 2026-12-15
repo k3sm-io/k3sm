@@ -35,12 +35,12 @@
     ],
     "headline_second_accent": "cyan",
     "subtitle": [
-      "Embeds Kubernetes v1.37.1, Virtual Kubelet, MLX GPU, and kine.",
+      "Embeds Kubernetes, Virtual Kubelet, MLX GPU, and kine.",
       "Native arm64 Mach-O pods with opt-in linux/arm64 micro-VMs."
     ],
     "chips": [
       {
-        "label": "Kubernetes v1.37.1",
+        "label": "Embedded Kubernetes",
         "accent": "cyan"
       },
       {
@@ -67,7 +67,7 @@
         "title": "PODS",
         "sub": "mach-o"
       },
-      "status": "latest v0.2.3 \u00b7 hack/ci.sh",
+      "status": "hack/ci.sh gate",
       "status_accent": "teal",
       "status_pulse": true
     },
