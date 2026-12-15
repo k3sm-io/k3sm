@@ -69,6 +69,8 @@ run on hardware, that is an added caveat: nobody has exercised it on real Macs y
 30. [Privacy](privacy.md) lists what the k3sm app's update check sends and what it still reveals.
 31. [Keys](keys.md) covers `k3sm keys`: key material kept encrypted at rest on a server, with
     versions, rotation, rollback and a master key you can change.
+32. [Files](files.md) covers `k3sm files usage` and `k3sm files orphans` (beta): where the data
+    root's space goes, and the Pod directories no Pod owns.
 
 ## Before You Build Anything Real
 

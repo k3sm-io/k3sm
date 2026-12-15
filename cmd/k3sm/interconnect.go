@@ -284,6 +284,25 @@ func runInterconnect(args []string) error {
 // interconnectClients builds the CLI's clients from kubeconfig ("" resolves
 // the way `k3sm kubectl` does).
 func interconnectClients(kubeconfig string) (kubernetes.Interface, dynamic.Interface, error) {
+	cfg, err := cliRESTConfig("k3sm interconnect", kubeconfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cs, dyn, nil
+}
+
+// cliRESTConfig is the REST config a CLI verb talks to the cluster with:
+// kubeconfig when named (checked first as root), else the file `k3sm kubectl`
+// would choose. verb names the command in a refusal.
+func cliRESTConfig(verb, kubeconfig string) (*rest.Config, error) {
 	var (
 		cfg *rest.Config
 		err error
@@ -299,7 +318,7 @@ func interconnectClients(kubeconfig string) (kubernetes.Interface, dynamic.Inter
 		cfg, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
 	default:
 		var kc kubectlConfig
-		kc, err = kubectlVerbConfig("k3sm interconnect", kubectlInputs{
+		kc, err = kubectlVerbConfig(verb, kubectlInputs{
 			workDirOverride: os.Getenv("K3SM_WORK_DIR"),
 			workDir:         workDirFromEnv(),
 			kubeconfigEnv:   os.Getenv("KUBECONFIG"),
@@ -309,7 +328,7 @@ func interconnectClients(kubeconfig string) (kubernetes.Interface, dynamic.Inter
 			root:            root,
 		}.withInstalledRole())
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if kc.checked != nil {
 			cfg, err = kc.checked.restConfig()
@@ -323,17 +342,9 @@ func interconnectClients(kubeconfig string) (kubernetes.Interface, dynamic.Inter
 			&clientcmd.ConfigOverrides{CurrentContext: kc.context}).ClientConfig()
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("load kubeconfig: %w", err)
+		return nil, fmt.Errorf("load kubeconfig: %w", err)
 	}
-	cs, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	dyn, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	return cs, dyn, nil
+	return cfg, nil
 }
 
 // runInterconnectWith is runInterconnect over injected clients.

@@ -1,0 +1,232 @@
+/*
+Copyright The k3sm Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	"k3sm.io/runtimed/pkg/files"
+)
+
+const (
+	uidListed = "0b1e6a2c-1111-4c3e-9a55-000000000001"
+	uidOld    = "0b1e6a2c-2222-4c3e-9a55-000000000002"
+	uidYoung  = "0b1e6a2c-3333-4c3e-9a55-000000000003"
+)
+
+var filesTestNow = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+// fakeFilesEnv is a root env over a fixed scan and listing.
+func fakeFilesEnv(live map[string]bool, listErr error) (filesEnv, *int) {
+	scans := 0
+	return filesEnv{
+		geteuid: func() int { return 0 },
+		scan: func(root string, _ files.Options) (files.Report, error) {
+			scans++
+			return files.Report{
+				Root: root,
+				Classes: []files.Usage{
+					{Class: files.ClassPodRoot, Bytes: 600, Entries: 9},
+					{Class: files.ClassImages, Bytes: 1000, Entries: 3},
+				},
+				PodRoots: []files.PodRoot{
+					{UID: uidListed, ModTime: filesTestNow.Add(-5 * time.Hour), Bytes: 100, Complete: true},
+					{UID: uidOld, ModTime: filesTestNow.Add(-2 * time.Hour), Bytes: 200, HasImagesJSON: true, Complete: true},
+					{UID: uidYoung, ModTime: filesTestNow.Add(-10 * time.Minute), Bytes: 300, Complete: true},
+				},
+			}, nil
+		},
+		listPods: func(context.Context, string) (map[string]bool, error) { return live, listErr },
+		now:      func() time.Time { return filesTestNow },
+	}, &scans
+}
+
+// TestFindOrphansKeepsListedAndYoung proves the three checks: a listed pod's
+// directory is kept, an unlisted one inside the grace is counted but not
+// reported, and only the unlisted one past the grace is an orphan.
+func TestFindOrphansKeepsListedAndYoung(t *testing.T) {
+	t.Parallel()
+	env, _ := fakeFilesEnv(map[string]bool{uidListed: true}, nil)
+	rep, err := findOrphans(context.Background(), env, defaultFilesOptions())
+	if err != nil {
+		t.Fatalf("findOrphans: %v", err)
+	}
+	if rep.Count != 1 || len(rep.Orphans) != 1 || rep.Orphans[0].UID != uidOld {
+		t.Fatalf("orphans = %+v, want only %s", rep.Orphans, uidOld)
+	}
+	o := rep.Orphans[0]
+	if o.AgeSeconds != int64((2*time.Hour)/time.Second) || o.Bytes != 200 || !o.HasImagesJSON {
+		t.Errorf("row = %+v, want age 2h, 200 bytes, images.json present", o)
+	}
+	if rep.WithinGrace != 1 || rep.Bytes != 200 || rep.PodRoots != 3 || rep.ListedPods != 1 {
+		t.Errorf("report = %+v, want one within grace, 200 bytes, 3 pod roots, 1 listed", rep)
+	}
+}
+
+// TestFindOrphansRefusesWithoutListing proves a failed listing reports no
+// directory at all.
+func TestFindOrphansRefusesWithoutListing(t *testing.T) {
+	t.Parallel()
+	env, _ := fakeFilesEnv(nil, errors.New("apiserver down"))
+	rep, err := findOrphans(context.Background(), env, defaultFilesOptions())
+	if err == nil || !strings.Contains(err.Error(), "no complete pod listing") {
+		t.Fatalf("findOrphans = %+v, %v; want a refusal", rep, err)
+	}
+	if rep.Count != 0 || len(rep.Orphans) != 0 {
+		t.Errorf("orphans = %+v, want none on a refusal", rep.Orphans)
+	}
+}
+
+// TestListAllPodUIDsFollowsContinue proves the listing is a quorum read that
+// follows every page, and that a page it cannot follow fails the listing.
+func TestListAllPodUIDsFollowsContinue(t *testing.T) {
+	t.Parallel()
+	pod := func(uid string) corev1.Pod { return corev1.Pod{ObjectMeta: metav1.ObjectMeta{UID: types.UID(uid)}} }
+
+	t.Run("two-pages", func(t *testing.T) {
+		t.Parallel()
+		var calls []metav1.ListOptions
+		list := func(_ context.Context, o metav1.ListOptions) (*corev1.PodList, error) {
+			calls = append(calls, o)
+			if o.Continue == "" {
+				return &corev1.PodList{ListMeta: metav1.ListMeta{Continue: "next"}, Items: []corev1.Pod{pod(uidListed)}}, nil
+			}
+			return &corev1.PodList{Items: []corev1.Pod{pod(uidOld)}}, nil
+		}
+		uids, err := listAllPodUIDs(context.Background(), list)
+		if err != nil {
+			t.Fatalf("listAllPodUIDs: %v", err)
+		}
+		if !uids[uidListed] || !uids[uidOld] || len(uids) != 2 {
+			t.Errorf("uids = %v, want both pages", uids)
+		}
+		if len(calls) != 2 || calls[0].ResourceVersion != "" || calls[1].Continue != "next" {
+			t.Errorf("calls = %+v, want a quorum first page then the continue token", calls)
+		}
+	})
+
+	t.Run("broken-continue", func(t *testing.T) {
+		t.Parallel()
+		list := func(_ context.Context, o metav1.ListOptions) (*corev1.PodList, error) {
+			if o.Continue == "" {
+				return &corev1.PodList{ListMeta: metav1.ListMeta{Continue: "next"}, Items: []corev1.Pod{pod(uidListed)}}, nil
+			}
+			return nil, errors.New("410 Gone: the continue token has expired")
+		}
+		if uids, err := listAllPodUIDs(context.Background(), list); err == nil || uids != nil {
+			t.Errorf("listAllPodUIDs = %v, %v; want an incomplete-listing error", uids, err)
+		}
+	})
+
+	t.Run("pod-without-uid", func(t *testing.T) {
+		t.Parallel()
+		list := func(context.Context, metav1.ListOptions) (*corev1.PodList, error) {
+			return &corev1.PodList{Items: []corev1.Pod{pod("")}}, nil
+		}
+		if _, err := listAllPodUIDs(context.Background(), list); err == nil {
+			t.Error("listAllPodUIDs accepted a pod without a UID")
+		}
+	})
+}
+
+// TestRunFilesRefusesWithoutRoot proves both verbs refuse an account that
+// cannot read the data root, before any scan, naming sudo.
+func TestRunFilesRefusesWithoutRoot(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"usage", "orphans"} {
+		env, scans := fakeFilesEnv(nil, nil)
+		env.geteuid = func() int { return 501 }
+		var out, errOut bytes.Buffer
+		code := runFilesWith(context.Background(), []string{verb}, &out, &errOut, env)
+		if code == 0 || *scans != 0 || !strings.Contains(errOut.String(), "sudo k3sm files "+verb) {
+			t.Errorf("%s: code %d, scans %d, stderr %q; want a refusal naming sudo and no scan", verb, code, *scans, errOut.String())
+		}
+	}
+}
+
+// TestRunFilesOutputs proves the two verbs' text and JSON carry the numbers
+// and validated UIDs, and that orphans names the old directory only.
+func TestRunFilesOutputs(t *testing.T) {
+	t.Parallel()
+	env, _ := fakeFilesEnv(map[string]bool{uidListed: true}, nil)
+
+	var out, errOut bytes.Buffer
+	if code := runFilesWith(context.Background(), []string{"usage", "-o", "json", "--data-root", "/d"}, &out, &errOut, env); code != 0 {
+		t.Fatalf("usage: code %d, stderr %q", code, errOut.String())
+	}
+	var u filesUsageReport
+	if err := json.Unmarshal(out.Bytes(), &u); err != nil {
+		t.Fatalf("usage json: %v (%q)", err, out.String())
+	}
+	if u.Root != "/d" || u.TotalBytes != 1600 || u.PodRoots != 3 {
+		t.Errorf("usage = %+v, want root /d, 1600 bytes, 3 pod roots", u)
+	}
+
+	out.Reset()
+	if code := runFilesWith(context.Background(), []string{"orphans"}, &out, &errOut, env); code != 0 {
+		t.Fatalf("orphans: code %d, stderr %q", code, errOut.String())
+	}
+	text := out.String()
+	if !strings.Contains(text, uidOld) || strings.Contains(text, uidListed) || strings.Contains(text, uidYoung) {
+		t.Errorf("orphans text = %q, want only %s", text, uidOld)
+	}
+	if !strings.Contains(text, "nothing was removed") {
+		t.Errorf("orphans text = %q, want it to say nothing was removed", text)
+	}
+}
+
+// TestCheckFilesOrphans proves the doctor row warns on orphans and never
+// fails.
+func TestCheckFilesOrphans(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		seam func(context.Context) (int, error)
+		want doctorStatus
+	}{
+		{"unprobed", nil, statusSkip},
+		{"not-root", func(context.Context) (int, error) { return 0, errFilesNeedRoot }, statusSkip},
+		{"error", func(context.Context) (int, error) { return 0, errors.New("apiserver down") }, statusWarn},
+		{"orphans", func(context.Context) (int, error) { return 3, nil }, statusWarn},
+		{"none", func(context.Context) (int, error) { return 0, nil }, statusPass},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := checkFilesOrphans(doctorEnv{filesOrphans: tc.seam})
+			if r.name != "files-orphans" || r.status != tc.want {
+				t.Errorf("row = %+v, want files-orphans %s", r, tc.want)
+			}
+			if r.status == statusFail {
+				t.Error("the row failed doctor")
+			}
+			if tc.name == "orphans" && !strings.Contains(r.remedy, "sudo k3sm files orphans") {
+				t.Errorf("remedy = %q, want it to name sudo k3sm files orphans", r.remedy)
+			}
+		})
+	}
+}
