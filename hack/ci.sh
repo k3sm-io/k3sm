@@ -384,12 +384,70 @@ Signed-off-by: A <a+b@users.noreply.github.com>' || { echo "FAIL: [k3sm] DCO sel
 ! dco_signed 'a@example.com' 'x
 
 Co-authored-by: A <a@example.com>' || { echo "FAIL: [k3sm] DCO self-test: an unsigned commit passed"; exit 1; }
+# hack/dco-exceptions is the reviewed list of commits the check skips, one per line:
+# "<full 40-hex sha> <reason of at least 20 characters>"; blank lines and # comments are
+# allowed. Every entry is printed as EXEMPT on every run (an exemption nobody sees is an
+# exemption nobody reviews), and an entry that is malformed or whose commit is not
+# reachable from HEAD (stale) fails the stage, naming it.
+dco_exceptions_valid() { # <file> <rev>: exit 0 iff every entry is well formed and reachable from rev; prints each
+	local line re='^([0-9a-f]{40})[[:space:]]+(.{20,})$' skip='^[[:space:]]*(#.*)?$' bad=0
+	[ -f "$1" ] || return 0
+	while IFS= read -r line || [ -n "$line" ]; do
+		[[ $line =~ $skip ]] && continue
+		if ! [[ $line =~ $re ]]; then
+			echo "    MALFORMED: $line"; bad=1
+		elif ! git cat-file -e "${BASH_REMATCH[1]}^{commit}" 2>/dev/null \
+			|| ! git merge-base --is-ancestor "${BASH_REMATCH[1]}" "$2" 2>/dev/null; then
+			echo "    STALE: ${BASH_REMATCH[1]} is not reachable from $2"; bad=1
+		else
+			echo "    EXEMPT: $(git rev-parse --short "${BASH_REMATCH[1]}") ${BASH_REMATCH[2]}"
+		fi
+	done <"$1"
+	return "$bad"
+}
+dco_exempt() { # <file> <sha>: exit 0 iff the file lists the full sha
+	[ -f "$1" ] && awk -v s="$2" '$1 == s { found = 1; exit } END { exit !found }' "$1"
+}
+dco_check() { # <file> <range>: exit 0 iff every non-merge commit in range is signed off or listed; names each that is not
+	local sha bad=0
+	for sha in $(git rev-list --no-merges "$2"); do
+		dco_exempt "$1" "$sha" && continue
+		dco_signed "$(git show -s --format='%ae' "$sha")" "$(git show -s --format='%B' "$sha")" \
+			|| { echo "    UNSIGNED: $(git show -s --format='%h %s' "$sha")"; bad=1; }
+	done
+	return "$bad"
+}
+dco_fx="$(mktemp -d "${TMPDIR:-/tmp}/dco-exceptions.XXXXXX")"
+( # hermetic fixture: m <- u1 (unsigned, listed) <- s (signed) = ok <- u2 (unsigned, unlisted) = bad; m <- z = off
+	mkdir "$dco_fx/r" && cd "$dco_fx/r" || exit 1
+	export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+		GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+	git init -q . && t="$(git hash-object -t tree -w /dev/null)" \
+		&& m="$(git commit-tree -m m "$t")" \
+		&& u1="$(git commit-tree -p "$m" -m u1 "$t")" \
+		&& s="$(printf 's\n\nSigned-off-by: t <t@example.com>\n' | git commit-tree -p "$u1" "$t")" \
+		&& u2="$(git commit-tree -p "$s" -m u2 "$t")" \
+		&& z="$(git commit-tree -p "$m" -m z "$t")" \
+		&& git update-ref refs/heads/m "$m" && git update-ref refs/heads/ok "$s" && git update-ref refs/heads/bad "$u2" \
+		&& printf '# reviewed\n\n%s fixture: an unsigned commit kept on purpose\n' "$u1" >"$dco_fx/listed" \
+		&& printf '%s fixture: a commit no branch under test reaches\n' "$z" >"$dco_fx/stale" \
+		&& printf '%s short\n' "$u1" >"$dco_fx/malformed"
+) >/dev/null 2>&1 || { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: could not build the exceptions fixture"; exit 1; }
+dco_fx_run() { (cd "$dco_fx/r" && export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null && "$@") >/dev/null 2>&1; }
+dco_fx_run dco_exceptions_valid "$dco_fx/listed" ok && dco_fx_run dco_check "$dco_fx/listed" m..ok \
+	|| { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: a listed commit was not skipped"; exit 1; }
+! dco_fx_run dco_check "$dco_fx/listed" m..bad \
+	|| { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: an unlisted unsigned commit passed"; exit 1; }
+! dco_fx_run dco_exceptions_valid "$dco_fx/stale" ok \
+	|| { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: a stale exception passed"; exit 1; }
+! dco_fx_run dco_exceptions_valid "$dco_fx/malformed" ok \
+	|| { rm -rf "$dco_fx"; echo "FAIL: [k3sm] DCO self-test: a malformed exception passed"; exit 1; }
+rm -rf "$dco_fx"
+dco_exceptions_valid hack/dco-exceptions HEAD \
+	|| { echo "FAIL: [k3sm] fix or remove the hack/dco-exceptions entries above"; exit 1; }
 if git rev-parse --verify -q origin/main >/dev/null 2>&1; then
 	dco_bad=0
-	for sha in $(git rev-list --no-merges origin/main..HEAD); do
-		dco_signed "$(git show -s --format='%ae' "$sha")" "$(git show -s --format='%B' "$sha")" \
-			|| { echo "    UNSIGNED: $(git show -s --format='%h %s' "$sha")"; dco_bad=1; }
-	done
+	dco_check hack/dco-exceptions origin/main..HEAD || dco_bad=1
 	[ "$dco_bad" = 0 ] || { echo "FAIL: [k3sm] sign off the commits above: git commit -s (see CONTRIBUTING.md)"; exit 1; }
 	echo "    sign-off OK ($(git rev-list --no-merges --count origin/main..HEAD) new commit(s))"
 else
