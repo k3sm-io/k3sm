@@ -168,6 +168,10 @@ type doctorEnv struct {
 	// runs that dropped lines or keys, oldest first. A nil seam leaves the
 	// row unprobed.
 	keystoreLossyRuns func(context.Context) ([]keystore.MaintenanceRun, error)
+	// filesOrphans is the orphans report by the same path as
+	// `k3sm files orphans` (findOrphans). errFilesNeedRoot is an account
+	// that cannot read the data root. A nil seam leaves the row unprobed.
+	filesOrphans func(context.Context) (orphanReport, error)
 	// interconnect is the interconnect section's seams (doctorinterconnect.go).
 	// Nil leaves the section out of the report.
 	interconnect *interconnectEnv
@@ -196,7 +200,43 @@ func doctorChecks() []doctorCheck {
 		{"keystore-maintenance", checkKeystoreMaintenance},
 		{"keystore-maintenance-runs", checkKeystoreLossyRuns},
 		{"keystore-user-scope", checkKeystoreUserScope},
+		{"files-orphans", checkFilesOrphans},
 	}
+}
+
+// doctorFilesTimeout bounds the orphans row: the scan's own time bound and
+// the pod listing together.
+const doctorFilesTimeout = 2 * time.Minute
+
+// checkFilesOrphans reports how many pod directories no pod owns, from the
+// same scan and listing as `k3sm files orphans`. It never fails doctor: a
+// count above zero is a WARN naming the command that lists them, and a scan
+// or listing that cannot run is a WARN or a SKIP. It removes nothing.
+func checkFilesOrphans(env doctorEnv) checkResult {
+	const (
+		name   = "files-orphans"
+		remedy = "sudo k3sm files orphans   # lists them; nothing is removed"
+	)
+	if env.filesOrphans == nil {
+		return checkResult{name: name, status: statusSkip, detail: "not probed"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), doctorFilesTimeout)
+	defer cancel()
+	rep, err := env.filesOrphans(ctx)
+	n := rep.Count
+	switch {
+	case errors.Is(err, errFilesNeedRoot):
+		return checkResult{name: name, status: statusSkip, detail: "orphaned pod directories: not counted, " + errFilesNeedRoot.Error(), remedy: "sudo k3sm doctor"}
+	case errors.Is(err, fs.ErrNotExist):
+		return checkResult{name: name, status: statusSkip, detail: "orphaned pod directories: no data root on this Mac"}
+	case err != nil:
+		return checkResult{name: name, status: statusWarn, detail: fmt.Sprintf("orphaned pod directories: could not be counted: %v", err), remedy: remedy}
+	case rep.PodRootsNotExamined != "":
+		return checkResult{name: name, status: statusWarn, detail: fmt.Sprintf("pod roots not examined (%s), so orphaned pod directories were not counted", rep.PodRootsNotExamined), remedy: remedy}
+	case n > 0:
+		return checkResult{name: name, status: statusWarn, detail: fmt.Sprintf("%d pod directories whose pod the cluster no longer has are older than %s and still hold data (beta)", n, filesDefaultGrace), remedy: remedy}
+	}
+	return checkResult{name: name, status: statusPass, detail: "no orphaned pod directories (beta)"}
 }
 
 // checkKeystoreLogs is the keystore's append-only files row: the flag and
@@ -1229,6 +1269,15 @@ func realDoctorEnv(workDir string) doctorEnv {
 		serverPlistHasKeystoreSocket: installedPlistHasSockets,
 		keystoreLossyRuns: func(ctx context.Context) ([]keystore.MaintenanceRun, error) {
 			return keystore.New(keystoreLayout(workDir)).LossyMaintenanceRuns(ctx)
+		},
+		filesOrphans: func(ctx context.Context) (orphanReport, error) {
+			env := realFilesEnv()
+			if env.geteuid() != 0 {
+				return orphanReport{}, errFilesNeedRoot
+			}
+			o := defaultFilesOptions()
+			o.maxTime = doctorFilesTimeout / 2
+			return findOrphans(ctx, env, o)
 		},
 		interconnect: realInterconnectEnv(),
 	}
