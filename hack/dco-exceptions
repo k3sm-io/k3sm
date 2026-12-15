@@ -1,0 +1,2 @@
+# Reviewed DCO exceptions: "<full sha> <reason>", read by the DCO stage of hack/ci.sh.
+dcab6e17538eaafbfb974e42ed8cb59e13af3607 host squash authored under the contributor's account email; the body carries the contributor's Signed-off-by under their GitHub noreply address
