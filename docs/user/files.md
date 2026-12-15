@@ -46,7 +46,14 @@ record (`images.json`) is still there. A directory without one was most likely h
 earlier delete. Only UIDs and numbers are printed, never a name read from inside a Pod's
 directory.
 
-`k3sm doctor` runs the same check and warns when the count is above zero.
+`orphans` refuses, and lists nothing, when the cluster's Pod listing is empty while Pod
+directories on this Mac changed in the last 24 hours: that means the kubeconfig points at another
+cluster or the API server is broken. If the Pods directory itself cannot be read (it is on another
+volume, for example), `orphans` says the Pod directories were not examined and exits non-zero
+instead of reporting none.
+
+`k3sm doctor` runs the same check and warns when the count is above zero or the Pod directories
+were not examined.
 
 ## Options
 

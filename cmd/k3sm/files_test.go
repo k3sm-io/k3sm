@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -205,14 +206,17 @@ func TestCheckFilesOrphans(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
-		seam func(context.Context) (int, error)
+		seam func(context.Context) (orphanReport, error)
 		want doctorStatus
 	}{
 		{"unprobed", nil, statusSkip},
-		{"not-root", func(context.Context) (int, error) { return 0, errFilesNeedRoot }, statusSkip},
-		{"error", func(context.Context) (int, error) { return 0, errors.New("apiserver down") }, statusWarn},
-		{"orphans", func(context.Context) (int, error) { return 3, nil }, statusWarn},
-		{"none", func(context.Context) (int, error) { return 0, nil }, statusPass},
+		{"not-root", func(context.Context) (orphanReport, error) { return orphanReport{}, errFilesNeedRoot }, statusSkip},
+		{"error", func(context.Context) (orphanReport, error) { return orphanReport{}, errors.New("apiserver down") }, statusWarn},
+		{"orphans", func(context.Context) (orphanReport, error) { return orphanReport{Count: 3}, nil }, statusWarn},
+		{"not-examined", func(context.Context) (orphanReport, error) {
+			return orphanReport{PodRootsNotExamined: "the pods root is on another device"}, nil
+		}, statusWarn},
+		{"none", func(context.Context) (orphanReport, error) { return orphanReport{}, nil }, statusPass},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -224,9 +228,97 @@ func TestCheckFilesOrphans(t *testing.T) {
 			if r.status == statusFail {
 				t.Error("the row failed doctor")
 			}
+			if tc.name == "not-examined" && !strings.Contains(r.detail, "pod roots not examined") {
+				t.Errorf("detail = %q, want it to say pod roots not examined", r.detail)
+			}
 			if tc.name == "orphans" && !strings.Contains(r.remedy, "sudo k3sm files orphans") {
 				t.Errorf("remedy = %q, want it to name sudo k3sm files orphans", r.remedy)
 			}
 		})
+	}
+}
+
+// TestFindOrphansRefusesEmptyListingBesideRecentPods proves an empty pod
+// listing next to pod directories used in the last day is refused, while an
+// empty listing beside only old directories is believed.
+func TestFindOrphansRefusesEmptyListingBesideRecentPods(t *testing.T) {
+	t.Parallel()
+	env, _ := fakeFilesEnv(map[string]bool{}, nil)
+	rep, err := findOrphans(context.Background(), env, defaultFilesOptions())
+	if err == nil || !strings.Contains(err.Error(), "pod listing is empty") || rep.Count != 0 {
+		t.Fatalf("findOrphans = %+v, %v; want a refusal naming the empty listing", rep, err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := runFilesWith(context.Background(), []string{"orphans"}, &out, &errOut, env); code == 0 || out.Len() != 0 ||
+		!strings.Contains(errOut.String(), "pod listing is empty") {
+		t.Errorf("orphans: code %d, stdout %q, stderr %q; want a refusal with nothing reported", code, out.String(), errOut.String())
+	}
+
+	old := env.scan
+	env.scan = func(root string, o files.Options) (files.Report, error) {
+		r, err := old(root, o)
+		r.PodRoots = r.PodRoots[:1] // only the 5-hour-old one
+		r.PodRoots[0].ModTime = filesTestNow.Add(-48 * time.Hour)
+		return r, err
+	}
+	rep, err = findOrphans(context.Background(), env, defaultFilesOptions())
+	if err != nil || rep.Count != 1 {
+		t.Errorf("findOrphans = %+v, %v; want the old directory reported", rep, err)
+	}
+}
+
+// TestFindOrphansPodRootsNotExamined proves a pods root the scan could not
+// list is reported as not examined, with no rows, no listing, and a non-zero
+// exit, instead of as no orphans.
+func TestFindOrphansPodRootsNotExamined(t *testing.T) {
+	t.Parallel()
+	env, _ := fakeFilesEnv(map[string]bool{uidListed: true}, nil)
+	listed := false
+	env.listPods = func(context.Context, string) (map[string]bool, error) {
+		listed = true
+		return nil, nil
+	}
+	env.scan = func(root string, _ files.Options) (files.Report, error) {
+		return files.Report{Root: root, PodRootsNotExamined: "the pods root is on another device"}, nil
+	}
+	rep, err := findOrphans(context.Background(), env, defaultFilesOptions())
+	if err != nil || rep.PodRootsNotExamined == "" || rep.Count != 0 || listed {
+		t.Fatalf("findOrphans = %+v, %v (listed %v); want not examined, no listing", rep, err, listed)
+	}
+	var out, errOut bytes.Buffer
+	code := runFilesWith(context.Background(), []string{"orphans"}, &out, &errOut, env)
+	if code == 0 || !strings.Contains(out.String(), "pod roots not examined") || strings.Contains(out.String(), "0 orphaned") {
+		t.Errorf("orphans: code %d, stdout %q; want a non-zero exit saying pod roots were not examined", code, out.String())
+	}
+}
+
+// TestFilesUsageSaturatesTotal proves the usage total saturates instead of
+// wrapping and that no byte count in the JSON is negative.
+func TestFilesUsageSaturatesTotal(t *testing.T) {
+	t.Parallel()
+	rep := files.Report{Root: "/d", Classes: []files.Usage{
+		{Class: files.ClassPodRoot, Bytes: math.MaxInt64 - 1},
+		{Class: files.ClassImages, Bytes: math.MaxInt64 - 1},
+		{Class: files.ClassOther, Bytes: -7},
+	}}
+	var out bytes.Buffer
+	if err := writeFilesUsage(&out, rep, "json"); err != nil {
+		t.Fatalf("writeFilesUsage: %v", err)
+	}
+	var u filesUsageReport
+	if err := json.Unmarshal(out.Bytes(), &u); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	if u.TotalBytes != math.MaxInt64 {
+		t.Errorf("totalBytes = %d, want math.MaxInt64", u.TotalBytes)
+	}
+	for _, c := range u.Classes {
+		if c.Bytes < 0 {
+			t.Errorf("class %s bytes = %d, want never negative", c.Class, c.Bytes)
+		}
+	}
+	if got := addSatBytes(math.MaxInt64, math.MaxInt64); got != math.MaxInt64 {
+		t.Errorf("addSatBytes = %d, want math.MaxInt64", got)
 	}
 }

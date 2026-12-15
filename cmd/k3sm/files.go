@@ -23,6 +23,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"text/tabwriter"
 	"time"
@@ -67,6 +68,9 @@ const (
 	filesMaxListPages = 10000
 	// filesAPITimeout bounds each request of the pod listing.
 	filesAPITimeout = 30 * time.Second
+	// filesRecentUse is how recently a pod directory must have changed for
+	// an empty pod listing beside it to be refused.
+	filesRecentUse = 24 * time.Hour
 )
 
 // errFilesNeedRoot is a files scan asked for by an account that cannot read
@@ -157,6 +161,11 @@ func runFilesWith(ctx context.Context, args []string, stdout, stderr io.Writer, 
 			fmt.Fprintln(stderr, "k3sm files orphans:", err)
 			return exitInternalError
 		}
+		if rep.PodRootsNotExamined != "" {
+			// No count is an answer here, so the exit code says so too.
+			fmt.Fprintf(stderr, "k3sm files orphans: pod roots not examined: %s\n", rep.PodRootsNotExamined)
+			return exitInternalError
+		}
 		return 0
 	}
 }
@@ -230,6 +239,9 @@ type filesUsageReport struct {
 	Unreadable      int           `json:"unreadable"`
 	Truncated       bool          `json:"truncated"`
 	TruncatedReason string        `json:"truncatedReason,omitempty"`
+	// PodRootsNotExamined is the scan's reason the pods root was not
+	// listed; PodRoots is then not a count.
+	PodRootsNotExamined string `json:"podRootsNotExamined,omitempty"`
 }
 
 // writeFilesUsage prints the class table, or its JSON.
@@ -243,9 +255,14 @@ func writeFilesUsage(out io.Writer, rep files.Report, output string) error {
 		Unreadable:      rep.Unreadable,
 		Truncated:       rep.Truncated,
 		TruncatedReason: rep.TruncatedReason,
+
+		PodRootsNotExamined: rep.PodRootsNotExamined,
 	}
-	for _, c := range rep.Classes {
-		doc.TotalBytes += c.Bytes
+	doc.Classes = make([]files.Usage, len(rep.Classes))
+	for i, c := range rep.Classes {
+		c.Bytes = clampBytes(c.Bytes)
+		doc.Classes[i] = c
+		doc.TotalBytes = addSatBytes(doc.TotalBytes, c.Bytes)
 	}
 	if output == "json" {
 		return writeFilesJSON(out, doc)
@@ -253,7 +270,7 @@ func writeFilesUsage(out io.Writer, rep files.Report, output string) error {
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "CLASS\tSIZE\tENTRIES")
 	var entries int64
-	for _, c := range rep.Classes {
+	for _, c := range doc.Classes {
 		fmt.Fprintf(tw, "%s\t%s\t%d\n", c.Class, humanBytes(nonNegative(c.Bytes)), c.Entries)
 		entries += c.Entries
 	}
@@ -261,7 +278,11 @@ func writeFilesUsage(out io.Writer, rep files.Report, output string) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\ndata root %s: %d pod directories", rep.Root, len(rep.PodRoots))
+	if rep.PodRootsNotExamined != "" {
+		fmt.Fprintf(out, "\ndata root %s: pod roots not examined (%s)", rep.Root, rep.PodRootsNotExamined)
+	} else {
+		fmt.Fprintf(out, "\ndata root %s: %d pod directories", rep.Root, len(rep.PodRoots))
+	}
 	if rep.Skipped > 0 {
 		fmt.Fprintf(out, ", %d other names under the pods root not counted as pods", rep.Skipped)
 	}
@@ -313,33 +334,56 @@ type orphanReport struct {
 	TruncatedReason string      `json:"truncatedReason,omitempty"`
 	CrossDevice     int         `json:"crossDevice"`
 	Unreadable      int         `json:"unreadable"`
+	// PodRootsNotExamined is set, with the scan's reason, when the pods
+	// root could not be listed. Count is then not an answer: nothing was
+	// compared and nothing is reported.
+	PodRootsNotExamined string `json:"podRootsNotExamined,omitempty"`
 }
 
 // findOrphans is the orphans decision, shared by the verb and doctor. A pod
 // directory is reported when it is on disk (the scan runs first), absent
 // from a complete pod listing taken after the scan, and older than the
-// grace. A listing that fails or cannot be completed reports nothing.
+// grace. A listing that fails or cannot be completed reports nothing, and so
+// does an empty listing beside pod directories used in the last day, which
+// means the listing came from the wrong cluster or a broken API server. A
+// pods root the scan could not list is returned as not examined, with no
+// rows.
 func findOrphans(ctx context.Context, env filesEnv, o filesOptions) (orphanReport, error) {
 	rep, err := env.scan(o.dataRoot, o.scanOptions(false))
 	if err != nil {
 		return orphanReport{}, err
+	}
+	out := orphanReport{
+		Root:                rep.Root,
+		GraceSeconds:        int64(o.grace / time.Second),
+		Orphans:             []orphanRow{},
+		Truncated:           rep.Truncated,
+		TruncatedReason:     rep.TruncatedReason,
+		CrossDevice:         rep.CrossDevice,
+		Unreadable:          rep.Unreadable,
+		PodRootsNotExamined: rep.PodRootsNotExamined,
+	}
+	if rep.PodRootsNotExamined != "" {
+		return out, nil
 	}
 	live, err := env.listPods(ctx, o.kubeconfig)
 	if err != nil {
 		return orphanReport{}, fmt.Errorf("no complete pod listing, so no directory is reported: %w", err)
 	}
 	now := env.now()
-	out := orphanReport{
-		Root:            rep.Root,
-		GraceSeconds:    int64(o.grace / time.Second),
-		PodRoots:        len(rep.PodRoots),
-		ListedPods:      len(live),
-		Orphans:         []orphanRow{},
-		Truncated:       rep.Truncated,
-		TruncatedReason: rep.TruncatedReason,
-		CrossDevice:     rep.CrossDevice,
-		Unreadable:      rep.Unreadable,
+	if len(live) == 0 {
+		recent := 0
+		for _, p := range rep.PodRoots {
+			if now.Sub(p.ModTime) < filesRecentUse {
+				recent++
+			}
+		}
+		if recent > 0 {
+			return orphanReport{}, fmt.Errorf("the pod listing is empty, but %d pod directories here changed in the last %s: the kubeconfig points at another cluster or the API server is broken, so no directory is reported", recent, filesRecentUse)
+		}
 	}
+	out.PodRoots = len(rep.PodRoots)
+	out.ListedPods = len(live)
 	for _, p := range rep.PodRoots {
 		if live[p.UID] {
 			continue
@@ -349,14 +393,15 @@ func findOrphans(ctx context.Context, env filesEnv, o filesOptions) (orphanRepor
 			out.WithinGrace++
 			continue
 		}
-		out.Orphans = append(out.Orphans, orphanRow{
+		row := orphanRow{
 			UID:           p.UID,
-			AgeSeconds:    int64(age / time.Second),
-			Bytes:         p.Bytes,
+			AgeSeconds:    max(int64(age/time.Second), 0),
+			Bytes:         clampBytes(p.Bytes),
 			HasImagesJSON: p.HasImagesJSON,
 			Complete:      p.Complete,
-		})
-		out.Bytes += p.Bytes
+		}
+		out.Orphans = append(out.Orphans, row)
+		out.Bytes = addSatBytes(out.Bytes, row.Bytes)
 	}
 	out.Count = len(out.Orphans)
 	return out, nil
@@ -366,6 +411,10 @@ func findOrphans(ctx context.Context, env filesEnv, o filesOptions) (orphanRepor
 func writeFilesOrphans(out io.Writer, rep orphanReport, output string) error {
 	if output == "json" {
 		return writeFilesJSON(out, rep)
+	}
+	if rep.PodRootsNotExamined != "" {
+		fmt.Fprintf(out, "pod roots not examined in %s (%s): no orphan count, nothing was removed\n", rep.Root, rep.PodRootsNotExamined)
+		return writeFilesScanNotes(out, rep.Truncated, rep.TruncatedReason, rep.CrossDevice, rep.Unreadable)
 	}
 	if rep.Count > 0 {
 		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
@@ -400,6 +449,19 @@ func writeFilesJSON(out io.Writer, v any) error {
 	_, err = fmt.Fprintln(out, string(b))
 	return err
 }
+
+// addSatBytes adds two byte counts, saturating at math.MaxInt64 instead of
+// wrapping; a negative operand counts as zero, so the sum is never negative.
+func addSatBytes(a, b int64) int64 {
+	a, b = clampBytes(a), clampBytes(b)
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
+// clampBytes keeps a byte count from going negative in any output.
+func clampBytes(n int64) int64 { return max(n, 0) }
 
 // nonNegative converts a byte count for humanBytes.
 func nonNegative(n int64) uint64 {
