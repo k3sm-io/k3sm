@@ -33,6 +33,11 @@ builds:
       # CGO=1 is required by runtimed's darwin-SPI imports (the durable reason);
       # it is NOT for kine — kine goes pure-Go under the modern-stack reset.
       - CGO_ENABLED=1
+      # No development build tag reaches this build: these switch off a GOFLAGS the
+      # caller exported and one stored with `go env -w`. hack/release/flag-check.sh
+      # --config requires both, and refuses a tag anywhere in this file.
+      - GOENV=off
+      - GOFLAGS=
     # Target the pkg/version vars. goreleaser's default -X main.version
     # no-ops here (there is no main.version symbol → it would render "dev").
     # -trimpath keeps absolute build paths off a CGO=1 binary, so two builds of
@@ -62,6 +67,8 @@ builds:
       # Stage k3sm-netd as a renamed copy of the built single Mach-O so the
       # archive can include it without a second (non-existent) build.
       post:
+        # Refuse a binary built with a tag, or carrying a development flag.
+        - hack/release/flag-check.sh "{{ .Path }}"
         - cp "{{ .Path }}" "{{ dir .Path }}/k3sm-netd"
 
 archives:

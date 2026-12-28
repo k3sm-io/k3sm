@@ -4,6 +4,10 @@
 #
 #   hack/ci.sh [--tier fast|full] [--edited <file>]
 #              [--packages <file> [--base <sha>]] [--dry-run]
+#   hack/ci.sh --flags-self-test
+#
+# --flags-self-test runs only the development-flag stage of the release scripts
+# (hack/release/flag-check.sh --self-test) and records no gate result.
 #
 # --tier picks how the test stage applies hack/quarantine.txt: full (the default)
 # reds on every failing test; fast excuses a listed flake outside the packages the
@@ -27,11 +31,15 @@ cd "$(dirname "$0")/.."   # repo root
 
 usage() {
 	echo "usage: hack/ci.sh [--tier fast|full] [--edited <file>] [--packages <file> [--base <sha>]] [--dry-run]" >&2
+	echo "       hack/ci.sh --flags-self-test" >&2
 	exit 2
 }
 test_tier=full
 edited_file=""
 pkg_file="" pkg_file_set=0 diff_base="" dry_run=0
+if [ $# -eq 1 ] && [ "$1" = --flags-self-test ]; then
+	exec hack/release/flag-check.sh --self-test
+fi
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--tier) [ $# -ge 2 ] || usage; test_tier="$2"; shift 2 ;;
@@ -348,6 +356,10 @@ if grep -qx "module k3sm.io/k3sm" go.mod 2>/dev/null; then
 	# pins, records and refusals, hermetically. The build itself is operator-run.
 	echo "==> [k3sm] metrics-server image recipe (self-test)"
 	hack/images/metrics-server/selftest.sh
+	# Development flags stay out of a release: the refusals of the three release
+	# scripts, the scrubbed build environment, and real flagged and clean builds.
+	echo "==> [k3sm] release development flags (self-test)"
+	hack/release/flag-check.sh --self-test
 	# The release publisher's hermetic self-test (refusals, promote check,
 	# the final-release disk-image requirement). set -e reads its exit code.
 	echo "==> [k3sm] release publish (self-test)"

@@ -12,6 +12,12 @@
 #   <tree>       a tree staged by `hack/release/stage.sh <tree> --release`, which
 #                carries the PAYLOAD-SHA256 manifest naming every file in it.
 #
+# Before any of the steps below it refuses (dev-flag, exit 2) a tree in which any
+# file carries a development flag's canary string, or a main k3sm owns was built
+# with a build tag, or a Mach-O's build info cannot be read (it needs go on PATH
+# for that): hack/release/lib/devflags.sh. The staging checks are not relied on,
+# because this script can be run by hand on any staged tree.
+#
 # What it does, in order:
 #   1. Takes the file list from the tree's PAYLOAD-SHA256 manifest and keeps the
 #      Mach-Os among them (file(1)). Signing only what the manifest names keeps
@@ -110,6 +116,15 @@ fi
 TREE="$(cd "$TREE" && pwd)"
 MANIFEST="$TREE/PAYLOAD-SHA256"
 [ -f "$MANIFEST" ] || die "$TREE has no PAYLOAD-SHA256; stage it with hack/release/stage.sh --release first"
+
+# ---- no development flag, before any signature -----------------------------------
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=hack/release/lib/devflags.sh disable=SC1091
+. "$HERE/lib/devflags.sh" || die "cannot read $HERE/lib/devflags.sh"
+if ! problems="$(GO=go devflag_problems "$TREE")"; then
+	printf '%s\n' "$problems" >&2
+	refuse dev-flag "$TREE carries a development flag, or cannot be checked for one (above); nothing was signed."
+fi
 
 # ---- the Mach-Os, inside out ----------------------------------------------------
 # Manifest lines are `<sha256>  <relpath>` after `#` comment lines. Each Mach-O

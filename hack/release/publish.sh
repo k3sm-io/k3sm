@@ -17,6 +17,7 @@
 #   hack/release/publish.sh --plan <tag>
 #   hack/release/publish.sh --self-test
 #   hack/release/publish.sh --self-test-index
+#   hack/release/publish.sh --self-test-flags
 #
 # Three ways to run it. With neither phase flag it is the one-shot,
 # tarball-only release: steps 0 to 8 below in one run. A release that also
@@ -64,6 +65,8 @@
 #                 every signing, notary, keychain and GitHub tool replaced by a
 #                 fake on PATH (no network, no credentials, no keychain)
 #   --self-test-index  the release index cases of --self-test alone
+#   --self-test-flags  the development-flag cases of --self-test alone, sign.sh's
+#                 included
 #
 # The flow, each step refusing to continue on any failure:
 #   0. the k3sm worktree is clean and the tag's commit is HEAD, so what is
@@ -87,7 +90,10 @@
 #      the tarball's SHA-256 against the one step 5 checked (the seal's under
 #      --upload), the disk image copy and its alias against the hash taken
 #      at its checks, the release index copy and any alias likewise, and the
-#      checksums file against all of them; then
+#      checksums file against all of them; the tarball is extracted once more and
+#      refused (dev-flag) if any file carries a development flag's canary string
+#      or a main k3sm owns was built with a build tag
+#      (hack/release/lib/devflags.sh); then
 #      gh release create <tag> --draft --verify-tag with those assets
 #      (--prerelease for an -rc.N tag)
 #   7. read the draft back (gh release view --json) and check it: still a draft,
@@ -229,6 +235,9 @@ refuse() {
 }
 die() { echo "publish: $*" >&2; exit 1; }
 
+# shellcheck source=hack/release/lib/devflags.sh disable=SC1091
+. "$HERE/lib/devflags.sh"
+
 # valid_version <tag>: pkg/version.CanonicalTag's grammar, the one
 # pkg/version/testdata/release-tags.txt holds every reader to. A wider one would let a
 # run publish a tag such as rc.01 that the channel then refuses, stranding a signed
@@ -329,6 +338,21 @@ tarball_problems() {
 	tree_manifest_problems "$x" "$manifest" LICENSE NOTICE || rc=1
 	rm -rf "$x"
 	tarball_member_problems "$tarball" "$manifest" || rc=1
+	return "$rc"
+}
+
+# tarball_flag_problems <tarball>: devflag_problems over what the tarball holds,
+# extracted into a private directory: the bytes that ship, not the tree they came from.
+tarball_flag_problems() {
+	local x rc=0
+	x="$(mktemp -d)" || return 1
+	chmod 700 "$x"
+	if tar -xzf "$1" -C "$x" 2>/dev/null; then
+		GO=go devflag_problems "$x" || rc=1
+	else
+		echo "    cannot extract $1"; rc=1
+	fi
+	rm -rf "$x"
 	return "$rc"
 }
 
@@ -573,6 +597,10 @@ upload() {
 	if ! problems="$(checksums_problems "$tag" "$dir" "$isha" "$xsha")"; then
 		printf '%s\n' "$problems" >&2
 		refuse checksums "the checksums file or the assets directory changed after the checks; nothing was uploaded."
+	fi
+	if ! problems="$(tarball_flag_problems "$dir/$base.tar.gz")"; then
+		printf '%s\n' "$problems" >&2
+		refuse dev-flag "the tarball carries a development flag, or cannot be checked for one; nothing was uploaded."
 	fi
 	while IFS= read -r n; do names+=("$(asset_path "$dir" "$tag" "$n")"); done < <(expected_assets "$tag" "$dir")
 	[ "${#names[@]}" -eq "$count" ] || die "expected $count assets in $dir, the checksums file names ${#names[@]}"
@@ -929,6 +957,9 @@ check_index_name() {
 # and print the fields a release must match, key=value, in order. A function so
 # the self-test can count its calls.
 index_fields() {
+	# The decoder is built here, so no tag or module setting of the caller's reaches it.
+	local -x GOENV=off
+	local -x GOFLAGS='' GOPROXY='' GOSUMDB='' GONOSUMDB='' GONOPROXY='' GOPRIVATE='' GOINSECURE=''
 	if [ "$(index_decoder "$2")" = candidate ]; then
 		(cd "$REPO_ROOT" && go run ./hack/release/indexcheck candidate "$2" "$1")
 	else
@@ -1215,6 +1246,12 @@ mk_payload() {
 	mkdir -p "$d/cp-payload"
 	printf 'k3sm binary\n' >"$d/k3sm"
 	printf 'apiserver binary\n' >"$d/cp-payload/kube-apiserver"
+	mk_manifest "$d"
+}
+
+# mk_manifest <tree>: its PAYLOAD-SHA256, in the tree and beside it
+mk_manifest() {
+	local d="$1"
 	{
 		echo "# go1.0 (fixture)"
 		(cd "$d" && find . -type f ! -name PAYLOAD-SHA256 | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done)
@@ -1731,6 +1768,126 @@ self_test_index() {
 	fi
 	echo "publish index self-test: all passed"
 }
+# Run sign.sh on a pty that answers every prompt with $1, so /dev/tty opens
+# and the typed Team ID is controlled. The feeder repeats the line until
+# script(1) exits, because input written before the pty is set up is lost.
+on_pty() {
+	local answer="$1"; shift
+	{
+		local i=0
+		while [ "$i" -lt 100 ]; do
+			printf '%s\n' "$answer" || break
+			perl -e 'select(undef, undef, undef, 0.1)'
+			i=$((i + 1))
+		done
+	} 2>/dev/null | script -q /dev/null "$@" 2>&1 | tr -d '\r'
+	return "${PIPESTATUS[1]}"
+}
+
+# dev_flag_cases: a tree or tarball that carries a development flag stops before the
+# first codesign call and before the draft, and a clean one goes on. Reads the
+# caller's T, FPATH, log, repo, tag, TEAM, ID, sign and attended. The binaries are
+# fixtures (lib/devflags.sh), read back by a fixture go command.
+dev_flag_cases() {
+	local dtag="k3sm_""flag_publish_selftest" canary="${DEVFLAG_CANARY_PREFIX}publish_selftest:v1" F="$T/flags" kind want d
+	echo "development flags"
+	devflag_fixture_go "$F/bin/go"
+	printf 'notes\n' >"$F/notes.md"
+	local sign_check
+	# shellcheck disable=SC2016 # expanded by the shell that runs it
+	sign_check="$(echo 'set -euo pipefail; TREE="$1"'
+		sed -n '/^refuse() {$/,/^}$/p; /^# ---- no development flag, before any signature/,/^# ---- the Mach-Os, inside out/p' "$sign"
+		echo 'echo CHECK-PASSED')"
+	for kind in clean tagged canary; do
+		d="$F/$kind/tree"
+		case "$kind" in
+		clean) devflag_fixture_bin "$d/k3sm" k3sm.io/k3sm/cmd/k3sm ;;
+		tagged) devflag_fixture_bin "$d/k3sm" k3sm.io/k3sm/cmd/k3sm "$dtag" ;;
+		canary) devflag_fixture_bin "$d/k3sm" k3sm.io/k3sm/cmd/k3sm "" "$canary" ;;
+		esac
+		# An upstream binary that records tags of its own is no reason to refuse.
+		devflag_fixture_bin "$d/cp-payload/kubectl" k8s.io/kubernetes/cmd/kubectl providerless
+		mk_manifest "$d"
+		case "$kind" in tagged) want="was built with -tags=$dtag" ;; *) want="carries a development flag's canary" ;; esac
+
+		(PATH="$FPATH" package_assets "$d" "$tag" "$d.assets") >/dev/null 2>&1
+		: >"$log"; rm -f "$T/uploaded"
+		rc=0
+		out="$( (PATH="$F/bin:$FPATH" FAKE_GH_UPLOADED="$T/uploaded" FAKE_GH_CREATE_OK=1 FAKE_GH_EDIT_OK=1 \
+			upload "$tag" "$repo" "$F/notes.md" "$d.assets" "$d" "$(sha256_of "$d.assets/$(asset_base "$tag").tar.gz")") 2>&1)" || rc=$?
+		if [ "$kind" = clean ]; then
+			if [ "$rc" -eq 0 ] && grep -q '^gh release edit .* --draft=false' "$log"; then ok "control: publish uploads a clean tarball"; else
+				bad "publish, clean tarball (rc=$rc)"; printf '%s\n' "$out" | sed 's/^/       /'
+			fi
+		elif [ "$rc" -eq 2 ] && grep -q "REFUSE: dev-flag" <<<"$out" && grep -qF -- "$want" <<<"$out" && [ ! -s "$log" ]; then
+			ok "publish refuses a $kind tarball before any gh call"
+		else
+			bad "publish, $kind tarball (rc=$rc, log: $(tr '\n' ';' <"$log"))"; printf '%s\n' "$out" | sed 's/^/       /'
+		fi
+
+		# sign.sh's check itself, its own lines run alone: nothing that asks for the
+		# operator and nothing that signs is in them, so this runs everywhere.
+		rc=0
+		out="$(PATH="$F/bin:$FPATH" bash -c "$sign_check" "$sign" "$d" 2>&1)" || rc=$?
+		if [ "$kind" = clean ]; then
+			if [ "$rc" -eq 0 ] && [ "$out" = CHECK-PASSED ]; then ok "control: sign.sh's check passes a clean tree"; else
+				bad "sign.sh's check, clean tree (rc=$rc)"; printf '%s\n' "$out" | sed 's/^/       /'
+			fi
+		elif [ "$rc" -eq 2 ] && grep -q "REFUSE: dev-flag" <<<"$out" && grep -qF -- "$want" <<<"$out"; then
+			ok "sign.sh's check refuses a $kind tree"
+		else
+			bad "sign.sh's check, $kind tree (rc=$rc)"; printf '%s\n' "$out" | sed 's/^/       /'
+		fi
+
+		# The whole script goes past its own refusal here, so attended only.
+		if [ "$attended" != 1 ]; then skip_attended "sign.sh over a $kind tree"; continue; fi
+		: >"$log"
+		rc=0; out="$(on_pty "$TEAM" env PATH="$F/bin:$FPATH" bash "$sign" --identity "$ID" --team-id "$TEAM" "$d")" || rc=$?
+		if [ "$kind" = clean ]; then
+			if grep -q '^codesign --force --sign' "$log" && ! grep -q "REFUSE" <<<"$out"; then ok "control: sign.sh takes a clean tree to codesign"; else
+				bad "sign.sh, clean tree (rc=$rc)"; printf '%s\n' "$out" | sed 's/^/       /'
+			fi
+		elif [ "$rc" -eq 2 ] && grep -q "REFUSE: dev-flag" <<<"$out" && grep -qF -- "$want" <<<"$out" && [ ! -s "$log" ]; then
+			ok "sign.sh refuses a $kind tree before any codesign call"
+		else
+			bad "sign.sh, $kind tree (rc=$rc, log: $(tr '\n' ';' <"$log"))"; printf '%s\n' "$out" | sed 's/^/       /'
+		fi
+	done
+	: >"$log"
+	# What holds everywhere: the check sits before the first codesign call in sign.sh.
+	local check_line codesign_line
+	# shellcheck disable=SC2016 # a literal line of sign.sh, not an expansion
+	check_line="$(grep -n '^if ! problems=.*devflag_problems "\$TREE"' "$sign" | cut -d: -f1)"
+	codesign_line="$(grep -nE '^[^#]*codesign --' "$sign" | sed -n 1p | cut -d: -f1)"
+	if [ -n "$check_line" ] && [ -n "$codesign_line" ] && [ "$check_line" -lt "$codesign_line" ]; then
+		ok "sign.sh checks for development flags before its first codesign call"
+	else
+		bad "sign.sh check order (check=$check_line codesign=$codesign_line)"
+	fi
+}
+
+# self_test_flags: the development-flag cases alone, on their own fixtures.
+self_test_flags() {
+	local fails=0 passes=0 skips=0 T log out rc sign="$HERE/sign.sh" tag=v0.3.0 repo=example/k3sm TEAM=ABCDE12345 attended=0
+	local ID="Developer ID Application: Example (ABCDE12345)"
+	if [ -z "${CLAUDECODE+x}" ] && [ -z "${K3SM_AUTO+x}" ]; then attended=1; fi
+	T="$(mktemp -d)"
+	SELFTEST_TMP="$T"
+	trap 'rm -rf "$SELFTEST_TMP"' EXIT
+	log="$T/tool.log"
+	ok() { echo "  ok   $1"; passes=$((passes + 1)); }
+	bad() { echo "  FAIL $1"; fails=$((fails + 1)); }
+	skip_attended() { echo "  SKIP (attended only): $1"; skips=$((skips + 1)); }
+	selftest_write_fakes "$T"
+	export FAKE_TOOL_LOG="$log"
+	local FPATH="$T/fakes:$PATH"
+	dev_flag_cases
+	unset -f ok bad skip_attended
+	unset FAKE_TOOL_LOG
+	echo
+	echo "publish flags self-test: $passes passed, $fails failed, $skips skipped (attended only)"
+	[ "$fails" -eq 0 ]
+}
 self_test() {
 	local fails=0 passes=0 skips=0 T log out rc sign="$HERE/sign.sh" tag=v0.3.0 repo=example/k3sm
 	# A case that gets PAST a refusal runs only when this self-test was itself
@@ -1752,21 +1909,6 @@ self_test() {
 	export FAKE_TOOL_LOG="$log"
 	local FPATH="$T/fakes:$PATH"
 
-	# Run sign.sh on a pty that answers every prompt with $1, so /dev/tty opens
-	# and the typed Team ID is controlled. The feeder repeats the line until
-	# script(1) exits, because input written before the pty is set up is lost.
-	on_pty() {
-		local answer="$1"; shift
-		{
-			local i=0
-			while [ "$i" -lt 100 ]; do
-				printf '%s\n' "$answer" || break
-				perl -e 'select(undef, undef, undef, 0.1)'
-				i=$((i + 1))
-			done
-		} 2>/dev/null | script -q /dev/null "$@" 2>&1 | tr -d '\r'
-		return "${PIPESTATUS[1]}"
-	}
 	# Run a command in a new session with no controlling terminal.
 	no_tty() { perl -MPOSIX -e 'my $p = fork; if ($p) { waitpid($p, 0); exit($? >> 8) } POSIX::setsid(); exec @ARGV' "$@" </dev/null 2>&1; }
 
@@ -2066,6 +2208,8 @@ self_test() {
 		bad "failed create (rc=$rc, log: $(tr '\n' ';' <"$log"))"
 	fi
 	: >"$log"
+
+	dev_flag_cases
 
 	# ---- the two phases: the seal, --upload, and the disk image ----
 	echo "two phases: the seal, --upload and the disk image"
@@ -2493,7 +2637,7 @@ EOF
 		echo "  skip shellcheck (not installed)"
 	fi
 
-	unset -f ok bad skip_attended on_pty no_tty expect_refusal draft_json promote_case package_case ent_case gitf bind_case upload_case \
+	unset -f ok bad skip_attended no_tty expect_refusal draft_json promote_case package_case ent_case gitf bind_case upload_case \
 		install_case rc_root_case between between_body swap_tarball change_image promote_seal_case
 	unset FAKE_TOOL_LOG
 	echo
@@ -2516,6 +2660,11 @@ fi
 if [ "$#" -eq 2 ] && [ "$1" = "--plan" ]; then
 	publish_plan "$2"
 	exit 0
+fi
+
+if [ "$#" -eq 1 ] && [ "$1" = "--self-test-flags" ]; then
+	self_test_flags
+	exit $?
 fi
 
 # ---- the refusal: before any argument -------------------------------------------

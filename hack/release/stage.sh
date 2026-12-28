@@ -74,7 +74,9 @@
 #                    records and equals the executor's DefaultKubeVersion
 #                    (kube_marker_problems). Signing any of
 #                    this with a Developer ID is the attended signing pipeline's
-#                    job, never this script's. Without --release (the default)
+#                    job, never this script's. The whole of release staging runs
+#                    under an emptied environment (see "The release environment").
+#                    Without --release (the default)
 #                    staging is the ad-hoc lab staging, with the same
 #                    control-plane binaries (see "The control-plane binaries").
 #   --cp-build <dir> with --release: the output directory of
@@ -118,6 +120,17 @@
 # effective uid and not writable by group or other. The build
 # stamp's lines are recorded in UPSTREAM-DIGESTS' note and in PAYLOAD-SHA256's
 # comments.
+#
+# The release environment. With --release this script first runs itself again under
+# release_scrubbed (hack/release/lib/devflags.sh): `env -i`, a private HOME, Go
+# caches and TMPDIR, and GOENV=off, so neither an exported GOFLAGS nor one stored
+# with `go env -w` reaches any build here, the payload's included. It then refuses
+# unless the environment and the go command's effective settings are the expected
+# ones. Only `k3sm payload` gets the operator's HOME back, for the gh login it
+# downloads with; GOENV=off and the private Go caches still apply to it. Before the
+# first signature, and again under --verify-release, a tree is refused when any file
+# holds a development flag's canary string or a main k3sm owns was built with a tag.
+# A lab stage and --verify-only make neither check, so a flagged lab build works.
 #
 # Staging scans every staged Go child with govulncheck (-mode=binary, the version
 # hack/ci.sh pins) after the payload is final and before signing: a finding whose
@@ -183,6 +196,20 @@ CS_RUNTIME=$((0x10000))
 CS_ADHOC=$((0x2))
 
 die() { echo "stage: $*" >&2; exit 1; }
+
+# The release environment and the development-flag check.
+# shellcheck source=hack/release/lib/devflags.sh disable=SC1091
+. "$HERE/lib/devflags.sh"
+
+# refuse_dev_flags <tree>: stop when the tree carries a development flag.
+refuse_dev_flags() {
+	local problems
+	echo "==> verify no development flag: no canary string, no tag on a main k3sm owns"
+	if ! problems="$(devflag_problems "$1")"; then
+		printf '%s\n' "$problems" >&2
+		die "development flag: $1 is not a release build, or cannot be checked for one (above)"
+	fi
+}
 
 # ---- the Mach-O walk ----------------------------------------------------------
 # ONE walk for every check that is "per Mach-O": the set comes from file(1)
@@ -1273,24 +1300,11 @@ cp-payload/newchild"
 # three this script builds (the k3sm binary, the exec shim and the VM host), the four
 # control-plane binaries build-cp.sh builds, and the four children `k3sm payload`
 # builds (kine, the etcd wrapper, etcdutl, helm). A main added to staging is
-# added here, or staging refuses the tree.
-SHIPPED_MAINS="k3sm.io/k3sm/cmd/k3sm
-k3sm.io/runtimed/cmd/k3sm-execshim
-k3sm.io/runtimed/cmd/k3sm-vmhost
-k8s.io/kubernetes/cmd/kube-apiserver
-k8s.io/kubernetes/cmd/kube-scheduler
-k8s.io/kubernetes/cmd/kube-controller-manager
-k8s.io/kubernetes/cmd/kubectl
-github.com/k3s-io/kine
-k3sm.io/etcd-child
-go.etcd.io/etcd/etcdutl/v3
-helm.sh/helm/v4/cmd/helm"
-
-# The Mach-Os that are not Go binaries, by path relative to the tree: the two clang
-# DYLD interposers. Every other Mach-O must carry Go build info. A binary named
-# here gets only the byte scan, not the build-info check.
-NON_GO_MACHOS="libk3sm_pathrebase_shim.dylib
-libk3sm_getaddrinfo_shim.dylib"
+# added to OWN_MAINS or UPSTREAM_MAINS in lib/devflags.sh, which also holds
+# NON_GO_MACHOS, or staging refuses the tree. A binary NON_GO_MACHOS names gets
+# only the byte scan, not the build-info check.
+SHIPPED_MAINS="$OWN_MAINS
+$UPSTREAM_MAINS"
 
 # The only files that may be neither a Mach-O nor in NON_GO_MACHOS, by path
 # relative to the tree, each a plain-text file: the payload manifest and the
@@ -2099,7 +2113,7 @@ FAILCP
 	# build-cp.sh there); a fake go answers the toolchain assert.
 	local tree="$tmp/tree" fbin="$tmp/fake-go-bin" e2e="$tmp/e2e-builds"
 	mkdir -p "$tree/hack/release/lib" "$tree/hack/lib" "$tree/pkg/executor" "$tree/pkg/helmchart" "$tree/internal/childreq" "$fbin"
-	cp "$self" "$tree/hack/release/stage.sh" && cp "$HERE/lib/gochild.sh" "$tree/hack/release/lib/" && cp "$REPO_ROOT/hack/lib/govulncheck.sh" "$tree/hack/lib/"
+	cp "$self" "$tree/hack/release/stage.sh" && cp "$HERE/lib/gochild.sh" "$HERE/lib/devflags.sh" "$tree/hack/release/lib/" && cp "$REPO_ROOT/hack/lib/govulncheck.sh" "$tree/hack/lib/"
 	cp "$REPO_ROOT/pkg/executor/executor.go" "$REPO_ROOT/pkg/executor/setup.go" "$REPO_ROOT/pkg/executor/etcdstage.go" "$tree/pkg/executor/"
 	cp "$REPO_ROOT/pkg/helmchart/pin.go" "$tree/pkg/helmchart/"
 	cp "$REPO_ROOT/internal/childreq/childreq.go" "$tree/internal/childreq/"
@@ -2348,6 +2362,7 @@ REWRITE_MANIFEST=""
 SELF_TEST=0
 LDFLAGS=""
 OUT=""
+STAGE_ARGS=("$@")
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -2380,6 +2395,23 @@ if [ "$PRINT_PINNED" = 1 ]; then
 	exit 0
 fi
 [ -z "$CP_BUILD" ] || [ "$RELEASE" = 1 ] || die "--cp-build is only meaningful with --release"
+
+# The release environment (see the header). The marker only says which pass this is:
+# release_env_problems is what decides, so a caller who presets it gains nothing.
+if [ "$RELEASE" = 1 ]; then
+	if [ "${K3SM_STAGE_SCRUBBED:-}" != 1 ]; then
+		scrub_dir="$(mktemp -d -t k3sm-release-env)" || die "--release: cannot create a private work directory"
+		trap 'cleanup_dir "$scrub_dir"' EXIT
+		scrub_rc=0
+		release_scrubbed "$scrub_dir" env K3SM_STAGE_SCRUBBED=1 "K3SM_STAGE_OPERATOR_HOME=${HOME:-}" \
+			bash "$HERE/stage.sh" "${STAGE_ARGS[@]}" || scrub_rc=$?
+		exit "$scrub_rc"
+	fi
+	if ! env_problems="$(release_env_problems K3SM_STAGE_SCRUBBED K3SM_STAGE_OPERATOR_HOME)"; then
+		printf '%s\n' "$env_problems" >&2
+		die "--release: refusing to build in this environment (above)"
+	fi
+fi
 
 if [ -n "$VERIFY_RELEASE" ]; then
 	valid_team "$VERIFY_RELEASE" || die "--verify-release: '$VERIFY_RELEASE' is not a 10-character Team ID"
@@ -2553,6 +2585,7 @@ if [ -n "$VERIFY_RELEASE" ]; then
 	tree_shape_problems "$OUT" || die "$OUT is not a plain tree of regular files"
 	echo "==> verify the Developer ID signature on every Mach-O"
 	verify_release_signatures "$OUT" "$VERIFY_RELEASE" || die "a Mach-O under $OUT fails the release signature policy (above)"
+	refuse_dev_flags "$OUT"
 	verify_tree
 	echo "==> verify $MANIFEST_NAME against the tree"
 	verify_manifest "$OUT" || die "the payload manifest does not match $OUT (run --rewrite-manifest after signing)"
@@ -2639,7 +2672,10 @@ if [ "$STUB_PAYLOAD" = 1 ]; then
 else
 	echo "==> stage cp-payload (pinned download + digest verify; kine, etcd, etcdutl and helm built from pinned source)"
 	payload_log="$(mktemp -t k3sm-payload)"
-	if ! "$BIN" payload "$PAYLOAD_DIR" 2>&1 | tee "$payload_log"; then
+	payload_cmd=("$BIN" payload "$PAYLOAD_DIR")
+	# In release staging HOME is the private one, where gh has no login.
+	[ "$RELEASE" = 0 ] || [ -z "${K3SM_STAGE_OPERATOR_HOME:-}" ] || payload_cmd=(env "HOME=$K3SM_STAGE_OPERATOR_HOME" "${payload_cmd[@]}")
+	if ! "${payload_cmd[@]}" 2>&1 | tee "$payload_log"; then
 		missing="$(needs_network_modules <"$payload_log")"
 		rm -f "$payload_log"
 		if [ -n "$missing" ]; then
@@ -2690,6 +2726,7 @@ if [ "$RELEASE" = 1 ]; then
 		die "--release: the staged $KUBE_MARKER_FILE does not vouch for the --cp-build tag (above)"
 	refuse_unpinned_payload "$OUT" "$(release_payload_files)" ||
 		die "--release: refusing to sign cp-payload files not built from pinned source (hack/release/build-cp.sh, or k3sm's own kine/etcd/helm build)"
+	refuse_dev_flags "$OUT"
 fi
 
 # Ad-hoc sign every Mach-O. The signature is load-bearing even without a
