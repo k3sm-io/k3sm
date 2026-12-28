@@ -33,9 +33,20 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-// managedLabel marks an object k3sm provisioned, with the value "true". It is
-// the label pkg/rbac, pkg/policy and the other provisioners stamp.
-const managedLabel = "k3sm.io/managed"
+// AggregatedAPIFieldManager is the server-side-apply field manager reserved for
+// an aggregated API that k3sm registers from Go. Everything of that
+// registration is applied under it: the APIService, its Service and each
+// server's EndpointSlice. It is what RemoveUnserved selects by, so nothing else
+// may ever apply under it. The embedded add-ons use FieldManager, so
+// metrics.k8s.io is never a candidate.
+const AggregatedAPIFieldManager = "k3sm-aggregated-api"
+
+// AggregatedAPISliceName is the name of nodeName's own EndpointSlice of the
+// Service behind an aggregated API. Each server writes only its own slice, and
+// RemoveUnserved recognizes this node's slice by this name.
+func AggregatedAPISliceName(service, nodeName string) string {
+	return service + "-" + nodeName
+}
 
 // The resources the unserved-API clean-up reads and deletes. All are served by
 // every apiserver k3sm runs, so they need no RESTMapper.
@@ -64,23 +75,48 @@ func (r *Reconciler) CleanUnserved(ctx context.Context, ticks <-chan time.Time) 
 	}
 }
 
-// RemoveUnserved deletes every aggregated API that another k3sm build
-// registered and nothing serves any more, and returns how many APIServices it
-// deleted. Such an APIService makes API discovery slow or failing for every
-// client and blocks namespace deletion.
+// WithNode names the node this server runs on, whose own stale EndpointSlices
+// RemoveUnserved may remove, and returns r. Without it no slice is removed.
+func (r *Reconciler) WithNode(name string) *Reconciler {
+	r.nodeName = name
+	return r
+}
+
+// WithServedGroups declares API groups that this build registers from Go rather
+// than from an embedded manifest, and returns r. RemoveUnserved never touches a
+// declared group. Declare a group whenever the build contains it, even if this
+// server ends up not serving it.
 //
-// An APIService is deleted only when all of these hold:
+// Call it before CleanUnserved or RemoveUnserved starts: the first pass runs at
+// once, and a group declared later would look unserved to it. It is not safe to
+// call concurrently with them.
+func (r *Reconciler) WithServedGroups(groups ...string) *Reconciler {
+	r.servedFromGo = append(r.servedFromGo, groups...)
+	return r
+}
+
+// RemoveUnserved cleans up every aggregated API that another k3sm build
+// registered and this one does not serve, and returns how many APIServices it
+// deleted. Such an APIService with no backend makes API discovery slow or
+// failing for every client and blocks namespace deletion.
 //
-//   - it carries k3sm.io/managed=true;
-//   - it names a backing Service (one that does not is served by the apiserver
-//     itself);
-//   - no embedded manifest registers its group (servedGroups);
-//   - its Service is absent, or has no ready endpoint. A ready one may be
-//     another server of a mixed-version cluster that still serves the group.
+// A candidate is an APIService whose managedFields record an apply by
+// AggregatedAPIFieldManager, that names a backing Service, and whose group this
+// build does not register (servedGroups). Labels play no part. For each one:
 //
-// Its Service is deleted after it, when that Service carries the label too and
-// no remaining APIService names it. A failure on one APIService does not stop
-// the others.
+//  1. This node's own EndpointSlice of the Service is removed (ownSlice). A
+//     build that crashed or was replaced can leave it behind still marked
+//     ready, and it would keep the APIService forever. It stays while an
+//     APIService that is not a candidate names the same Service.
+//  2. The APIService is deleted when no EndpointSlice of the Service has a
+//     ready endpoint. A ready one belongs to another server, which may still
+//     serve the group.
+//  3. The Service is deleted when it was applied by the same field manager, no
+//     remaining APIService names it and still nothing ready is behind it.
+//
+// The EndpointSlices are listed again immediately before each of the deletes in
+// steps 2 and 3 (hasReadyBackend), so a server that became ready since the pass
+// began keeps its API. A failure on one APIService does not stop the others.
 func (r *Reconciler) RemoveUnserved(ctx context.Context) (int, error) {
 	served, err := r.servedGroups()
 	if err != nil {
@@ -91,10 +127,14 @@ func (r *Reconciler) RemoveUnserved(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("remove unserved APIServices: list: %w", err)
 	}
-	users := map[types.NamespacedName]int{}
+	users := map[types.NamespacedName]int{}  // the APIServices naming each Service
+	inUse := map[types.NamespacedName]bool{} // the Services a non-candidate names
 	for i := range list.Items {
 		if svc, ok := backingService(&list.Items[i]); ok {
 			users[svc]++
+			if !unservedCandidate(&list.Items[i], served) {
+				inUse[svc] = true
+			}
 		}
 	}
 	var errs []error
@@ -104,7 +144,7 @@ func (r *Reconciler) RemoveUnserved(ctx context.Context) (int, error) {
 			continue
 		}
 		name := list.Items[i].GetName()
-		svc, gone, err := r.removeUnservedOne(ctx, name, served)
+		svc, gone, err := r.removeUnservedOne(ctx, name, served, inUse)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("remove unserved APIService %s: %w", name, err))
 			continue
@@ -119,7 +159,7 @@ func (r *Reconciler) RemoveUnserved(ctx context.Context) (int, error) {
 		if users[svc] > 0 {
 			continue
 		}
-		if err := r.removeManagedService(ctx, svc); err != nil {
+		if err := r.removeBackingService(ctx, svc); err != nil {
 			errs = append(errs, fmt.Errorf("remove the Service of unserved APIService %s: %w", name, err))
 		}
 	}
@@ -127,9 +167,10 @@ func (r *Reconciler) RemoveUnserved(ctx context.Context) (int, error) {
 }
 
 // removeUnservedOne re-reads the named APIService, because a list can be stale,
-// and deletes it when it is still a candidate without a ready backend. It
-// returns the APIService's Service and whether this call deleted the APIService.
-func (r *Reconciler) removeUnservedOne(ctx context.Context, name string, served map[string]bool) (types.NamespacedName, bool, error) {
+// and when it is still a candidate removes this node's own slice and then, if
+// nothing ready is left, the APIService. It returns the APIService's Service and
+// whether this call deleted the APIService.
+func (r *Reconciler) removeUnservedOne(ctx context.Context, name string, served map[string]bool, inUse map[types.NamespacedName]bool) (types.NamespacedName, bool, error) {
 	var none types.NamespacedName
 	ri := r.dyn.Resource(apiServiceGVR)
 	live, err := ri.Get(ctx, name, metav1.GetOptions{})
@@ -143,6 +184,11 @@ func (r *Reconciler) removeUnservedOne(ctx context.Context, name string, served 
 		return none, false, nil
 	}
 	svc, _ := backingService(live) // a candidate always names one
+	if !inUse[svc] {
+		if err := r.removeOwnSlices(ctx, svc); err != nil {
+			return none, false, err
+		}
+	}
 	ready, err := r.hasReadyBackend(ctx, svc)
 	if err != nil || ready {
 		return none, false, err
@@ -151,8 +197,55 @@ func (r *Reconciler) removeUnservedOne(ctx context.Context, name string, served 
 	return svc, gone, err
 }
 
-// removeManagedService deletes svc when it exists and carries managedLabel.
-func (r *Reconciler) removeManagedService(ctx context.Context, svc types.NamespacedName) error {
+// removeOwnSlices deletes this node's own EndpointSlice of svc, if there is one.
+func (r *Reconciler) removeOwnSlices(ctx context.Context, svc types.NamespacedName) error {
+	items, err := r.listSlices(ctx, svc)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		own, err := r.ownSlice(&items[i], svc)
+		if err != nil {
+			return err
+		}
+		if !own {
+			continue
+		}
+		gone, err := deleteAsRead(ctx, r.dyn.Resource(endpointSliceGVR).Namespace(svc.Namespace), &items[i])
+		if err != nil {
+			return err
+		}
+		if gone {
+			r.log().InfoContext(ctx, "removed this node's own EndpointSlice of an aggregated API that this build does not serve",
+				"endpointslice", describe(&items[i]), "service", svc.String())
+		}
+	}
+	return nil
+}
+
+// ownSlice reports whether obj, an EndpointSlice of svc, is the one this node
+// wrote: applied by AggregatedAPIFieldManager, named AggregatedAPISliceName for
+// this node, and with no endpoint that names another node.
+func (r *Reconciler) ownSlice(obj *unstructured.Unstructured, svc types.NamespacedName) (bool, error) {
+	if r.nodeName == "" || obj.GetName() != AggregatedAPISliceName(svc.Name, r.nodeName) ||
+		!appliedBy(obj, AggregatedAPIFieldManager) {
+		return false, nil
+	}
+	slice, err := decodeSlice(obj)
+	if err != nil {
+		return false, err
+	}
+	for _, ep := range slice.Endpoints {
+		if ep.NodeName != nil && *ep.NodeName != r.nodeName {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// removeBackingService deletes svc when it exists, was applied by
+// AggregatedAPIFieldManager and still has no ready backend.
+func (r *Reconciler) removeBackingService(ctx context.Context, svc types.NamespacedName) error {
 	ri := r.dyn.Resource(serviceGVR).Namespace(svc.Namespace)
 	live, err := ri.Get(ctx, svc.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -161,8 +254,12 @@ func (r *Reconciler) removeManagedService(ctx context.Context, svc types.Namespa
 	if err != nil {
 		return fmt.Errorf("get %s: %w", svc, err)
 	}
-	if live.GetLabels()[managedLabel] != "true" {
+	if !appliedBy(live, AggregatedAPIFieldManager) {
 		return nil
+	}
+	ready, err := r.hasReadyBackend(ctx, svc)
+	if err != nil || ready {
+		return err
 	}
 	_, err = deleteAsRead(ctx, ri, live)
 	return err
@@ -186,27 +283,20 @@ func deleteAsRead(ctx context.Context, ri dynamic.ResourceInterface, live *unstr
 	return true, nil
 }
 
-// hasReadyBackend reports whether svc exists and an EndpointSlice of it holds a
-// ready endpoint. An endpoint that does not state its readiness counts as ready,
-// as the EndpointSlice API defines.
+// hasReadyBackend reports whether an EndpointSlice of svc holds a ready
+// endpoint, whether or not svc itself exists. An endpoint that does not state
+// its readiness counts as ready, as the EndpointSlice API defines. It reads the
+// apiserver every time (listSlices) and nothing in this process caches the
+// answer, so call it immediately before the delete it decides.
 func (r *Reconciler) hasReadyBackend(ctx context.Context, svc types.NamespacedName) (bool, error) {
-	_, err := r.dyn.Resource(serviceGVR).Namespace(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
+	items, err := r.listSlices(ctx, svc)
 	if err != nil {
-		return false, fmt.Errorf("get Service %s: %w", svc, err)
+		return false, err
 	}
-	list, err := r.dyn.Resource(endpointSliceGVR).Namespace(svc.Namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: discoveryv1.LabelServiceName + "=" + svc.Name,
-	})
-	if err != nil {
-		return false, fmt.Errorf("list the EndpointSlices of Service %s: %w", svc, err)
-	}
-	for i := range list.Items {
-		var slice discoveryv1.EndpointSlice
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(list.Items[i].Object, &slice); err != nil {
-			return false, fmt.Errorf("decode EndpointSlice %s: %w", describe(&list.Items[i]), err)
+	for i := range items {
+		slice, err := decodeSlice(&items[i])
+		if err != nil {
+			return false, err
 		}
 		for _, ep := range slice.Endpoints {
 			if ep.Conditions.Ready == nil || *ep.Conditions.Ready {
@@ -217,8 +307,32 @@ func (r *Reconciler) hasReadyBackend(ctx context.Context, svc types.NamespacedNa
 	return false, nil
 }
 
-// servedGroups returns the API groups this build registers: the spec.group of
-// every APIService in the embedded manifest set, applied or not. It fails when
+// listSlices lists the EndpointSlices of svc from the apiserver. The unset
+// resourceVersion asks for a quorum-consistent read; "0" would accept any cached
+// state. doc.go § Aggregated APIs this build does not serve says what that is
+// worth on kine.
+func (r *Reconciler) listSlices(ctx context.Context, svc types.NamespacedName) ([]unstructured.Unstructured, error) {
+	list, err := r.dyn.Resource(endpointSliceGVR).Namespace(svc.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: discoveryv1.LabelServiceName + "=" + svc.Name,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the EndpointSlices of Service %s: %w", svc, err)
+	}
+	return list.Items, nil
+}
+
+// decodeSlice converts obj to a typed EndpointSlice.
+func decodeSlice(obj *unstructured.Unstructured) (*discoveryv1.EndpointSlice, error) {
+	slice := &discoveryv1.EndpointSlice{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, slice); err != nil {
+		return nil, fmt.Errorf("decode EndpointSlice %s: %w", describe(obj), err)
+	}
+	return slice, nil
+}
+
+// servedGroups returns the API groups this build registers: the declared ones
+// (WithServedGroups) and the spec.group of every APIService in the embedded
+// manifest set, applied or not. It fails when
 // any manifest does not decode, because a partial answer would make a served
 // group look unserved.
 func (r *Reconciler) servedGroups() (map[string]bool, error) {
@@ -227,6 +341,9 @@ func (r *Reconciler) servedGroups() (map[string]bool, error) {
 		return nil, errors.Join(errs...)
 	}
 	served := map[string]bool{}
+	for _, group := range r.servedFromGo {
+		served[group] = true
+	}
 	for _, f := range files {
 		for _, obj := range f.objs {
 			if obj.GetKind() == apiServiceKind {
@@ -237,11 +354,12 @@ func (r *Reconciler) servedGroups() (map[string]bool, error) {
 	return served, nil
 }
 
-// unservedCandidate reports whether obj is an APIService k3sm labelled, backed
-// by a Service, for a group not in served, and not already being deleted.
+// unservedCandidate reports whether obj is an APIService applied by
+// AggregatedAPIFieldManager, backed by a Service, for a group not in served, and
+// not already being deleted.
 func unservedCandidate(obj *unstructured.Unstructured, served map[string]bool) bool {
 	_, backed := backingService(obj)
-	return backed && obj.GetLabels()[managedLabel] == "true" &&
+	return backed && appliedBy(obj, AggregatedAPIFieldManager) &&
 		obj.GetDeletionTimestamp() == nil && !served[apiServiceGroup(obj)]
 }
 

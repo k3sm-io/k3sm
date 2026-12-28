@@ -130,7 +130,9 @@ func provisionServerCluster(ctx context.Context, plan serverPlan, restCfg *rest.
 //
 // A second loop, on the same interval and with a first pass at once, removes an
 // aggregated API that another build registered, this one does not serve, and
-// nothing ready is behind (CleanUnserved).
+// nothing ready is behind, after this node's own stale EndpointSlice of it
+// (CleanUnserved). Every API group this build registers from Go must be declared
+// on the reconciler (WithServedGroups) before that loop starts.
 //
 // The returned stop cancels both loops and waits for them; runServer defers it
 // so LIFO drains them before the control plane stops. It is never nil.
@@ -154,6 +156,11 @@ func startEmbeddedAddons(ctx context.Context, plan serverPlan, restCfg *rest.Con
 		defer ticker.Stop()
 		ar.Regate(rgCtx, func(c context.Context) addons.Posture { return addonPosture(c, plan, nodes) }, ticks)
 	}()
+	// Ordering: the first pass runs at once, so the reconciler must be complete
+	// here. A group this build registers from Go is declared with
+	// WithServedGroups here, never after the goroutine below starts:
+	// the pass would take it for another build's and remove it.
+	ar.WithNode(plan.opts.nodeName)
 	cleanDone := make(chan struct{})
 	go func() {
 		defer close(cleanDone)

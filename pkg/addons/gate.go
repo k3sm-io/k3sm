@@ -319,8 +319,14 @@ func (r *Reconciler) withdrawOne(ctx context.Context, obj *unstructured.Unstruct
 // appliedByK3sm reports whether obj's managedFields record a server-side apply
 // by this reconciler's FieldManager.
 func appliedByK3sm(obj *unstructured.Unstructured) bool {
+	return appliedBy(obj, FieldManager)
+}
+
+// appliedBy reports whether obj's managedFields record a server-side apply by
+// manager.
+func appliedBy(obj *unstructured.Unstructured, manager string) bool {
 	for _, mf := range obj.GetManagedFields() {
-		if mf.Manager == FieldManager && mf.Operation == metav1.ManagedFieldsOperationApply {
+		if mf.Manager == manager && mf.Operation == metav1.ManagedFieldsOperationApply {
 			return true
 		}
 	}

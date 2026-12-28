@@ -87,6 +87,11 @@ type Reconciler struct {
 	posture Posture
 	logger  *slog.Logger // nil means slog.Default(); a test seam
 
+	// nodeName and servedFromGo are RemoveUnserved's (WithNode,
+	// WithServedGroups). They are set before it runs and not written after.
+	nodeName     string
+	servedFromGo []string
+
 	// mu guards applied, which Converge writes and the re-evaluation loop
 	// (Regate) reads afterwards from its own goroutine.
 	mu      sync.Mutex

@@ -158,18 +158,34 @@ limitations under the License.
 // A build can register an aggregated API that another build does not have. After a
 // change of build its APIService would stay with nothing behind it, which makes API
 // discovery slow or failing for every client and blocks namespace deletion. So at start
-// and every RegateInterval, CleanUnserved removes an APIService, and then its Service,
-// when k3sm labelled it (k3sm.io/managed=true), no embedded manifest registers its
-// group, and its Service is absent or has no ready endpoint. An APIService without the
-// label is the operator's and is never touched, and one with a ready backend is left,
-// because another server of a mixed-version cluster may be serving it.
+// and every RegateInterval, CleanUnserved cleans up after the other build.
 //
-// This does LIST and does key on the label, which the section above forbids for the
-// add-on set. What bounds it: the only kinds are APIService and the one Service that
-// APIService names, the APIService is re-read by name before the decision, and each
-// delete carries the UID and resourceVersion that were read. Ready endpoints can only
-// be found by listing EndpointSlices, so a stale LIST can still hide one; the cost is an
-// API registration, which holds no data and which its server can apply again.
+// It selects by ownership record, never by label: the ban above holds here too. Code
+// that registers an aggregated API from Go applies the APIService, its Service and its
+// own node's EndpointSlice under one reserved field manager, AggregatedAPIFieldManager,
+// which nothing else uses. An APIService whose managedFields record no apply by it is
+// never touched, whatever its labels say. For one whose group this build does not
+// register, neither in an embedded manifest nor through WithServedGroups, a server:
+//
+//   - removes its own EndpointSlice of the Service behind it (AggregatedAPISliceName),
+//     and never another node's, so a slice left ready by a crashed or replaced build
+//     does not keep the API;
+//   - then removes the APIService, and after it the Service, only when no slice is left
+//     with a ready endpoint. A ready one is another server of a mixed-version cluster
+//     that may still serve the API.
+//
+// The APIService and the Service are read by name, and every delete carries the UID and
+// resourceVersion that were read. Whether another server is ready can only be learned
+// from a LIST of EndpointSlices, the one place where a LIST bears on a delete. That LIST
+// is repeated immediately before each delete and asks for a quorum-consistent read, but
+// the section above says why its freshness is unproven on kine. A stale one can cost an
+// API registration, which holds no data and which its server applies again when it
+// starts.
+//
+// Two leftovers are possible. A server that is gone for good with its slice still ready
+// keeps the APIService until that slice is removed. A slice that is not ready on another
+// node outlives the APIService, and so does a Service whose own delete failed: with no
+// APIService naming them, no later pass finds them. Neither affects discovery.
 //
 // # Gated add-ons
 //
