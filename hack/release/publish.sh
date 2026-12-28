@@ -956,16 +956,29 @@ check_index_name() {
 # schema is pinned to, chosen by this release's tag and never by the document,
 # and print the fields a release must match, key=value, in order. A function so
 # the self-test can count its calls.
-index_fields() {
-	# The decoder is built here, so no tag or module setting of the caller's reaches it.
-	local -x GOENV=off
-	local -x GOFLAGS='' GOPROXY='' GOSUMDB='' GONOSUMDB='' GONOPROXY='' GOPRIVATE='' GOINSECURE=''
-	if [ "$(index_decoder "$2")" = candidate ]; then
-		(cd "$REPO_ROOT" && go run ./hack/release/indexcheck candidate "$2" "$1")
-	else
-		(cd "$REPO_ROOT" && go run ./hack/release/indexcheck final "$1")
+#
+# The decoder is built here, under release_scrubbed as the release binaries are, so no
+# setting, compiler or cache of the caller's reaches it. Its module cache starts empty:
+# this needs the network, and go names every download on stderr, so stderr is printed
+# only when the decoder fails and never mixes with the fields. -modcacherw keeps the
+# cache removable.
+# INDEX_DECODER_ENV: empty, a private directory per call, removed after it. The index
+# self-tests name one of their own, so their many calls download and build once.
+INDEX_DECODER_ENV=""
+index_fields() (
+	args=(final "$1")
+	[ "$(index_decoder "$2")" = final ] || args=(candidate "$2" "$1")
+	work="$INDEX_DECODER_ENV"
+	if [ -z "$work" ]; then
+		work="$(mktemp -d -t k3sm-index-env)" || exit 1
+		trap 'rm -rf "$work"' EXIT
 	fi
-}
+	mkdir -p "$work" && cd "$REPO_ROOT" || exit 1
+	rc=0
+	release_scrubbed "$work" go run -modcacherw ./hack/release/indexcheck "${args[@]}" 2>"$work/stderr" || rc=$?
+	[ "$rc" -eq 0 ] || cat "$work/stderr" >&2
+	exit "$rc"
+)
 
 # release_index_problems <index> <tag> <manifest> <image-copy> <image-sha256>
 # <tarball-sha256>: extract the signed content of <index> and check it decodes
@@ -1756,6 +1769,7 @@ self_test_index() {
 	printf 'notes\n' >"$T/notes.md"
 	local G2="$T/repo2" ref2=refs/heads/fixture head2 W n=0
 	head2="$(selftest_phase_repo "$G2")"
+	INDEX_DECODER_ENV="$T/decoder-env"
 	index_cases
 	index_era_cases
 	unset -f ok bad
@@ -1854,6 +1868,49 @@ dev_flag_cases() {
 		fi
 	done
 	: >"$log"
+
+	# The index decoder's build. A fake go records its environment, reports a download
+	# on stderr as a cold module cache does, and prints one field.
+	local genv="$F/decoder.env" names
+	mkdir -p "$F/decoder" "$F/caller-tmp"
+	{
+		printf '#!/usr/bin/env bash\nlog=%q\n' "$genv"
+		cat <<-'EOT'
+			[ "$1" = run ] || exit 0
+			env >"$log"
+			echo "go: downloading example.com/m v1.0.0" >&2
+			case "$*" in *refused.json) echo "indexcheck: refused" >&2; exit 1 ;; esac
+			echo "argv=$*"
+		EOT
+	} >"$F/decoder/go"
+	chmod 0755 "$F/decoder/go"
+	decode() {
+		# shellcheck disable=SC2016 # expanded by the inner shell
+		env "PATH=$F/decoder:$PATH" "TMPDIR=$F/caller-tmp" "GOFLAGS=-tags=$dtag" GOWORK=/caller/go.work GOTOOLCHAIN=go1.0.0 \
+			GOCACHE=/caller/cache GOMODCACHE=/caller/mod CC=/caller/cc CGO_CFLAGS=-DCALLER \
+			bash -c 'set -euo pipefail; HERE="$1"; REPO_ROOT="$2"; . "$HERE/lib/devflags.sh"; eval "$3"; shift 3; index_fields "$@"' _ \
+			"$HERE" "$REPO_ROOT" "$(declare -f is_rc index_decoder index_fields); INDEX_DECODER_ENV=''" "$@"
+	}
+	rc=0; out="$(decode "$F/index.json" v0.3.0 2>&1)" || rc=$?
+	if [ "$rc" -eq 0 ] && [ "$out" = "argv=run -modcacherw ./hack/release/indexcheck final $F/index.json" ]; then
+		ok "the index decoder's output is its fields alone, without go's download lines"
+	else
+		bad "the index decoder's output (rc=$rc)"; printf '%s\n' "$out" | sed 's/^/       /'
+	fi
+	names="$(cut -d= -f1 "$genv" | grep -vxE 'PWD|OLDPWD|SHLVL|_|__CF_USER_TEXT_ENCODING' | LC_ALL=C sort | tr '\n' ' ')"
+	if [ "$names" = "GOCACHE GOENV GOMODCACHE GOPATH GOTOOLCHAIN HOME K3SM_RELEASE_ENV_ROOT PATH TMPDIR " ] &&
+		grep -qx GOENV=off "$genv" && grep -qx GOTOOLCHAIN=local "$genv" && ! grep -v '^PATH=' "$genv" | grep -q '=/caller/'; then
+		ok "the index decoder is built in the scrubbed environment"
+	else
+		bad "the index decoder's environment"; sed 's/^/       /' "$genv"
+	fi
+	rc=0; out="$(decode "$F/refused.json" v0.3.0-rc.1 2>&1)" || rc=$?
+	if [ "$rc" -ne 0 ] && grep -qx "indexcheck: refused" <<<"$out"; then ok "a decoder refusal is reported with its reason"; else
+		bad "a decoder refusal (rc=$rc)"; printf '%s\n' "$out" | sed 's/^/       /'
+	fi
+	if [ -z "$(ls -A "$F/caller-tmp")" ]; then ok "the index decoder's private directories are removed"; else bad "left behind: $(ls -A "$F/caller-tmp")"; fi
+	unset -f decode
+
 	# What holds everywhere: the check sits before the first codesign call in sign.sh.
 	local check_line codesign_line
 	# shellcheck disable=SC2016 # a literal line of sign.sh, not an expansion
@@ -2522,6 +2579,7 @@ self_test() {
 	fi
 	: >"$log"
 
+	INDEX_DECODER_ENV="$T/decoder-env"
 	index_cases
 	index_era_cases
 

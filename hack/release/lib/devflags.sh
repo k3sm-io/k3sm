@@ -7,8 +7,9 @@
 #   release_scrubbed         run one command under an emptied environment, so no
 #                            GOFLAGS, go env file or other setting of the caller's
 #                            reaches a release build
-#   release_env_problems     run inside it: the environment is the scrubbed one, and
-#                            the go command's effective settings are the verified ones
+#   release_env_problems     run first inside it: the environment is the scrubbed one,
+#                            its private directories are unused, and the go command's
+#                            effective settings are the verified ones
 #   devflag_problems         a file or tree carries no canary, and no main k3sm owns
 #                            was built with a tag
 #   devflag_config_problems  the goreleaser config sets no tag and keeps both guards
@@ -53,10 +54,12 @@ libk3sm_getaddrinfo_shim.dylib"
 # the go command's defaults, and every module is fetched and verified afresh.
 # PATH is the caller's, because it selects the pinned toolchain and the release tools;
 # the caller's GOPATH/bin is appended last, where govulncheck may be installed.
+# K3SM_RELEASE_ENV_ROOT names <work>, so release_env_problems can check the four
+# directories against it.
 release_scrubbed() {
 	local work="$1" path="$PATH" gopath
 	shift
-	mkdir -p "$work/home" "$work/gocache" "$work/gopath" "$work/tmp" || return 1
+	mkdir -p "$work/home" "$work/gocache" "$work/gopath" "$work/tmp" && chmod 700 "$work" || return 1
 	gopath="$(go env GOPATH 2>/dev/null)" || gopath=""
 	[ -z "$gopath" ] || path="$path:$gopath/bin"
 	env -i \
@@ -66,23 +69,56 @@ release_scrubbed() {
 		"GOPATH=$work/gopath" \
 		"GOMODCACHE=$work/gopath/pkg/mod" \
 		"TMPDIR=$work/tmp" \
+		"K3SM_RELEASE_ENV_ROOT=$work" \
 		GOENV=off \
 		GOTOOLCHAIN=local \
 		"$@"
 }
 
+# release_dirs_problems: non-zero, naming each problem, unless HOME, GOCACHE, GOPATH
+# and GOMODCACHE are release_scrubbed's directories under one private root and nothing
+# has used them yet. An empty GOPATH is an empty module cache, which sits inside it.
+# Whoever sets all this up by hand has made the same empty environment, no more.
+release_dirs_problems() {
+	local root="${K3SM_RELEASE_ENV_ROOT:-}" name want held bad=0
+	case "$root" in
+	/*) ;;
+	*) echo "    the environment names no private release directory"; return 1 ;;
+	esac
+	if [ -L "$root" ] || [ ! -d "$root" ] || [ ! -O "$root" ] || [ "$(stat -f %Lp "$root")" != 700 ]; then
+		echo "    $root is not a private directory of this user"; return 1
+	fi
+	while IFS='|' read -r name want; do
+		[ "${!name:-}" = "$root/$want" ] || { echo "    $name is '${!name:-}', want the private $root/$want"; bad=1; }
+	done <<-'EOT'
+		HOME|home
+		GOCACHE|gocache
+		GOPATH|gopath
+		GOMODCACHE|gopath/pkg/mod
+	EOT
+	for want in home gocache gopath; do
+		if [ -L "$root/$want" ] || ! held="$(ls -A "$root/$want" 2>/dev/null)" || [ -n "$held" ]; then
+			echo "    $root/$want is not an empty directory"; bad=1
+		fi
+	done
+	return "$bad"
+}
+
 # release_env_problems [extra-name...]: non-zero, naming each problem, unless the
 # exported variables are only release_scrubbed's, the shell's own and the extra names,
-# and the go command's effective settings are the verified defaults. The second half
-# also covers the toolchain's own go.env file, which GOENV=off does not turn off.
+# the private directories pass release_dirs_problems, and the go command's effective
+# settings are the verified defaults. The last part also covers the toolchain's own
+# go.env file, which GOENV=off does not turn off. Run it before any other go command:
+# one that has run may have written to the private directories.
 release_env_problems() {
 	local name want got bad=0 allowed
-	allowed=" PATH HOME GOCACHE GOPATH GOMODCACHE TMPDIR GOENV GOTOOLCHAIN PWD OLDPWD SHLVL _ __CF_USER_TEXT_ENCODING $* "
+	allowed=" PATH HOME GOCACHE GOPATH GOMODCACHE TMPDIR K3SM_RELEASE_ENV_ROOT GOENV GOTOOLCHAIN PWD OLDPWD SHLVL _ __CF_USER_TEXT_ENCODING $* "
 	while IFS= read -r name; do
 		[ -n "$name" ] || continue
 		case "$allowed" in *" $name "*) ;; *) echo "    the environment carries $name"; bad=1 ;; esac
 	done < <(compgen -e)
 	[ -z "$(declare -Fx)" ] || { echo "    the environment carries an exported shell function"; bad=1; }
+	release_dirs_problems || bad=1
 	while IFS='|' read -r name want; do
 		if ! got="$(go env "$name" 2>/dev/null)"; then
 			echo "    go env $name failed"; bad=1
@@ -91,6 +127,7 @@ release_env_problems() {
 		fi
 	done <<-'EOT'
 		GOENV|off
+		GOTOOLCHAIN|local
 		GOFLAGS|
 		GOPROXY|https://proxy.golang.org,direct
 		GOSUMDB|sum.golang.org
@@ -201,6 +238,7 @@ devflag_fixture_go() {
 				[ -z "$log" ] || env >>"$log"
 				case "$2" in
 				GOENV) echo "${GOENV:-}" ;;
+				GOTOOLCHAIN) echo "${GOTOOLCHAIN:-auto}" ;;
 				GOFLAGS) echo "${GOFLAGS:-}" ;;
 				GOPROXY) echo "${GOPROXY:-https://proxy.golang.org,direct}" ;;
 				GOSUMDB) echo "${GOSUMDB:-sum.golang.org}" ;;

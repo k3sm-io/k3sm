@@ -124,12 +124,14 @@
 # The release environment. With --release this script first runs itself again under
 # release_scrubbed (hack/release/lib/devflags.sh): `env -i`, a private HOME, Go
 # caches and TMPDIR, and GOENV=off, so neither an exported GOFLAGS nor one stored
-# with `go env -w` reaches any build here, the payload's included. It then refuses
-# unless the environment and the go command's effective settings are the expected
-# ones. Only `k3sm payload` gets the operator's HOME back, for the gh login it
-# downloads with; GOENV=off and the private Go caches still apply to it. Before the
-# first signature, and again under --verify-release, a tree is refused when any file
-# holds a development flag's canary string or a main k3sm owns was built with a tag.
+# with `go env -w` reaches any build here, the payload's included. The module cache
+# starts empty on every run, so release staging always needs the network. It then
+# refuses unless the environment and the go command's effective settings are the
+# expected ones and the private directories are unused. Only `k3sm payload` gets the
+# operator's HOME back, for the gh login it downloads with; GOENV=off and the private
+# Go caches still apply to it. Before the first signature, and again under
+# --verify-release, a tree is refused when any file holds a development flag's canary
+# string or a main k3sm owns was built with a tag.
 # A lab stage and --verify-only make neither check, so a flagged lab build works.
 #
 # Staging scans every staged Go child with govulncheck (-mode=binary, the version
@@ -201,11 +203,12 @@ die() { echo "stage: $*" >&2; exit 1; }
 # shellcheck source=hack/release/lib/devflags.sh disable=SC1091
 . "$HERE/lib/devflags.sh"
 
-# refuse_dev_flags <tree>: stop when the tree carries a development flag.
+# refuse_dev_flags <tree>: stop when the tree carries a development flag. The go command
+# is the one on PATH, as in sign.sh and publish.sh, never the caller's GO.
 refuse_dev_flags() {
 	local problems
 	echo "==> verify no development flag: no canary string, no tag on a main k3sm owns"
-	if ! problems="$(devflag_problems "$1")"; then
+	if ! problems="$(GO=go devflag_problems "$1")"; then
 		printf '%s\n' "$problems" >&2
 		die "development flag: $1 is not a release build, or cannot be checked for one (above)"
 	fi
@@ -2397,7 +2400,8 @@ fi
 [ -z "$CP_BUILD" ] || [ "$RELEASE" = 1 ] || die "--cp-build is only meaningful with --release"
 
 # The release environment (see the header). The marker only says which pass this is:
-# release_env_problems is what decides, so a caller who presets it gains nothing.
+# release_env_problems is what decides, and it wants private, unused directories, so a
+# caller who presets the marker cannot bring a module or build cache along.
 if [ "$RELEASE" = 1 ]; then
 	if [ "${K3SM_STAGE_SCRUBBED:-}" != 1 ]; then
 		scrub_dir="$(mktemp -d -t k3sm-release-env)" || die "--release: cannot create a private work directory"
@@ -2680,6 +2684,8 @@ else
 		rm -f "$payload_log"
 		if [ -n "$missing" ]; then
 			printf '%s\n' "$missing" | sed -e 's/^?$/(a fetch that names no module; see the output above)/' -e 's/^/needs network: /' >&2
+			[ "$RELEASE" = 0 ] ||
+				die "needs network: release staging always starts with an empty private module cache, so it fetches every module, and the network is unreachable; reconnect and re-run (warming a cache does not help)"
 			die "needs network: the Go module cache does not hold what the payload build needs and the network is unreachable; reconnect (or warm the cache on a connected host) and re-run"
 		fi
 		die "'$BINARY_NAME payload' failed (output above)"
