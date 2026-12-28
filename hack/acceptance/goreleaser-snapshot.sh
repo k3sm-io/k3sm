@@ -16,6 +16,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$REPO_ROOT/.goreleaser.yaml"
+# shellcheck source=hack/release/lib/devflags.sh disable=SC1091
+. "$REPO_ROOT/hack/release/lib/devflags.sh"
 
 PASS=0; FAIL=0
 ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "FAIL  $2"; FAIL=$((FAIL+1)); fi; }
@@ -44,6 +46,14 @@ if grep -q 'build/stage/k3sm-execshim' "$CONFIG" \
 	ladder ok "goreleaser-snapshot.1  supporting artifacts + cp-payload are live manifest members (dst + strip_parent)"
 else
 	ladder no "goreleaser-snapshot.1  supporting artifacts + cp-payload are live manifest members (dst + strip_parent)"
+fi
+
+# snapshot.5 (the config half): this build path refuses development flags as the
+# published one does (hack/release/lib/devflags.sh).
+if devflag_config_problems "$CONFIG"; then
+	ladder ok "goreleaser-snapshot.5  the config sets no build tag and refuses a flagged binary"
+else
+	ladder no "goreleaser-snapshot.5  the config sets no build tag and refuses a flagged binary"
 fi
 
 # ---- goreleaser presence gate -----------------------------------------------
@@ -93,9 +103,14 @@ rm -rf "$DIST"
 STAGE="$REPO_ROOT/build/stage"
 rm -rf "$REPO_ROOT/build"
 mkdir -p "$STAGE"
-trap 'rm -rf "$REPO_ROOT/build"' EXIT
+# Both Go runs below get the release environment. The module cache stays the
+# caller's, so a warm one keeps this gate off the network; go.sum vouches for it.
+SCRUB="$(mktemp -d -t k3sm-goreleaser)"
+trap 'rm -rf "$REPO_ROOT/build"; chmod -R u+w "$SCRUB"; rm -rf "$SCRUB"' EXIT
+MODCACHE="$(go env GOMODCACHE)"
+scrubbed() { release_scrubbed "$SCRUB" env "GOMODCACHE=$MODCACHE" GOWORK=off "$@"; }
 REQ_RC=0
-REQUIRED="$( (cd "$REPO_ROOT" && GOWORK=off go run ./cmd/k3sm install --print-required-artifacts) )" || REQ_RC=$?
+REQUIRED="$( (cd "$REPO_ROOT" && scrubbed go run ./cmd/k3sm install --print-required-artifacts) )" || REQ_RC=$?
 if [ "$REQ_RC" -ne 0 ] || [ -z "$REQUIRED" ]; then
 	ladder no "goreleaser-snapshot.2  derive the required-artifact set (k3sm install --print-required-artifacts exited $REQ_RC) — the staging fixture cannot be built, so the archive proof MEASURED NOTHING"
 	echo "----------------------------------------"
@@ -110,7 +125,7 @@ done <<EOF
 $REQUIRED
 EOF
 
-if ( cd "$REPO_ROOT" && GOWORK=off goreleaser release --snapshot --clean --skip=publish,sign,notarize ); then
+if ( cd "$REPO_ROOT" && scrubbed goreleaser release --snapshot --clean --skip=publish,sign,notarize ); then
 	ladder ok "goreleaser-snapshot.2  goreleaser snapshot release succeeded"
 else
 	ladder no "goreleaser-snapshot.2  goreleaser snapshot release succeeded"
@@ -123,6 +138,12 @@ fi
 TARBALL="$(find "$DIST" -name '*darwin*arm64*.tar.gz' -print -quit 2>/dev/null || true)"
 if [ -n "$TARBALL" ] && [ -f "$TARBALL" ]; then
 	ladder ok "goreleaser-snapshot.3  darwin/arm64 archive produced ($(basename "$TARBALL"))"
+	mkdir "$SCRUB/archive"
+	if tar xzf "$TARBALL" -C "$SCRUB/archive" && devflag_problems "$SCRUB/archive"; then
+		ladder ok "goreleaser-snapshot.5  the archive carries no development flag"
+	else
+		ladder no "goreleaser-snapshot.5  the archive carries no development flag"
+	fi
 	members="$(tar tzf "$TARBALL")"
 	# The SAME derived set the stubs were staged from — re-running the binary here
 	# could only introduce a skew between what was staged and what is demanded.
