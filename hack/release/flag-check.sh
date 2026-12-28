@@ -95,9 +95,9 @@ self_test() {
 	# shellcheck disable=SC2016 # expanded by the inner shell
 	local inner='set -euo pipefail; . "$1"; work="$2"; shift 2; release_scrubbed "$work" "$@"'
 	out="$(hostile bash -c "$inner" _ "$HERE/lib/devflags.sh" "$T/w1" env)" || true
-	if [ "$(cut -d= -f1 <<<"$out" | LC_ALL=C sort | tr '\n' ' ')" = "GOCACHE GOENV GOMODCACHE GOPATH GOTOOLCHAIN HOME PATH TMPDIR " ] &&
+	if [ "$(cut -d= -f1 <<<"$out" | LC_ALL=C sort | tr '\n' ' ')" = "GOCACHE GOENV GOMODCACHE GOPATH GOTOOLCHAIN HOME K3SM_RELEASE_ENV_ROOT PATH TMPDIR " ] &&
 		grep -qx GOENV=off <<<"$out" && grep -qxF "HOME=$T/w1/home" <<<"$out"; then
-		ok "a scrubbed command sees eight variables, GOENV=off and a private HOME among them"
+		ok "a scrubbed command sees nine variables, GOENV=off and a private HOME among them"
 	else bad "the scrubbed environment"; fi
 	# shellcheck disable=SC2016 # expanded by the inner shell
 	local probe='set -euo pipefail; . "$1"; release_env_problems'
@@ -120,13 +120,46 @@ self_test() {
 	else out="$(cat "$envlog")"; bad "the environment of release staging"; fi
 	refuses "a preset scrub marker does not skip the scrub" "the environment carries GOFLAGS" \
 		hostile K3SM_STAGE_SCRUBBED=1 "$HERE/stage.sh" "$T/stage-out" --release
+	# The marker preset in an environment that is otherwise the scrubbed one, so only the
+	# private directories can tell them apart. preset <root> [VAR=value...]
+	preset() {
+		local r="$1"; shift
+		env -i "PATH=$hostile_path" "HOME=$r/home" "GOCACHE=$r/gocache" "GOPATH=$r/gopath" "GOMODCACHE=$r/gopath/pkg/mod" \
+			"TMPDIR=$T" GOENV=off GOTOOLCHAIN=local K3SM_STAGE_SCRUBBED=1 "K3SM_RELEASE_ENV_ROOT=$r" "$@" \
+			"$HERE/stage.sh" "$T/stage-out" --release
+	}
+	mk_root() { mkdir -p "$1/home" "$1/gocache" "$1/gopath"; chmod 700 "$1"; }
+	local cc="$T/caller-cache" r="$T/preset"
+	mkdir -p "$cc/mod/cache" "$cc/build"
+	mk_root "$r"
+	refuses "control: a preset marker over unused private directories is the scrubbed environment" "--release needs --cp-build" preset "$r"
+	refuses "a preset marker without a private root is refused" "names no private release directory" preset "$r" K3SM_RELEASE_ENV_ROOT=
+	refuses "a preset marker with the caller's module cache is refused" "GOMODCACHE is '$cc/mod'" preset "$r" "GOMODCACHE=$cc/mod"
+	refuses "a preset marker with the caller's build cache is refused" "GOCACHE is '$cc/build'" preset "$r" "GOCACHE=$cc/build"
+	refuses "a preset marker with the caller's GOPATH is refused" "GOPATH is '$cc'" preset "$r" "GOPATH=$cc"
+	refuses "a preset marker with the caller's HOME is refused" "HOME is '$hh'" preset "$r" "HOME=$hh"
+	refuses "a preset marker with another toolchain setting is refused" "the go command's GOTOOLCHAIN is 'go1.0.0'" preset "$r" GOTOOLCHAIN=go1.0.0
+	r="$T/preset-mod"; mk_root "$r"; mkdir -p "$r/gopath/pkg/mod/cache"
+	refuses "a private root whose module cache is not empty is refused" "$r/gopath is not an empty directory" preset "$r"
+	r="$T/preset-build"; mk_root "$r"; : >"$r/gocache/entry"
+	refuses "a private root whose build cache is not empty is refused" "$r/gocache is not an empty directory" preset "$r"
+	r="$T/preset-link"; mk_root "$r"; rmdir "$r/gocache"; ln -s "$cc/build" "$r/gocache"
+	refuses "a private root that links to a caller's cache is refused" "$r/gocache is not an empty directory" preset "$r"
+	r="$T/preset-open"; mk_root "$r"; chmod 755 "$r"
+	refuses "a root other users can read is refused" "is not a private directory" preset "$r"
 	# --verify-release over fixtures: the signature policy is answered from captured
 	# text, so the flag check is what decides. A clean tree goes on to the next check.
+	# The fixture go is the one on PATH; the caller's GO names one that hides every tag.
+	local hiding="$T/hiding-go"
+	printf '#!/usr/bin/env bash\n%q "$@" | grep -v -- -tags=\n' "$fgo" >"$hiding"
+	chmod 0755 "$hiding"
+	hidden_check() { GO="$hiding" devflag_problems "$1"; }
+	passes "control: a go command that hides tags hides them from the check" hidden_check "$T/tagged"
 	# shellcheck disable=SC2016 # the fake's own "$1"
 	printf '#!/bin/sh\ncat %q >&2\n' "$HERE/testdata/codesign-devid-synthetic.txt" >"$T/fixture/codesign"
 	chmod 0755 "$T/fixture/codesign"
-	stage_verify() { PATH="$T/fixture:$PATH" CODESIGN="$T/fixture/codesign" GO="$fgo" "$HERE/stage.sh" "$@"; }
-	refuses "--verify-release refuses a tagged tree" "was built with -tags=$tag" stage_verify "$T/tagged" --verify-release ABCDE12345
+	stage_verify() { PATH="$T/fixture:$PATH" CODESIGN="$T/fixture/codesign" GO="$hiding" "$HERE/stage.sh" "$@"; }
+	refuses "--verify-release refuses a tagged tree, whatever GO names" "was built with -tags=$tag" stage_verify "$T/tagged" --verify-release ABCDE12345
 	refuses "--verify-release refuses a canary" "carries a development flag's canary" stage_verify "$T/canary" --verify-release ABCDE12345
 	out="$(stage_verify "$T/clean" --verify-release ABCDE12345 2>&1)" || true
 	if grep -qF "==> verify completeness" <<<"$out" && ! grep -qF "stage: development flag" <<<"$out"; then ok "--verify-release takes a clean tree past the flag check"; else bad "--verify-release over a clean tree"; fi
@@ -192,7 +225,7 @@ real_builds() {
 		in_mod hostile bash -c "$inner" _ "$HERE/lib/devflags.sh" "$T/w2" env "HOME=$hh" GOWORK=off "${build[@]}" "$T/r-home/k3sm" ./cmd/k3sm
 	passes "it carries no tag and no canary either" real_check "$T/r-home"
 	passes "the real go command's scrubbed settings are the verified ones" \
-		hostile bash -c "$inner" _ "$HERE/lib/devflags.sh" "$T/w2" bash -c "$probe" _ "$HERE/lib/devflags.sh"
+		hostile bash -c "$inner" _ "$HERE/lib/devflags.sh" "$T/w3" bash -c "$probe" _ "$HERE/lib/devflags.sh"
 }
 
 case "${1:-}" in
