@@ -125,7 +125,15 @@ type podEvent struct {
 // CreatePod launches every container of the pod as a native process, then emits
 // the Pulled/Created/Started (and, on a start failure, Failed) lifecycle Events
 // outside the provider lock.
+//
+// A pod naming a RuntimeClass is refused before anything else happens: this
+// provider applies no sandbox, so running the pod would silently drop the
+// confinement it asked for. An empty class name means no class, as upstream.
 func (p *HostProcess) CreatePod(ctx context.Context, pod *corev1.Pod) error {
+	if rc := pod.Spec.RuntimeClassName; rc != nil && *rc != "" {
+		return fmt.Errorf("create pod %s: runtimeClassName %q is not supported by the hostprocess runtime, which runs pods without a sandbox",
+			podKey(pod.Namespace, pod.Name), *rc)
+	}
 	events, err := p.startPod(pod)
 	// Emit outside p.mu (startPod has returned, releasing the lock), through the
 	// same recorder seam the runtimed path uses: the Pod's reference with the
