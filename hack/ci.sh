@@ -259,9 +259,15 @@ if [ -n "$go_pkgs" ]; then
 	# A tagged file that no stage COMPILES can break on main invisibly: a helper added
 	# under no tag collided with one under `kinecompat`, and the compat gate could not
 	# build for a full day because nothing here ever tried.
-	for tag in integration kinecompat e2e; do
+	for tag in integration kinecompat e2e pod_connect; do
 		echo "==> [k3sm] go vet -tags $tag"; CGO_ENABLED=$CGO go vet -tags "$tag" ./...
 	done
+
+	# Code under a feature tag is in no default build, so the test stage above never
+	# runs its tests. These are the packages that hold any.
+	echo "==> [k3sm] go test -race -tags pod_connect"
+	CGO_ENABLED=$CGO go test -race -count=1 -tags pod_connect ./pkg/connect
+	CGO_ENABLED=$CGO go test -race -count=1 -tags pod_connect -run '^TestPodConnectBuildRegistersOneAPI$' ./cmd/k3sm
 
 	# staticcheck, scoped to non-test code with -tests=false.
 	#
