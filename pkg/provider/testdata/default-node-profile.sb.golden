@@ -9,6 +9,10 @@
 (allow process-fork)
 (allow signal (target children))
 (allow signal (target pgrp))
+;; process information: this sandbox instance only.
+(deny process-info* process-info-codesignature)
+(allow process-info* process-info-codesignature (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.proc.") (sysctl-name-prefix "kern.procargs"))
 ;; read: OS + frameworks + validated extra read paths.
 (allow file-read*
   (subpath "/Library")
