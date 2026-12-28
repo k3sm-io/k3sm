@@ -245,8 +245,8 @@ func (r *Reconciler) foreignGuard(ctx context.Context, file string) (bool, error
 const apiServiceKind = "APIService"
 
 // withdraw removes the objects of a skipped add-on that k3sm applied: every
-// APIService first, then the rest in reverse manifest order. It is the
-// reconciler's only delete, and it is bounded the way doc.go § Converge-only
+// APIService first, then the rest in reverse manifest order. It is the only
+// delete Converge and Regate make, and it is bounded the way doc.go § Converge-only
 // requires of a safe prune: each object is named by the embedded manifest,
 // resolved by an authoritative Get by name (never a LIST), and deleted only
 // when its managedFields record an Apply by FieldManager, with a UID

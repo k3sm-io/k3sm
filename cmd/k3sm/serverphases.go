@@ -109,8 +109,8 @@ func provisionServerCluster(ctx context.Context, plan serverPlan, restCfg *rest.
 // Seatbelt profile keeps a confined pod out of it; this client is the system:masters
 // admin, so a directory ingress would hand cluster-admin to any process running as the
 // service user. See pkg/addons/doc.go. Runs AFTER the fail-closed RBAC graph so a slow or failing
-// add-on can never delay it. The reconciler never lists; its only delete withdraws,
-// by name, an add-on it applied earlier that can no longer serve here.
+// add-on can never delay it. Converge and Regate never list; their only delete
+// withdraws, by name, an add-on applied earlier that can no longer serve here.
 // Log-and-continue like the sibling boot provisioners, by the repo's one rule for a
 // fault on this process: UNSURVIVABLE faults exit (a dead control-plane child does,
 // and the crash-loop breaker bounds the respawns); SURVIVABLE ones continue, and a
@@ -127,8 +127,13 @@ func provisionServerCluster(ctx context.Context, plan serverPlan, restCfg *rest.
 // life of the process (Regate) on every topology, so metrics-server lands within
 // one interval of a node registering, with no restart; the mint itself kicks an
 // immediate pass, so a restarted server re-applies right after it.
-// The returned stop cancels the loop and waits for it; runServer defers it
-// so LIFO drains it before the control plane stops. It is never nil.
+//
+// A second loop, on the same interval and with a first pass at once, removes an
+// aggregated API that another build registered, this one does not serve, and
+// nothing ready is behind (CleanUnserved).
+//
+// The returned stop cancels both loops and waits for them; runServer defers it
+// so LIFO drains them before the control plane stops. It is never nil.
 func startEmbeddedAddons(ctx context.Context, plan serverPlan, restCfg *rest.Config, cs kubernetes.Interface, logger *slog.Logger) (stop func()) {
 	nodes := cs.CoreV1().Nodes()
 	posture := addonPosture(ctx, plan, nodes)
@@ -149,9 +154,17 @@ func startEmbeddedAddons(ctx context.Context, plan serverPlan, restCfg *rest.Con
 		defer ticker.Stop()
 		ar.Regate(rgCtx, func(c context.Context) addons.Posture { return addonPosture(c, plan, nodes) }, ticks)
 	}()
+	cleanDone := make(chan struct{})
+	go func() {
+		defer close(cleanDone)
+		cleanTicker := time.NewTicker(addons.RegateInterval)
+		defer cleanTicker.Stop()
+		ar.CleanUnserved(rgCtx, cleanTicker.C)
+	}()
 	return func() {
 		rgCancel()
 		<-done
+		<-cleanDone
 		<-ticksDone
 	}
 }

@@ -72,10 +72,11 @@ func FS() fs.FS {
 }
 
 // Reconciler server-side-applies a set of embedded add-on manifests onto the cluster.
-// It never lists, and it deletes only to withdraw a gated add-on that cannot serve on
-// this server: by name, from the embedded manifest, and only an object it applied
-// itself (withdraw; doc.go explains why both bans are load-bearing and why this
-// exception keeps them).
+// Converge and Regate never list, and they delete only to withdraw a gated add-on that
+// cannot serve on this server: by name, from the embedded manifest, and only an object
+// applied under FieldManager (withdraw; doc.go explains why both bans are load-bearing
+// and why this exception keeps them). RemoveUnserved is the one separate clean-up
+// (doc.go § Aggregated APIs this build does not serve).
 //
 // The fs.FS is a test seam. Production binds FS(); tests bind a fixture. It must never
 // be bound to an operator-writable source.

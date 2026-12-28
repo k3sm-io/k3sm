@@ -124,10 +124,11 @@ limitations under the License.
 // Unschedulable. Such an object is still applied, and a Warning Event
 // (DarwinSchedulingEventReason) naming both fields is recorded on it.
 //
-// # Converge-only: this reconciler never prunes
+// # Converge-only: the add-on set is never pruned
 //
-// It converges with one verb, server-side apply (an apply-type PATCH), at start and,
-// for the gated add-ons only, on Regate's ticks. It never LISTs (the Node read behind
+// Converge and Regate cover the embedded set. (RemoveUnserved is separate and narrower:
+// § Aggregated APIs this build does not serve.) The set converges with one verb,
+// server-side apply (an apply-type PATCH), at start and, for the gated add-ons only, on Regate's ticks. It never LISTs (the Node read behind
 // the gate's posture is the server's, in cmd/k3sm, and can only ever decide nothing
 // or a gated withdrawal on positive evidence), and it never prunes. Its one delete is
 // the withdrawal of a gated add-on (§ Gated add-ons), which is the safe shape described
@@ -151,6 +152,24 @@ limitations under the License.
 // removing a manifest from the embedded tree leaves its object in the cluster for an
 // operator to remove. That is also the k3s semantic for a removed FILE, so the divergence
 // is bounded to objects dropped from a still-present file.
+//
+// # Aggregated APIs this build does not serve
+//
+// A build can register an aggregated API that another build does not have. After a
+// change of build its APIService would stay with nothing behind it, which makes API
+// discovery slow or failing for every client and blocks namespace deletion. So at start
+// and every RegateInterval, CleanUnserved removes an APIService, and then its Service,
+// when k3sm labelled it (k3sm.io/managed=true), no embedded manifest registers its
+// group, and its Service is absent or has no ready endpoint. An APIService without the
+// label is the operator's and is never touched, and one with a ready backend is left,
+// because another server of a mixed-version cluster may be serving it.
+//
+// This does LIST and does key on the label, which the section above forbids for the
+// add-on set. What bounds it: the only kinds are APIService and the one Service that
+// APIService names, the APIService is re-read by name before the decision, and each
+// delete carries the UID and resourceVersion that were read. Ready endpoints can only
+// be found by listing EndpointSlices, so a stale LIST can still hide one; the cost is an
+// API registration, which holds no data and which its server can apply again.
 //
 // # Gated add-ons
 //
