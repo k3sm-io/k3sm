@@ -72,10 +72,11 @@ func FS() fs.FS {
 }
 
 // Reconciler server-side-applies a set of embedded add-on manifests onto the cluster.
-// It never lists, and it deletes only to withdraw a gated add-on that cannot serve on
-// this server: by name, from the embedded manifest, and only an object it applied
-// itself (withdraw; doc.go explains why both bans are load-bearing and why this
-// exception keeps them).
+// Converge and Regate never list, and they delete only to withdraw a gated add-on that
+// cannot serve on this server: by name, from the embedded manifest, and only an object
+// applied under FieldManager (withdraw; doc.go explains why both bans are load-bearing
+// and why this exception keeps them). RemoveUnserved is the one separate clean-up
+// (doc.go § Aggregated APIs this build does not serve).
 //
 // The fs.FS is a test seam. Production binds FS(); tests bind a fixture. It must never
 // be bound to an operator-writable source.
@@ -85,6 +86,18 @@ type Reconciler struct {
 	mapper  meta.RESTMapper
 	posture Posture
 	logger  *slog.Logger // nil means slog.Default(); a test seam
+
+	// nodeName and servedFromGo are RemoveUnserved's (WithNode,
+	// WithServedGroups). They are set before it runs and not written after.
+	nodeName     string
+	servedFromGo []string
+
+	// pass and candidates are RemoveUnserved's memory between passes: the
+	// number of the current pass, and what is known of each candidate by
+	// APIService name. Only RemoveUnserved touches them, from one goroutine, so
+	// they need no lock.
+	pass       uint64
+	candidates map[string]*candidate
 
 	// mu guards applied, which Converge writes and the re-evaluation loop
 	// (Regate) reads afterwards from its own goroutine.

@@ -45,5 +45,5 @@ root-owned `/var/lib/k3sm/manifests` with its own guards (see `../doc.go`).
   NoSchedule taint, so its Deployment applies cleanly while its pods are rejected at admission
   or left Unschedulable two controllers away. Adapt the pod template before adding it here.
 - **Removing a file does not delete anything from the cluster.** The reconciler never prunes
-  (see `../doc.go`); its one delete is the withdrawal of a gated add-on. An object dropped from
+  the add-on set (see `../doc.go`); its one delete there is the withdrawal of a gated add-on. An object dropped from
   this directory is left in place for an operator to remove.

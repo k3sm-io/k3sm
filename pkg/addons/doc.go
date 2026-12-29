@@ -124,10 +124,11 @@ limitations under the License.
 // Unschedulable. Such an object is still applied, and a Warning Event
 // (DarwinSchedulingEventReason) naming both fields is recorded on it.
 //
-// # Converge-only: this reconciler never prunes
+// # Converge-only: the add-on set is never pruned
 //
-// It converges with one verb, server-side apply (an apply-type PATCH), at start and,
-// for the gated add-ons only, on Regate's ticks. It never LISTs (the Node read behind
+// Converge and Regate cover the embedded set. (RemoveUnserved is separate and narrower:
+// § Aggregated APIs this build does not serve.) The set converges with one verb,
+// server-side apply (an apply-type PATCH), at start and, for the gated add-ons only, on Regate's ticks. It never LISTs (the Node read behind
 // the gate's posture is the server's, in cmd/k3sm, and can only ever decide nothing
 // or a gated withdrawal on positive evidence), and it never prunes. Its one delete is
 // the withdrawal of a gated add-on (§ Gated add-ons), which is the safe shape described
@@ -151,6 +152,67 @@ limitations under the License.
 // removing a manifest from the embedded tree leaves its object in the cluster for an
 // operator to remove. That is also the k3s semantic for a removed FILE, so the divergence
 // is bounded to objects dropped from a still-present file.
+//
+// # Aggregated APIs this build does not serve
+//
+// A build can register an aggregated API that another build does not have. After a
+// change of build its APIService would stay with nothing behind it, which makes API
+// discovery slow or failing for every client and blocks namespace deletion. So at start
+// and every RegateInterval, CleanUnserved cleans up after the other build.
+//
+// It selects by ownership record, never by label: the ban above holds here too. Code
+// that registers an aggregated API from Go applies the APIService, its Service and its
+// own node's EndpointSlice under one reserved field manager, AggregatedAPIFieldManager,
+// which nothing else uses. An APIService whose managedFields record no apply by it is
+// never touched, whatever its labels say. For one whose group this build does not
+// register, neither in an embedded manifest nor through WithServedGroups, a server:
+//
+//   - removes its own EndpointSlice of the Service behind it (AggregatedAPISliceName),
+//     and never another node's, so a slice left ready by a crashed or replaced build
+//     does not keep the API;
+//   - then removes the APIService, and after it the Service, only when two consecutive
+//     passes, one interval apart, found no ready backend for the same objects (by UID).
+//     A ready backend is another server of a mixed-version cluster that may still serve
+//     the API. A pass that finds one, a failed read or a changed UID starts the count
+//     again, and the count lives in memory, so the pass at start never removes either.
+//
+// A ready endpoint counts only while the Node it names exists and is Ready, because
+// nothing marks the slice of a dead server unready. An endpoint that names no node, or
+// whose Node cannot be read, keeps the API. What keeps an API is logged when it changes.
+//
+// The APIService, the Service and the Nodes are read by name, and every delete carries
+// the UID and resourceVersion that were read. Whether another server is ready can only be
+// learned from a LIST of EndpointSlices, the one place where a LIST bears on a delete.
+// That LIST is repeated immediately before each delete and asks for a quorum-consistent
+// read, but the section above says why its freshness is unproven on kine. Stale ones can
+// cost an API registration, which holds no data and which its server applies again
+// (below).
+//
+// The field-manager mark is a selection device, not an authorization boundary. Any client
+// that may write an APIService can apply under any manager name, so the mark says which
+// objects to consider and proves nothing about who wrote them. RBAC decides who may write
+// them.
+//
+// Code that registers an aggregated API from Go must:
+//
+//   - declare the group with WithServedGroups;
+//   - publish its EndpointSlice before the APIService, each endpoint with its nodeName, so
+//     that no other server sees the APIService with nothing behind it;
+//   - re-apply all three objects periodically, not only at start, so that one removed by
+//     mistake comes back;
+//   - use a Service name of its own for each group.
+//
+// This clean-up must ship in a release before the first such registration does, so that
+// the release an operator rolls back to has it. After a rollback to a release without it,
+// clean up by hand, with the second command for each leftover slice:
+//
+//	kubectl delete apiservice <name>
+//	kubectl -n <namespace> delete endpointslice <name>
+//
+// Two leftovers are possible. A slice on another node outlives the APIService when that
+// node is gone or its endpoint is not ready, and so does a Service whose own delete
+// failed or was held back: with no APIService naming them, no later pass finds them.
+// Neither affects discovery.
 //
 // # Gated add-ons
 //
