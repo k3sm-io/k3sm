@@ -112,8 +112,16 @@ self_test() {
 	echo "==> stage.sh"
 	# It stops at the missing --cp-build, after the scrub and before any build.
 	: >"$envlog"
-	refuses "release staging gets through the scrub to its first check" "--release needs --cp-build" \
+	refuses "release staging refuses a GOFLAGS the caller exports" "the caller exports GOFLAGS='-tags=$tag'" \
 		hostile "$HERE/stage.sh" "$T/stage-out" --release
+	refuses "the goreleaser rehearsal refuses it too" "the caller exports GOFLAGS='-tags=$tag'" \
+		hostile "$REPO_ROOT/hack/acceptance/goreleaser-snapshot.sh"
+	refuses "release staging refuses a build tag as an argument" "unknown flag: -tags=$tag" \
+		hostile env -u GOFLAGS "$HERE/stage.sh" "$T/stage-out" --release "-tags=$tag"
+	refuses "release staging without a go command is refused" "go env GOFLAGS failed" \
+		hostile env -u GOFLAGS PATH=/usr/bin:/bin "$HERE/stage.sh" "$T/stage-out" --release
+	refuses "release staging gets through the scrub to its first check" "--release needs --cp-build" \
+		hostile env -u GOFLAGS "$HERE/stage.sh" "$T/stage-out" --release
 	if [ -s "$envlog" ] && grep -qx GOENV=off "$envlog" &&
 		! grep -qE "^(GOFLAGS|GOSUMDB|GONOSUMDB|GOINSECURE|GOPRIVATE|GOPROXY|CGO_CFLAGS|GO)=" "$envlog" && ! grep -qxF "HOME=$hh" "$envlog"; then
 		ok "no setting of the caller's reaches the go command of release staging"
@@ -139,6 +147,7 @@ self_test() {
 	refuses "a preset marker with the caller's GOPATH is refused" "GOPATH is '$cc'" preset "$r" "GOPATH=$cc"
 	refuses "a preset marker with the caller's HOME is refused" "HOME is '$hh'" preset "$r" "HOME=$hh"
 	refuses "a preset marker with another toolchain setting is refused" "the go command's GOTOOLCHAIN is 'go1.0.0'" preset "$r" GOTOOLCHAIN=go1.0.0
+	refuses "a preset marker with a go env file is refused" "GOENV is '$hh/env', want 'off'" preset "$r" "GOENV=$hh/env"
 	r="$T/preset-mod"; mk_root "$r"; mkdir -p "$r/gopath/pkg/mod/cache"
 	refuses "a private root whose module cache is not empty is refused" "$r/gopath is not an empty directory" preset "$r"
 	r="$T/preset-build"; mk_root "$r"; : >"$r/gocache/entry"
@@ -226,6 +235,10 @@ real_builds() {
 	passes "it carries no tag and no canary either" real_check "$T/r-home"
 	passes "the real go command's scrubbed settings are the verified ones" \
 		hostile bash -c "$inner" _ "$HERE/lib/devflags.sh" "$T/w3" bash -c "$probe" _ "$HERE/lib/devflags.sh"
+	refuses "release staging refuses a GOFLAGS stored with go env -w" "a go env file sets GOFLAGS='-tags=$tag'" \
+		hostile env -u GOFLAGS "$HERE/stage.sh" "$T/stage-out" --release
+	refuses "with the real go command, release staging gets through the scrub" "--release needs --cp-build" \
+		hostile env -u GOFLAGS "HOME=$T/plain-home" "$HERE/stage.sh" "$T/stage-out" --release
 }
 
 case "${1:-}" in

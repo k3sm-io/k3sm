@@ -19,6 +19,12 @@ CONFIG="$REPO_ROOT/.goreleaser.yaml"
 # shellcheck source=hack/release/lib/devflags.sh disable=SC1091
 . "$REPO_ROOT/hack/release/lib/devflags.sh"
 
+# As stage.sh --release does, before anything is built.
+if ! release_caller_problems >&2; then
+	echo "FAIL  goreleaser-snapshot  refusing the caller's Go flags (above); a release build takes none" >&2
+	exit 1
+fi
+
 PASS=0; FAIL=0
 ladder() { if [ "$1" = ok ]; then echo "PASS  $2"; PASS=$((PASS+1)); else echo "FAIL  $2"; FAIL=$((FAIL+1)); fi; }
 

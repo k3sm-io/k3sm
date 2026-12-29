@@ -4,6 +4,8 @@
 # Sourced, never run. A development flag is compile-time only: a Go build tag, and
 # in the flagged code a canary string beginning with DEVFLAG_CANARY_PREFIX.
 #
+#   release_caller_problems  run first in the caller's own environment: it sets no
+#                            GOFLAGS, exported or stored with `go env -w`
 #   release_scrubbed         run one command under an emptied environment, so no
 #                            GOFLAGS, go env file or other setting of the caller's
 #                            reaches a release build
@@ -45,6 +47,21 @@ NON_GO_MACHOS="libk3sm_pathrebase_shim.dylib
 libk3sm_getaddrinfo_shim.dylib"
 
 # ---- the environment ----------------------------------------------------------------
+
+# release_caller_problems: non-zero, naming the source, when the caller sets GOFLAGS.
+# release_scrubbed would drop it either way; whoever set it expects it to count, so a
+# release stops and says so rather than build something else. The second question also
+# covers a GOFLAGS in the toolchain's own go.env file.
+release_caller_problems() {
+	local got
+	if [ -n "${GOFLAGS:-}" ]; then
+		echo "    the caller exports GOFLAGS='$GOFLAGS'; unset it"; return 1
+	fi
+	if ! got="$(go env GOFLAGS 2>/dev/null)"; then
+		echo "    go env GOFLAGS failed (is go on PATH?)"; return 1
+	fi
+	[ -z "$got" ] || { echo "    a go env file sets GOFLAGS='$got'; remove it with: go env -u GOFLAGS"; return 1; }
+}
 
 # release_scrubbed <work> <command...>: run the command under `env -i` with only the
 # variables below. HOME, the Go caches and TMPDIR live in <work>, which the caller
@@ -119,6 +136,9 @@ release_env_problems() {
 	done < <(compgen -e)
 	[ -z "$(declare -Fx)" ] || { echo "    the environment carries an exported shell function"; bad=1; }
 	release_dirs_problems || bad=1
+	# With GOENV=off the go command reports no env file, an empty GOENV. The variable
+	# is checked as well, since a go command that finds no HOME reports the same.
+	[ "${GOENV:-}" = off ] || { echo "    GOENV is '${GOENV:-}', want 'off'"; bad=1; }
 	while IFS='|' read -r name want; do
 		if ! got="$(go env "$name" 2>/dev/null)"; then
 			echo "    go env $name failed"; bad=1
@@ -126,7 +146,7 @@ release_env_problems() {
 			echo "    the go command's $name is '$got', want '$want'"; bad=1
 		fi
 	done <<-'EOT'
-		GOENV|off
+		GOENV|
 		GOTOOLCHAIN|local
 		GOFLAGS|
 		GOPROXY|https://proxy.golang.org,direct
@@ -220,8 +240,9 @@ devflag_fixture_bin() {
 	chmod 0755 "$1"
 }
 
-# devflag_fixture_go <file> [env-log]: `version -m`, and `env` answering the verified
-# defaults. With a log, each `env` call appends the environment it was given.
+# devflag_fixture_go <file> [env-log]: `version -m`, and `env` answering as the go
+# command does when no file changes a default. With a log, each `env` call appends the
+# environment it was given, but for the two asked in the caller's own environment.
 devflag_fixture_go() {
 	mkdir -p "$(dirname "$1")"
 	{
@@ -234,12 +255,12 @@ devflag_fixture_go() {
 				[ -z "$tags" ] || printf '\tbuild\t-tags=%s\n' "$tags"
 				;;
 			"env GOPATH") ;;
+			"env GOFLAGS") echo "${GOFLAGS:-}" ;;
 			"env "*)
 				[ -z "$log" ] || env >>"$log"
 				case "$2" in
-				GOENV) echo "${GOENV:-}" ;;
+				GOENV) [ "${GOENV:-}" = off ] || echo "${GOENV:-$HOME/Library/Application Support/go/env}" ;;
 				GOTOOLCHAIN) echo "${GOTOOLCHAIN:-auto}" ;;
-				GOFLAGS) echo "${GOFLAGS:-}" ;;
 				GOPROXY) echo "${GOPROXY:-https://proxy.golang.org,direct}" ;;
 				GOSUMDB) echo "${GOSUMDB:-sum.golang.org}" ;;
 				*) echo ;;

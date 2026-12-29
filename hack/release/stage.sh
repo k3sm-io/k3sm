@@ -121,7 +121,9 @@
 # stamp's lines are recorded in UPSTREAM-DIGESTS' note and in PAYLOAD-SHA256's
 # comments.
 #
-# The release environment. With --release this script first runs itself again under
+# The release environment. With --release this script first refuses a caller that sets
+# GOFLAGS, exported or stored with `go env -w`; it takes no build tag as an argument
+# either. It then runs itself again under
 # release_scrubbed (hack/release/lib/devflags.sh): `env -i`, a private HOME, Go
 # caches and TMPDIR, and GOENV=off, so neither an exported GOFLAGS nor one stored
 # with `go env -w` reaches any build here, the payload's included. The module cache
@@ -2404,6 +2406,10 @@ fi
 # caller who presets the marker cannot bring a module or build cache along.
 if [ "$RELEASE" = 1 ]; then
 	if [ "${K3SM_STAGE_SCRUBBED:-}" != 1 ]; then
+		if ! env_problems="$(release_caller_problems)"; then
+			printf '%s\n' "$env_problems" >&2
+			die "--release: refusing the caller's Go flags (above); a release build takes none"
+		fi
 		scrub_dir="$(mktemp -d -t k3sm-release-env)" || die "--release: cannot create a private work directory"
 		trap 'cleanup_dir "$scrub_dir"' EXIT
 		scrub_rc=0

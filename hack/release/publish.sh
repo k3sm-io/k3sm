@@ -63,7 +63,9 @@
 #                 so a pre-tag check can ask, and it answers before the refusal below.
 #   --self-test   hermetic test of the refusals and the promote check, with
 #                 every signing, notary, keychain and GitHub tool replaced by a
-#                 fake on PATH (no network, no credentials, no keychain)
+#                 fake on PATH (no credentials, no keychain). The index cases
+#                 build the real decoder from an empty module cache, so they
+#                 need the network for the module proxy.
 #   --self-test-index  the release index cases of --self-test alone
 #   --self-test-flags  the development-flag cases of --self-test alone, sign.sh's
 #                 included
