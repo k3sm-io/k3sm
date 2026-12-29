@@ -266,7 +266,7 @@ if [ -n "$go_pkgs" ]; then
 	# Code under a feature tag is in no default build, so the test stage above never
 	# runs its tests. These are the packages that hold any.
 	echo "==> [k3sm] go test -race -tags k3sm_flag_pod_connect"
-	CGO_ENABLED=$CGO go test -race -count=1 -tags k3sm_flag_pod_connect ./pkg/connect
+	CGO_ENABLED=$CGO go test -race -count=1 -tags k3sm_flag_pod_connect ./pkg/connect ./pkg/aggregated
 	CGO_ENABLED=$CGO go test -race -count=1 -tags k3sm_flag_pod_connect -run '^TestBuildRegistersItsAggregatedAPIs$' ./cmd/k3sm
 
 	# staticcheck, scoped to non-test code with -tests=false.
