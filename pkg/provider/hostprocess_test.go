@@ -18,12 +18,19 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 
 	"k3sm.io/k3sm/pkg/provider/vkadapter"
 )
@@ -229,4 +236,90 @@ func TestNotifyPodsCallbackFires(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("PodNotifier callback did not fire within 2s")
 	}
+}
+
+// TestHostProcessRefusesRuntimeClass pins that a pod naming a RuntimeClass never
+// runs on this provider, which has no sandbox to honor the class with: CreatePod
+// errors before it creates, records or starts anything, and the refused pod still
+// deletes cleanly. A nil or empty class name keeps running.
+func TestHostProcessRefusesRuntimeClass(t *testing.T) {
+	tests := []struct {
+		name    string
+		class   *string
+		refused bool
+	}{
+		{"nil class runs", nil, false},
+		{"empty class runs", ptr(""), false},
+		{"vm class refused", ptr("vm"), true},
+		{"unknown class refused", ptr("no-such-class"), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			podRoot := t.TempDir()
+			rec := record.NewFakeRecorder(32)
+			p := NewHostProcess("test-node", podRoot, "127.0.0.1", rec)
+			pod := newPod("default", "classed", "/bin/sleep", "60")
+			pod.Spec.RuntimeClassName = tt.class
+			podDir := filepath.Join(podRoot, string(pod.UID))
+			t.Cleanup(func() { _ = p.DeletePod(ctx, pod) })
+
+			err := p.CreatePod(ctx, pod)
+
+			if !tt.refused {
+				if err != nil {
+					t.Fatalf("CreatePod: %v", err)
+				}
+				if _, err := os.Stat(podDir); err != nil {
+					t.Errorf("pod directory: %v", err)
+				}
+				if n := trackedPods(t, p); n != 1 {
+					t.Errorf("GetPods returned %d pods, want 1", n)
+				}
+				// The refused cases read "no Started event" as "no process
+				// started", so prove here that a start does record one.
+				events := drainEvents(t, rec.Events, 3, 3*time.Second)
+				if !strings.Contains(strings.Join(events, "\n"), "Started container c0") {
+					t.Errorf("no Started event for a running pod, got %v", events)
+				}
+				return
+			}
+
+			if err == nil {
+				t.Errorf("CreatePod accepted runtimeClassName %q, want an error", *tt.class)
+			} else if !strings.Contains(err.Error(), strconv.Quote(*tt.class)) {
+				t.Errorf("error %q does not name the class %q", err, *tt.class)
+			}
+			// CreatePod starts processes and records their events before it
+			// returns, so a buffered event is the evidence of a started process.
+			assertNothingLeft := func(when string) {
+				t.Helper()
+				if _, err := os.Stat(podDir); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s: pod directory %s exists (stat error %v)", when, podDir, err)
+				}
+				if n := trackedPods(t, p); n != 0 {
+					t.Errorf("%s: GetPods returned %d pods, want none", when, n)
+				}
+				for len(rec.Events) > 0 {
+					t.Errorf("%s: unexpected container event %q", when, <-rec.Events)
+				}
+			}
+			assertNothingLeft("after the refusal")
+
+			if err := p.DeletePod(ctx, pod); err != nil {
+				t.Errorf("DeletePod of a refused pod: %v", err)
+			}
+			assertNothingLeft("after DeletePod")
+		})
+	}
+}
+
+// trackedPods returns how many pods the provider reports.
+func trackedPods(t *testing.T, p *HostProcess) int {
+	t.Helper()
+	pods, err := p.GetPods(context.Background())
+	if err != nil {
+		t.Fatalf("GetPods: %v", err)
+	}
+	return len(pods)
 }
