@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/remotecommand"
 
 	connectv1alpha1 "k3sm.io/apis/connect/v1alpha1"
+	"k3sm.io/apis/connect/wire"
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
@@ -55,11 +56,11 @@ func notFound(name string) error {
 }
 
 func linkUnavailable(node string) error {
-	return refuse(http.StatusServiceUnavailable, connectv1alpha1.ReasonLinkUnavailable, "node %q does not answer; its sessions may still be running", node)
+	return refuse(http.StatusServiceUnavailable, wire.ReasonLinkUnavailable, "node %q does not answer; its sessions may still be running", node)
 }
 
 func kindNotSupported(format string, args ...any) error {
-	return refuse(http.StatusUnprocessableEntity, connectv1alpha1.ReasonKindNotSupported, format, args...)
+	return refuse(http.StatusUnprocessableEntity, wire.ReasonKindNotSupported, format, args...)
 }
 
 // statusOf returns the Status that answers err. An error that is not a status of
@@ -86,7 +87,7 @@ func (s *Server) runtimeError(err error, node, name string) error {
 	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:
 		return linkUnavailable(node)
 	case codes.FailedPrecondition:
-		return refuse(http.StatusGone, connectv1alpha1.ReasonSessionEnded, "podsession %q is over, or its name is another session's now: %s", name, st.Message())
+		return refuse(http.StatusGone, wire.ReasonSessionEnded, "podsession %q is over, or its name is another session's now: %s", name, st.Message())
 	case codes.InvalidArgument, codes.OutOfRange:
 		return invalid("podsession %q: %s", name, st.Message())
 	case codes.ResourceExhausted:

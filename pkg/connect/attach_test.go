@@ -31,7 +31,7 @@ import (
 	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	connectv1alpha1 "k3sm.io/apis/connect/v1alpha1"
+	"k3sm.io/apis/connect/wire"
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
@@ -43,17 +43,17 @@ func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
 	e.open()
 
 	alice := e.attach("alice", url.Values{"input": {"true"}, "seat": {"writer"}, "seatClaim": {"Take"}, "attachmentID": {"a"}, "label": {"studio"}})
-	if got := alice.control(connectv1alpha1.ControlCursor); got.Offset != 0 {
+	if got := alice.control(wire.ControlCursor); got.Offset != 0 {
 		t.Fatalf("cursor = %+v, want offset 0", got)
 	}
-	if got := alice.control(connectv1alpha1.ControlSize); got.Size == nil || *got.Size != (connectv1alpha1.Size{Width: 80, Height: 24}) {
+	if got := alice.control(wire.ControlSize); got.Size == nil || *got.Size != (wire.Size{Width: 80, Height: 24}) {
 		t.Fatalf("size = %+v", got.Size)
 	}
-	if h := alice.control(connectv1alpha1.ControlSeat).Holder; h == nil || h.Subject.Username != "alice" || h.Label != "studio" {
+	if h := alice.control(wire.ControlSeat).Holder; h == nil || h.Subject.Username != "alice" || h.Label != "studio" {
 		t.Fatalf("seat holder = %+v, want alice at studio", h)
 	}
 	bob := e.attach("bob", url.Values{"input": {"true"}, "attachmentID": {"b"}})
-	if got := alice.control(connectv1alpha1.ControlAttachments).Attachments; len(got) != 2 {
+	if got := alice.control(wire.ControlAttachments).Attachments; len(got) != 2 {
 		t.Fatalf("attachments = %+v, want two", got)
 	}
 
@@ -63,18 +63,18 @@ func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
 			t.Fatalf("output = %q, want one", got)
 		}
 	}
-	if got := alice.control(connectv1alpha1.ControlAck); got.Sequence != 1 {
+	if got := alice.control(wire.ControlAck); got.Sequence != 1 {
 		t.Fatalf("ack = %+v, want 1", got)
 	}
 
 	bob.input(1, "no")
-	if got := bob.control(connectv1alpha1.ControlRefused); got.Sequence != 1 || got.Reason != string(connectv1alpha1.ReasonSeatHeld) {
+	if got := bob.control(wire.ControlRefused); got.Sequence != 1 || got.Reason != wire.ReasonSeatHeld {
 		t.Fatalf("bob's input without the seat = %+v, want SeatHeld", got)
 	}
 
-	bob.sendControl(connectv1alpha1.Control{Type: connectv1alpha1.ControlTakeSeat, Name: connectv1alpha1.SeatWriter})
+	bob.sendControl(wire.Control{Type: wire.ControlTakeSeat, Name: wire.SeatWriter})
 	for _, c := range []*client{alice, bob} {
-		if h := c.control(connectv1alpha1.ControlSeat).Holder; h == nil || h.Subject.Username != "bob" || h.AttachmentID != "b" {
+		if h := c.control(wire.ControlSeat).Holder; h == nil || h.Subject.Username != "bob" || h.AttachmentID != "b" {
 			t.Fatalf("seat holder = %+v, want bob", h)
 		}
 	}
@@ -85,7 +85,7 @@ func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
 		}
 	}
 	alice.input(2, "no")
-	if got := alice.control(connectv1alpha1.ControlRefused); got.Reason != string(connectv1alpha1.ReasonSeatHeld) {
+	if got := alice.control(wire.ControlRefused); got.Reason != wire.ReasonSeatHeld {
 		t.Fatalf("alice's input after losing the seat = %+v, want SeatHeld", got)
 	}
 
@@ -124,9 +124,9 @@ func TestSeatTakeChecksRights(t *testing.T) {
 			e.open()
 			c := e.attach("alice", url.Values{"input": {"true"}})
 			e.authz.deny("alice", right)
-			c.sendControl(connectv1alpha1.Control{Type: connectv1alpha1.ControlTakeSeat, Name: connectv1alpha1.SeatWriter})
-			got := c.control(connectv1alpha1.ControlRefused)
-			if got.Sequence != 0 || got.Name != connectv1alpha1.SeatWriter || got.Reason != string(metav1.StatusReasonForbidden) {
+			c.sendControl(wire.Control{Type: wire.ControlTakeSeat, Name: wire.SeatWriter})
+			got := c.control(wire.ControlRefused)
+			if got.Sequence != 0 || got.Name != wire.SeatWriter || got.Reason != string(metav1.StatusReasonForbidden) {
 				t.Fatalf("take = %+v, want refused as Forbidden", got)
 			}
 		})
@@ -142,15 +142,15 @@ func TestInputRightGatesInput(t *testing.T) {
 	bob := e.attach("bob", nil)
 
 	bob.input(7, "no")
-	if got := bob.control(connectv1alpha1.ControlRefused); got.Sequence != 7 || got.Reason != string(metav1.StatusReasonForbidden) {
+	if got := bob.control(wire.ControlRefused); got.Sequence != 7 || got.Reason != string(metav1.StatusReasonForbidden) {
 		t.Fatalf("input = %+v, want 7 refused as Forbidden", got)
 	}
-	bob.sendControl(connectv1alpha1.Control{Type: connectv1alpha1.ControlTakeSeat, Name: connectv1alpha1.SeatWriter})
-	if got := bob.control(connectv1alpha1.ControlRefused); got.Name != connectv1alpha1.SeatWriter || got.Reason != string(metav1.StatusReasonForbidden) {
+	bob.sendControl(wire.Control{Type: wire.ControlTakeSeat, Name: wire.SeatWriter})
+	if got := bob.control(wire.ControlRefused); got.Name != wire.SeatWriter || got.Reason != string(metav1.StatusReasonForbidden) {
 		t.Fatalf("takeSeat = %+v, want refused as Forbidden", got)
 	}
-	bob.sendControl(connectv1alpha1.Control{Type: connectv1alpha1.ControlCloseInput})
-	if got := bob.control(connectv1alpha1.ControlRefused); got.Name != "" || got.Reason != string(metav1.StatusReasonForbidden) {
+	bob.sendControl(wire.Control{Type: wire.ControlCloseInput})
+	if got := bob.control(wire.ControlRefused); got.Name != "" || got.Reason != string(metav1.StatusReasonForbidden) {
 		t.Fatalf("closeInput = %+v, want refused as Forbidden", got)
 	}
 
@@ -186,7 +186,7 @@ func TestAttachRefusedBeforeUpgrade(t *testing.T) {
 		{"no such session", sessionsPath + "/web.main.none/attach", upgradeHeader, 404, metav1.StatusReasonNotFound},
 		{"no such pod", sessionsPath + "/gone.main.shell/attach", upgradeHeader, 404, metav1.StatusReasonNotFound},
 		{"not a session name", sessionsPath + "/shell/attach", upgradeHeader, 404, metav1.StatusReasonNotFound},
-		{"another instance", shellPath + "/attach?sessionUID=old", upgradeHeader, 410, connectv1alpha1.ReasonSessionEnded},
+		{"another instance", shellPath + "/attach?sessionUID=old", upgradeHeader, 410, wire.ReasonSessionEnded},
 		{"offset without uid", shellPath + "/attach?resumeOffset=3", upgradeHeader, 422, metav1.StatusReasonInvalid},
 		{"negative offset", shellPath + "/attach?sessionUID=uid-shell&resumeOffset=-1", upgradeHeader, 422, metav1.StatusReasonInvalid},
 		{"claim without input", shellPath + "/attach?seat=writer&seatClaim=Take", upgradeHeader, 422, metav1.StatusReasonInvalid},
@@ -219,7 +219,7 @@ func TestClientMessagesThatEndTheStream(t *testing.T) {
 		send func(*client) error
 	}{
 		{"output from a client", func(c *client) error {
-			return websocket.Message.Send(c.ws, []byte{byte(connectv1alpha1.ChannelOutput), 'x'})
+			return websocket.Message.Send(c.ws, []byte{byte(wire.ChannelOutput), 'x'})
 		}},
 		{"a text message", func(c *client) error { return websocket.Message.Send(c.ws, "\x05{}") }},
 		{"an empty message", func(c *client) error { return websocket.Message.Send(c.ws, []byte{}) }},
@@ -230,7 +230,7 @@ func TestClientMessagesThatEndTheStream(t *testing.T) {
 			return err
 		}},
 		{"fragments over the limit", func(c *client) error {
-			half := make([]byte, connectv1alpha1.MaxFrameBytes/2+1)
+			half := make([]byte, wire.MaxFrameBytes/2+1)
 			if _, err := c.raw.Write(rawFrame(0x02, len(half), half)); err != nil {
 				return err
 			}
@@ -242,7 +242,7 @@ func TestClientMessagesThatEndTheStream(t *testing.T) {
 			return err
 		}},
 		{"too many unknown channels", func(c *client) error {
-			for range connectv1alpha1.MaxUnknownFrames + 1 {
+			for range wire.MaxUnknownFrames + 1 {
 				if err := websocket.Message.Send(c.ws, []byte{200}); err != nil {
 					return err
 				}
@@ -270,11 +270,11 @@ func TestFragmentedInputIsOneMessage(t *testing.T) {
 	e := newEnv(t)
 	e.open()
 	c := e.attach("alice", url.Values{"input": {"true"}, "seat": {"writer"}, "seatClaim": {"Take"}})
-	b, err := connectv1alpha1.InputFrame{Sequence: 1, Data: []byte("whole")}.MarshalBinary()
+	b, err := wire.InputFrame{Sequence: 1, Data: []byte("whole")}.MarshalBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg := connectv1alpha1.Frame(connectv1alpha1.ChannelInput, b)
+	msg := wire.Frame(wire.ChannelInput, b)
 	for _, frame := range [][]byte{
 		rawFrame(0x02, 5, msg[:5]), {0x8a, 0x80, 0, 0, 0, 0}, rawFrame(0x80, len(msg)-5, msg[5:]),
 	} {
@@ -303,16 +303,16 @@ func TestMissedPingsEndTheStream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if frame.PayloadType() == opcode && (opcode != websocket.BinaryFrame || body[0] == byte(connectv1alpha1.ChannelStatus)) {
+			if frame.PayloadType() == opcode && (opcode != websocket.BinaryFrame || body[0] == byte(wire.ChannelStatus)) {
 				return body
 			}
 		}
 	}
-	for range connectv1alpha1.MaxMissedPings {
-		e.clock.Step(connectv1alpha1.PingInterval)
+	for range wire.MaxMissedPings {
+		e.clock.Step(wire.PingInterval)
 		next(websocket.PingFrame)
 	}
-	e.clock.Step(connectv1alpha1.PingInterval)
+	e.clock.Step(wire.PingInterval)
 	next(websocket.BinaryFrame)
 }
 
@@ -340,8 +340,8 @@ func TestExitEndsTheStream(t *testing.T) {
 			if got := c.output(3); got != "bye" {
 				t.Fatalf("output = %q, want bye", got)
 			}
-			got := c.control(connectv1alpha1.ControlExit)
-			if got.Exit == nil || got.Exit.Code != tc.code || got.EndReason != connectv1alpha1.EndReasonCommandExited {
+			got := c.control(wire.ControlExit)
+			if got.Exit == nil || got.Exit.Code != tc.code || got.EndReason != wire.EndReasonCommandExited {
 				t.Fatalf("exit = %+v, want code %d", got, tc.code)
 			}
 			st := c.end()
@@ -367,7 +367,7 @@ func TestGapAndResume(t *testing.T) {
 	e.rt.push(&runtimev1.AttachSessionResponse{Frame: &runtimev1.AttachSessionResponse_Gap{Gap: &runtimev1.SessionGap{From: 0, To: 100}}})
 	e.rt.push(dataFrame(100, []byte("late")))
 	e.rt.push(&runtimev1.AttachSessionResponse{}) // a frame of a later version
-	if got := c.control(connectv1alpha1.ControlGap); got.Offset != 0 || got.NextOffset != 100 {
+	if got := c.control(wire.ControlGap); got.Offset != 0 || got.NextOffset != 100 {
 		t.Fatalf("gap = %+v, want 0 to 100", got)
 	}
 	if got := c.output(4); got != "late" {
@@ -387,7 +387,7 @@ func TestAttachToUnreachableNode(t *testing.T) {
 		http   int
 		reason metav1.StatusReason
 	}{
-		{codes.Unavailable, 503, connectv1alpha1.ReasonLinkUnavailable},
+		{codes.Unavailable, 503, wire.ReasonLinkUnavailable},
 		{codes.Unimplemented, 404, metav1.StatusReasonNotFound},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {

@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	connectv1alpha1 "k3sm.io/apis/connect/v1alpha1"
+	"k3sm.io/apis/connect/wire"
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
@@ -40,7 +41,7 @@ func TestEachRightIsRequired(t *testing.T) {
 		reason                    metav1.StatusReason
 	}{
 		{"create podsessions", http.MethodPost, sessionsPath, shellBody, forbidden},
-		{"use connectionkinds", http.MethodPost, sessionsPath, shellBody, connectv1alpha1.ReasonKindNotPermitted},
+		{"use connectionkinds", http.MethodPost, sessionsPath, shellBody, wire.ReasonKindNotPermitted},
 		{"create pods/exec", http.MethodPost, sessionsPath, shellBody, forbidden},
 		{"get podsessions", http.MethodGet, shellPath, "", forbidden},
 		{"list podsessions", http.MethodGet, sessionsPath, "", forbidden},
@@ -49,7 +50,7 @@ func TestEachRightIsRequired(t *testing.T) {
 		{"get connectionkinds", http.MethodGet, apiRoot + "/connectionkinds/terminal", "", forbidden},
 		{"list connectionkinds", http.MethodGet, apiRoot + "/connectionkinds", "", forbidden},
 		{"create podsessions/attach", http.MethodGet, shellPath + "/attach", "", forbidden},
-		{"use connectionkinds", http.MethodGet, shellPath + "/attach", "", connectv1alpha1.ReasonKindNotPermitted},
+		{"use connectionkinds", http.MethodGet, shellPath + "/attach", "", wire.ReasonKindNotPermitted},
 		{"create pods/exec", http.MethodGet, shellPath + "/attach", "", forbidden},
 		{"create podsessions/input", http.MethodGet, shellPath + "/attach?input=true", "", forbidden},
 	} {
@@ -156,10 +157,10 @@ func TestCreateRefused(t *testing.T) {
 		code       int
 		reason     metav1.StatusReason
 	}{
-		{"unknown kind", spec(`{"kind":"tunnel",` + target + `,"tunnel":{"port":1}}`), 422, connectv1alpha1.ReasonKindNotSupported},
+		{"unknown kind", spec(`{"kind":"tunnel",` + target + `,"tunnel":{"port":1}}`), 422, wire.ReasonKindNotSupported},
 		{"no kind", spec(`{` + target + `}`), 422, metav1.StatusReasonInvalid},
 		{"unknown field", spec(`{"kind":"terminal",` + target + `,"terminal":{"command":["a"]},"openedBy":"root"}`), 422, metav1.StatusReasonInvalid},
-		{"presence", spec(`{"kind":"terminal",` + target + `,"terminal":{"command":["a"]},"presenceRequired":true}`), 403, connectv1alpha1.ReasonPresenceRequired},
+		{"presence", spec(`{"kind":"terminal",` + target + `,"terminal":{"command":["a"]},"presenceRequired":true}`), 403, wire.ReasonPresenceRequired},
 		{"no command", spec(`{"kind":"terminal",` + target + `,"terminal":{"command":[]}}`), 422, metav1.StatusReasonInvalid},
 		{"idle too long", spec(`{"kind":"terminal",` + target + `,"terminal":{"command":["a"]},"idleTTL":"169h"}`), 422, metav1.StatusReasonInvalid},
 		{"idle never", spec(`{"kind":"terminal",` + target + `,"terminal":{"command":["a"]},"idleTTL":"0s"}`), 422, metav1.StatusReasonInvalid},
@@ -188,10 +189,10 @@ func TestCreateAnswersOfTheRuntime(t *testing.T) {
 		code    int
 		reason  metav1.StatusReason
 	}{
-		{codes.Unimplemented, 422, connectv1alpha1.ReasonKindNotSupported},
+		{codes.Unimplemented, 422, wire.ReasonKindNotSupported},
 		{codes.AlreadyExists, 409, metav1.StatusReasonAlreadyExists},
 		{codes.ResourceExhausted, 429, metav1.StatusReasonTooManyRequests},
-		{codes.Unavailable, 503, connectv1alpha1.ReasonLinkUnavailable},
+		{codes.Unavailable, 503, wire.ReasonLinkUnavailable},
 		{codes.Internal, 500, metav1.StatusReasonInternalError},
 	} {
 		t.Run(tc.runtime.String(), func(t *testing.T) {
@@ -303,7 +304,7 @@ func TestKindsAndDiscovery(t *testing.T) {
 	e := newEnv(t)
 	var kinds connectv1alpha1.ConnectionKindList
 	e.do(http.MethodGet, apiRoot+"/connectionkinds", "alice", "", nil, &kinds)
-	if len(kinds.Items) != len(connectv1alpha1.ConnectionKinds()) || kinds.Items[0].Name != connectv1alpha1.KindTerminal {
+	if len(kinds.Items) != len(connectv1alpha1.ConnectionKinds()) || kinds.Items[0].Name != wire.KindTerminal {
 		t.Errorf("kinds = %+v", kinds.Items)
 	}
 	e.refused(http.MethodGet, apiRoot+"/connectionkinds/tunnel", "alice", "", nil, 404, metav1.StatusReasonNotFound)

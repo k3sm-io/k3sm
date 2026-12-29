@@ -31,6 +31,7 @@ import (
 	"k8s.io/apiserver/pkg/authentication/user"
 
 	connectv1alpha1 "k3sm.io/apis/connect/v1alpha1"
+	"k3sm.io/apis/connect/wire"
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
@@ -43,16 +44,16 @@ func subjectOf(u user.Info) *runtimev1.SessionSubject {
 // API's range. DecodeCreate has checked the spec's shape and its command's size.
 func checkSpec(spec *connectv1alpha1.PodSessionSpec, kind *connectv1alpha1.ConnectionKind) error {
 	if spec.PresenceRequired {
-		return refuse(http.StatusForbidden, connectv1alpha1.ReasonPresenceRequired, "spec.presenceRequired: this server cannot check that a person is present")
+		return refuse(http.StatusForbidden, wire.ReasonPresenceRequired, "spec.presenceRequired: this server cannot check that a person is present")
 	}
-	if t := spec.IdleTTL; t != nil && (t.Duration <= 0 || t.Duration > connectv1alpha1.MaxIdleTTL) {
-		return invalid("spec.idleTTL: %s is not between 0 and %s", t.Duration, connectv1alpha1.MaxIdleTTL)
+	if t := spec.IdleTTL; t != nil && (t.Duration <= 0 || t.Duration > wire.MaxIdleTTL) {
+		return invalid("spec.idleTTL: %s is not between 0 and %s", t.Duration, wire.MaxIdleTTL)
 	}
 	if n := spec.ReplayBytes; n != nil {
 		switch {
-		case *n < 0 || *n > connectv1alpha1.MaxReplayBytes:
-			return invalid("spec.replayBytes: %d is not between 0 and %d", *n, connectv1alpha1.MaxReplayBytes)
-		case *n != 0 && kind.Replay == connectv1alpha1.ReplayNone:
+		case *n < 0 || *n > wire.MaxReplayBytes:
+			return invalid("spec.replayBytes: %d is not between 0 and %d", *n, wire.MaxReplayBytes)
+		case *n != 0 && kind.Replay == wire.ReplayNone:
 			return invalid("spec.replayBytes: kind %s replays nothing", kind.Name)
 		}
 	}
@@ -155,55 +156,55 @@ func toPodSession(st *runtimev1.SessionStatus, pod *corev1.Pod, name string) *co
 	return out
 }
 
-func toSubject(s *runtimev1.SessionSubject) *connectv1alpha1.SessionSubject {
+func toSubject(s *runtimev1.SessionSubject) *wire.SessionSubject {
 	if s == nil {
 		return nil
 	}
-	return &connectv1alpha1.SessionSubject{Username: s.GetUsername(), UID: s.GetUid()}
+	return &wire.SessionSubject{Username: s.GetUsername(), UID: s.GetUid()}
 }
 
-func toAttachment(a *runtimev1.SessionAttachment) *connectv1alpha1.SessionAttachment {
+func toAttachment(a *runtimev1.SessionAttachment) *wire.SessionAttachment {
 	if a == nil {
 		return nil
 	}
-	return &connectv1alpha1.SessionAttachment{
+	return &wire.SessionAttachment{
 		Subject:      toSubject(a.GetSubject()),
 		AttachmentID: a.GetAttachmentId(),
 		Label:        a.GetLabel(),
 	}
 }
 
-func toSeat(s *runtimev1.SessionSeat) connectv1alpha1.SessionSeat {
-	return connectv1alpha1.SessionSeat{Name: s.GetName(), Holder: toAttachment(s.GetHolder())}
+func toSeat(s *runtimev1.SessionSeat) wire.SessionSeat {
+	return wire.SessionSeat{Name: s.GetName(), Holder: toAttachment(s.GetHolder())}
 }
 
 // toExit reports a command that a signal ended as 128 plus the signal.
-func toExit(e *runtimev1.SessionExit) *connectv1alpha1.SessionExit {
+func toExit(e *runtimev1.SessionExit) *wire.SessionExit {
 	if e == nil {
 		return nil
 	}
-	out := &connectv1alpha1.SessionExit{Code: e.GetExitCode()}
+	out := &wire.SessionExit{Code: e.GetExitCode()}
 	if e.GetSignal() != 0 {
 		out.Code = 128 + e.GetSignal()
 	}
 	if t := toTime(e.GetFinishedAt()); t != nil {
-		out.FinishedAt = *t
+		out.FinishedAt = wire.Time{Time: t.Time}
 	}
 	return out
 }
 
-func toEndReason(r runtimev1.SessionEndReason) connectv1alpha1.SessionEndReason {
+func toEndReason(r runtimev1.SessionEndReason) wire.SessionEndReason {
 	switch r {
 	case runtimev1.SessionEndReason_SESSION_END_REASON_COMMAND_EXITED:
-		return connectv1alpha1.EndReasonCommandExited
+		return wire.EndReasonCommandExited
 	case runtimev1.SessionEndReason_SESSION_END_REASON_CONTAINER_EXITED:
-		return connectv1alpha1.EndReasonContainerExited
+		return wire.EndReasonContainerExited
 	case runtimev1.SessionEndReason_SESSION_END_REASON_OOM_KILLED:
-		return connectv1alpha1.EndReasonOOMKilled
+		return wire.EndReasonOOMKilled
 	case runtimev1.SessionEndReason_SESSION_END_REASON_DELETED:
-		return connectv1alpha1.EndReasonDeleted
+		return wire.EndReasonDeleted
 	case runtimev1.SessionEndReason_SESSION_END_REASON_IDLE_TIMEOUT:
-		return connectv1alpha1.EndReasonIdleTimeout
+		return wire.EndReasonIdleTimeout
 	}
 	return ""
 }
@@ -211,13 +212,13 @@ func toEndReason(r runtimev1.SessionEndReason) connectv1alpha1.SessionEndReason 
 func toRefusal(r runtimev1.SessionRefusal) string {
 	switch r {
 	case runtimev1.SessionRefusal_SESSION_REFUSAL_SEAT_HELD:
-		return string(connectv1alpha1.ReasonSeatHeld)
+		return wire.ReasonSeatHeld
 	case runtimev1.SessionRefusal_SESSION_REFUSAL_NOT_PERMITTED:
 		return string(metav1.StatusReasonForbidden)
 	case runtimev1.SessionRefusal_SESSION_REFUSAL_STALE:
-		return connectv1alpha1.ReasonInputTooOld
+		return wire.ReasonInputTooOld
 	case runtimev1.SessionRefusal_SESSION_REFUSAL_ENDED:
-		return string(connectv1alpha1.ReasonSessionEnded)
+		return wire.ReasonSessionEnded
 	case runtimev1.SessionRefusal_SESSION_REFUSAL_LIMIT:
 		return string(metav1.StatusReasonTooManyRequests)
 	case runtimev1.SessionRefusal_SESSION_REFUSAL_UNSUPPORTED:

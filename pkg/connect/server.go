@@ -48,6 +48,7 @@ import (
 	"k8s.io/utils/clock"
 
 	connectv1alpha1 "k3sm.io/apis/connect/v1alpha1"
+	"k3sm.io/apis/connect/wire"
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
@@ -373,7 +374,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request, u user.In
 // name gets a random one.
 func nameSession(obj *connectv1alpha1.PodSession) (name, session string, err error) {
 	if obj.Name != "" {
-		_, _, session, err := connectv1alpha1.ParseSessionName(obj.Name)
+		_, _, session, err := wire.ParseSessionName(obj.Name)
 		if err != nil {
 			return "", "", invalid("%v", err)
 		}
@@ -383,7 +384,7 @@ func nameSession(obj *connectv1alpha1.PodSession) (name, session string, err err
 		return "", "", invalid("metadata.generateName is not supported: leave the name out for a random one")
 	}
 	session = "s-" + utilrand.String(8)
-	name, err = connectv1alpha1.SessionName(obj.Spec.PodName, obj.Spec.Container, session)
+	name, err = wire.SessionName(obj.Spec.PodName, obj.Spec.Container, session)
 	if err != nil {
 		return "", "", invalid("%v", err)
 	}
@@ -408,7 +409,7 @@ type target struct {
 
 // target finds the pod and the node that the name of a session leads to.
 func (s *Server) target(ctx context.Context, namespace, name string) (*target, error) {
-	podName, container, session, err := connectv1alpha1.ParseSessionName(name)
+	podName, container, session, err := wire.ParseSessionName(name)
 	if err != nil {
 		return nil, notFound(name)
 	}
@@ -621,7 +622,7 @@ func (s *Server) listNode(ctx context.Context, node string, pods map[string]*cor
 		if pod == nil {
 			continue
 		}
-		name, err := connectv1alpha1.SessionName(pod.Name, st.GetContainer(), st.GetName())
+		name, err := wire.SessionName(pod.Name, st.GetContainer(), st.GetName())
 		if err != nil {
 			s.log.Warn("a node holds a session whose name does not follow the API", "node", node, "pod", pod.Name)
 			continue

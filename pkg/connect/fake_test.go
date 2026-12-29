@@ -50,7 +50,7 @@ import (
 	"k8s.io/apiserver/pkg/authentication/user"
 	testclock "k8s.io/utils/clock/testing"
 
-	connectv1alpha1 "k3sm.io/apis/connect/v1alpha1"
+	"k3sm.io/apis/connect/wire"
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
@@ -96,17 +96,17 @@ func (f *fakeRuntime) requests() (opened []*runtimev1.OpenSessionRequest, starts
 }
 
 func (s *fakeSession) statusLocked() *runtimev1.SessionStatus {
-	seat := &runtimev1.SessionSeat{Name: connectv1alpha1.SeatWriter}
+	seat := &runtimev1.SessionSeat{Name: wire.SeatWriter}
 	if s.holder != nil {
 		seat.Holder = s.holder.info
 	}
 	return &runtimev1.SessionStatus{
 		Name: s.req.GetName(), Uid: s.uid, PodId: s.req.GetPodId(), Container: s.req.GetContainer(),
 		CreatedAt: timestamppb.New(time.Unix(1700000000, 0)), OpenedBy: s.req.GetOpenedBy(),
-		ReplayBytes: connectv1alpha1.DefaultReplayBytes, PresenceRequired: s.req.GetPresenceRequired(),
+		ReplayBytes: wire.DefaultReplayBytes, PresenceRequired: s.req.GetPresenceRequired(),
 		Phase:       runtimev1.SessionPhase_SESSION_PHASE_RUNNING,
 		Attachments: uint32(len(s.clients)), Seats: []*runtimev1.SessionSeat{seat},
-		Kind: connectv1alpha1.KindTerminal,
+		Kind: wire.KindTerminal,
 		Detail: &runtimev1.SessionStatus_Terminal{Terminal: &runtimev1.TerminalDetail{
 			Options: s.req.GetTerminal(), Size: &runtimev1.TerminalSize{Width: 80, Height: 24},
 		}},
@@ -121,7 +121,7 @@ func (s *fakeSession) broadcastLocked(m *runtimev1.AttachSessionResponse) {
 
 func (s *fakeSession) seatLocked(holder *fakeClient) {
 	s.holder = holder
-	seat := &runtimev1.SessionSeat{Name: connectv1alpha1.SeatWriter}
+	seat := &runtimev1.SessionSeat{Name: wire.SeatWriter}
 	if holder != nil {
 		seat.Holder = holder.info
 	}
@@ -466,7 +466,7 @@ const (
 
 var upgradeHeader = http.Header{
 	"Connection": {"Upgrade"}, "Upgrade": {"websocket"}, "Sec-Websocket-Version": {"13"},
-	"Sec-Websocket-Key": {"AAAAAAAAAAAAAAAAAAAAAA=="}, "Sec-Websocket-Protocol": {connectv1alpha1.Subprotocol},
+	"Sec-Websocket-Key": {"AAAAAAAAAAAAAAAAAAAAAA=="}, "Sec-Websocket-Protocol": {wire.Subprotocol},
 }
 
 // do sends one request and decodes the answer into out, when it is not nil.
@@ -523,7 +523,7 @@ type client struct {
 	t        *testing.T
 	raw      net.Conn
 	ws       *websocket.Conn
-	receiver *connectv1alpha1.Receiver
+	receiver *wire.Receiver
 }
 
 // attach attaches to web.main.shell and reads the first message.
@@ -533,7 +533,7 @@ func (e *env) attach(username string, query url.Values) *client {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	cfg.Protocol = []string{"other", connectv1alpha1.Subprotocol}
+	cfg.Protocol = []string{"other", wire.Subprotocol}
 	cfg.Header.Set("X-Test-User", username)
 	raw, err := (&net.Dialer{}).DialContext(e.t.Context(), "tcp", cfg.Location.Host)
 	if err != nil {
@@ -545,26 +545,26 @@ func (e *env) attach(username string, query url.Values) *client {
 	if err != nil {
 		e.t.Fatalf("attach as %s: %v", username, err)
 	}
-	if got := ws.Config().Protocol; !slices.Equal(got, []string{connectv1alpha1.Subprotocol}) {
+	if got := ws.Config().Protocol; !slices.Equal(got, []string{wire.Subprotocol}) {
 		e.t.Fatalf("subprotocol = %q", got)
 	}
-	c := &client{t: e.t, raw: raw, ws: ws, receiver: connectv1alpha1.NewReceiver(connectv1alpha1.KindTerminal, connectv1alpha1.ToClient)}
-	if ch, payload := c.next(); ch != connectv1alpha1.ChannelControl || c.parse(payload).Type != connectv1alpha1.ControlAttached {
+	c := &client{t: e.t, raw: raw, ws: ws, receiver: wire.NewReceiver(wire.KindTerminal, wire.ToClient)}
+	if ch, payload := c.next(); ch != wire.ChannelControl || c.parse(payload).Type != wire.ControlAttached {
 		e.t.Fatalf("the first message is %d %q, want attached", ch, payload)
 	}
 	return c
 }
 
-func (c *client) parse(payload []byte) connectv1alpha1.Control {
+func (c *client) parse(payload []byte) wire.Control {
 	c.t.Helper()
-	ctl, err := connectv1alpha1.ParseControl(payload)
+	ctl, err := wire.ParseControl(payload)
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	return ctl
 }
 
-func (c *client) next() (connectv1alpha1.Channel, []byte) {
+func (c *client) next() (wire.Channel, []byte) {
 	c.t.Helper()
 	var msg []byte
 	if err := websocket.Message.Receive(c.ws, &msg); err != nil {
@@ -578,14 +578,14 @@ func (c *client) next() (connectv1alpha1.Channel, []byte) {
 }
 
 // control reads on to the next control message of that type.
-func (c *client) control(typ connectv1alpha1.ControlType) connectv1alpha1.Control {
+func (c *client) control(typ wire.ControlType) wire.Control {
 	c.t.Helper()
 	for {
 		ch, payload := c.next()
-		if ch == connectv1alpha1.ChannelStatus {
+		if ch == wire.ChannelStatus {
 			c.t.Fatalf("the stream ended before %s: %s", typ, payload)
 		}
-		if ch == connectv1alpha1.ChannelControl {
+		if ch == wire.ChannelControl {
 			if ctl := c.parse(payload); ctl.Type == typ {
 				return ctl
 			}
@@ -600,9 +600,9 @@ func (c *client) output(n int) string {
 	for len(out) < n {
 		ch, payload := c.next()
 		switch ch {
-		case connectv1alpha1.ChannelOutput:
+		case wire.ChannelOutput:
 			out = append(out, payload...)
-		case connectv1alpha1.ChannelStatus:
+		case wire.ChannelStatus:
 			c.t.Fatalf("the stream ended after %q: %s", out, payload)
 		}
 	}
@@ -615,7 +615,7 @@ func (c *client) end() metav1.Status {
 	c.t.Helper()
 	for {
 		ch, payload := c.next()
-		if ch != connectv1alpha1.ChannelStatus {
+		if ch != wire.ChannelStatus {
 			continue
 		}
 		var st metav1.Status
@@ -631,27 +631,27 @@ func (c *client) end() metav1.Status {
 	}
 }
 
-func (c *client) send(ch connectv1alpha1.Channel, payload []byte) {
+func (c *client) send(ch wire.Channel, payload []byte) {
 	c.t.Helper()
-	if err := websocket.Message.Send(c.ws, connectv1alpha1.Frame(ch, payload)); err != nil {
+	if err := websocket.Message.Send(c.ws, wire.Frame(ch, payload)); err != nil {
 		c.t.Fatal(err)
 	}
 }
 
 func (c *client) input(sequence uint64, data string) {
 	c.t.Helper()
-	b, err := connectv1alpha1.InputFrame{Sequence: sequence, Data: []byte(data)}.MarshalBinary()
+	b, err := wire.InputFrame{Sequence: sequence, Data: []byte(data)}.MarshalBinary()
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	c.send(connectv1alpha1.ChannelInput, b)
+	c.send(wire.ChannelInput, b)
 }
 
-func (c *client) sendControl(ctl connectv1alpha1.Control) {
+func (c *client) sendControl(ctl wire.Control) {
 	c.t.Helper()
 	b, err := json.Marshal(ctl)
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	c.send(connectv1alpha1.ChannelControl, b)
+	c.send(wire.ChannelControl, b)
 }

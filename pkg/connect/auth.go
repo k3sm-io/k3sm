@@ -34,6 +34,7 @@ import (
 	"k8s.io/apiserver/pkg/authentication/user"
 
 	connectv1alpha1 "k3sm.io/apis/connect/v1alpha1"
+	"k3sm.io/apis/connect/wire"
 
 	"k3sm.io/k3sm/pkg/certs"
 )
@@ -126,7 +127,7 @@ func own(verb, resource, subresource, namespace, name string) right {
 // both need: use of the kind, and the kind's upstream right on the pod.
 func targetRights(kind *connectv1alpha1.ConnectionKind, namespace, pod string) []right {
 	use := own("use", connectv1alpha1.ResourceConnectionKinds, "", namespace, kind.Name)
-	use.reason = connectv1alpha1.ReasonKindNotPermitted
+	use.reason = wire.ReasonKindNotPermitted
 	up := kind.UpstreamRight
 	return []right{use, {
 		attrs: authzv1.ResourceAttributes{

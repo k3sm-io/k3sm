@@ -42,6 +42,7 @@ import (
 	"k8s.io/utils/clock"
 
 	connectv1alpha1 "k3sm.io/apis/connect/v1alpha1"
+	"k3sm.io/apis/connect/wire"
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
@@ -51,7 +52,7 @@ const (
 	recheckInterval = time.Minute
 	// writeTimeout is how long a client may leave the connection full before it
 	// counts as gone. The runtime tells a client that is only slow what it missed.
-	writeTimeout = connectv1alpha1.PingInterval * connectv1alpha1.MaxMissedPings
+	writeTimeout = wire.PingInterval * wire.MaxMissedPings
 	// closeTimeout is how long the end of a stream may take, for each of its last
 	// write and the client's answer.
 	closeTimeout = 5 * time.Second
@@ -98,13 +99,13 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request, u user.Info) err
 		return err
 	}
 	if opts.Input && st.GetPresenceRequired() {
-		return refuse(http.StatusForbidden, connectv1alpha1.ReasonPresenceRequired, "podsession %q takes input only from a person who is present, and this server cannot check that", name)
+		return refuse(http.StatusForbidden, wire.ReasonPresenceRequired, "podsession %q takes input only from a person who is present, and this server cannot check that", name)
 	}
-	if opts.Seat != "" && !slices.ContainsFunc(kind.Seats, func(k connectv1alpha1.KindSeat) bool { return k.Name == opts.Seat }) {
+	if opts.Seat != "" && !slices.ContainsFunc(kind.Seats, func(k wire.KindSeat) bool { return k.Name == opts.Seat }) {
 		return invalid("seat: a session of kind %s has no seat %q", kind.Name, opts.Seat)
 	}
 	if opts.SessionUID != "" && string(opts.SessionUID) != st.GetUid() {
-		return refuse(http.StatusGone, connectv1alpha1.ReasonSessionEnded, "podsession %q is another session now", name)
+		return refuse(http.StatusGone, wire.ReasonSessionEnded, "podsession %q is another session now", name)
 	}
 
 	ctx, cancel := context.WithCancel(r.Context())
@@ -121,13 +122,13 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request, u user.Info) err
 		input:     opts.Input,
 		authorize: authorize,
 		stream:    stream,
-		receiver:  connectv1alpha1.NewReceiver(kind.Name, connectv1alpha1.ToServer),
+		receiver:  wire.NewReceiver(kind.Name, wire.ToServer),
 	}
 	websocket.Server{
 		// The origin is not checked: kube-apiserver has authenticated the request,
 		// and never by a cookie.
 		Handshake: func(c *websocket.Config, _ *http.Request) error {
-			c.Protocol = []string{connectv1alpha1.Subprotocol}
+			c.Protocol = []string{wire.Subprotocol}
 			return nil
 		},
 		Handler: func(ws *websocket.Conn) {
@@ -150,8 +151,8 @@ func checkUpgrade(w http.ResponseWriter, r *http.Request) error {
 	if r.Header.Get("Sec-Websocket-Version") != "13" || r.Header.Get("Sec-Websocket-Key") == "" {
 		return bad("the WebSocket handshake is not of version 13, or has no key")
 	}
-	if !headerHas(r.Header, "Sec-Websocket-Protocol", connectv1alpha1.Subprotocol) {
-		return bad("the client must offer the WebSocket subprotocol %s", connectv1alpha1.Subprotocol)
+	if !headerHas(r.Header, "Sec-Websocket-Protocol", wire.Subprotocol) {
+		return bad("the client must offer the WebSocket subprotocol %s", wire.Subprotocol)
 	}
 	if _, ok := w.(http.Hijacker); !ok || r.ProtoMajor != 1 {
 		return bad("the connection must be HTTP/1.1")
@@ -202,7 +203,7 @@ func parseAttachOptions(q url.Values) (*connectv1alpha1.PodSessionAttachOptions,
 	default:
 		return nil, invalid("seatClaim: %q is not a claim", o.SeatClaim)
 	}
-	if err := connectv1alpha1.CheckAttachment(o.AttachmentID, o.Label); err != nil {
+	if err := wire.CheckAttachment(o.AttachmentID, o.Label); err != nil {
 		return nil, invalid("%v", err)
 	}
 	if o.AttachmentID == "" {
@@ -275,7 +276,7 @@ type attachment struct {
 	input     bool // the client holds the input right
 	authorize func(context.Context) error
 	stream    sessionStream
-	receiver  *connectv1alpha1.Receiver // fromClient's alone
+	receiver  *wire.Receiver // fromClient's alone
 	ws        *websocket.Conn
 
 	next  uint64      // offset of the next output byte; fromRuntime's alone
@@ -292,7 +293,7 @@ var errClosing = errors.New("connect: the stream is closing")
 // is done. When it returns, all that it started has ended.
 func (a *attachment) run(ctx context.Context, cancel func(), attached *runtimev1.SessionAttached) {
 	a.heard.Store(true)
-	pings := a.server.cfg.Clock.NewTicker(connectv1alpha1.PingInterval)
+	pings := a.server.cfg.Clock.NewTicker(wire.PingInterval)
 	defer pings.Stop()
 	rechecks := a.server.cfg.Clock.NewTicker(recheckInterval)
 	defer rechecks.Stop()
@@ -333,7 +334,7 @@ func (a *attachment) finish(end *metav1.Status) {
 	defer a.mu.Unlock()
 	if end != nil {
 		if b, err := json.Marshal(end); err == nil {
-			_ = websocket.Message.Send(a.ws, connectv1alpha1.Frame(connectv1alpha1.ChannelStatus, b))
+			_ = websocket.Message.Send(a.ws, wire.Frame(wire.ChannelStatus, b))
 		}
 	}
 	const normalClosure = 1000
@@ -353,12 +354,12 @@ func (a *attachment) send(codec websocket.Codec, msg []byte) error {
 	return codec.Send(a.ws, msg)
 }
 
-func (a *attachment) control(c connectv1alpha1.Control) error {
+func (a *attachment) control(c wire.Control) error {
 	b, err := json.Marshal(c)
 	if err != nil {
 		return err
 	}
-	return a.send(websocket.Message, connectv1alpha1.Frame(connectv1alpha1.ChannelControl, b))
+	return a.send(websocket.Message, wire.Frame(wire.ChannelControl, b))
 }
 
 // pingCodec sends a WebSocket ping.
@@ -375,7 +376,7 @@ func (a *attachment) ping(ctx context.Context, t clock.Ticker) *metav1.Status {
 		}
 		if a.heard.Swap(false) {
 			missed = 0
-		} else if missed++; missed >= connectv1alpha1.MaxMissedPings {
+		} else if missed++; missed >= wire.MaxMissedPings {
 			return statusOf(refuse(http.StatusGatewayTimeout, metav1.StatusReasonTimeout, "the client missed %d pings", missed))
 		}
 		if err := a.send(pingCodec, nil); err != nil {
@@ -407,7 +408,7 @@ func (a *attachment) fromClient(ctx context.Context) *metav1.Status {
 	}
 	for {
 		msg, err := a.read()
-		if errors.Is(err, connectv1alpha1.ErrMalformedFrame) {
+		if errors.Is(err, wire.ErrMalformedFrame) {
 			return malformed(err)
 		}
 		if err != nil {
@@ -443,16 +444,16 @@ func (a *attachment) fromClient(ctx context.Context) *metav1.Status {
 
 // request turns a message that the Receiver took into a frame for the runtime, or
 // into the refusal that answers it. Both are nil for one that asks for nothing.
-func (a *attachment) request(ctx context.Context, ch connectv1alpha1.Channel, payload []byte) (*runtimev1.AttachSessionRequest, *connectv1alpha1.Control, error) {
-	forbidden := func(sequence uint64, seat string) *connectv1alpha1.Control {
-		return &connectv1alpha1.Control{
-			Type: connectv1alpha1.ControlRefused, Sequence: sequence, Name: seat,
+func (a *attachment) request(ctx context.Context, ch wire.Channel, payload []byte) (*runtimev1.AttachSessionRequest, *wire.Control, error) {
+	forbidden := func(sequence uint64, seat string) *wire.Control {
+		return &wire.Control{
+			Type: wire.ControlRefused, Sequence: sequence, Name: seat,
 			Reason: string(metav1.StatusReasonForbidden),
 		}
 	}
 	switch ch {
-	case connectv1alpha1.ChannelInput:
-		var f connectv1alpha1.InputFrame
+	case wire.ChannelInput:
+		var f wire.InputFrame
 		if err := f.UnmarshalBinary(payload); err != nil {
 			return nil, nil, err
 		}
@@ -462,28 +463,28 @@ func (a *attachment) request(ctx context.Context, ch connectv1alpha1.Channel, pa
 		return &runtimev1.AttachSessionRequest{Frame: &runtimev1.AttachSessionRequest_Data{Data: &runtimev1.SessionInput{
 			Sequence: f.Sequence, AgeMillis: uint32(f.Age.Milliseconds()), Data: f.Data,
 		}}}, nil, nil
-	case connectv1alpha1.ChannelResize:
-		var size connectv1alpha1.Size
+	case wire.ChannelResize:
+		var size wire.Size
 		if err := json.Unmarshal(payload, &size); err != nil {
-			return nil, nil, fmt.Errorf("%w: resize: %w", connectv1alpha1.ErrMalformedFrame, err)
+			return nil, nil, fmt.Errorf("%w: resize: %w", wire.ErrMalformedFrame, err)
 		}
 		return &runtimev1.AttachSessionRequest{KindFrame: &runtimev1.AttachSessionRequest_Terminal{Terminal: &runtimev1.TerminalFrame{
 			Frame: &runtimev1.TerminalFrame_Resize{Resize: &runtimev1.TerminalSize{Width: uint32(size.Width), Height: uint32(size.Height)}},
 		}}}, nil, nil
-	case connectv1alpha1.ChannelControl:
-		c, err := connectv1alpha1.ParseControl(payload)
+	case wire.ChannelControl:
+		c, err := wire.ParseControl(payload)
 		if err != nil {
 			return nil, nil, err
 		}
 		switch c.Type {
-		case connectv1alpha1.ControlTakeSeat:
+		case wire.ControlTakeSeat:
 			if !a.input || a.authorize(ctx) != nil {
 				return nil, forbidden(0, c.Name), nil
 			}
 			return &runtimev1.AttachSessionRequest{Frame: &runtimev1.AttachSessionRequest_TakeSeat{TakeSeat: &runtimev1.TakeSessionSeat{Name: c.Name}}}, nil, nil
-		case connectv1alpha1.ControlReleaseSeat:
+		case wire.ControlReleaseSeat:
 			return &runtimev1.AttachSessionRequest{Frame: &runtimev1.AttachSessionRequest_ReleaseSeat{ReleaseSeat: &runtimev1.ReleaseSessionSeat{Name: c.Name}}}, nil, nil
-		case connectv1alpha1.ControlCloseInput:
+		case wire.ControlCloseInput:
 			if !a.input {
 				return nil, forbidden(0, ""), nil
 			}
@@ -515,7 +516,7 @@ func (a *attachment) read() ([]byte, error) {
 		final, reserved, opcode := header[0]&0x80 != 0, header[0]&0x70 != 0, header[0]&0x0f
 		control := opcode == websocket.CloseFrame || opcode == websocket.PingFrame || opcode == websocket.PongFrame
 		if reserved || (control && (!final || size < 0 || size > wsControlPayload)) {
-			return nil, fmt.Errorf("%w: not a WebSocket frame", connectv1alpha1.ErrMalformedFrame)
+			return nil, fmt.Errorf("%w: not a WebSocket frame", wire.ErrMalformedFrame)
 		}
 		a.heard.Store(true)
 		// HandleFrame checks the mask, answers a ping and skips a pong.
@@ -527,11 +528,11 @@ func (a *attachment) read() ([]byte, error) {
 			continue
 		}
 		if (opcode == websocket.ContinuationFrame) != started || (!started && opcode != websocket.BinaryFrame) {
-			return nil, fmt.Errorf("%w: not a binary message", connectv1alpha1.ErrMalformedFrame)
+			return nil, fmt.Errorf("%w: not a binary message", wire.ErrMalformedFrame)
 		}
 		started = true
-		if size < 0 || size > connectv1alpha1.MaxFrameBytes-len(msg) {
-			return nil, fmt.Errorf("%w: a message of more than %d bytes", connectv1alpha1.ErrMalformedFrame, connectv1alpha1.MaxFrameBytes)
+		if size < 0 || size > wire.MaxFrameBytes-len(msg) {
+			return nil, fmt.Errorf("%w: a message of more than %d bytes", wire.ErrMalformedFrame, wire.MaxFrameBytes)
 		}
 		n := len(msg)
 		msg = append(msg, make([]byte, size)...)
@@ -559,7 +560,7 @@ func (a *attachment) fromRuntime(attached *runtimev1.SessionAttached) *metav1.St
 			return statusOf(a.server.runtimeError(err, a.node, a.name))
 		}
 		if resp.GetFrame() == nil && resp.GetKindFrame() == nil {
-			if unknown++; unknown > connectv1alpha1.MaxUnknownFrames {
+			if unknown++; unknown > wire.MaxUnknownFrames {
 				return statusOf(refuse(http.StatusInternalServerError, metav1.StatusReasonInternalError, "the runtime of node %q sent too many frames this server does not know", a.node))
 			}
 			continue
@@ -581,13 +582,13 @@ func (a *attachment) fromRuntime(attached *runtimev1.SessionAttached) *metav1.St
 // and a terminal's size.
 func (a *attachment) greet(attached *runtimev1.SessionAttached) error {
 	st := attached.GetStatus()
-	hello := connectv1alpha1.Control{Type: connectv1alpha1.ControlAttached, SessionUID: st.GetUid(), Kind: st.GetKind()}
+	hello := wire.Control{Type: wire.ControlAttached, SessionUID: st.GetUid(), Kind: st.GetKind()}
 	for _, seat := range st.GetSeats() {
 		hello.Seats = append(hello.Seats, toSeat(seat))
 	}
 	a.next = attached.GetOffset()
-	msgs := []connectv1alpha1.Control{hello, {
-		Type: connectv1alpha1.ControlCursor, Offset: attached.GetOffset(), Sequence: attached.GetLastInputSequence(),
+	msgs := []wire.Control{hello, {
+		Type: wire.ControlCursor, Offset: attached.GetOffset(), Sequence: attached.GetLastInputSequence(),
 	}}
 	if size := st.GetTerminal().GetSize(); size != nil {
 		msgs = append(msgs, sizeControl(size))
@@ -600,8 +601,8 @@ func (a *attachment) greet(attached *runtimev1.SessionAttached) error {
 	return nil
 }
 
-func sizeControl(s *runtimev1.TerminalSize) connectv1alpha1.Control {
-	return connectv1alpha1.Control{Type: connectv1alpha1.ControlSize, Size: &connectv1alpha1.Size{
+func sizeControl(s *runtimev1.TerminalSize) wire.Control {
+	return wire.Control{Type: wire.ControlSize, Size: &wire.Size{
 		Width: toUint16(s.GetWidth()), Height: toUint16(s.GetHeight()),
 	}}
 }
@@ -619,17 +620,17 @@ func (a *attachment) forward(resp *runtimev1.AttachSessionResponse) error {
 			return errOffset
 		}
 		a.next += uint64(len(data))
-		for chunk := range slices.Chunk(data, connectv1alpha1.MaxFrameBytes-1) {
-			if err := a.send(websocket.Message, connectv1alpha1.Frame(connectv1alpha1.ChannelOutput, chunk)); err != nil {
+		for chunk := range slices.Chunk(data, wire.MaxFrameBytes-1) {
+			if err := a.send(websocket.Message, wire.Frame(wire.ChannelOutput, chunk)); err != nil {
 				return err
 			}
 		}
 		return nil
 	case *runtimev1.AttachSessionResponse_Gap:
 		a.next = f.Gap.GetTo()
-		return a.control(connectv1alpha1.Control{Type: connectv1alpha1.ControlGap, Offset: f.Gap.GetFrom(), NextOffset: f.Gap.GetTo()})
+		return a.control(wire.Control{Type: wire.ControlGap, Offset: f.Gap.GetFrom(), NextOffset: f.Gap.GetTo()})
 	case *runtimev1.AttachSessionResponse_Attachments:
-		c := connectv1alpha1.Control{Type: connectv1alpha1.ControlAttachments}
+		c := wire.Control{Type: wire.ControlAttachments}
 		for _, one := range f.Attachments.GetAttachments() {
 			if one != nil {
 				c.Attachments = append(c.Attachments, *toAttachment(one))
@@ -637,15 +638,15 @@ func (a *attachment) forward(resp *runtimev1.AttachSessionResponse) error {
 		}
 		return a.control(c)
 	case *runtimev1.AttachSessionResponse_Seat:
-		return a.control(connectv1alpha1.Control{Type: connectv1alpha1.ControlSeat, Name: f.Seat.GetName(), Holder: toAttachment(f.Seat.GetHolder())})
+		return a.control(wire.Control{Type: wire.ControlSeat, Name: f.Seat.GetName(), Holder: toAttachment(f.Seat.GetHolder())})
 	case *runtimev1.AttachSessionResponse_Ack:
-		return a.control(connectv1alpha1.Control{Type: connectv1alpha1.ControlAck, Sequence: f.Ack.GetSequence()})
+		return a.control(wire.Control{Type: wire.ControlAck, Sequence: f.Ack.GetSequence()})
 	case *runtimev1.AttachSessionResponse_Refused:
-		return a.control(connectv1alpha1.Control{
-			Type: connectv1alpha1.ControlRefused, Sequence: f.Refused.GetSequence(), Name: f.Refused.GetSeat(), Reason: toRefusal(f.Refused.GetReason()),
+		return a.control(wire.Control{
+			Type: wire.ControlRefused, Sequence: f.Refused.GetSequence(), Name: f.Refused.GetSeat(), Reason: toRefusal(f.Refused.GetReason()),
 		})
 	case *runtimev1.AttachSessionResponse_Exit:
-		return a.control(connectv1alpha1.Control{Type: connectv1alpha1.ControlExit, Exit: toExit(f.Exit.GetExit()), EndReason: toEndReason(f.Exit.GetEndReason())})
+		return a.control(wire.Control{Type: wire.ControlExit, Exit: toExit(f.Exit.GetExit()), EndReason: toEndReason(f.Exit.GetEndReason())})
 	}
 	if size := resp.GetTerminal().GetResized(); size != nil {
 		return a.control(sizeControl(size))
