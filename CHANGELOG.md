@@ -10,6 +10,11 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Fixed
+
+- `sudo k3sm start` on a running server that is holding off its next control-plane start after slow
+  ones now says so after "already running": which attempt is next, of how many, and when it starts.
+
 ## v0.3.1 — 2026-12-15
 
 The first published v0.3 release. v0.3.0 was tagged but never published: release signing could
@@ -450,8 +455,6 @@ left behind after 24 hours. See [Models in the cluster registry](docs/user/model
 
 ### Fixed
 
-- `sudo k3sm start` on a running server that is holding off its next control-plane start after slow
-  ones now says so after "already running": which attempt is next, of how many, and when it starts.
 - An image or artifact pull reserves its declared layer bytes before it fetches anything. A claim above
   the volume's capacity, or above free space plus what one prune pass could free (planned as a dry run),
   is refused with nothing evicted, as `FailedPrecondition` or `ResourceExhausted`. Before this, a manifest
