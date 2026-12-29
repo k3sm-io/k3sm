@@ -101,7 +101,7 @@ var realSocketTypes = map[string][]string{
 // realSocketExemptTags are the tags that move a file into a tagged tier: this
 // module's three tagged test tiers. TestRealSocketExemptTagsMatchCI holds the set
 // equal to the tags hack/ci.sh vets, so a new tier cannot be added to one and not
-// the other.
+// the other. A feature flag's tag is vetted too but is no tier, and is not here.
 var realSocketExemptTags = []string{"integration", "e2e", "kinecompat"}
 
 // realSocketNow is the gate's clock. The self-test overrides it; the gate itself
@@ -537,6 +537,7 @@ func TestRealSocketDetector(t *testing.T) {
 		{runtime.GOOS, false},
 		{"!integration", false},
 		{"ignore", false},
+		{featureFlagTagPrefix + "alpha", false},
 		{"integration && !integration", false},
 		{"!cgo", false},
 	}

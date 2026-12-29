@@ -30,6 +30,7 @@ package testgate
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,14 +88,62 @@ func realSocketModuleRoot(t *testing.T) string {
 	}
 }
 
-// TestRealSocketExemptTagsMatchCI holds realSocketExemptTags equal to the tag set
-// of hack/ci.sh's tag-vet loop (`for tag in ...; do`), so the tiers this gate
-// exempts and the tiers the module vets cannot drift apart. It fails closed: a
-// missing or ambiguous loop line is a failure, not a skip.
+// featureFlagTagPrefix starts the build tag of a development flag; the flag's id, as
+// hack/flags.declared lists it, follows.
+const featureFlagTagPrefix = "k3sm_flag_"
+
+// checkVettedTags returns an error unless vetted is exactly the tagged test tiers
+// and the build tags of the declared feature flags. A flag's tag must be vetted, as
+// no default build compiles its files, but it is not a tier: it says which product
+// code is built, and the unit tests of that code are held to the unit tier's rules.
+func checkVettedTags(vetted, tiers, flags []string) error {
+	want := slices.Clone(tiers)
+	for _, id := range flags {
+		want = append(want, featureFlagTagPrefix+id)
+	}
+	slices.Sort(want)
+	if got := slices.Sorted(slices.Values(vetted)); !slices.Equal(got, want) {
+		return fmt.Errorf("hack/ci.sh vets tags %v, want %v: the tiers of realSocketExemptTags and the flags of hack/flags.declared", got, want)
+	}
+	return nil
+}
+
+// TestCheckVettedTags holds that a flag passes only when it is declared, and that
+// neither a tier nor a flag can be vetted without its list or listed without a vet.
+func TestCheckVettedTags(t *testing.T) {
+	t.Parallel()
+
+	tiers, flags := []string{"integration", "e2e"}, []string{"alpha"}
+	for _, tc := range []struct {
+		name   string
+		vetted []string
+		ok     bool
+	}{
+		{"tiers and the declared flag", []string{"k3sm_flag_alpha", "e2e", "integration"}, true},
+		{"declared flag not vetted", []string{"integration", "e2e"}, false},
+		{"undeclared flag", []string{"integration", "e2e", "k3sm_flag_alpha", "k3sm_flag_beta"}, false},
+		{"flag by its bare id", []string{"integration", "e2e", "alpha"}, false},
+		{"tier not vetted", []string{"integration", "k3sm_flag_alpha"}, false},
+		{"tier not exempt", []string{"integration", "e2e", "bench", "k3sm_flag_alpha"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := checkVettedTags(tc.vetted, tiers, flags); (err == nil) != tc.ok {
+				t.Fatalf("checkVettedTags(%v) = %v, want ok %v", tc.vetted, err, tc.ok)
+			}
+		})
+	}
+}
+
+// TestRealSocketExemptTagsMatchCI holds the tag set of hack/ci.sh's tag-vet loop
+// (`for tag in ...; do`) equal to realSocketExemptTags and the flags of
+// hack/flags.declared, so the tiers this gate exempts and the tiers the module vets
+// cannot drift apart. It fails closed: a missing or ambiguous loop line, or a
+// missing flag list, is a failure, not a skip.
 func TestRealSocketExemptTagsMatchCI(t *testing.T) {
 	t.Parallel()
 
-	data, err := os.ReadFile(filepath.Join(realSocketModuleRoot(t), "hack", "ci.sh"))
+	hack := filepath.Join(realSocketModuleRoot(t), "hack")
+	data, err := os.ReadFile(filepath.Join(hack, "ci.sh"))
 	if err != nil {
 		t.Fatalf("read hack/ci.sh: %v", err)
 	}
@@ -113,9 +162,11 @@ func TestRealSocketExemptTagsMatchCI(t *testing.T) {
 	if len(loops) != 1 {
 		t.Fatalf("hack/ci.sh has %d `for tag in ...; do` lines, want exactly 1 (the tag-vet loop)", len(loops))
 	}
-	got := slices.Sorted(slices.Values(loops[0]))
-	want := slices.Sorted(slices.Values(realSocketExemptTags))
-	if !slices.Equal(got, want) {
-		t.Fatalf("hack/ci.sh vets tags %v but realSocketExemptTags is %v: a tagged tier must be both vetted and exempt", got, want)
+	declared, err := os.ReadFile(filepath.Join(hack, "flags.declared"))
+	if err != nil {
+		t.Fatalf("read hack/flags.declared: %v", err)
+	}
+	if err := checkVettedTags(loops[0], realSocketExemptTags, strings.Fields(string(declared))); err != nil {
+		t.Fatal(err)
 	}
 }
