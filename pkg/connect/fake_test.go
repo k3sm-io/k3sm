@@ -26,7 +26,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -54,7 +53,7 @@ import (
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
-// guard bounds a wait on a real connection, so that a broken test fails instead of
+// guard bounds a wait on a connection, so that a broken test fails instead of
 // hanging. Nothing is timed with it.
 const guard = 20 * time.Second
 
@@ -411,14 +410,19 @@ func (f *fakeAuthorizer) Authorize(_ context.Context, u user.Info, a authzv1.Res
 	return !f.denied[u.GetName()+" "+rightKey(a)], f.broken
 }
 
-// env is a Server on a loopback listener with one node, n1, that runs the pod web.
+// env is a Server on an in-memory listener with one node, n1, that runs the pod web.
 type env struct {
 	t     *testing.T
 	rt    *fakeRuntime
 	authz *fakeAuthorizer
 	clock *testclock.FakeClock
-	url   string
+
+	lis    *bufconn.Listener
+	client *http.Client // dials lis, whatever the URL's host
 }
+
+// host is the name the clients call the Server by. Nothing resolves it.
+const host = "connect.test"
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
@@ -445,14 +449,24 @@ func newEnvWith(t *testing.T, rt *fakeRuntime, pods fakePods, nodes fakeNodes) *
 	}
 	// The base context ends open attachments, so that Close does not wait on them.
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := httptest.NewUnstartedServer(s)
-	srv.Config.BaseContext = func(net.Listener) context.Context { return ctx }
-	srv.Start()
+	srv := &http.Server{Handler: s, BaseContext: func(net.Listener) context.Context { return ctx }}
+	e.lis = bufconn.Listen(1 << 20)
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = srv.Serve(e.lis)
+	}()
 	t.Cleanup(func() {
 		cancel()
-		srv.Close()
+		_ = srv.Close()
+		<-served
 	})
-	e.url = srv.URL
+	// One connection per request: between two on one connection, net/http sets a read
+	// deadline in the past and clears it, and bufconn can apply the first one late.
+	e.client = &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return e.lis.DialContext(ctx) },
+	}}
 	return e
 }
 
@@ -474,7 +488,7 @@ func (e *env) do(method, path, username, body string, header http.Header, out an
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(e.t.Context(), guard)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, e.url+path, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+host+path, strings.NewReader(body))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -484,7 +498,7 @@ func (e *env) do(method, path, username, body string, header http.Header, out an
 	if username != "" {
 		req.Header.Set("X-Test-User", username)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := e.client.Do(req)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -529,13 +543,13 @@ type client struct {
 // attach attaches to web.main.shell and reads the first message.
 func (e *env) attach(username string, query url.Values) *client {
 	e.t.Helper()
-	cfg, err := websocket.NewConfig("ws"+strings.TrimPrefix(e.url, "http")+shellPath+"/attach?"+query.Encode(), "http://localhost")
+	cfg, err := websocket.NewConfig("ws://"+host+shellPath+"/attach?"+query.Encode(), "http://localhost")
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	cfg.Protocol = []string{"other", wire.Subprotocol}
 	cfg.Header.Set("X-Test-User", username)
-	raw, err := (&net.Dialer{}).DialContext(e.t.Context(), "tcp", cfg.Location.Host)
+	raw, err := e.lis.DialContext(e.t.Context())
 	if err != nil {
 		e.t.Fatal(err)
 	}
