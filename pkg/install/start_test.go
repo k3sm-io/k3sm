@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -313,9 +314,10 @@ func TestStartFlushesTheRangeTheOldPlistRecorded(t *testing.T) {
 // running node says about a server holding off a slow bring-up: a back-off
 // still pending in the server's crash record adds the next attempt and when
 // it is due to the line, printed and logged; no record, one the no-follow read
-// refuses (a symlink, a non-regular file), a malformed one, a back-off that has
-// elapsed, a parked server, and an agent-only node leave the line as it was. The start reads the
-// record only through ReadRegularFile and never writes it.
+// refuses (a symlink, a non-regular file, one over the size limit), a malformed
+// one, an implausible streak, a back-off that has elapsed, a parked server, and
+// an agent-only node leave the line as it was. The start reads the record only
+// through ReadOwnedRegularFile and never writes it.
 func TestStartReportsBringUpBackoff(t *testing.T) {
 	const prefix = "k3sm start: already running, nothing to do"
 	pinned := time.Unix(1_700_000_000, 0)
@@ -336,6 +338,18 @@ func TestStartReportsBringUpBackoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A crash can trip the breaker while a slow back-off is still pending.
+	parkedMidStreak := executor.CrashRecord{SlowStreak: 2, LastSlowAt: parked.LastSlowAt, TrippedAt: parked.TrippedAt}
+	parkedMidStreakRecord, err := json.Marshal(parkedMidStreak)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Trailing spaces keep a padded record valid JSON with a pending back-off, so
+	// only its size can silence it.
+	padded := func(size int) []byte {
+		b := slowRecord(2, pinned.Add(-20*time.Second))
+		return append(b, bytes.Repeat([]byte(" "), size-len(b))...)
+	}
 	// A streak of 2 waits 60s from its last slow lap: 20s ago leaves 40s.
 	due := pinned.Add(40 * time.Second).Format(time.RFC3339)
 	wantWait := "; the server is waiting to retry a slow start (attempt 3 of 8 at " + due + ")"
@@ -353,9 +367,16 @@ func TestStartReportsBringUpBackoff(t *testing.T) {
 		{name: "no record", role: RoleServer},
 		{name: "a symlinked record is refused", role: RoleServer, record: slowRecord(2, pinned.Add(-20*time.Second)), kind: fakeSymlink},
 		{name: "a non-regular record is refused", role: RoleServer, record: slowRecord(2, pinned.Add(-20*time.Second)), kind: fakeIrregular},
+		{name: "a record at the size limit is read", role: RoleServer, record: padded(maxCrashRecordFile), wantWait: true},
+		{name: "an oversize record is refused", role: RoleServer, record: padded(maxCrashRecordFile + 1)},
+		{name: "a negative streak", role: RoleServer, record: slowRecord(-1, pinned.Add(-20*time.Second))},
+		{name: "a streak at the limit on a server that is not parked", role: RoleServer, record: slowRecord(executor.BringUpSlowStreakLimit, pinned.Add(-20*time.Second))},
+		{name: "a streak above the limit", role: RoleServer, record: slowRecord(executor.BringUpSlowStreakLimit+1, pinned.Add(-20*time.Second))},
+		{name: "a streak whose next attempt overflows", role: RoleServer, record: slowRecord(math.MaxInt, pinned.Add(-20*time.Second))},
 		{name: "a malformed record", role: RoleServer, record: []byte("{not json")},
 		{name: "an elapsed back-off", role: RoleServer, record: slowRecord(2, pinned.Add(-2*time.Minute))},
 		{name: "a parked server", role: RoleServer, record: parkedRecord},
+		{name: "a server parked by a crash mid-streak", role: RoleServer, record: parkedMidStreakRecord},
 		{name: "an agent-only node", role: RoleAgent, record: slowRecord(2, pinned.Add(-20*time.Second))},
 	}
 	for _, tc := range cases {
@@ -411,12 +432,12 @@ func TestStartReportsBringUpBackoff(t *testing.T) {
 				}
 			}
 			for _, c := range f.calls {
-				if strings.Contains(c, path) && c != "ReadRegularFile:"+path {
+				if strings.Contains(c, path) && c != "ReadOwnedRegularFile:"+path {
 					t.Errorf("start touched the crash record other than through the no-follow read: %s", c)
 				}
 			}
-			if tc.wantWait && !slices.Contains(f.calls, "ReadRegularFile:"+path) {
-				t.Errorf("the record was not read through ReadRegularFile: %q", f.calls)
+			if tc.wantWait && !slices.Contains(f.calls, "ReadOwnedRegularFile:"+path) {
+				t.Errorf("the record was not read through ReadOwnedRegularFile: %q", f.calls)
 			}
 			if tc.record != nil {
 				if got, err := f.ReadFile(path); err != nil || !slices.Equal(got, tc.record) {

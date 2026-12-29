@@ -153,21 +153,29 @@ func Start(ctx context.Context, sys System, cfg Config, actor, reason string) er
 	return nil
 }
 
+// maxCrashRecordFile bounds the read of the server's crash record, a file the
+// service user can replace, in a command that runs as root. The daemon prunes
+// the record to its window, where the thresholds hold it to some two dozen
+// entries of about 4 KiB each; this leaves room for JSON escaping on top.
+const maxCrashRecordFile = 256 << 10
+
 // serverBringUpWait is what an already-running start adds about a server
 // that is holding off its next bring-up after slow ones: the attempt that is
 // next and when it is due, read from the server's crash record. It is empty
-// on an agent-only node, on a parked server, with no back-off pending, and when the record is
-// absent, unreadable or malformed: the record is bookkeeping, and a start that
-// has nothing to do must not fail over it. It only reads the record.
+// on an agent-only node, on a parked server, with no back-off pending, and when
+// the record is absent, unreadable, oversize, malformed or holds a streak no
+// waiting server has: the record is bookkeeping, and a start that has nothing
+// to do must not fail over it. It only reads the record.
 func serverBringUpWait(sys System, cfg Config, d installedDaemons) string {
 	if !slices.Contains(d.node, ServerLabel) {
 		return ""
 	}
 	// The record lives in the service user's work dir and this runs as root,
-	// so it is read with the no-follow regular-file read: a symlink or any
-	// non-regular file there is refused, and a refusal reads as no record.
+	// so it is read with the bounded no-follow regular-file read: a symlink, any
+	// non-regular file or an oversize one is refused, and a refusal reads as no
+	// record. The owner is not judged: the service user is the rightful one.
 	path := executor.CrashLoopPath(cfg.serverWorkDir())
-	raw, err := sys.ReadRegularFile(path)
+	raw, _, err := sys.ReadOwnedRegularFile(path, maxCrashRecordFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return ""
@@ -180,8 +188,14 @@ func serverBringUpWait(sys System, cfg Config, d installedDaemons) string {
 		cfg.Logger.Debug("the server's crash-loop record is unreadable; treating it as empty", "path", path, "err", err)
 		return ""
 	}
-	// A tripped breaker is parked, not waiting: the lap that reaches the streak
-	// limit still holds a back-off, and no further attempt follows it.
+	// The daemon trips the breaker on the lap that reaches the limit, so a
+	// waiting server's streak is always below it; anything else is not a record
+	// the daemon wrote.
+	if rec.SlowStreak < 1 || rec.SlowStreak >= executor.BringUpSlowStreakLimit {
+		return ""
+	}
+	// A tripped breaker is parked, not waiting, whatever back-off the record
+	// still holds: no further attempt follows it.
 	wait, until := rec.BringUpBackoff(sys.Now())
 	if rec.Tripped() || wait <= 0 {
 		return ""
