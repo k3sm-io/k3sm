@@ -170,22 +170,49 @@ limitations under the License.
 //   - removes its own EndpointSlice of the Service behind it (AggregatedAPISliceName),
 //     and never another node's, so a slice left ready by a crashed or replaced build
 //     does not keep the API;
-//   - then removes the APIService, and after it the Service, only when no slice is left
-//     with a ready endpoint. A ready one is another server of a mixed-version cluster
-//     that may still serve the API.
+//   - then removes the APIService, and after it the Service, only when two consecutive
+//     passes, one interval apart, found no ready backend for the same objects (by UID).
+//     A ready backend is another server of a mixed-version cluster that may still serve
+//     the API. A pass that finds one, a failed read or a changed UID starts the count
+//     again, and the count lives in memory, so the pass at start never removes either.
 //
-// The APIService and the Service are read by name, and every delete carries the UID and
-// resourceVersion that were read. Whether another server is ready can only be learned
-// from a LIST of EndpointSlices, the one place where a LIST bears on a delete. That LIST
-// is repeated immediately before each delete and asks for a quorum-consistent read, but
-// the section above says why its freshness is unproven on kine. A stale one can cost an
-// API registration, which holds no data and which its server applies again when it
-// starts.
+// A ready endpoint counts only while the Node it names exists and is Ready, because
+// nothing marks the slice of a dead server unready. An endpoint that names no node, or
+// whose Node cannot be read, keeps the API. What keeps an API is logged when it changes.
 //
-// Two leftovers are possible. A server that is gone for good with its slice still ready
-// keeps the APIService until that slice is removed. A slice that is not ready on another
-// node outlives the APIService, and so does a Service whose own delete failed: with no
-// APIService naming them, no later pass finds them. Neither affects discovery.
+// The APIService, the Service and the Nodes are read by name, and every delete carries
+// the UID and resourceVersion that were read. Whether another server is ready can only be
+// learned from a LIST of EndpointSlices, the one place where a LIST bears on a delete.
+// That LIST is repeated immediately before each delete and asks for a quorum-consistent
+// read, but the section above says why its freshness is unproven on kine. Stale ones can
+// cost an API registration, which holds no data and which its server applies again
+// (below).
+//
+// The field-manager mark is a selection device, not an authorization boundary. Any client
+// that may write an APIService can apply under any manager name, so the mark says which
+// objects to consider and proves nothing about who wrote them. RBAC decides who may write
+// them.
+//
+// Code that registers an aggregated API from Go must:
+//
+//   - declare the group with WithServedGroups;
+//   - publish its EndpointSlice before the APIService, each endpoint with its nodeName, so
+//     that no other server sees the APIService with nothing behind it;
+//   - re-apply all three objects periodically, not only at start, so that one removed by
+//     mistake comes back;
+//   - use a Service name of its own for each group.
+//
+// This clean-up must ship in a release before the first such registration does, so that
+// the release an operator rolls back to has it. After a rollback to a release without it,
+// clean up by hand, with the second command for each leftover slice:
+//
+//	kubectl delete apiservice <name>
+//	kubectl -n <namespace> delete endpointslice <name>
+//
+// Two leftovers are possible. A slice on another node outlives the APIService when that
+// node is gone or its endpoint is not ready, and so does a Service whose own delete
+// failed or was held back: with no APIService naming them, no later pass finds them.
+// Neither affects discovery.
 //
 // # Gated add-ons
 //

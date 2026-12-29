@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -99,6 +100,22 @@ func onNode(node string, slice *unstructured.Unstructured) *unstructured.Unstruc
 	return slice
 }
 
+// nodeObj builds a Node whose Ready condition has the given status.
+func nodeObj(name, ready string) *unstructured.Unstructured {
+	o := unstructuredObj("v1", "Node", "", name)
+	o.Object["status"] = map[string]any{"conditions": []any{
+		map[string]any{"type": "MemoryPressure", "status": "False"},
+		map[string]any{"type": "Ready", "status": ready},
+	}}
+	return o
+}
+
+// withUID sets o's UID.
+func withUID(uid string, o *unstructured.Unstructured) *unstructured.Unstructured {
+	o.SetUID(types.UID(uid))
+	return o
+}
+
 // unservedHarness is a Reconciler over a fake cluster, with its log captured.
 type unservedHarness struct {
 	r    *Reconciler
@@ -115,6 +132,7 @@ func newUnservedHarness(seed ...*unstructured.Unstructured) *unservedHarness {
 		apiServiceGVR:    "APIServiceList",
 		serviceGVR:       "ServiceList",
 		endpointSliceGVR: "EndpointSliceList",
+		nodeGVR:          "NodeList",
 	}, objs...)
 	h := &unservedHarness{dyn: dyn, logs: &bytes.Buffer{}}
 	h.r = New(FS(), dyn, metricsServerMapper()).WithNode(ownNode)
@@ -133,11 +151,59 @@ func (h *unservedHarness) deletes() []string {
 	return out
 }
 
+// passes runs n passes, each of which must succeed, and returns how many
+// APIServices they removed.
+func (h *unservedHarness) passes(t *testing.T, n int) int {
+	t.Helper()
+	total := 0
+	for i := range n {
+		removed, err := h.r.RemoveUnserved(context.Background())
+		if err != nil {
+			t.Fatalf("RemoveUnserved, pass %d: %v", i+1, err)
+		}
+		total += removed
+	}
+	return total
+}
+
+// The changes below go through the tracker, so none is a recorded action.
+
+func (h *unservedHarness) create(t *testing.T, gvr schema.GroupVersionResource, o *unstructured.Unstructured) {
+	t.Helper()
+	if err := h.dyn.Tracker().Create(gvr, o, o.GetNamespace()); err != nil {
+		t.Fatalf("create %s: %v", o.GetName(), err)
+	}
+}
+
+func (h *unservedHarness) update(t *testing.T, gvr schema.GroupVersionResource, o *unstructured.Unstructured) {
+	t.Helper()
+	if err := h.dyn.Tracker().Update(gvr, o, o.GetNamespace()); err != nil {
+		t.Fatalf("update %s: %v", o.GetName(), err)
+	}
+}
+
+func (h *unservedHarness) remove(t *testing.T, gvr schema.GroupVersionResource, namespace, name string) {
+	t.Helper()
+	if err := h.dyn.Tracker().Delete(gvr, namespace, name); err != nil {
+		t.Fatalf("delete %s: %v", name, err)
+	}
+}
+
+// failWhile makes verb on resource fail for as long as *on is true.
+func (h *unservedHarness) failWhile(on *bool, verb, resource string) {
+	h.dyn.PrependReactor(verb, resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+		if !*on {
+			return false, nil, nil
+		}
+		return true, nil, apierrors.NewInternalError(&internalErr{"injected"})
+	})
+}
+
 // TestUnservedAPIServiceRemovedOnlyWithoutReadyServer is the gate on the one
 // clean-up that is not driven by an embedded manifest: an APIService goes only
 // when the reserved field manager applied it, this build does not register its
-// group, and no server is ready behind it once this node's own stale slice is
-// gone. Every other combination is kept.
+// group, and two passes in a row find no server ready behind it once this node's
+// own stale slice is gone. Every other combination is kept.
 func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 	const (
 		apiServiceDelete = "apiservices/" + unservedName
@@ -185,12 +251,16 @@ func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 			seed: []*unstructured.Unstructured{
 				reserved(unserved()), reserved(backendService()),
 				onNode(ownNode, backendSlice(backendName, ownNode, ready)), onNode(otherNode, backendSlice(backendName, otherNode, ready)),
+				nodeObj(ownNode, "True"), nodeObj(otherNode, "True"),
 			},
 			want: []string{ownSliceDelete},
 		},
 		{
 			name: "another node's ready slice: kept",
-			seed: []*unstructured.Unstructured{reserved(unserved()), reserved(backendService()), backendSlice(backendName, otherNode, ready)},
+			seed: []*unstructured.Unstructured{
+				reserved(unserved()), reserved(backendService()),
+				onNode(otherNode, backendSlice(backendName, otherNode, ready)), nodeObj(otherNode, "True"),
+			},
 		},
 		{
 			name: "another node's ready slice, Service absent: kept",
@@ -206,7 +276,10 @@ func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 		},
 		{
 			name: "a slice with this node's name but another node's endpoint: kept",
-			seed: []*unstructured.Unstructured{reserved(unserved()), reserved(backendService()), onNode(otherNode, backendSlice(backendName, ownNode, ready))},
+			seed: []*unstructured.Unstructured{
+				reserved(unserved()), reserved(backendService()),
+				onNode(otherNode, backendSlice(backendName, ownNode, ready)), nodeObj(otherNode, "True"),
+			},
 		},
 		{
 			name: "the Service was applied by another manager: the Service is kept",
@@ -251,10 +324,13 @@ func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newUnservedHarness(tc.seed...)
 			h.r.WithServedGroups(tc.groups...)
-			removed, err := h.r.RemoveUnserved(context.Background())
-			if err != nil {
-				t.Fatalf("RemoveUnserved: %v", err)
+			removed := h.passes(t, 1)
+			for _, d := range h.deletes() {
+				if d != ownSliceDelete {
+					t.Errorf("the first pass deleted %s", d)
+				}
 			}
+			removed += h.passes(t, 1)
 			got := h.deletes()
 			if !equalStrings(got, tc.want) {
 				t.Errorf("deletes = %v, want %v", got, tc.want)
@@ -268,14 +344,26 @@ func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 			if removed != wantRemoved {
 				t.Errorf("removed = %d, want %d", removed, wantRemoved)
 			}
-			if logs := h.logs.String(); strings.Count(logs, "apiservice="+unservedName) != wantRemoved {
-				t.Errorf("want %d lines naming the removed APIService, got:\n%s", wantRemoved, logs)
+			logs := h.logs.String()
+			if strings.Count(logs, `msg="removed an aggregated API that`) != wantRemoved {
+				t.Errorf("want %d lines on a removed APIService, got:\n%s", wantRemoved, logs)
+			}
+			for line := range strings.Lines(logs) {
+				if strings.Contains(line, `msg="removed `) && !strings.Contains(line, "group="+group) {
+					t.Errorf("removal line without the API group: %s", line)
+				}
+			}
+			serviceLogged := strings.Contains(logs, `msg="removed the Service of`)
+			if want := slices.Contains(tc.want, serviceDelete); serviceLogged != want {
+				t.Errorf("Service delete logged = %t, want %t:\n%s", serviceLogged, want, logs)
 			}
 		})
 	}
 
 	// readyFrom makes the nth list of the EndpointSlices, and every later one,
-	// show another node's ready slice; the earlier ones show none.
+	// show another node's ready slice; the earlier ones show none. Each pass
+	// lists twice, for this node's own slice and then for the ready backends,
+	// and a third time before it deletes the Service.
 	readyFrom := func(h *unservedHarness, nth int) {
 		lists := 0
 		h.dyn.PrependReactor("list", "endpointslices", func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -289,20 +377,16 @@ func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 	}
 	t.Run("not ready at first, ready on the re-read before the delete: kept", func(t *testing.T) {
 		h := newUnservedHarness(reserved(unserved()), reserved(backendService()))
-		readyFrom(h, 2)
-		if _, err := h.r.RemoveUnserved(context.Background()); err != nil {
-			t.Fatalf("RemoveUnserved: %v", err)
-		}
+		readyFrom(h, 4)
+		h.passes(t, 2)
 		if got := h.deletes(); len(got) != 0 {
 			t.Errorf("deletes = %v, want none", got)
 		}
 	})
 	t.Run("ready again before the Service delete: the Service is kept", func(t *testing.T) {
 		h := newUnservedHarness(reserved(unserved()), reserved(backendService()))
-		readyFrom(h, 3)
-		if _, err := h.r.RemoveUnserved(context.Background()); err != nil {
-			t.Fatalf("RemoveUnserved: %v", err)
-		}
+		readyFrom(h, 5)
+		h.passes(t, 2)
 		if got, want := h.deletes(), []string{apiServiceDelete}; !equalStrings(got, want) {
 			t.Errorf("deletes = %v, want %v", got, want)
 		}
@@ -311,9 +395,7 @@ func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 	t.Run("without a node name no slice is removed", func(t *testing.T) {
 		h := newUnservedHarness(reserved(unserved()), backendSlice(backendName, "", ready))
 		h.r.WithNode("")
-		if _, err := h.r.RemoveUnserved(context.Background()); err != nil {
-			t.Fatalf("RemoveUnserved: %v", err)
-		}
+		h.passes(t, 2)
 		if got := h.deletes(); len(got) != 0 {
 			t.Errorf("deletes = %v, want none", got)
 		}
@@ -321,9 +403,7 @@ func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 
 	t.Run("each delete is bound to the object that was read", func(t *testing.T) {
 		h := newUnservedHarness(reserved(unserved()), backendSlice(backendName, ownNode, ready))
-		if _, err := h.r.RemoveUnserved(context.Background()); err != nil {
-			t.Fatalf("RemoveUnserved: %v", err)
-		}
+		h.passes(t, 2)
 		checked := 0
 		for _, a := range h.dyn.Actions() {
 			d, ok := a.(k8stesting.DeleteActionImpl)
@@ -347,8 +427,10 @@ func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 			h.dyn.PrependReactor(verb, "endpointslices", func(k8stesting.Action) (bool, runtime.Object, error) {
 				return true, nil, apierrors.NewInternalError(&internalErr{"injected"})
 			})
-			if _, err := h.r.RemoveUnserved(context.Background()); err == nil {
-				t.Errorf("%s endpointslices failed: want an error", verb)
+			for range 2 {
+				if _, err := h.r.RemoveUnserved(context.Background()); err == nil {
+					t.Errorf("%s endpointslices failed: want an error", verb)
+				}
 			}
 			for _, d := range h.deletes() {
 				if d != ownSliceDelete {
@@ -386,11 +468,238 @@ func TestUnservedAPIServiceRemovedOnlyWithoutReadyServer(t *testing.T) {
 		if err := h.dyn.Tracker().Delete(endpointSliceGVR, backendNS, AggregatedAPISliceName(backendName, otherNode), metav1.DeleteOptions{}); err != nil {
 			t.Fatalf("delete the EndpointSlice: %v", err)
 		}
-		ticks <- time.Time{}
+		ticks <- time.Time{} // finds nothing ready
+		ticks <- time.Time{} // confirms it
 		close(ticks)
 		<-done
 		if got, want := h.deletes(), []string{apiServiceDelete, serviceDelete}; !equalStrings(got, want) {
 			t.Errorf("deletes once the backend is gone = %v, want %v", got, want)
 		}
 	})
+}
+
+// TestUnservedTwoPassRule checks what counts as a ready backend and that only two
+// passes in a row without one, over the same objects, delete anything.
+func TestUnservedTwoPassRule(t *testing.T) {
+	var (
+		group     = strings.TrimPrefix(unservedName, "v1.")
+		sliceName = AggregatedAPISliceName(backendName, otherNode)
+		ready     = map[string]any{"ready": true}
+		deleted   = []string{"apiservices/" + unservedName, "services/" + backendName}
+	)
+	unserved := func() *unstructured.Unstructured { return reserved(apiServiceObj(group, backendName)) }
+	service := func() *unstructured.Unstructured { return withUID("uid-service", reserved(backendService())) }
+	slice := func() *unstructured.Unstructured {
+		return onNode(otherNode, backendSlice(backendName, otherNode, ready))
+	}
+
+	// step is one pass, after an optional change to the cluster.
+	type step struct {
+		change  func(t *testing.T, h *unservedHarness)
+		fail    string // "verb resource" that fails during this pass only
+		wantErr bool
+		want    []string // every delete so far
+	}
+	for _, tc := range []struct {
+		name  string
+		seed  []*unstructured.Unstructured // besides the APIService and its Service
+		steps []step
+	}{
+		{
+			name:  "nothing ready: the first pass deletes nothing, the second deletes",
+			steps: []step{{}, {want: deleted}},
+		},
+		{
+			name: "a ready backend between passes starts again",
+			seed: []*unstructured.Unstructured{nodeObj(otherNode, "True")},
+			steps: []step{
+				{},
+				{change: func(t *testing.T, h *unservedHarness) { h.create(t, endpointSliceGVR, slice()) }},
+				{change: func(t *testing.T, h *unservedHarness) { h.remove(t, endpointSliceGVR, backendNS, sliceName) }},
+				{want: deleted},
+			},
+		},
+		{
+			name: "a changed APIService UID starts again",
+			steps: []step{
+				{},
+				{change: func(t *testing.T, h *unservedHarness) { h.update(t, apiServiceGVR, withUID("uid-new", unserved())) }},
+				{want: deleted},
+			},
+		},
+		{
+			name: "a changed Service UID starts again",
+			steps: []step{
+				{},
+				{change: func(t *testing.T, h *unservedHarness) { h.update(t, serviceGVR, withUID("uid-new", service())) }},
+				{want: deleted},
+			},
+		},
+		{
+			name:  "a failed APIService list starts again",
+			steps: []step{{}, {fail: "list apiservices", wantErr: true}, {}, {want: deleted}},
+		},
+		{
+			name:  "a failed APIService read starts again",
+			steps: []step{{}, {fail: "get apiservices", wantErr: true}, {}, {want: deleted}},
+		},
+		{
+			name:  "a failed Service read starts again",
+			steps: []step{{}, {fail: "get services", wantErr: true}, {}, {want: deleted}},
+		},
+		{
+			name:  "a failed EndpointSlice list starts again",
+			steps: []step{{}, {fail: "list endpointslices", wantErr: true}, {}, {want: deleted}},
+		},
+		{
+			name:  "a ready endpoint on a Ready node keeps",
+			seed:  []*unstructured.Unstructured{slice(), nodeObj(otherNode, "True")},
+			steps: []step{{}, {}, {}},
+		},
+		{
+			name:  "a ready endpoint on a node that does not exist does not keep",
+			seed:  []*unstructured.Unstructured{slice()},
+			steps: []step{{}, {want: deleted}},
+		},
+		{
+			name:  "a ready endpoint on a NotReady node does not keep",
+			seed:  []*unstructured.Unstructured{slice(), nodeObj(otherNode, "False")},
+			steps: []step{{}, {want: deleted}},
+		},
+		{
+			name:  "a ready endpoint on a node of unknown readiness does not keep",
+			seed:  []*unstructured.Unstructured{slice(), nodeObj(otherNode, "Unknown")},
+			steps: []step{{}, {want: deleted}},
+		},
+		{
+			name: "a failed Node read keeps and starts again",
+			seed: []*unstructured.Unstructured{slice()},
+			steps: []step{
+				{},
+				{fail: "get nodes"},
+				{fail: "get nodes"},
+				{},
+				{want: deleted},
+			},
+		},
+		{
+			name:  "a ready endpoint without a nodeName keeps",
+			seed:  []*unstructured.Unstructured{backendSlice(backendName, otherNode, ready)},
+			steps: []step{{}, {}, {}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newUnservedHarness(append(tc.seed, unserved(), service())...)
+			for i, st := range tc.steps {
+				if st.change != nil {
+					st.change(t, h)
+				}
+				failing := st.fail != ""
+				if failing {
+					verb, resource, _ := strings.Cut(st.fail, " ")
+					h.failWhile(&failing, verb, resource)
+				}
+				_, err := h.r.RemoveUnserved(context.Background())
+				failing = false
+				if (err != nil) != st.wantErr {
+					t.Fatalf("pass %d: err = %v, want an error: %t", i+1, err, st.wantErr)
+				}
+				if got := h.deletes(); !equalStrings(got, st.want) {
+					t.Fatalf("deletes after pass %d = %v, want %v", i+1, got, st.want)
+				}
+			}
+		})
+	}
+
+	t.Run("nothing is remembered of an APIService that is gone", func(t *testing.T) {
+		h := newUnservedHarness(unserved(), service())
+		h.passes(t, 1)
+		if len(h.r.candidates) != 1 {
+			t.Fatalf("%d candidates remembered after one pass, want 1", len(h.r.candidates))
+		}
+		h.remove(t, apiServiceGVR, "", unservedName)
+		h.passes(t, 1)
+		if len(h.r.candidates) != 0 {
+			t.Errorf("%d candidates remembered once it was deleted elsewhere, want 0", len(h.r.candidates))
+		}
+		h.create(t, apiServiceGVR, unserved())
+		h.passes(t, 2)
+		if len(h.r.candidates) != 0 {
+			t.Errorf("%d candidates remembered once this reconciler deleted it, want 0", len(h.r.candidates))
+		}
+	})
+}
+
+// TestUnservedKeptLoggedOncePerChange checks that a kept registration is logged
+// with what keeps it when that changes, and not on every pass.
+func TestUnservedKeptLoggedOncePerChange(t *testing.T) {
+	group := strings.TrimPrefix(unservedName, "v1.")
+	h := newUnservedHarness(
+		reserved(apiServiceObj(group, backendName)), reserved(backendService()),
+		onNode(otherNode, backendSlice(backendName, otherNode, map[string]any{"ready": true})), nodeObj(otherNode, "True"),
+	)
+	unreadable := false
+	h.failWhile(&unreadable, "get", "nodes")
+
+	for _, step := range []struct {
+		name       string
+		unreadable bool
+		change     func()
+		want       []string // in the one line logged; nil for no line
+	}{
+		{
+			name: "first kept",
+			want: []string{"level=INFO", "apiservice=" + unservedName, "group=" + group, "endpointslices=widgets-node-b ", "nodes=node-b"},
+		},
+		{name: "unchanged"},
+		{
+			name:       "the node becomes unreadable",
+			unreadable: true,
+			want:       []string{"level=WARN", "apiservice=" + unservedName, "group=" + group, "endpointslices=widgets-node-b ", "nodes=node-b", "injected"},
+		},
+		{name: "still unreadable", unreadable: true},
+		{name: "readable again", want: []string{"level=INFO", "nodes=node-b"}},
+		{
+			name: "a second backend",
+			change: func() {
+				h.create(t, endpointSliceGVR, onNode("node-c", backendSlice(backendName, "node-c", map[string]any{"ready": true})))
+				h.create(t, nodeGVR, nodeObj("node-c", "True"))
+			},
+			want: []string{"level=INFO", "endpointslices=widgets-node-b,widgets-node-c ", "nodes=node-b,node-c"},
+		},
+		{name: "a second backend, unchanged"},
+		{
+			name:       "one more reason is not a warning",
+			unreadable: true,
+			change: func() {
+				h.create(t, endpointSliceGVR, backendSlice(backendName, "node-d", map[string]any{"ready": true}))
+			},
+			want: []string{"level=INFO", "endpointslices=widgets-node-d ", `nodes="(none named)"`},
+		},
+	} {
+		if step.change != nil {
+			step.change()
+		}
+		unreadable = step.unreadable
+		h.logs.Reset()
+		h.passes(t, 1)
+		logs := h.logs.String()
+		if step.want == nil {
+			if logs != "" {
+				t.Errorf("%s: want no log line, got:\n%s", step.name, logs)
+			}
+			continue
+		}
+		if n := strings.Count(logs, "\n"); n != 1 {
+			t.Errorf("%s: %d log lines, want 1:\n%s", step.name, n, logs)
+		}
+		for _, w := range step.want {
+			if !strings.Contains(logs, w) {
+				t.Errorf("%s: want %q in:\n%s", step.name, w, logs)
+			}
+		}
+	}
+	if got := h.deletes(); len(got) != 0 {
+		t.Errorf("deletes = %v, want none", got)
+	}
 }

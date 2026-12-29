@@ -20,6 +20,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -54,11 +57,33 @@ var (
 	apiServiceGVR    = schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"}
 	serviceGVR       = corev1.SchemeGroupVersion.WithResource("services")
 	endpointSliceGVR = discoveryv1.SchemeGroupVersion.WithResource("endpointslices")
+	nodeGVR          = corev1.SchemeGroupVersion.WithResource("nodes")
 )
+
+// registration identifies one aggregated API as a pass read it. A change of any
+// field makes it another registration, whose passes are counted afresh.
+type registration struct {
+	apiService types.UID
+	group      string
+	service    types.NamespacedName
+	serviceUID types.UID // "" while the Service does not exist
+}
+
+// candidate is what RemoveUnserved remembers of one APIService between passes.
+type candidate struct {
+	reg registration
+	// unreadyPass is the last pass that found no ready backend, 0 for none. A
+	// pass that found one, or that failed, leaves it behind, so only the
+	// directly following pass can confirm it.
+	unreadyPass uint64
+	// kept is the reason last logged for keeping it, "" when none holds.
+	kept string
+}
 
 // CleanUnserved runs RemoveUnserved once at once and then once per value
 // received from ticks, until ctx ends or ticks is closed. A failure is logged
-// and the next tick retries.
+// and the next tick retries. The pass at start never deletes an APIService or a
+// Service, because that takes two consecutive passes.
 func (r *Reconciler) CleanUnserved(ctx context.Context, ticks <-chan time.Time) {
 	for {
 		if _, err := r.RemoveUnserved(ctx); err != nil && ctx.Err() == nil {
@@ -87,6 +112,10 @@ func (r *Reconciler) WithNode(name string) *Reconciler {
 // declared group. Declare a group whenever the build contains it, even if this
 // server ends up not serving it.
 //
+// Each group must use a Service name of its own. A Service shared by two groups
+// ties their registrations together: a ready backend of one keeps the other, and
+// this node's stale slice stays while either group is served.
+//
 // Call it before CleanUnserved or RemoveUnserved starts: the first pass runs at
 // once, and a group declared later would look unserved to it. It is not safe to
 // call concurrently with them.
@@ -108,16 +137,23 @@ func (r *Reconciler) WithServedGroups(groups ...string) *Reconciler {
 //     build that crashed or was replaced can leave it behind still marked
 //     ready, and it would keep the APIService forever. It stays while an
 //     APIService that is not a candidate names the same Service.
-//  2. The APIService is deleted when no EndpointSlice of the Service has a
-//     ready endpoint. A ready one belongs to another server, which may still
-//     serve the group.
-//  3. The Service is deleted when it was applied by the same field manager, no
-//     remaining APIService names it and still nothing ready is behind it.
+//  2. The APIService is deleted when two consecutive passes find no ready
+//     backend (readyBackends) for the same registration. A ready one belongs to
+//     another server, which may still serve the group. A pass that finds one or
+//     fails, and a change of the UID of the APIService or of its Service, start
+//     the count again.
+//  3. The Service is deleted in the same pass when it is the one both passes
+//     saw, was applied by the same field manager, no remaining APIService names
+//     it and still nothing ready is behind it.
 //
 // The EndpointSlices are listed again immediately before each of the deletes in
-// steps 2 and 3 (hasReadyBackend), so a server that became ready since the pass
+// steps 2 and 3 (readyBackends), so a server that became ready since the pass
 // began keeps its API. A failure on one APIService does not stop the others.
+//
+// What is remembered between passes is dropped once the APIService is gone or no
+// longer a candidate. It is not safe to call concurrently with itself.
 func (r *Reconciler) RemoveUnserved(ctx context.Context) (int, error) {
+	r.pass++
 	served, err := r.servedGroups()
 	if err != nil {
 		return 0, fmt.Errorf("remove unserved APIServices: %w", err)
@@ -129,22 +165,30 @@ func (r *Reconciler) RemoveUnserved(ctx context.Context) (int, error) {
 	}
 	users := map[types.NamespacedName]int{}  // the APIServices naming each Service
 	inUse := map[types.NamespacedName]bool{} // the Services a non-candidate names
+	listed := map[string]bool{}              // the candidates, by name
 	for i := range list.Items {
 		if svc, ok := backingService(&list.Items[i]); ok {
 			users[svc]++
 			if !unservedCandidate(&list.Items[i], served) {
 				inUse[svc] = true
+				continue
 			}
+			listed[list.Items[i].GetName()] = true
+		}
+	}
+	for name := range r.candidates {
+		if !listed[name] {
+			delete(r.candidates, name)
 		}
 	}
 	var errs []error
 	removed := 0
 	for i := range list.Items {
-		if !unservedCandidate(&list.Items[i], served) {
+		name := list.Items[i].GetName()
+		if !listed[name] {
 			continue
 		}
-		name := list.Items[i].GetName()
-		svc, gone, err := r.removeUnservedOne(ctx, name, served, inUse)
+		reg, gone, err := r.removeUnservedOne(ctx, name, served, inUse)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("remove unserved APIService %s: %w", name, err))
 			continue
@@ -154,12 +198,12 @@ func (r *Reconciler) RemoveUnserved(ctx context.Context) (int, error) {
 		}
 		removed++
 		r.log().InfoContext(ctx, "removed an aggregated API that this build does not serve and that has no ready backend",
-			"apiservice", name, "service", svc.String(), "removed", removed)
-		users[svc]--
-		if users[svc] > 0 {
+			"apiservice", name, "group", reg.group, "service", reg.service.String(), "removed", removed)
+		users[reg.service]--
+		if users[reg.service] > 0 {
 			continue
 		}
-		if err := r.removeBackingService(ctx, svc); err != nil {
+		if err := r.removeBackingService(ctx, reg); err != nil {
 			errs = append(errs, fmt.Errorf("remove the Service of unserved APIService %s: %w", name, err))
 		}
 	}
@@ -168,37 +212,107 @@ func (r *Reconciler) RemoveUnserved(ctx context.Context) (int, error) {
 
 // removeUnservedOne re-reads the named APIService, because a list can be stale,
 // and when it is still a candidate removes this node's own slice and then, if
-// nothing ready is left, the APIService. It returns the APIService's Service and
-// whether this call deleted the APIService.
-func (r *Reconciler) removeUnservedOne(ctx context.Context, name string, served map[string]bool, inUse map[types.NamespacedName]bool) (types.NamespacedName, bool, error) {
-	var none types.NamespacedName
+// this pass and the one before it found nothing ready, the APIService. It
+// returns the registration it read and whether this call deleted the APIService.
+func (r *Reconciler) removeUnservedOne(ctx context.Context, name string, served map[string]bool, inUse map[types.NamespacedName]bool) (registration, bool, error) {
+	var none registration
 	ri := r.dyn.Resource(apiServiceGVR)
 	live, err := ri.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
+		delete(r.candidates, name)
 		return none, false, nil
 	}
 	if err != nil {
 		return none, false, fmt.Errorf("get: %w", err)
 	}
 	if !unservedCandidate(live, served) {
+		delete(r.candidates, name)
 		return none, false, nil
 	}
 	svc, _ := backingService(live) // a candidate always names one
+	backing, err := r.getService(ctx, svc)
+	if err != nil {
+		return none, false, err
+	}
+	reg := registration{apiService: live.GetUID(), group: apiServiceGroup(live), service: svc}
+	if backing != nil {
+		reg.serviceUID = backing.GetUID()
+	}
+	c := r.candidates[name]
+	if c == nil || c.reg != reg {
+		c = &candidate{reg: reg}
+		if r.candidates == nil {
+			r.candidates = map[string]*candidate{}
+		}
+		r.candidates[name] = c
+	}
 	if !inUse[svc] {
-		if err := r.removeOwnSlices(ctx, svc); err != nil {
+		if err := r.removeOwnSlices(ctx, reg); err != nil {
 			return none, false, err
 		}
 	}
-	ready, err := r.hasReadyBackend(ctx, svc)
-	if err != nil || ready {
+	b, err := r.readyBackends(ctx, svc)
+	if err != nil {
 		return none, false, err
 	}
+	if b.keep() {
+		r.logKept(ctx, name, c, b)
+		return none, false, nil
+	}
+	c.kept = ""
+	confirmed := c.unreadyPass != 0 && c.unreadyPass == r.pass-1
+	c.unreadyPass = r.pass
+	if !confirmed {
+		return none, false, nil
+	}
 	gone, err := deleteAsRead(ctx, ri, live)
-	return svc, gone, err
+	if err != nil {
+		return none, false, err
+	}
+	delete(r.candidates, name)
+	return reg, gone, nil
 }
 
-// removeOwnSlices deletes this node's own EndpointSlice of svc, if there is one.
-func (r *Reconciler) removeOwnSlices(ctx context.Context, svc types.NamespacedName) error {
+// logKept logs why b keeps the named APIService, when that differs from what was
+// last logged for c. It is a warning when nothing but an unreadable node keeps
+// it, because the backend may then be long gone.
+func (r *Reconciler) logKept(ctx context.Context, name string, c *candidate, b backends) {
+	level, msg, by := slog.LevelInfo, "kept an aggregated API that this build does not serve: it has a ready backend", b.ready
+	if len(b.ready) == 0 {
+		level, msg, by = slog.LevelWarn, "kept an aggregated API that this build does not serve: the node of its backend could not be read", b.unread
+	}
+	var sliceNames, nodeNames []string
+	for _, e := range by {
+		sliceNames = append(sliceNames, e.slice)
+		if e.node == "" {
+			e.node = "(none named)"
+		}
+		nodeNames = append(nodeNames, e.node)
+	}
+	inSlices, onNodes := joinUnique(sliceNames), joinUnique(nodeNames)
+	reason := level.String() + " " + inSlices + " " + onNodes
+	if reason == c.kept {
+		return
+	}
+	c.kept = reason
+	attrs := []any{"apiservice", name, "group", c.reg.group, "service", c.reg.service.String(), "endpointslices", inSlices, "nodes", onNodes}
+	if level == slog.LevelWarn {
+		attrs = append(attrs, "err", b.readErr)
+	}
+	r.log().Log(ctx, level, msg, attrs...)
+}
+
+// joinUnique returns the distinct names, sorted and joined by commas.
+func joinUnique(names []string) string {
+	slices.Sort(names)
+	return strings.Join(slices.Compact(names), ",")
+}
+
+// removeOwnSlices deletes this node's own EndpointSlice of reg's Service, if
+// there is one. It does not wait for a second pass: this build does not serve
+// the group, so the slice sends clients to a backend that is not there.
+func (r *Reconciler) removeOwnSlices(ctx context.Context, reg registration) error {
+	svc := reg.service
 	items, err := r.listSlices(ctx, svc)
 	if err != nil {
 		return err
@@ -217,7 +331,7 @@ func (r *Reconciler) removeOwnSlices(ctx context.Context, svc types.NamespacedNa
 		}
 		if gone {
 			r.log().InfoContext(ctx, "removed this node's own EndpointSlice of an aggregated API that this build does not serve",
-				"endpointslice", describe(&items[i]), "service", svc.String())
+				"endpointslice", describe(&items[i]), "group", reg.group, "service", svc.String())
 		}
 	}
 	return nil
@@ -243,26 +357,42 @@ func (r *Reconciler) ownSlice(obj *unstructured.Unstructured, svc types.Namespac
 	return true, nil
 }
 
-// removeBackingService deletes svc when it exists, was applied by
-// AggregatedAPIFieldManager and still has no ready backend.
-func (r *Reconciler) removeBackingService(ctx context.Context, svc types.NamespacedName) error {
-	ri := r.dyn.Resource(serviceGVR).Namespace(svc.Namespace)
-	live, err := ri.Get(ctx, svc.Name, metav1.GetOptions{})
+// getService reads svc by name. It returns nil when svc does not exist.
+func (r *Reconciler) getService(ctx context.Context, svc types.NamespacedName) (*unstructured.Unstructured, error) {
+	live, err := r.dyn.Resource(serviceGVR).Namespace(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("get %s: %w", svc, err)
+		return nil, fmt.Errorf("get Service %s: %w", svc, err)
 	}
-	if !appliedBy(live, AggregatedAPIFieldManager) {
-		return nil
-	}
-	ready, err := r.hasReadyBackend(ctx, svc)
-	if err != nil || ready {
+	return live, nil
+}
+
+// removeBackingService deletes reg's Service when it is still the object reg
+// names, was applied by AggregatedAPIFieldManager and still has no ready
+// backend.
+func (r *Reconciler) removeBackingService(ctx context.Context, reg registration) error {
+	live, err := r.getService(ctx, reg.service)
+	if err != nil {
 		return err
 	}
-	_, err = deleteAsRead(ctx, ri, live)
-	return err
+	if live == nil || live.GetUID() != reg.serviceUID || !appliedBy(live, AggregatedAPIFieldManager) {
+		return nil
+	}
+	b, err := r.readyBackends(ctx, reg.service)
+	if err != nil || b.keep() {
+		return err
+	}
+	gone, err := deleteAsRead(ctx, r.dyn.Resource(serviceGVR).Namespace(reg.service.Namespace), live)
+	if err != nil {
+		return err
+	}
+	if gone {
+		r.log().InfoContext(ctx, "removed the Service of an aggregated API that this build does not serve",
+			"service", reg.service.String(), "group", reg.group)
+	}
+	return nil
 }
 
 // deleteAsRead deletes live only while it is still exactly the object that was
@@ -283,25 +413,82 @@ func deleteAsRead(ctx context.Context, ri dynamic.ResourceInterface, live *unstr
 	return true, nil
 }
 
-// hasReadyBackend reports whether an EndpointSlice of svc holds a ready
-// endpoint, whether or not svc itself exists. An endpoint that does not state
-// its readiness counts as ready, as the EndpointSlice API defines. It reads the
-// apiserver every time (listSlices) and nothing in this process caches the
-// answer, so call it immediately before the delete it decides.
-func (r *Reconciler) hasReadyBackend(ctx context.Context, svc types.NamespacedName) (bool, error) {
+// backend is one ready endpoint: the EndpointSlice that holds it and the node it
+// names, "" when it names none.
+type backend struct{ slice, node string }
+
+// backends is what keeps a registration.
+type backends struct {
+	ready   []backend // on a Ready node, or naming no node
+	unread  []backend // on a node that could not be read
+	readErr error     // the first failed node read
+}
+
+// keep reports whether anything keeps the registration. An unreadable node does:
+// only positive evidence that nothing is ready may delete.
+func (b backends) keep() bool { return len(b.ready)+len(b.unread) != 0 }
+
+// readyBackends returns the ready endpoints in the EndpointSlices of svc, whether
+// or not svc itself exists. An endpoint that does not state its readiness counts
+// as ready, as the EndpointSlice API defines. One on a node that does not exist
+// or is not Ready does not count: nothing is left there to mark it unready.
+//
+// It reads the apiserver every time (listSlices, nodeReady) and nothing in this
+// process caches the answer, so call it immediately before the delete it decides.
+func (r *Reconciler) readyBackends(ctx context.Context, svc types.NamespacedName) (backends, error) {
 	items, err := r.listSlices(ctx, svc)
 	if err != nil {
-		return false, err
+		return backends{}, err
 	}
+	var b backends
 	for i := range items {
 		slice, err := decodeSlice(&items[i])
 		if err != nil {
-			return false, err
+			return backends{}, err
 		}
 		for _, ep := range slice.Endpoints {
-			if ep.Conditions.Ready == nil || *ep.Conditions.Ready {
-				return true, nil
+			if ep.Conditions.Ready != nil && !*ep.Conditions.Ready {
+				continue
 			}
+			if ep.NodeName == nil || *ep.NodeName == "" {
+				b.ready = append(b.ready, backend{slice: slice.Name})
+				continue
+			}
+			found := backend{slice: slice.Name, node: *ep.NodeName}
+			ready, err := r.nodeReady(ctx, found.node)
+			switch {
+			case ctx.Err() != nil:
+				return backends{}, ctx.Err()
+			case err != nil:
+				b.unread = append(b.unread, found)
+				if b.readErr == nil {
+					b.readErr = err
+				}
+			case ready:
+				b.ready = append(b.ready, found)
+			}
+		}
+	}
+	return b, nil
+}
+
+// nodeReady reads the named Node and reports whether it exists and its Ready
+// condition is True.
+func (r *Reconciler) nodeReady(ctx context.Context, name string) (bool, error) {
+	live, err := r.dyn.Resource(nodeGVR).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get Node %s: %w", name, err)
+	}
+	node := &corev1.Node{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, node); err != nil {
+		return false, fmt.Errorf("decode Node %s: %w", name, err)
+	}
+	for _, c := range node.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			return c.Status == corev1.ConditionTrue, nil
 		}
 	}
 	return false, nil

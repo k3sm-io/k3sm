@@ -92,6 +92,13 @@ type Reconciler struct {
 	nodeName     string
 	servedFromGo []string
 
+	// pass and candidates are RemoveUnserved's memory between passes: the
+	// number of the current pass, and what is known of each candidate by
+	// APIService name. Only RemoveUnserved touches them, from one goroutine, so
+	// they need no lock.
+	pass       uint64
+	candidates map[string]*candidate
+
 	// mu guards applied, which Converge writes and the re-evaluation loop
 	// (Regate) reads afterwards from its own goroutine.
 	mu      sync.Mutex
