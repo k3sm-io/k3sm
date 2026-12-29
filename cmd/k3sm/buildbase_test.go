@@ -47,6 +47,7 @@ type forgedManifest struct {
 	contentType string
 	body        []byte
 	header      map[string]string
+	status      int // 0 means 200
 }
 
 // forgedRegistry answers /v2/ and a fixed set of manifest paths, and records every
@@ -75,6 +76,9 @@ func (f *forgedRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", m.contentType)
 	for k, v := range m.header {
 		w.Header().Set(k, v)
+	}
+	if m.status != 0 {
+		w.WriteHeader(m.status)
 	}
 	if r.Method == http.MethodHead {
 		return
@@ -304,4 +308,247 @@ func TestManifestReference(t *testing.T) {
 			t.Errorf("manifestReference(%q) = %q, %v; want %q, %v", c.path, ref, ok, c.ref, c.ok)
 		}
 	}
+}
+
+// resolveRemoteBase resolves ref the way `k3sm build` does, with no credential
+// from the machine the test runs on.
+func resolveRemoteBase(t *testing.T, ref string) (ggcrv1.Image, error) {
+	t.Helper()
+	t.Setenv(registryTokenEnv, "")
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	return remoteBase(t.Context(), "")(ref)
+}
+
+// forgedIndex is a registry holding a genuine index, reached by its own digest,
+// whose one child for this platform is answered with what child returns, keyed by
+// URL path. It returns the registry and the index digest. mutateChild, when set,
+// edits the child's descriptor before the index is written.
+func forgedIndex(t *testing.T, child func(childPath, digest string) map[string]forgedManifest, mutateChild func(*ggcrv1.Descriptor, []byte)) (*forgedRegistry, string) {
+	t.Helper()
+	img, err := random.Image(64, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := img.RawManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc := ggcrv1.Descriptor{Platform: &testBasePlatform}
+	if mutateChild != nil {
+		mutateChild(&desc, raw)
+	}
+	idx := mutate.AppendManifests(empty.Index, mutate.IndexAddendum{Add: img, Descriptor: desc})
+	idxRaw, err := idx.RawManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := img.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := sha256Digest(idxRaw)
+	manifests := map[string]forgedManifest{
+		"/v2/team/base/manifests/" + pin: {contentType: string(types.OCIImageIndex), body: idxRaw},
+	}
+	for path, m := range child("/v2/team/base/manifests/"+digest.String(), digest.String()) {
+		manifests[path] = m
+	}
+	return &forgedRegistry{manifests: manifests}, pin
+}
+
+// TestRemoteBaseRefusesSchema1 drives the resolver `k3sm build` uses against a
+// registry that answers with schema-1 manifests, whatever they are labelled.
+func TestRemoteBaseRefusesSchema1(t *testing.T) {
+	forged := []byte(`{"schemaVersion":1,"name":"team/base","tag":"v1","fsLayers":[],"history":[]}`)
+	pin := sha256Digest([]byte("the manifest the operator pinned"))
+	signed := func(claim string) forgedManifest {
+		return forgedManifest{
+			contentType: string(types.DockerManifestSchema1Signed),
+			body:        forged,
+			header:      map[string]string{"Docker-Content-Digest": claim},
+		}
+	}
+
+	t.Run("signed-claiming-the-pin", func(t *testing.T) {
+		f := &forgedRegistry{manifests: map[string]forgedManifest{"/v2/team/base/manifests/" + pin: signed(pin)}}
+		if _, err := resolveRemoteBase(t, startForged(t, f)+"/team/base@"+pin); err == nil {
+			t.Error("a signed schema-1 manifest claiming the pin resolved")
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.accepts) == 0 {
+			t.Fatal("no manifest request reached the registry")
+		}
+		for _, a := range f.accepts {
+			if strings.Contains(a, "distribution.manifest.v1") {
+				t.Errorf("Accept %q asks for a schema-1 manifest", a)
+			}
+		}
+	})
+
+	t.Run("signed-index-child-claiming-its-digest", func(t *testing.T) {
+		f, pin := forgedIndex(t, func(path, digest string) map[string]forgedManifest {
+			return map[string]forgedManifest{path: signed(digest)}
+		}, nil)
+		if _, err := resolveRemoteBase(t, startForged(t, f)+"/team/base@"+pin); err == nil {
+			t.Error("a signed schema-1 manifest in place of an index's child resolved")
+		}
+	})
+
+	t.Run("signed-index-child-behind-a-redirect", func(t *testing.T) {
+		f, pin := forgedIndex(t, func(path, digest string) map[string]forgedManifest {
+			return map[string]forgedManifest{
+				path:         {status: http.StatusTemporaryRedirect, header: map[string]string{"Location": "/elsewhere"}},
+				"/elsewhere": signed(digest),
+			}
+		}, nil)
+		if _, err := resolveRemoteBase(t, startForged(t, f)+"/team/base@"+pin); err == nil {
+			t.Error("a redirect carried a forged child past the checks")
+		}
+	})
+
+	for _, version := range []string{"1", "3"} {
+		t.Run("labelled-v2-with-schemaVersion-"+version, func(t *testing.T) {
+			f := &forgedRegistry{manifests: map[string]forgedManifest{"/v2/team/base/manifests/v1": {
+				contentType: string(types.DockerManifestSchema2),
+				body:        []byte(`{"schemaVersion":` + version + `}`),
+			}}}
+			_, err := resolveRemoteBase(t, startForged(t, f)+"/team/base:v1")
+			if err == nil || !strings.Contains(err.Error(), "schemaVersion "+version) {
+				t.Errorf("got %v, want a refusal naming schemaVersion %s", err, version)
+			}
+		})
+	}
+}
+
+// TestRemoteBaseHashesManifest drives the same resolver against bodies that do
+// not hash to the digest asked for, and against genuine ones, which resolve.
+func TestRemoteBaseHashesManifest(t *testing.T) {
+	img, err := random.Image(64, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := img.RawManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := sha256Digest(raw)
+	pin := sha256Digest([]byte("the manifest the operator pinned"))
+	v2 := string(types.DockerManifestSchema2)
+
+	cases := []struct {
+		name      string
+		ref       string
+		manifests map[string]forgedManifest
+		ok        bool
+	}{
+		{"mismatched-body-with-the-pin-in-the-header", "@" + pin, map[string]forgedManifest{
+			"/v2/team/base/manifests/" + pin: {contentType: v2, body: raw, header: map[string]string{"Docker-Content-Digest": pin}},
+		}, false},
+		{"redirect-to-another-genuine-digest", "@" + pin, map[string]forgedManifest{
+			"/v2/team/base/manifests/" + pin: {status: http.StatusTemporaryRedirect, header: map[string]string{"Location": "/v2/team/base/manifests/" + own}},
+			"/v2/team/base/manifests/" + own: {contentType: v2, body: raw},
+		}, false},
+		{"matching-body", "@" + own, map[string]forgedManifest{
+			"/v2/team/base/manifests/" + own: {contentType: v2, body: raw},
+		}, true},
+		{"matching-body-with-a-wrong-header", "@" + own, map[string]forgedManifest{
+			"/v2/team/base/manifests/" + own: {contentType: v2, body: raw, header: map[string]string{"Docker-Content-Digest": pin}},
+		}, true},
+		{"matching-body-behind-a-redirect", "@" + own, map[string]forgedManifest{
+			"/v2/team/base/manifests/" + own: {status: http.StatusTemporaryRedirect, header: map[string]string{"Location": "/elsewhere"}},
+			"/elsewhere":                     {contentType: v2, body: raw},
+		}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := resolveRemoteBase(t, startForged(t, &forgedRegistry{manifests: c.manifests})+"/team/base"+c.ref)
+			if !c.ok {
+				if err == nil {
+					t.Fatal("a body that does not hash to the pin resolved")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("a genuine manifest was refused: %v", err)
+			}
+			if d, err := got.Digest(); err != nil || d.String() != own {
+				t.Errorf("digest %s, %v; want %s", d, err, own)
+			}
+		})
+	}
+
+	t.Run("index-child-hashed-not-its-header", func(t *testing.T) {
+		f, idxPin := forgedIndex(t, func(path, digest string) map[string]forgedManifest {
+			return map[string]forgedManifest{path: {
+				contentType: string(types.DockerManifestSchema1Signed),
+				body:        raw,
+				header:      map[string]string{"Docker-Content-Digest": digest},
+			}}
+		}, nil)
+		if _, err := resolveRemoteBase(t, startForged(t, f)+"/team/base@"+idxPin); err == nil {
+			t.Error("an index's child was accepted on its header digest")
+		}
+	})
+}
+
+// TestRemoteBaseLimitsManifest: a manifest over the cap is refused by tag as well
+// as by digest, and one at the cap is not refused for its size.
+func TestRemoteBaseLimitsManifest(t *testing.T) {
+	const doc = `{"schemaVersion":2}`
+	for _, c := range []struct {
+		name string
+		size int
+		over bool
+	}{{"at-the-cap", baseManifestLimit, false}, {"over-the-cap", baseManifestLimit + 1, true}} {
+		body := []byte(doc + strings.Repeat(" ", c.size-len(doc)))
+		m := forgedManifest{contentType: string(types.OCIManifestSchema1), body: body}
+		for _, ref := range []string{":v1", "@" + sha256Digest(body)} {
+			t.Run(c.name+ref[:1], func(t *testing.T) {
+				f := &forgedRegistry{manifests: map[string]forgedManifest{"/v2/team/base/manifests/" + ref[1:]: m}}
+				_, err := resolveRemoteBase(t, startForged(t, f)+"/team/base"+ref)
+				if c.over && !(errors.Is(err, errBaseManifest) && strings.Contains(err.Error(), "manifest is over")) {
+					t.Errorf("got %v, want a size refusal", err)
+				}
+				if !c.over && err != nil {
+					t.Errorf("a manifest at the cap was refused: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// TestRemoteBaseRefusesMislabelledManifest: the type a manifest is served under,
+// the type an index gives it and the type it gives itself must agree.
+func TestRemoteBaseRefusesMislabelledManifest(t *testing.T) {
+	t.Run("served-type-against-document", func(t *testing.T) {
+		f := &forgedRegistry{manifests: map[string]forgedManifest{"/v2/team/base/manifests/v1": {
+			contentType: string(types.OCIManifestSchema1),
+			body:        []byte(`{"schemaVersion":2,"mediaType":"` + string(types.OCIImageIndex) + `"}`),
+		}}}
+		if _, err := resolveRemoteBase(t, startForged(t, f)+"/team/base:v1"); !errors.Is(err, errBaseManifest) {
+			t.Errorf("got %v, want errBaseManifest", err)
+		}
+	})
+
+	t.Run("embedded-child-of-an-unknown-type", func(t *testing.T) {
+		f, pin := forgedIndex(t, func(string, string) map[string]forgedManifest { return nil },
+			func(d *ggcrv1.Descriptor, raw []byte) {
+				d.MediaType = "application/vnd.example.unknown"
+				d.Data = raw
+			})
+		if _, err := resolveRemoteBase(t, startForged(t, f)+"/team/base@"+pin); !errors.Is(err, errBaseManifest) {
+			t.Errorf("got %v, want errBaseManifest", err)
+		}
+	})
+
+	t.Run("content-type-parameter-is-not-a-different-type", func(t *testing.T) {
+		f := &forgedRegistry{manifests: map[string]forgedManifest{"/v2/team/base/manifests/v1": {
+			contentType: string(types.OCIManifestSchema1) + "; charset=utf-8",
+			body:        []byte(`{"schemaVersion":2}`),
+		}}}
+		if _, err := resolveRemoteBase(t, startForged(t, f)+"/team/base:v1"); err != nil {
+			t.Errorf("refused: %v", err)
+		}
+	})
 }

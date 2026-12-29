@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -63,19 +64,41 @@ func baseManifestTypeAllowed(mt types.MediaType) bool {
 	return false
 }
 
-// verifyBaseManifest checks a fetched manifest for a FROM base: its media type
-// must be one of baseManifestTypes, and when the reference pins a digest the
-// sha256 of the body itself must equal it. ref is the reference the caller asked
-// for, so a registry cannot move the pin by naming a different digest.
-func verifyBaseManifest(ref name.Reference, mediaType types.MediaType, body []byte) error {
+// checkBaseManifestDocument requires mediaType to be one of baseManifestTypes and
+// the document to agree with it: schemaVersion 2, and a mediaType field that is
+// absent or equal to mediaType. The type a manifest is served under is only the
+// registry's claim, so a schema-1 document labelled as a v2 one is refused too.
+func checkBaseManifestDocument(mediaType types.MediaType, body []byte) error {
 	if !baseManifestTypeAllowed(mediaType) {
-		return fmt.Errorf("%w %s: media type %q is not an OCI or Docker v2 manifest or index", errBaseManifest, ref, mediaType)
+		return fmt.Errorf("%w: media type %q is not an OCI or Docker v2 manifest or index", errBaseManifest, mediaType)
 	}
-	d, ok := ref.(name.Digest)
-	if !ok {
-		return nil
+	var doc struct {
+		SchemaVersion int64           `json:"schemaVersion"`
+		MediaType     types.MediaType `json:"mediaType"`
 	}
-	return verifyManifestDigest(d.DigestStr(), body)
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return fmt.Errorf("%w: parse %s: %w", errBaseManifest, mediaType, err)
+	}
+	if doc.SchemaVersion != 2 {
+		return fmt.Errorf("%w: schemaVersion %d is not supported, only 2 is", errBaseManifest, doc.SchemaVersion)
+	}
+	if doc.MediaType != "" && doc.MediaType != mediaType {
+		return fmt.Errorf("%w: served as %q but the document says it is %q", errBaseManifest, mediaType, doc.MediaType)
+	}
+	return nil
+}
+
+// verifyBaseManifest checks a fetched manifest for a FROM base: when the
+// reference pins a digest the sha256 of the body itself must equal it, and the
+// document must pass checkBaseManifestDocument. ref is the reference the caller
+// asked for, so a registry cannot move the pin by naming a different digest.
+func verifyBaseManifest(ref name.Reference, mediaType types.MediaType, body []byte) error {
+	if d, ok := ref.(name.Digest); ok {
+		if err := verifyManifestDigest(d.DigestStr(), body); err != nil {
+			return err
+		}
+	}
+	return checkBaseManifestDocument(mediaType, body)
 }
 
 // verifyManifestDigest requires want to be a sha256 digest and sha256(body) to
@@ -94,16 +117,26 @@ func verifyManifestDigest(want string, body []byte) error {
 
 // manifestGuard wraps the transport a FROM base fetch uses. On every manifest
 // request (GET or HEAD under /v2/<repo>/manifests/<reference>) it replaces the
-// Accept header with baseManifestTypes, refuses a response whose Content-Type is
-// outside that set, and for a GET by digest hashes the body against the digest
-// in the path before the library sees it. It covers the child manifest an index
+// Accept header with baseManifestTypes and refuses a response whose Content-Type
+// is outside that set. For a GET it also caps the body at baseManifestLimit,
+// hashes it against the digest in the path when there is one, and checks the
+// document, all before the library sees it. It covers the child manifest an index
 // resolves to, which the library fetches by digest through the same transport.
+//
+// The HTTP client follows redirects above this transport, so a redirected request
+// arrives here with a path the registry chose. The guard judges it by the request
+// the library first made (firstRequest): a redirect cannot shed the checks or
+// swap the digest they compare with.
 type manifestGuard struct {
 	next http.RoundTripper
 }
 
 func (g manifestGuard) RoundTrip(req *http.Request) (*http.Response, error) {
-	reference, isManifest := manifestReference(req.URL.Path)
+	first, err := firstRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	reference, isManifest := manifestReference(first.URL.Path)
 	if !isManifest {
 		return g.next.RoundTrip(req)
 	}
@@ -124,25 +157,45 @@ func (g manifestGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	mt, _, perr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if perr != nil || !baseManifestTypeAllowed(types.MediaType(mt)) {
-		return fail(fmt.Errorf("%w %s: media type %q is not an OCI or Docker v2 manifest or index", errBaseManifest, req.URL.Path, resp.Header.Get("Content-Type")))
+		return fail(fmt.Errorf("%w %s: media type %q is not an OCI or Docker v2 manifest or index", errBaseManifest, first.URL.Path, resp.Header.Get("Content-Type")))
 	}
-	if req.Method != http.MethodGet || !strings.Contains(reference, ":") {
+	// The library compares the raw header, so drop any parameter from it.
+	resp.Header.Set("Content-Type", mt)
+	if req.Method != http.MethodGet {
 		return resp, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, baseManifestLimit+1))
 	if err != nil {
-		return fail(fmt.Errorf("read base manifest %s: %w", req.URL.Path, err))
+		return fail(fmt.Errorf("read base manifest %s: %w", first.URL.Path, err))
 	}
 	if len(body) > baseManifestLimit {
-		return fail(fmt.Errorf("%w %s: manifest is over %d bytes", errBaseManifest, req.URL.Path, baseManifestLimit))
+		return fail(fmt.Errorf("%w %s: manifest is over %d bytes", errBaseManifest, first.URL.Path, baseManifestLimit))
 	}
-	if err := verifyManifestDigest(reference, body); err != nil {
-		return fail(fmt.Errorf("%s: %w", req.URL.Path, err))
+	if strings.Contains(reference, ":") { // a tag cannot hold a colon, a digest must
+		if err := verifyManifestDigest(reference, body); err != nil {
+			return fail(fmt.Errorf("%s: %w", first.URL.Path, err))
+		}
+	}
+	if err := checkBaseManifestDocument(types.MediaType(mt), body); err != nil {
+		return fail(fmt.Errorf("%s: %w", first.URL.Path, err))
 	}
 	_ = resp.Body.Close() // fully read above; the copy below replaces it
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))
 	return resp, nil
+}
+
+// firstRequest returns the request a chain of redirects started from, or req when
+// it is not a redirect. net/http sets Response only on a request a redirect made.
+// A chain that cannot be followed back is refused.
+func firstRequest(req *http.Request) (*http.Request, error) {
+	for req.Response != nil {
+		if req.Response.Request == nil {
+			return nil, fmt.Errorf("%w: a redirect to %s does not name the request it answers", errBaseManifest, req.URL.Redacted())
+		}
+		req = req.Response.Request
+	}
+	return req, nil
 }
 
 // manifestReference returns the <reference> of a /v2/<repo>/manifests/<reference>
@@ -164,7 +217,10 @@ func manifestReference(path string) (string, bool) {
 
 // fetchBase fetches the image a FROM base names for platform. It reads the top
 // manifest through manifestGuard, checks it again itself with
-// verifyBaseManifest, and only then builds the image from those bytes.
+// verifyBaseManifest, and only then builds the image from those bytes. The image
+// an index resolves to is checked once more under the media type the index gives
+// it, which is the one the library goes by, and because an index can embed the
+// child manifest, which then never passes the guard.
 func fetchBase(r name.Reference, platform ggcrv1.Platform, opts ...remote.Option) (ggcrv1.Image, error) {
 	opts = append(opts,
 		remote.WithTransport(manifestGuard{next: remote.DefaultTransport}),
@@ -177,5 +233,20 @@ func fetchBase(r name.Reference, platform ggcrv1.Platform, opts ...remote.Option
 	if err := verifyBaseManifest(r, desc.MediaType, desc.Manifest); err != nil {
 		return nil, err
 	}
-	return desc.Image()
+	img, err := desc.Image()
+	if err != nil {
+		return nil, err
+	}
+	mt, err := img.MediaType()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := img.RawManifest()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBaseManifestDocument(mt, raw); err != nil {
+		return nil, fmt.Errorf("image for %s in %s: %w", platform, r, err)
+	}
+	return img, nil
 }
