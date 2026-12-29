@@ -1,5 +1,3 @@
-//go:build !pod_connect
-
 /*
 Copyright The k3sm Authors.
 
@@ -19,16 +17,28 @@ limitations under the License.
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"k3sm.io/k3sm/pkg/aggregated"
 )
 
-// TestDefaultBuildRegistersNoAggregatedAPI asserts on the packages the binary
-// links: with no build tag there is no API to publish an APIService or a Service
-// for, and no handler to serve.
-func TestDefaultBuildRegistersNoAggregatedAPI(t *testing.T) {
-	if apis := aggregated.APIs(); len(apis) != 0 {
-		t.Fatalf("a build without tags registers %d aggregated APIs, want none: %+v", len(apis), apis)
+// wantAggregatedAPIs names the APIs this build must serve. It is empty but for what
+// the test files of a flag add from an init function, under the flag's build tag.
+var wantAggregatedAPIs []string
+
+// TestBuildRegistersItsAggregatedAPIs asserts on the packages the binary links: a
+// build with no flag has no API to publish an APIService or a Service for, and no
+// handler to serve.
+func TestBuildRegistersItsAggregatedAPIs(t *testing.T) {
+	var got []string
+	for _, a := range aggregated.APIs() {
+		got = append(got, a.Name)
+		if a.Group == "" || a.Publish == nil || a.Handler == nil {
+			t.Errorf("the %s API is registered without its group, its objects or its handler", a.Name)
+		}
+	}
+	if !slices.Equal(got, wantAggregatedAPIs) {
+		t.Fatalf("this build registers the aggregated APIs %q, want %q", got, wantAggregatedAPIs)
 	}
 }

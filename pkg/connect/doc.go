@@ -1,4 +1,4 @@
-//go:build pod_connect
+//go:build k3sm_flag_pod_connect
 
 /*
 Copyright The k3sm Authors.
@@ -42,6 +42,7 @@ limitations under the License.
 //
 // # Build tag
 //
-// Every file of the package carries the pod_connect build tag, and so does the one
-// that imports it into the k3sm binary. A build without the tag holds none of it.
+// Every file of the package carries the build tag of the pod_connect flag, and so
+// does the one that imports it into the k3sm binary. A build without the tag holds
+// none of it.
 package connect

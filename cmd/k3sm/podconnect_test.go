@@ -1,4 +1,4 @@
-//go:build pod_connect
+//go:build k3sm_flag_pod_connect
 
 /*
 Copyright The k3sm Authors.
@@ -18,20 +18,4 @@ limitations under the License.
 
 package main
 
-import (
-	"testing"
-
-	"k3sm.io/k3sm/pkg/aggregated"
-)
-
-// TestPodConnectBuildRegistersOneAPI is the counterpart of
-// TestDefaultBuildRegistersNoAggregatedAPI: the tag is what adds the API.
-func TestPodConnectBuildRegistersOneAPI(t *testing.T) {
-	apis := aggregated.APIs()
-	if len(apis) != 1 || apis[0].Name != "connect" {
-		t.Fatalf("aggregated APIs = %+v, want connect alone", apis)
-	}
-	if apis[0].Group == "" || apis[0].Publish == nil || apis[0].Handler == nil {
-		t.Fatal("the connect API is registered without its group, its objects or its handler")
-	}
-}
+func init() { wantAggregatedAPIs = append(wantAggregatedAPIs, "connect") }

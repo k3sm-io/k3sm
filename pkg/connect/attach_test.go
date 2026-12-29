@@ -1,4 +1,4 @@
-//go:build pod_connect
+//go:build k3sm_flag_pod_connect
 
 /*
 Copyright The k3sm Authors.
