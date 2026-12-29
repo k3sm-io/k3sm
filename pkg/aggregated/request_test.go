@@ -84,7 +84,7 @@ func (a authority) pem() []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.cert.Raw})
 }
 
-func (a authority) issue(t *testing.T, cn string) *tls.Certificate {
+func (a authority) issue(t *testing.T, cn string) *x509.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -94,7 +94,11 @@ func (a authority) issue(t *testing.T, cn string) *tls.Certificate {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
 }
 
 func template(cn string) *x509.Certificate {
@@ -116,10 +120,10 @@ func api(t *testing.T) aggregated.API {
 	return all[i]
 }
 
-// env is the handler of the registered API on a loopback TLS listener. Its cluster
-// grants alice every right and nobody else any.
+// env is the handler of the registered API. Its cluster grants alice every right and
+// nobody else any.
 type env struct {
-	srv *httptest.Server
+	handler http.Handler
 
 	mu      sync.Mutex // guards reviews
 	reviews []authzv1.SubjectAccessReviewSpec
@@ -148,12 +152,7 @@ func newEnv(t *testing.T, requestHeaderCA []byte) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The listener asks for a certificate and checks none, so that every refusal
-	// here is the handler's own.
-	e.srv = httptest.NewUnstartedServer(h)
-	e.srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert}
-	e.srv.StartTLS()
-	t.Cleanup(e.srv.Close)
+	e.handler = h
 	return e
 }
 
@@ -163,35 +162,30 @@ func (e *env) asked() []authzv1.SubjectAccessReviewSpec {
 	return slices.Clone(e.reviews)
 }
 
-// get sends a GET with a client certificate, or with none, and returns the code and
-// the kind and reason of the JSON answer.
-func (e *env) get(t *testing.T, cert *tls.Certificate, path string, header http.Header) (code int, kind string, reason metav1.StatusReason) {
+// get calls the handler with a GET, as from a TLS listener that asks for a client
+// certificate and checks none, so that every refusal is the handler's own. A nil
+// cert is a client that sent none. It returns the code and the kind and reason of
+// the JSON answer.
+func (e *env) get(t *testing.T, cert *x509.Certificate, path string, header http.Header) (code int, kind string, reason metav1.StatusReason) {
 	t.Helper()
-	tr := e.srv.Client().Transport.(*http.Transport).Clone()
-	t.Cleanup(tr.CloseIdleConnections)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	req.TLS = &tls.ConnectionState{HandshakeComplete: true}
 	if cert != nil {
-		tr.TLSClientConfig.Certificates = []tls.Certificate{*cert}
-	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, e.srv.URL+path, nil)
-	if err != nil {
-		t.Fatal(err)
+		req.TLS.PeerCertificates = []*x509.Certificate{cert}
 	}
 	for k, v := range header {
 		req.Header[k] = v
 	}
-	resp, err := (&http.Client{Transport: tr}).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
 	var body struct {
 		Kind   string              `json:"kind"`
 		Reason metav1.StatusReason `json:"reason"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("GET %s: %d, and the body is not JSON: %v", path, resp.StatusCode, err)
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("GET %s: %d, and the body is not JSON: %v", path, rec.Code, err)
 	}
-	return resp.StatusCode, body.Kind, body.Reason
+	return rec.Code, body.Kind, body.Reason
 }
 
 // TestRequestUserComesFromTheHeaders holds that the rights are checked for the whole
@@ -277,7 +271,7 @@ func TestRequestWithoutTheFrontProxyIsRefused(t *testing.T) {
 	ca, other := newAuthority(t, "request-header-ca"), newAuthority(t, "signing-ca")
 	for _, tc := range []struct {
 		name string
-		cert *tls.Certificate
+		cert *x509.Certificate
 	}{
 		{"no certificate", nil},
 		{"another name of the same CA", ca.issue(t, "system:node:mac-2")},
