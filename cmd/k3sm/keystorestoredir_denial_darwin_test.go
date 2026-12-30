@@ -29,6 +29,45 @@ import (
 	"k3sm.io/k3sm/pkg/keystore"
 )
 
+// TestACLRepairLeavesASymlinksTarget: chmod -h -N, the ACL step of every
+// store directory repair, run on a symlink takes the link's own ACL away and
+// leaves its target's, so a symlink put at the store directory after the
+// remedy's checks gives root nothing else to change. Without -h it would be
+// the target's.
+func TestACLRepairLeavesASymlinksTarget(t *testing.T) {
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "target"), filepath.Join(dir, "link")
+	if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	chmod := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("/bin/chmod", args...).CombinedOutput(); err != nil {
+			t.Fatalf("chmod %q: %v: %s", args, err, out)
+		}
+	}
+	hasACL := func(p string) bool {
+		t.Helper()
+		out, err := exec.Command("/bin/ls", "-lde", p).CombinedOutput()
+		if err != nil {
+			t.Fatalf("ls -lde %s: %v: %s", p, err, out)
+		}
+		return strings.Contains(string(out), "everyone allow read")
+	}
+	chmod("+a", "everyone allow read", target)
+	chmod("-h", "+a", "everyone allow read", link)
+	if !hasACL(target) || !hasACL(link) {
+		t.Fatal("the setup set no ACL on the target or the link")
+	}
+	chmod("-h", "-N", link)
+	if hasACL(link) || !hasACL(target) {
+		t.Fatalf("after chmod -h -N on the link: the link has an ACL %v, its target %v; want only the target's left", hasACL(link), hasACL(target))
+	}
+}
+
 // TestStoreDirDenialNamesItsCause: a store directory the server cannot
 // open names the repair for what denies it, read without opening it. A
 // service-user-owned 0700 directory with a deny ACE is never the race (a

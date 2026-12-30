@@ -400,12 +400,17 @@ const storeDirRepair = "the server never repairs an existing store directory"
 
 // storeDirRefusedRepair is the remedy for err, a refusal of what is at the
 // store directory's path (keystore.StoreDirRefused). Anything but a
-// directory is only to be removed (storeDirRemoveOnly). A directory is to be
+// directory is only to be removed (storeDirRemoveOnly). A directory of an
+// owner that is neither root nor the service user is to be inspected and
+// removed, never adopted (storeDirForeignRepair). Any other directory is to be
 // made the service user's at mode 0700 with no extended ACL, by steps that
 // check it first (guardedRepair), or removed if it holds nothing.
 func storeDirRefusedRepair(err error, cfg keystore.Config) string {
 	if keystore.StoreDirNotDir(err) {
 		return storeDirRemoveOnly(cfg.Dir, cfg.UID)
+	}
+	if owner, ok := keystore.StoreDirForeign(err); ok {
+		return storeDirForeignRepair(cfg.Dir, owner, cfg.UID)
 	}
 	dir := install.ShellQuote(cfg.Dir)
 	steps := []string{
@@ -425,6 +430,20 @@ func storeDirRefusedRepair(err error, cfg keystore.Config) string {
 // the name away and leaves the file, and removes no directory.
 func storeDirRemoveOnly(path string, uid uint32) string {
 	return fmt.Sprintf("%s is not a directory, so remove it and change nothing on it (a hard link there is another file, which root would change), and the next start check creates the directory: %s", path, numberedRemedy(uid, stoppedStep(uid, "rm "+install.ShellQuote(path))))
+}
+
+// storeDirForeignRepair is the remedy for a store directory at path whose
+// owner is neither root nor the service user uid, whether or not the server
+// can open it: nothing in it has been checked, so it is never handed to the
+// service user.
+func storeDirForeignRepair(path string, owner, uid uint32) string {
+	return fmt.Sprintf("the store directory is owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then remove it, with the server stopped, and the next start check creates it: %s", owner, inspectRemedy(uid, path))
+}
+
+// inspectRemedy is numberedRemedy for what is at path when only the operator
+// can judge it: the stop and the check are commands, the removal is not.
+func inspectRemedy(uid uint32, path string) string {
+	return numberedRemedy(uid, fmt.Sprintf("`sudo k3sm stop && ! pgrep -u %d` and, if it prints no process ID, inspect %s and remove it", uid, install.ShellQuote(path)))
 }
 
 // numberedRemedy is a remedy's commands: first, one or more stoppedStep
@@ -500,9 +519,9 @@ func storeDirAccessRepair(d keystore.DirDenial, uid, gid uint32) string {
 	case d.Cause == keystore.DeniedParent:
 		return fmt.Sprintf("%s denies the service user its search or read, so the store directory cannot be reached, and a root keys put never changes it: as root, make it the service user's at mode 0700, as the installer makes it: %s", d.Path, numberedRemedy(uid, dirRepair(d, uid, gid)))
 	case d.Cause == keystore.DeniedForeign:
-		return fmt.Sprintf("the store directory is owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then remove it, with the server stopped, and the next start check creates it", d.Owner)
+		return storeDirForeignRepair(d.Path, d.Owner, uid)
 	case !d.Known:
-		return fmt.Sprintf("%s could not be examined, so it may have been removed or replaced since its open and no repair is named: the next start check retries, and creates it if it is missing; if this persists, as root, inspect it, then remove it, with the server stopped, and the next start check creates it", d.Path)
+		return fmt.Sprintf("%s could not be examined, so it may have been removed or replaced since its open and no repair is named: the next start check retries, and creates it if it is missing; if this persists, as root, inspect it, then remove it, with the server stopped, and the next start check creates it: %s", d.Path, inspectRemedy(uid, d.Path))
 	}
 	why := "the service user cannot open it"
 	if d.Owner == 0 {

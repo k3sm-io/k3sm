@@ -210,13 +210,84 @@ func TestJudgeArchiveRefusesACL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = unix.Close(fd) }()
-	s := &FileStore{floorUID: os.Geteuid()}
+	s := &FileStore{floorUID: os.Geteuid(), dataRoot: "/Volumes/it's/k3sm"}
 	present, err := s.judgeArchives(fd)
 	if err != nil || !present[1] {
 		t.Fatalf("an archive with no ACL: present %v, %v; want it judged present", present[1], err)
 	}
 	addACL(t, p)
-	if _, err := s.judgeArchives(fd); !errors.Is(err, errLogUntrusted) || !strings.Contains(err.Error(), "extended ACL") || !strings.Contains(err.Error(), "chmod -h -N") {
-		t.Fatalf("an archive with an ACL: %v, want a refusal naming the ACL and chmod -h -N", err)
+	want := `as root, remove the ACL (sudo chmod -h -N '/Volumes/it'\''s/k3sm/keystore-logs/audit/archives/keystore-audit.log.1'), then rerun`
+	if _, err := s.judgeArchives(fd); !errors.Is(err, errLogUntrusted) || !strings.Contains(err.Error(), "extended ACL") || !strings.Contains(err.Error(), want) {
+		t.Fatalf("an archive with an ACL: %v, want a refusal naming the ACL and %q", err, want)
+	}
+}
+
+// Each refusal of the live archives/ names its repair with the directory's
+// absolute path as one shell word, so it acts on that directory wherever
+// root runs it; the refusal of the one rotate has just made in its staging
+// directory names no command, since the live path is another directory.
+func TestJudgeArchivesDirRepairNamesItsPath(t *testing.T) {
+	const quoted = `'/Volumes/k3sm data/keystore-logs/audit/archives'`
+	for _, tt := range []struct {
+		name  string
+		spoil func(t *testing.T, dir string)
+		want  string
+	}{
+		{"a wider mode", func(t *testing.T, dir string) {
+			if err := os.Chmod(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "as root, set it so (sudo chown -h root:wheel " + quoted + " && sudo chmod -h 0700 " + quoted + "), then rerun"},
+		{"a file flag", func(t *testing.T, dir string) {
+			if err := unix.Chflags(dir, unix.UF_NODUMP); err != nil {
+				t.Fatal(err)
+			}
+		}, "as root, clear it (sudo chflags -h 0 " + quoted + "), then rerun"},
+		{"an extended ACL", addACL, "as root, remove the ACL (sudo chmod -h -N " + quoted + "), then rerun"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), archivesDirName)
+			if err := os.Mkdir(dir, archivesDirMode); err != nil {
+				t.Fatal(err)
+			}
+			fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = unix.Close(fd) }()
+			s := &FileStore{floorUID: os.Geteuid(), dataRoot: "/Volumes/k3sm data"}
+			if err := s.judgeArchivesDir(fd, s.archivesPath()); err != nil {
+				t.Fatalf("before the change: %v, want it accepted", err)
+			}
+			tt.spoil(t, dir)
+			if err := s.judgeArchivesDir(fd, s.archivesPath()); !errors.Is(err, errLogUntrusted) || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("the live archives/: %v, want a refusal naming %q", err, tt.want)
+			}
+			if err := s.judgeArchivesDir(fd, ""); !errors.Is(err, errLogUntrusted) || strings.Contains(err.Error(), "sudo") {
+				t.Errorf("the staged archives/: %v, want a refusal naming no command", err)
+			}
+		})
+	}
+}
+
+// The merge's refusal of a pre-restore.d with an extended ACL names the
+// repair with its absolute path as one shell word, and with -h.
+func TestStagingACLRepairNamesItsPath(t *testing.T) {
+	s, _ := newTestStore(t)
+	if err := os.Mkdir(stagePath(s), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	addACL(t, stagePath(s))
+	fdir, _, err := s.lockFloor(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fdir.unlock()
+	st, err := s.openStaging(fdir)
+	if err == nil {
+		st.close()
+	}
+	if want := "(sudo chmod -h -N " + shellQuote(filepath.Join(s.dataRoot, preRestoreDirName)) + " removes it)"; !errors.Is(err, errFloorUntrusted) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("a pre-restore.d with an ACL: %v, want a refusal naming %q", err, want)
 	}
 }

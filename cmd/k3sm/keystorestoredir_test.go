@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -285,6 +286,112 @@ func TestStoreDirRaceTextIsTransient(t *testing.T) {
 			t.Fatalf("a wider mode: %v, want the repair and not the race text", err)
 		}
 	})
+}
+
+// TestStoreDirForeignOwnerIsInspected: a store directory the server and
+// doctor can open, but whose owner is neither root nor the service user, is
+// to be inspected and removed, never handed to the service user, whatever
+// its mode; one of root's still names the repair. Neither step changes it.
+func TestStoreDirForeignOwnerIsInspected(t *testing.T) {
+	me := os.Getuid()
+	for _, tt := range []struct {
+		name     string
+		floorUID int // root's uid to the store
+		mode     os.FileMode
+		foreign  bool
+	}{
+		{"a third uid's", me + 2, 0o700, true},
+		{"a third uid's of a wider mode", me + 2, 0o755, true},
+		{"root's", me, 0o700, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, _ := installedWiringFixture(t, false)
+			storeCfg := f.deps.layout(f.deps.workDir)
+			storeCfg.FloorUID = tt.floorUID
+			storeCfg.UID, storeCfg.GID = uint32(me)+1, uint32(os.Getgid())
+			if err := os.Mkdir(storeCfg.Dir, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(storeCfg.Dir, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			store := keystore.New(storeCfg)
+			for who, err := range map[string]error{
+				"the server": serverStoreDir(store, storeCfg)(t.Context()),
+				"doctor":     doctorStoreDir(store, storeCfg)(t.Context()),
+			} {
+				if err == nil {
+					t.Fatalf("%s accepts it", who)
+				}
+				text := err.Error()
+				if !tt.foreign {
+					if !strings.Contains(text, storeDirRepair) || !repairCommand.MatchString(text) {
+						t.Errorf("%s: %s; want the repair", who, text)
+					}
+					continue
+				}
+				if repairCommand.MatchString(text) || strings.Contains(text, storeDirRepair) {
+					t.Errorf("%s hands a directory nothing has checked to the service user: %s", who, text)
+				}
+				for _, want := range []string{
+					fmt.Sprintf("owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then remove it", me),
+					fmt.Sprintf("`sudo k3sm stop && ! pgrep -u %d`", me+1),
+					"inspect " + install.ShellQuote(storeCfg.Dir) + " and remove it",
+					"`sudo k3sm start`",
+				} {
+					if !strings.Contains(text, want) {
+						t.Errorf("%s: %s; want %q", who, text, want)
+					}
+				}
+			}
+			fi, err := os.Lstat(storeCfg.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm() != tt.mode {
+				t.Errorf("the directory is now mode %04o, want it left at %04o", fi.Mode().Perm(), tt.mode)
+			}
+		})
+	}
+}
+
+// TestDoctorStoreDirDenied: a store directory doctor cannot open (EACCES)
+// names a doctor run as root, whoever owns it, and no repair: doctor run as
+// a login user is always denied the service user's 0700 directory, which is
+// not wrong.
+func TestDoctorStoreDirDenied(t *testing.T) {
+	me := os.Getuid()
+	for _, tt := range []struct {
+		name          string
+		uid, floorUID int // the service user's uid and root's, to the store
+	}{
+		{"the service user's", me, me + 1},
+		{"root's", me + 1, me},
+		{"a third uid's", me + 1, me + 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, _ := installedWiringFixture(t, false)
+			storeCfg := f.deps.layout(f.deps.workDir)
+			storeCfg.FloorUID = tt.floorUID
+			storeCfg.UID, storeCfg.GID = uint32(tt.uid), uint32(os.Getgid())
+			if err := os.Mkdir(storeCfg.Dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(storeCfg.Dir, 0o700) })
+			err := doctorStoreDir(keystore.New(storeCfg), storeCfg)(t.Context())
+			if !errors.Is(err, syscall.EACCES) || !strings.Contains(err.Error(), "sudo k3sm doctor: the store directory is the service user's") {
+				t.Fatalf("doctor's step = %v, want the denial naming sudo k3sm doctor", err)
+			}
+			for _, not := range []string{storeDirRepair, storeDirRaceText, "k3sm stop", "the server creates the store directory"} {
+				if strings.Contains(err.Error(), not) {
+					t.Errorf("doctor's step says %q of a directory it could not read: %v", not, err)
+				}
+			}
+			if repairCommand.MatchString(err.Error()) {
+				t.Errorf("doctor's step names a repair of a directory it could not read: %v", err)
+			}
+		})
+	}
 }
 
 // TestStoreDirUnknownOwnerRemedy: a denied store directory whose owner

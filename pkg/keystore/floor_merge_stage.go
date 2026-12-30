@@ -190,7 +190,7 @@ func (s *FileStore) openStaging(l *floorLock) (st *mergeStaging, err error) {
 	case err != nil:
 		return st, fmt.Errorf("%s: %w", preRestoreDirName, err)
 	case acl:
-		return st, fmt.Errorf("%w: %s has an extended ACL, which can grant past its mode: it must grant nothing to anyone but root (sudo chmod -N %s removes it)", errFloorUntrusted, preRestoreDirName, preRestoreDirName)
+		return st, fmt.Errorf("%w: %s has an extended ACL, which can grant past its mode: it must grant nothing to anyone but root (sudo chmod -h -N %s removes it)", errFloorUntrusted, preRestoreDirName, shellQuote(filepath.Join(s.dataRoot, preRestoreDirName)))
 	}
 	// The staged tree moves to the store's Dir by rename, and what is
 	// planted there moves into pre-restore.d the same way: both
