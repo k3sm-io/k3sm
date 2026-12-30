@@ -26,6 +26,9 @@ pin, its date, and the tarball's sha256.
   characters, and the line and paragraph separators are stripped from all human output. A repair
   command in the crash-loop record is shown in the remedy only when k3sm itself wrote it, and
   otherwise the general remedy is shown. JSON output is unchanged.
+- `k3sm install` and `k3sm start` show text from the crash-loop record as data. An unknown component
+  or origin reads `unknown`, control and invisible format characters are stripped, and an agent's
+  recorded failure detail is cut at 512 characters.
 
 ## v0.3.1 — 2026-12-15
 
