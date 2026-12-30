@@ -294,9 +294,15 @@ func TestStateDirIsCleaned(t *testing.T) {
 	unset := profile(t, "")
 	for _, leaf := range []string{"server", "agent", "cp"} {
 		want := root + "/" + leaf
-		for _, spelling := range []string{want + "/", root + "//" + leaf, root + "/./" + leaf, "/" + want} {
-			t.Run(spelling, func(t *testing.T) {
+		for _, tc := range []struct{ name, spelling string }{
+			{"trailing slash", want + "/"},
+			{"doubled slash before the leaf", root + "//" + leaf},
+			{"dot element before the leaf", root + "/./" + leaf},
+			{"doubled leading slash", "/" + want},
+		} {
+			t.Run(leaf+" with a "+tc.name, func(t *testing.T) {
 				t.Parallel()
+				spelling := tc.spelling
 				cfg := RuntimedConfig{Root: root, DataRoot: root, StateDir: spelling}
 				dataRoot, stateDir, err := dataRootOf(cfg)
 				if err != nil {
@@ -376,9 +382,13 @@ func TestStateDirWithADotDotElementIsRefused(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "target", "deep"), filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
-	for _, spelling := range []string{root + "/x/../cp", root + "/link/../server"} {
-		t.Run(spelling, func(t *testing.T) {
+	for _, tc := range []struct{ name, spelling string }{
+		{"through a directory", root + "/x/../cp"},
+		{"through a symlink", root + "/link/../server"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			spelling := tc.spelling
 			_, got, err := dataRootOf(RuntimedConfig{Root: root, DataRoot: root, StateDir: spelling})
 			if !errors.Is(err, sandbox.ErrInvalidStateDir) {
 				t.Errorf("dataRootOf(StateDir %q) = %q, %v; want sandbox.ErrInvalidStateDir", spelling, got, err)
