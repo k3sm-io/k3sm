@@ -19,6 +19,13 @@ pin, its date, and the tarball's sha256.
   reason, such as a permission or I/O error; only a missing record counts as no record. The error
   names the path, says the new binary is already running, and says that re-running install after
   you fix or remove the record is safe.
+- `k3sm status` no longer follows a symlink or reads a FIFO or other non-regular file, or a file
+  over 1 MiB, in place of the crash-loop record, and reports the record as unreadable. It shows text
+  from the crash-loop record, the stop marker and the applied LAN report as data: control
+  characters, invisible format characters such as bidirectional text controls and zero-width
+  characters, and the line and paragraph separators are stripped from all human output. A repair
+  command in the crash-loop record is shown in the remedy only when k3sm itself wrote it, and
+  otherwise the general remedy is shown. JSON output is unchanged.
 
 ## v0.3.1 — 2026-12-15
 
