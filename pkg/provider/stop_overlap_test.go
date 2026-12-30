@@ -19,6 +19,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,7 @@ import (
 
 	runtimev1 "k3sm.io/apis/runtime/v1"
 	"k3sm.io/k3sm/pkg/provider/podlogs"
+	runtimed "k3sm.io/runtimed/pkg/runtime"
 )
 
 // firstStopHeldRuntime answers DeletePod as runtimed does: it forgets the pod as the
@@ -333,4 +335,97 @@ func TestDeleteBehindAFailedNodeSideStopUsesThePodsGrace(t *testing.T) {
 		t.Errorf("stop graces = %v, want the failed stop and then one of %d s", graces, want)
 	}
 	x.assertHolds(t, false, "after the delete")
+}
+
+// TestFailedCreateBehindADeadlineStopKeepsFailed: a create the runtime does not carry out,
+// whatever it answers, reports nothing once the deadline has failed the pod. Fails when
+// CreatePod returns an error, on which Virtual Kubelet writes Pending over Failed, when the
+// track that carries Failed is dropped, so its next sync creates the pod again, or when the
+// pod is parked.
+func TestFailedCreateBehindADeadlineStopKeepsFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer func(f *fakeRuntimeServer)
+	}{
+		{"a pod-level refusal", func(f *fakeRuntimeServer) { f.pushCreate(podLevelRefusal()) }},
+		{"an image refusal", func(f *fakeRuntimeServer) { f.pushCreate(imageRefusal()) }},
+		{"an RPC error", func(f *fakeRuntimeServer) { f.pushCreateErr(errors.New("the pod's directory is being removed")) }},
+		{"a parkable RPC refusal", func(f *fakeRuntimeServer) {
+			f.pushCreateErr(fmt.Errorf("create pod x: %w", runtimed.ErrPodGroupStillAlive))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			x := newStopOverlap(t, pullPod("failed-create-behind-stop"))
+			x.f.release()
+			tc.answer(x.f.fakeRuntimeServer)
+			created, land := x.startHeldCreate(t)
+			x.passDeadline(t)
+			waitDeadlineStops(x.r)
+			tr := x.r.trackByID(string(x.pod.UID))
+
+			land()
+			if err := awaitErr(t, created, "the create"); err != nil {
+				t.Errorf("CreatePod = %v, want nil: Virtual Kubelet writes Pending on an error", err)
+			}
+			if got := x.r.trackByID(string(x.pod.UID)); got == nil || got != tr {
+				t.Fatalf("track = %p, want %p kept: it carries the Failed status", got, tr)
+			}
+			if tr.parkedFailure() != nil {
+				t.Error("a pod already Failed was parked for a retry")
+			}
+			if err := syncUnchangedPod(ctx, x.r, x.pod); err != nil {
+				t.Errorf("the next sync: %v", err)
+			}
+			if n := x.f.createCount(); n != 1 {
+				t.Errorf("CreatePod RPCs = %d, want 1: the failed pod was created again", n)
+			}
+			x.assertDeadlineFailed(t)
+			live, err := x.cs.CoreV1().Pods(x.pod.Namespace).Get(ctx, x.pod.Name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("apiserver get: %v", err)
+			}
+			if live.Status.Phase != corev1.PodFailed || live.Status.Reason != reasonDeadlineExceeded {
+				t.Errorf("apiserver status = %s/%s, want Failed/%s", live.Status.Phase, live.Status.Reason, reasonDeadlineExceeded)
+			}
+		})
+	}
+}
+
+// TestRejectedCreateLeavesATerminalTrack: neither place that forgets a refused create
+// drops a track the deadline has failed, frees what the pod holds, or publishes another
+// status for it.
+func TestRejectedCreateLeavesATerminalTrack(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reject func(x *stopOverlap, tr *podTrack)
+	}{
+		{"a refused create", func(x *stopOverlap, tr *podTrack) { x.r.untrackRejectedCreate(x.pod, tr) }},
+		{"a claim worker's failed create", func(x *stopOverlap, tr *podTrack) {
+			x.r.reportHeldCreateFailure(x.pod, tr, errors.New("no address"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newStopOverlap(t, pullPod("rejected-after-stop"))
+			x.f.release()
+			tr := x.create(t)
+			x.passDeadline(t)
+			waitDeadlineStops(x.r)
+			var published atomic.Int32
+			x.r.mu.Lock()
+			x.r.notify = func(p *corev1.Pod) {
+				if p.Status.Phase != corev1.PodFailed || p.Status.Reason != reasonDeadlineExceeded {
+					published.Add(1)
+				}
+			}
+			x.r.mu.Unlock()
+
+			tc.reject(x, tr)
+			if n := published.Load(); n != 0 {
+				t.Errorf("statuses published over Failed/%s = %d, want 0", reasonDeadlineExceeded, n)
+			}
+			x.assertHolds(t, true, "after the refusal")
+			x.assertDeadlineFailed(t)
+		})
+	}
 }

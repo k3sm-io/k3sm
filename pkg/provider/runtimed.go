@@ -2646,6 +2646,15 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 	}
 
 	resp, err := r.rt.CreatePod(ctx, &runtimev1.CreatePodRequest{Pod: box})
+	if (err != nil || resp.GetError().GetCode() != 0) && t.stopFenced() {
+		// The node failed the pod, or is stopping it to fail it, while this create was
+		// in the runtime. The track carries that Failed status, so it stays, and the
+		// create has no error to report: Virtual Kubelet would write Pending over the
+		// Failed status, and the pod would run again under a fresh deadline.
+		r.log.Info("CreatePod: the runtime did not create a pod this node has failed or is stopping; keeping its terminal status",
+			"namespace", pod.Namespace, "name", pod.Name, "uid", id, "err", err, "message", resp.GetError().GetMessage())
+		return nil
+	}
 	if err != nil && isParkableCreateRefusal(err) {
 		// The runtime refused to build beside processes an earlier run of the pod
 		// left alive. Returning the error would leave this track installed, so VK's
@@ -2773,6 +2782,10 @@ func (r *runtimedRuntime) createBehindDelete(id string, t *podTrack) bool {
 // so they are the replacement's now, and its own attempt decides what becomes of them.
 // Only this create's workers go.
 //
+// A track that is terminal, or whose node-side stop is in flight (stopFenced), is left
+// alone too, with all the UID holds: it carries the pod's Failed status, and its own
+// DeletePod releases the rest.
+//
 // A delete owed already has the release, and has removed the log tree. So does an
 // UpdatePod in flight, which can still acquire by the pod's UID: it reads the refusal
 // as a delete owed and stops, and the last call out frees what the pod holds, its log
@@ -2796,16 +2809,17 @@ func (r *runtimedRuntime) untrackRejectedCreate(pod *corev1.Pod, t *podTrack) {
 	replaced := live != nil && live != t
 	removed := live == t
 	_, owed := r.deleteOwed[id]
+	fenced := t.stopFenced()
 	left := owed || r.updating[id] != 0 || r.fenceReleasing[id] != nil
 	switch {
-	case replaced || owed:
+	case replaced || owed || fenced:
 	case left:
 		r.oweRefusalLocked(id, t)
 	case removed:
 		delete(r.track, id)
 	}
 	var claim *fenceClaim
-	if !replaced && !left {
+	if !replaced && !left && !fenced {
 		claim = r.publishFenceReleaseLocked(id, nil)
 	}
 	r.mu.Unlock()

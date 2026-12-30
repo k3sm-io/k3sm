@@ -321,10 +321,15 @@ func (r *runtimedRuntime) heldTrack(t *podTrack) bool {
 }
 
 // reportHeldCreateFailure surfaces a create the claim worker ran and that
-// failed, in the shape virtual-kubelet gives a failed CreatePod.
+// failed, in the shape virtual-kubelet gives a failed CreatePod. A pod the node has
+// failed meanwhile, or is stopping to fail it, keeps that status: the failure is only
+// logged.
 func (r *runtimedRuntime) reportHeldCreateFailure(pod *corev1.Pod, t *podTrack, err error) {
 	r.log.Error("CreatePod: the create of a pod whose claims bound failed",
 		"namespace", pod.Namespace, "name", pod.Name, "err", err)
+	if t.stopFenced() {
+		return
+	}
 	r.mu.Lock()
 	held := r.track[string(pod.UID)] == t
 	r.mu.Unlock()
