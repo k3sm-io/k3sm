@@ -2711,7 +2711,8 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		// runtimed registers a pod only when its create finishes, and its DeletePod
 		// answers success for an id it has not registered, so a delete inside this
 		// RPC stopped nothing and the guest is running. The delete has the rest of
-		// the pod: the release and the track are createDone's.
+		// the pod: the release and the track are createDone's. Behind a node-side
+		// stop there is no delete yet, and both stay for the one that comes.
 		r.compensateLateCreate(pod)
 		return nil
 	}
@@ -2724,6 +2725,11 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 // delete's RPC, so unmarked means that RPC is still to come and will reach what the
 // create built. A delete that began on a replacement of t marks only the replacement.
 // Deleting again when the first delete did reach it is a no-op.
+//
+// A node-side stop (an active deadline's or an eviction's) that has begun or succeeded
+// is answered the same way: it can have reached the runtime before the create had
+// registered anything, and so stopped nothing. Its track stays, with the address and the
+// Failed status, for the pod's own DeletePod (commitParkedCreate, for a parked retry).
 //
 // A refusal owed is no delete: the create that landed keeps its guest, and the refusal
 // is withdrawn in the same decision.
@@ -2739,6 +2745,9 @@ func (r *runtimedRuntime) createBehindDelete(id string, t *podTrack) bool {
 	defer r.mu.Unlock()
 	if del := r.deleteOwed[id]; (del != nil && !del.refusal) || trackDeleting(t) || r.deleteInRPC[id] != 0 {
 		t.landedBehindDelete = true
+		return true
+	}
+	if t.stopFenced() {
 		return true
 	}
 	if live := r.track[id]; live != nil && trackDeleting(live) {
