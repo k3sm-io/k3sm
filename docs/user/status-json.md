@@ -172,7 +172,7 @@ A daemon row's `state` is one of:
 | `disabled` | all | disabled in launchd, so it will not start |
 | `failed` | all | not running; its one run exited non-zero |
 | `crash-loop` | all | launchd keeps restarting it into the same failure; on `server` also the control plane restarting after crashes (`warn`) or parked after too many (`fail`) |
-| `unknown` | all | launchctl's output could not be read, or launchd says running and the pid is gone |
+| `unknown` | all | launchctl's output could not be read, or launchd says running and the pid is gone; on `server` also a crash-loop record that cannot be read (`warn`), with the reason in `wide.crash-loop` |
 | `waiting` | `agent` | the daemon is up and this Mac has not joined a cluster yet |
 | `expired` | `agent` | the node credential has expired |
 | `corrupt` | `agent` | the stored node credential does not parse |
@@ -180,6 +180,20 @@ A daemon row's `state` is one of:
 
 The four `agent` states describe the node credential, not the process: the daemon is running in all
 four.
+
+On the `server` row, `wide.crash-loop` reads `restarting` or `tripped` with the states above. Two more
+keys say when a `restarting` row is a start that is slow on a loaded Mac rather than repeated failure;
+`wide.crash-loop` still reads `restarting` with either:
+
+| wide key | values, when present |
+|---|---|
+| `crash-loop-phase` | `backing-off` while the daemon waits between slow start attempts, `attempting` while a slow start attempt runs; absent for a crash pattern or a tripped breaker, and when no start attempt is running or scheduled |
+| `crash-loop-next-attempt` | when the next start attempt begins, in UTC RFC 3339; present only with `backing-off` |
+
+After `k3sm stop`, or whenever the server's launchd job is disabled or not loaded, both keys are absent:
+nothing will start the server again. A server that exits during the wait while its job is still loaded
+keeps `backing-off` and the time, because launchd starts it again and it then waits out the rest.
+The server row's alert repeats both keys in its `evidence`.
 
 ## The full report
 

@@ -10,6 +10,18 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Added
+
+- `k3sm status` tells a control plane that is waiting between slow start attempts on a loaded Mac from
+  one that keeps failing: the server row's `wide` gains `crash-loop-phase` (`backing-off` or
+  `attempting`) and `crash-loop-next-attempt`, and the alert names the next attempt and
+  lists both keys in its evidence. `crash-loop` still reads `restarting`. After `k3sm stop` nothing is
+  waiting to start, so neither key is there and the row no longer says it is backing off. See [the status JSON](docs/user/status-json.md#daemon-row-states).
+
+### Changed
+
+- The `mlx-serve` stage clears uv's catalog, mirror and config-file redirects before uv installs or lists a Python, so an inherited value cannot replace the digests built into uv. In the stage Job uv is digest-pinned; on a local run the digests follow the uv supplied.
+
 ### Fixed
 
 - A sharded `MLXModel` whose rank Pod the scheduler cannot place no longer reads as a plain `Pending`
@@ -22,6 +34,48 @@ pin, its date, and the tarball's sha256.
   as a lost Thunderbolt link that moves the model onto the network. The rank exits 1 instead of 2;
   exit 2 still means the rank had no Thunderbolt address. The fix takes effect with the next
   mlx-serve image; a model running an older image still exits 2 on this path.
+- A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
+- The node daemon and `k3sm install` no longer follow a symlink or read a FIFO or other non-regular
+  file in place of the crash-loop record, and both read at most 1 MiB of it. The daemon treats such
+  a record as unreadable, the same as a corrupt one. `k3sm install` fails instead of reporting a
+  parked daemon as healthy, and it fails the same way on a record it cannot read for any other
+  reason, such as a permission or I/O error; only a missing record counts as no record. The error
+  names the path, says the new binary is already running, and says that re-running install after
+  you fix or remove the record is safe.
+- `k3sm status` no longer follows a symlink or reads a FIFO or other non-regular file, or a file
+  over 1 MiB, in place of the crash-loop record. The server row then reads `unknown` with a warning
+  instead of `running`, as it does when the read fails with an I/O error. Status shows text
+  from the crash-loop record, the stop marker and the applied LAN report as data: control
+  characters, invisible format characters such as bidirectional text controls and zero-width
+  characters, and the line and paragraph separators are stripped from all human output. A repair
+  command in the crash-loop record is shown in the remedy only when k3sm itself wrote it, and
+  otherwise the general remedy is shown. JSON output is unchanged.
+- `k3sm install` and `k3sm start` show text from the crash-loop record as data. An unknown component
+  or origin reads `unknown`, control and invisible format characters are stripped, and an agent's
+  recorded failure detail is cut at 512 characters.
+- `k3sm status top` strips control and invisible format characters from the text it gets from the
+  cluster: the cluster error, the metrics condition, and node, namespace and pod names.
+- `k3sm status` refuses a symlink, a FIFO or other non-regular file, or a file over 16 MiB where it
+  reads a whole file on this Mac, so a planted file cannot hang it or make it read without limit. The
+  admin kubeconfig may still be a symlink.
+- `k3sm status` reports a bring-up attempt in progress only while the server is running. A server
+  stopped in the middle of a slow bring-up streak no longer reads as mid-attempt.
+- A control-plane component's log is no longer written, kept or rotated through a symlink or a
+  non-regular file. Such a file, or a hard link, at the log path stops that component from starting,
+  and the error names the path. In a work dir that others can write, the previous run's log is not
+  kept and the server logs a warning.
+- `k3sm install` refuses a socket in place of the crash-loop record at once instead of retrying it
+  until the join deadline. The repair commands that install prints for an operator-chosen path quote
+  the path and end the options with `--`, so a path with a space or a leading dash pastes back whole.
+- `k3sm status` and `k3sm status logs` refuse a symlink, a FIFO or other non-regular file in place of a
+  daemon log, and read at most the last 64 KiB of one, so a planted log cannot make a root run print
+  another file, hang, or read without limit.
+- `k3sm status`, `k3sm doctor`, `k3sm network lan` and the server's update check refuse a symlink, a
+  FIFO or other non-regular file, or an oversized file in place of the datastore file, the endpoints
+  record, the applied LAN report and the update record.
+- `k3sm status logs` and the `k3sm network lan` commands strip control and invisible format characters
+  from the log lines and the applied LAN report they print. In a log line a tab is shown as four
+  spaces.
 
 ## v0.3.1 — 2026-12-15
 

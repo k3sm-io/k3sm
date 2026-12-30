@@ -50,6 +50,7 @@ import (
 	"k3sm.io/darwin-net/pkg/tcpseg"
 	runtimed "k3sm.io/runtimed/pkg/runtime"
 
+	"k3sm.io/k3sm/internal/boundedread"
 	"k3sm.io/k3sm/pkg/datavol"
 	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/install"
@@ -207,14 +208,17 @@ func newStatusCollector() status.Collector {
 	kube, source, kubeErr := newStatusKube(statusKubeInputsFor(role, paths))
 
 	return status.Collector{
-		Launchd:    launchctlProbe{},
-		FS:         osStatusFS{},
-		Kube:       kube,
-		KubeErr:    kubeErr,
-		KubeSource: source,
-		Procs:      procTable{},
-		Runtimed:   runtimedFor(euid, serviceUID, runtimed.DefaultSocketPath),
-		DataRoot:   dataRootFS{},
+		Launchd: launchctlProbe{},
+		FS:      osStatusFS{},
+		// The crash record goes through the daemon's own bounded no-follow
+		// reader, never the FS seam (the work dir is service-user writable).
+		ReadCrashRecord: executor.ReadCrashRecord,
+		Kube:            kube,
+		KubeErr:         kubeErr,
+		KubeSource:      source,
+		Procs:           procTable{},
+		Runtimed:        runtimedFor(euid, serviceUID, runtimed.DefaultSocketPath),
+		DataRoot:        dataRootFS{},
 		// The diskutil read surface, for the one figure statfs cannot answer:
 		// how much a quota-less data volume is using. `diskutil apfs list` needs
 		// no privilege, so this is wired for every caller, not just root.
@@ -333,7 +337,13 @@ func statusBudgetFor(statusDir string) func() ([]byte, error) {
 // statusNetworkApplied reads the node daemon's applied report; it is in the
 // daemon's own work dir, so only root (and the service user) can read it.
 func statusNetworkApplied(role install.Role) ([]byte, error) {
-	return os.ReadFile(install.NetworkAppliedPath(install.DefaultDataRoot, role))
+	return readNetworkApplied(install.NetworkAppliedPath(install.DefaultDataRoot, role))
+}
+
+// readNetworkApplied reads the applied report at path through the bounded,
+// no-follow reader: the service user owns the directory and the reader is root.
+func readNetworkApplied(path string) ([]byte, error) {
+	return boundedread.ReadFileBounded(path, install.MaxNetworkAppliedBytes)
 }
 
 // statusInterconnect is the report's Interconnect reader over kube: one GET of
@@ -438,11 +448,14 @@ func newDaemonsCollector() status.Collector {
 	euid := os.Geteuid()
 	serviceUID := lookupServiceUID()
 	return status.Collector{
-		Launchd:    launchctlProbe{},
-		FS:         osStatusFS{},
-		Procs:      procTable{},
-		DataRoot:   dataRootFS{},
-		StopMarker: statusStopMarker,
+		Launchd: launchctlProbe{},
+		FS:      osStatusFS{},
+		// The crash record goes through the daemon's own bounded no-follow
+		// reader, never the FS seam (the work dir is service-user writable).
+		ReadCrashRecord: executor.ReadCrashRecord,
+		Procs:           procTable{},
+		DataRoot:        dataRootFS{},
+		StopMarker:      statusStopMarker,
 		// The LAN access record is world-readable; the daemon's applied
 		// report is root-only, so the probe leaves it out.
 		Network:    statusNetwork,
@@ -612,40 +625,51 @@ func (osStatusFS) ReadTail(path string, lines int) ([]string, error) {
 	}
 	return out, err
 }
-func (osStatusFS) ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
+
+// statusFSReadMax bounds every osStatusFS.ReadFile. Most files status reads
+// whole (certificates, kubeconfigs, plists, summaries) are a few KiB, but two
+// grow with the cluster and have no cap at their writers: the services record
+// (one entry per Service VIP) and the image-migration journal (one record per
+// node-store image). The bound is sized so neither is refused on a large
+// node, while a planted file still cannot make a root status read without
+// limit.
+const statusFSReadMax = 16 << 20
+
+// ReadFile reads a whole small file through boundedread.ReadFileBounded.
+// `k3sm status` may run as root and reads files in trees the service user can
+// write, so a symlink, a FIFO or other non-regular file, or a file over
+// statusFSReadMax planted there is refused (boundedread.ErrRefused) instead of
+// followed, blocked on, or read without limit.
+func (osStatusFS) ReadFile(path string) ([]byte, error) {
+	return boundedread.ReadFileBounded(path, statusFSReadMax)
+}
+
+// ReadFileFollowingLink is ReadFile for the one path whose final component may
+// legitimately be a symlink: the admin kubeconfig, which the operator chose at
+// install and may link to wherever they keep it. It follows that link but keeps
+// the bound, the non-blocking open and the regular-file check on the
+// descriptor read (boundedread.ReadFileBoundedFollow).
+func (osStatusFS) ReadFileFollowingLink(path string) ([]byte, error) {
+	return boundedread.ReadFileBoundedFollow(path, statusFSReadMax)
+}
 
 // readTail returns the last n lines of path without reading the whole file: it
-// seeks to the last logTailBudget bytes and drops the first (necessarily
-// partial) line when it did seek.
+// reads the last logTailBudget bytes and drops the first (necessarily partial)
+// line when there were more. The log directory belongs to the service user, so
+// the read goes through boundedread.ReadTailBounded: a symlink, a FIFO or other
+// non-regular file planted at a log path is refused (boundedread.ErrRefused).
 //
 // Every error, permission included, is the caller's to interpret: `k3sm status
 // logs` turns EACCES into a sudo hint and a non-zero exit, while the report
 // seam above turns it into a row.
 func readTail(path string, n int) ([]string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	offset := int64(0)
-	if info.Size() > logTailBudget {
-		offset = info.Size() - logTailBudget
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return nil, err
-		}
-	}
-	data, err := io.ReadAll(f)
+	data, truncated, err := boundedread.ReadTailBounded(path, logTailBudget)
 	if err != nil {
 		return nil, err
 	}
 	all := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if offset > 0 && len(all) > 0 {
-		all = all[1:] // the first line was cut mid-way by the seek
+	if truncated && len(all) > 0 {
+		all = all[1:] // the first line was cut mid-way by the bound
 	}
 	if len(all) > n {
 		all = all[len(all)-n:]
@@ -820,9 +844,11 @@ func newStatusKube(in statusKubeInputs) (status.Kube, string, error) {
 }
 
 // statusEndpoints reads the endpoints record this node published, or nil
-// (a node older than the record), from statusDir.
+// (a node older than the record), from statusDir. The service user owns that
+// directory, so it reads through osStatusFS.ReadFile: a planted link, FIFO or
+// oversized file reads as no record.
 func statusEndpoints(statusDir string) *status.EndpointsRecord {
-	return status.ReadEndpointsRecord(os.ReadFile, status.EndpointsPath(statusDir))
+	return status.ReadEndpointsRecord(osStatusFS{}.ReadFile, status.EndpointsPath(statusDir))
 }
 
 // installedStatusDir is the installed status directory, where the node

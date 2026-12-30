@@ -17,6 +17,10 @@ limitations under the License.
 package executor
 
 import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"sync"
@@ -27,6 +31,78 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// observeProcessState tries each processObservation on this process and on one
+// child, and returns the error of each read the kernel refused. It goes through
+// processExitedVia and procSysctlRaw, the verdict and the read behind
+// processExited. The second result reports a probe that could not run at all.
+func observeProcessState() (map[processObservation]error, error) {
+	// The child blocks on its stdin and exits when that closes, so the probe needs
+	// no permission to signal it. Its stdout reaches end of file when it exits.
+	cmd := exec.Command("/bin/sh", "-c", "read _")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("open the probe child's stdin: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("open the probe child's stdout: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start the probe child: %w", err)
+	}
+	pid := cmd.Process.Pid
+
+	refused := map[processObservation]error{}
+	// A live process is always in the table, so an empty record hides it.
+	readLive := func(pid int) error {
+		raw, err := procSysctlRaw(pid)
+		if err == nil && len(raw) == 0 {
+			err = errors.New("kern.proc.pid has no record of a live process")
+		}
+		return err
+	}
+	refused[readOwnPID] = readLive(os.Getpid())
+	refused[readRunningChild] = readLive(pid)
+
+	// exited is processExited, plus the error when a refused read is why it says no.
+	exited := func() (bool, error) {
+		var readErr error
+		gone := processExitedVia(func(pid int) ([]byte, error) {
+			raw, err := procSysctlRaw(pid)
+			readErr = err
+			return raw, err
+		}, pid)
+		if gone {
+			return true, nil
+		}
+		return false, readErr
+	}
+	_ = stdin.Close()
+	if _, err := io.Copy(io.Discard, stdout); err != nil {
+		_ = cmd.Wait() // reap before failing; the copy error is the failure
+		return nil, fmt.Errorf("wait for the probe child to exit: %w", err)
+	}
+	// The kernel closes an exiting process's files shortly before it marks the
+	// process a zombie, so only that remainder is polled for. Running out of polls
+	// with every read answered is not a refusal: it is left to the tests, which
+	// then fail if the exit is never reported to them either.
+	const maxPolls = 30_000
+	for range maxPolls {
+		gone, err := exited()
+		if gone {
+			break
+		}
+		if err != nil {
+			refused[readUnreapedExit] = err
+			break
+		}
+		runtime.Gosched()
+	}
+	_ = cmd.Wait() // the status of a read at end of file is not of interest
+	_, refused[readReapedExit] = exited()
+	return refused, nil
+}
+
 // TestProcessExitedMonotoneAcrossReapSmoke exercises the real kernel as a smoke
 // test; the deterministic claim lives in TestProcessExitedMonotoneAcrossReapSeam.
 // It pins that processExited never flips back to
@@ -34,6 +110,7 @@ import (
 // exited while, and after, the reaper's wait4 removes it from the process table. A
 // verdict built from two kernel reads straddling the reap answered false here.
 func TestProcessExitedMonotoneAcrossReapSmoke(t *testing.T) {
+	requireProcessStateReadable(t, readUnreapedExit, readReapedExit)
 	children := 300
 	if testing.Short() {
 		children = 20
