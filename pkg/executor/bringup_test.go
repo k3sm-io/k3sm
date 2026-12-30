@@ -180,7 +180,8 @@ func TestSpawnChildExitSurfacesLog(t *testing.T) {
 // the tie-break exists for. Deleting the tie-break reddens this test on every
 // run, not on a loaded one.
 func TestSpawnChildExitTieBreaksAnExpiredDeadline(t *testing.T) {
-	requireProcessStateReadable(t)
+	// Both exits: the reaper may or may not have run when exitedNow is asked.
+	requireProcessStateReadable(t, readUnreapedExit, readReapedExit)
 	wd := t.TempDir()
 	if err := os.MkdirAll(binDir(wd), 0o755); err != nil {
 		t.Fatal(err)
@@ -297,7 +298,7 @@ func TestAwaitHealthyExitBeatsExpiredDeadline(t *testing.T) {
 // tie-break against real children: a running child must report false (or the
 // probe would defeat every legitimate health timeout) and an exited one true.
 func TestComponentExitedNowTracksTheChild(t *testing.T) {
-	requireProcessStateReadable(t)
+	requireProcessStateReadable(t, readRunningChild, readReapedExit)
 	wd := t.TempDir()
 	if err := os.MkdirAll(binDir(wd), 0o755); err != nil {
 		t.Fatal(err)

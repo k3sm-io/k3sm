@@ -138,7 +138,6 @@ func TestStopHonoursItsContextAfterSIGKILL(t *testing.T) {
 	const margin = 4 * time.Second
 
 	t.Run("a component whose reaper never observes the exit does not outlive the budget", func(t *testing.T) {
-		requireProcessStateReadable(t) // processGone below reads it
 		s := NewSupervised(Config{WorkDir: t.TempDir()})
 		// Start order, which is what Stop receives: kine first, apiserver second.
 		// shutdownOrder then stops the apiserver first and kine last, so the
@@ -173,6 +172,9 @@ func TestStopHonoursItsContextAfterSIGKILL(t *testing.T) {
 		}
 		// Stop keeps reaping what it can: the stuck component is SIGKILLed even
 		// though the budget was already spent when its turn came.
+		// Nothing reaps the stuck child, so this needs the exit of an unreaped one. It
+		// is asked for only here: the assertions above hold without it.
+		requireProcessStateReadable(t, readUnreapedExit)
 		if !processGone(t, stuck.cmd.Process.Pid) {
 			t.Errorf("the stuck component's child is still running; Stop stopped signalling once its budget expired")
 		}

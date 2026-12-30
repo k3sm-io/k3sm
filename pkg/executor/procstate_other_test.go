@@ -18,11 +18,16 @@ limitations under the License.
 
 package executor
 
-import "testing"
+import "errors"
 
-// requireProcessStateReadable always skips here: processExited has no non-darwin
+// observeProcessState refuses every observation: processExited has no non-darwin
 // implementation and reports every process as running (procstate_other.go).
-func requireProcessStateReadable(t *testing.T) {
-	t.Helper()
-	t.Skip("process state is not readable here: processExited is implemented on darwin only")
+func observeProcessState() (map[processObservation]error, error) {
+	err := errors.New("processExited is implemented on darwin only")
+	return map[processObservation]error{
+		readOwnPID:       err,
+		readRunningChild: err,
+		readUnreapedExit: err,
+		readReapedExit:   err,
+	}, nil
 }

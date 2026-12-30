@@ -17,6 +17,8 @@ limitations under the License.
 package executor
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -28,24 +30,66 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// requireProcessStateReadable skips t when the kernel does not let this process
-// read process state, as in a sandbox that denies the kern.proc sysctls. There
-// processExited fails safe and reports every child, dead ones included, as
-// running, so a test that needs its verdict on a real process has nothing to test.
-//
-// It reads this test's own pid through procSysctlRaw, the read behind
-// processExited. The own pid is always in the process table, so an empty record is
-// as much a refusal as an error is. A record of an unexpected size is not: that is
-// a defect in the decoding, and the calling test must fail on it.
-func requireProcessStateReadable(t *testing.T) {
-	t.Helper()
-	raw, err := procSysctlRaw(os.Getpid())
+// observeProcessState tries each processObservation on this process and on one
+// child, and returns the error of each read the kernel refused. It goes through
+// processExitedVia and procSysctlRaw, the verdict and the read behind
+// processExited. The second result reports a probe that could not run at all.
+func observeProcessState() (map[processObservation]error, error) {
+	// The child blocks on its stdin and exits when that closes, so the probe needs
+	// no permission to signal it.
+	cmd := exec.Command("/bin/sh", "-c", "read _")
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		t.Skipf("process state is not readable here: kern.proc.pid of the test's own pid: %v", err)
+		return nil, fmt.Errorf("open the probe child's stdin: %w", err)
 	}
-	if len(raw) == 0 {
-		t.Skip("process state is not readable here: kern.proc.pid of the test's own pid is empty")
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start the probe child: %w", err)
 	}
+	pid := cmd.Process.Pid
+
+	refused := map[processObservation]error{}
+	// A live process is always in the table, so an empty record hides it.
+	readLive := func(pid int) error {
+		raw, err := procSysctlRaw(pid)
+		if err == nil && len(raw) == 0 {
+			err = errors.New("kern.proc.pid has no record of a live process")
+		}
+		return err
+	}
+	refused[readOwnPID] = readLive(os.Getpid())
+	refused[readRunningChild] = readLive(pid)
+
+	// exited is processExited, plus the error when a refused read is why it says no.
+	exited := func() (bool, error) {
+		var readErr error
+		gone := processExitedVia(func(pid int) ([]byte, error) {
+			raw, err := procSysctlRaw(pid)
+			readErr = err
+			return raw, err
+		}, pid)
+		if gone {
+			return true, nil
+		}
+		return false, readErr
+	}
+	_ = stdin.Close()
+	// Running out of polls with every read answered is not a refusal: it is left
+	// to the tests, which then fail on it.
+	const maxPolls = 30_000
+	for range maxPolls {
+		gone, err := exited()
+		if gone {
+			break
+		}
+		if err != nil {
+			refused[readUnreapedExit] = err
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	_ = cmd.Wait() // the status of a read at end of file is not of interest
+	_, refused[readReapedExit] = exited()
+	return refused, nil
 }
 
 // TestProcessExitedMonotoneAcrossReapSmoke exercises the real kernel as a smoke
@@ -55,7 +99,7 @@ func requireProcessStateReadable(t *testing.T) {
 // exited while, and after, the reaper's wait4 removes it from the process table. A
 // verdict built from two kernel reads straddling the reap answered false here.
 func TestProcessExitedMonotoneAcrossReapSmoke(t *testing.T) {
-	requireProcessStateReadable(t)
+	requireProcessStateReadable(t, readUnreapedExit, readReapedExit)
 	children := 300
 	if testing.Short() {
 		children = 20
