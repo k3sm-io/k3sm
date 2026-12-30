@@ -170,7 +170,7 @@ func TestEvictPodIsTheOnlyGraceZeroSender(t *testing.T) {
 		if err := r.CreatePod(ctx, pod); err != nil {
 			t.Fatalf("CreatePod: %v", err)
 		}
-		r.runCompensatingDelete(pod, string(pod.UID)) // returns once the delete lands
+		r.runCompensatingDelete(pod, string(pod.UID), causePodDeleted) // returns once the delete lands
 		if got := graces(f); !slices.Equal(got, []int64{minimumGracePeriodSeconds}) {
 			t.Errorf("DeletePod graces = %v, want [2]", got)
 		}

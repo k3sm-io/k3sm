@@ -50,6 +50,7 @@ type fakeRuntimeServer struct {
 	footprint    map[string]uint64 // pod id -> working-set bytes (metrics)
 	lastGrace    int64             // grace_period_seconds of the last DeletePod
 	graces       []int64           // grace_period_seconds of every DeletePod, in order
+	stopEnds     []time.Time       // context deadline of every DeletePod, in order; zero for none
 	gotSA        string            // ServiceAccount bound on the last CreatePod ctx
 	restartCalls int               // RestartContainer RPC invocations
 	lastRestart  restartRecord     // args of the last RestartContainer RPC
@@ -89,6 +90,9 @@ type fakeRuntimeServer struct {
 	// workers BEFORE the RPC — is observable.
 	createCalls int
 	createFIFO  []*runtimev1.CreatePodResponse
+	// createErrs are errors the next CreatePod calls return as the RPC's own, before
+	// anything is created and ahead of createFIFO.
+	createErrs []error
 	// createHold parks every subsequent CreatePod inside the RPC, AFTER the call
 	// is recorded, so a test can act while the provider is mid-create. Unlike the
 	// StartContainer hold it deliberately IGNORES the caller's context: a create
@@ -317,6 +321,11 @@ func (f *fakeRuntimeServer) CreatePod(ctx context.Context, req *runtimev1.Create
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	box := req.GetPod()
+	if len(f.createErrs) > 0 {
+		var err error
+		err, f.createErrs = f.createErrs[0], f.createErrs[1:]
+		return nil, err
+	}
 	// A queued refusal leaves the pod UNcreated, which is the vm reality the
 	// parked-create path exists for: the guest was never built, so a later
 	// GetPodStatus answers NotFound and the provider must synthesize.
@@ -343,13 +352,15 @@ func (f *fakeRuntimeServer) UpdatePod(_ context.Context, _ *runtimev1.UpdatePodR
 	return nil, errors.New("fake runtime serves no UpdatePod")
 }
 
-func (f *fakeRuntimeServer) DeletePod(_ context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
+func (f *fakeRuntimeServer) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
 	f.mu.Lock()
 	f.checkKnownLocked("DeletePod", req.GetPodId())
 	f.deleteCalls++
 	f.deleteIDs = append(f.deleteIDs, req.GetPodId())
 	f.lastGrace = req.GetGracePeriodSeconds()
 	f.graces = append(f.graces, req.GetGracePeriodSeconds())
+	end, _ := ctx.Deadline()
+	f.stopEnds = append(f.stopEnds, end)
 	var qerr error
 	if len(f.deleteFIFO) > 0 {
 		qerr, f.deleteFIFO = f.deleteFIFO[0], f.deleteFIFO[1:]
