@@ -511,6 +511,9 @@ type podTrack struct {
 	// evictPod sets evicted. Cleared by that, or by a failed stop.
 	// Guarded by restartMu.
 	stopping bool
+	// stopReason is what the last node-side stop is for, reasonDeadlineExceeded or
+	// reasonEvicted. Set with stopping and not cleared. Guarded by restartMu.
+	stopReason string
 	// stopDone is closed when the stop that set stopping ends, however it ended, and
 	// is nil while none is in flight: what a teardown of the pod waits on
 	// (awaitNodeStop). Guarded by restartMu; the channel is closed under it.
@@ -2655,7 +2658,7 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		// in the runtime. The track carries that Failed status, so it stays, and the
 		// create has no error to report: Virtual Kubelet would write Pending over the
 		// Failed status, and the pod would run again under a fresh deadline.
-		r.log.Info("CreatePod: the runtime did not create a pod this node has failed or is stopping; keeping its terminal status",
+		r.log.Warn("CreatePod: the runtime did not create a pod this node has failed or is stopping; keeping its terminal status",
 			"namespace", pod.Namespace, "name", pod.Name, "uid", id, "err", err, "message", resp.GetError().GetMessage())
 		return nil
 	}
@@ -2730,7 +2733,7 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		// RPC stopped nothing and the guest is running. The delete has the rest of
 		// the pod: the release and the track are createDone's. Behind a node-side
 		// stop there is no delete yet, and both stay for the one that comes.
-		r.compensateLateCreate(pod)
+		r.compensateLateCreate(pod, t.lateCreateCause())
 		return nil
 	}
 	r.completeCreate(pod, t, resp.GetStatus())

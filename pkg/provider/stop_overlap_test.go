@@ -20,8 +20,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -636,4 +638,89 @@ func TestDeleteWaitsForAnEvictionThatOvertakesIt(t *testing.T) {
 		t.Fatalf("DeletePod: %v", err)
 	}
 	x.assertHolds(t, false, "after both stops")
+}
+
+// lockedLog is a log buffer a test reads while the provider's goroutines write it.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// line returns the first line logged that contains want, or "".
+func (l *lockedLog) line(want string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, s := range strings.Split(l.buf.String(), "\n") {
+		if strings.Contains(s, want) {
+			return s
+		}
+	}
+	return ""
+}
+
+// TestLateCreateLogsWhatItLandedBehind: the log of a compensated create names the stop that
+// caused it, not a delete that never happened.
+func TestLateCreateLogsWhatItLandedBehind(t *testing.T) {
+	stopped := func(mark func(*podTrack, *corev1.PodStatus) bool, finish bool) func(*podTrack) {
+		return func(tr *podTrack) {
+			mark(tr, &corev1.PodStatus{Phase: corev1.PodPending})
+			if finish {
+				tr.finishStopping(&corev1.PodStatus{Phase: corev1.PodFailed})
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		arrange func(*podTrack)
+		want    string
+	}{
+		{"a delete", (*podTrack).markDeleting, causePodDeleted},
+		{"a delete on another track", func(*podTrack) {}, causePodDeleted},
+		{"a deadline stop in flight", stopped((*podTrack).markStopping, false), causeDeadlineStop},
+		{"a deadline stop that succeeded", stopped((*podTrack).markStopping, true), causeDeadlineStop},
+		{"an eviction in flight", stopped((*podTrack).markEvictionStopping, false), causeEvictionStop},
+		{"an eviction that succeeded", stopped((*podTrack).markEvictionStopping, true), causeEvictionStop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newStopOverlap(t, pullPod("late-create-cause"))
+			x.f.release()
+			logs := &lockedLog{}
+			x.r.log = slog.New(slog.NewTextHandler(logs, nil))
+			tr := &podTrack{pod: x.pod}
+			tc.arrange(tr)
+
+			x.r.compensateLateCreate(x.pod, tr.lateCreateCause())
+			waitRestart(t, "the compensating delete", func() bool { return x.f.deleteCount() == 1 })
+			line := logs.line("create landed behind")
+			if !strings.Contains(line, `cause="`+tc.want+`"`) {
+				t.Errorf("log = %q, want cause %q", line, tc.want)
+			}
+		})
+	}
+}
+
+// TestFailedCreateBehindAStopIsLoggedAtWarn: CreatePod answers nil for such a create, so the
+// log is the only record of the runtime's error.
+func TestFailedCreateBehindAStopIsLoggedAtWarn(t *testing.T) {
+	x := newStopOverlap(t, pullPod("failed-create-logged"))
+	x.f.release()
+	logs := &lockedLog{}
+	x.r.log = slog.New(slog.NewTextHandler(logs, nil))
+	x.f.pushCreateErr(errors.New("the disk is full"))
+	created, land := x.startHeldCreate(t)
+	x.passDeadline(t)
+	waitDeadlineStops(x.r)
+	land()
+	if err := awaitErr(t, created, "the create"); err != nil {
+		t.Fatalf("CreatePod = %v, want nil", err)
+	}
+	if line := logs.line("the disk is full"); !strings.Contains(line, "level=WARN") {
+		t.Errorf("log of the create's error = %q, want level=WARN", line)
+	}
 }

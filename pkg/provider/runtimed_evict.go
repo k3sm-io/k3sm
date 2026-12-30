@@ -67,7 +67,7 @@ func (t *podTrack) markStopping(live *corev1.PodStatus) bool {
 	if t.deleting {
 		return false
 	}
-	return t.beginStopLocked(live)
+	return t.beginStopLocked(live, reasonDeadlineExceeded)
 }
 
 // markEvictionStopping is markStopping for an eviction (evictPod). Unlike the
@@ -77,22 +77,46 @@ func (t *podTrack) markStopping(live *corev1.PodStatus) bool {
 func (t *podTrack) markEvictionStopping(live *corev1.PodStatus) bool {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
-	return t.beginStopLocked(live)
+	return t.beginStopLocked(live, reasonEvicted)
 }
 
 // beginStopLocked takes the stopping mark unless t is terminal (evicted, or
 // rejected at admission) or another node-side stop is already in flight. The
 // caller holds t.restartMu.
-func (t *podTrack) beginStopLocked(live *corev1.PodStatus) bool {
+func (t *podTrack) beginStopLocked(live *corev1.PodStatus, reason string) bool {
 	if t.evicted != nil || t.rejected || t.stopping {
 		return false
 	}
 	t.stopping = true
+	t.stopReason = reason
 	t.stopDone = make(chan struct{})
 	t.stopEpoch++
 	t.stoppingLive = live
 	t.stopExits = nil
 	return true
+}
+
+// The causes lateCreateCause names.
+const (
+	causePodDeleted   = "the pod was deleted"
+	causeDeadlineStop = "the pod's active deadline stop"
+	causeEvictionStop = "the pod's eviction"
+)
+
+// lateCreateCause names what a create of t that cannot be adopted landed behind: the pod's
+// delete when one has begun, else the node-side stop in flight or done. With neither on t
+// itself, the delete is on another track of the pod, or owed (createBehindDelete).
+func (t *podTrack) lateCreateCause() string {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	switch {
+	case t.deleting || (t.evicted == nil && !t.stopping):
+		return causePodDeleted
+	case t.stopReason == reasonEvicted:
+		return causeEvictionStop
+	default:
+		return causeDeadlineStop
+	}
 }
 
 // endStopLocked drops the stopping mark and wakes the teardowns waiting on the stop

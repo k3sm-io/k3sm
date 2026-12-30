@@ -1538,7 +1538,7 @@ func (r *runtimedRuntime) retryParkedCreate(ctx context.Context, pod *corev1.Pod
 	}
 	switch r.commitParkedCreate(t, string(pod.UID)) {
 	case commitDeleted:
-		r.compensateLateCreate(pod)
+		r.compensateLateCreate(pod, t.lateCreateCause())
 		// NOT_FOUND ends the schedule (pullClassNone), which is the truth: there
 		// is no pod left to retry a create for.
 		return runtimev1.FailureReason_FAILURE_REASON_NOT_FOUND, "", nil
@@ -1679,7 +1679,9 @@ func (r *runtimedRuntime) commitParkedCreate(t *podTrack, podID string) commitRe
 // The guest answers on the pod's /32 until the delete lands, so r.compensating counts
 // as in flight (inFlightLocked): the release a delete owes waits for it, and the
 // allocator cannot hand the address to a new pod beside a live guest.
-func (r *runtimedRuntime) compensateLateCreate(pod *corev1.Pod) {
+//
+// cause is what the create landed behind (lateCreateCause), for the log.
+func (r *runtimedRuntime) compensateLateCreate(pod *corev1.Pod, cause string) {
 	podID := string(pod.UID)
 	r.mu.Lock()
 	_, already := r.compensating[podID]
@@ -1698,8 +1700,8 @@ func (r *runtimedRuntime) compensateLateCreate(pod *corev1.Pod) {
 	if already {
 		return
 	}
-	r.log.Warn("a pod's create landed after the pod was deleted; deleting it again",
-		"namespace", pod.Namespace, "name", pod.Name, "pod", podID)
+	r.log.Warn("a pod's create landed behind a stop of the pod; deleting what it built",
+		"namespace", pod.Namespace, "name", pod.Name, "pod", podID, "cause", cause)
 	go r.runCompensatingDelete(pod, podID)
 }
 
