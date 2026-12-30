@@ -19,6 +19,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -103,15 +104,24 @@ const (
 	causeEvictionStop = "the pod's eviction"
 )
 
-// lateCreateCause names what a create of t that cannot be adopted landed behind: the pod's
-// delete when one has begun, else the node-side stop in flight or done. With neither on t
-// itself, the delete is on another track of the pod, or owed (createBehindDelete).
+// lateCreateCause names what a create of t that has just landed is behind, if t itself says
+// so: the pod's delete when one has begun, else the node-side stop in flight or done. It is
+// "" when t has neither. The answer decides both that the create is not adopted and how its
+// guest is deleted (lateCreateStop), so a caller reads it once: a stop that failed between
+// two reads would lose its cap to the second.
 func (t *podTrack) lateCreateCause() string {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
+	return t.lateCreateCauseLocked()
+}
+
+// lateCreateCauseLocked is lateCreateCause for a caller that holds t.restartMu.
+func (t *podTrack) lateCreateCauseLocked() string {
 	switch {
-	case t.deleting || (t.evicted == nil && !t.stopping):
+	case t.deleting:
 		return causePodDeleted
+	case t.evicted == nil && !t.stopping:
+		return ""
 	case t.stopReason == reasonEvicted:
 		return causeEvictionStop
 	default:
@@ -235,6 +245,28 @@ func (t *podTrack) stoppingStatus() *corev1.PodStatus {
 		return nil
 	}
 	return t.stoppingLive.DeepCopy()
+}
+
+// stopOwed reports whether a node-side stop of t failed and the last live status it kept
+// says the pod had something running: the pod still has to be stopped, even when the
+// runtime no longer knows it, since the runtime forgets a pod as its stop begins. A pod
+// that had started nothing (parked, or still being created) holds nothing to free.
+func (t *podTrack) stopOwed() bool {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	if t.stoppingLive == nil || t.stopping || t.evicted != nil {
+		return false
+	}
+	switch t.stoppingLive.Phase {
+	case corev1.PodRunning:
+		return true
+	case corev1.PodPending:
+		return slices.ContainsFunc(t.stoppingLive.InitContainerStatuses, func(cs corev1.ContainerStatus) bool {
+			return cs.State.Running != nil
+		})
+	default:
+		return false
+	}
 }
 
 // liveReadEpoch returns t's stop epoch, which a status reader captures BEFORE
@@ -381,7 +413,8 @@ func isEvictedPod(pod *corev1.Pod) bool {
 }
 
 // evictionCandidates implements evictionTarget: every tracked pod the runtime
-// reports as still active (not Succeeded or Failed, not unknown to the runtime),
+// reports as still active (not Succeeded or Failed, not unknown to the runtime
+// unless an earlier stop of it failed, stopOwed),
 // minus pods rejected at admission, already evicted, being stopped (a
 // deadline's or an eviction's stop in flight) or being deleted, each with its
 // memory stats. A rejected track is excluded on its own mark, not only through
@@ -427,6 +460,11 @@ func (r *runtimedRuntime) evictionCandidates(ctx context.Context) []evictionCand
 			continue
 		}
 		if resp.GetError() != nil && resp.GetError().GetCode() != 0 {
+			if tr.t.stopOwed() {
+				// An earlier stop failed after the runtime had forgotten the pod. Only
+				// another stop can end it, so it stays a candidate, with no stats.
+				out = append(out, evictionCandidate{pod: tr.pod.DeepCopy()})
+			}
 			continue // the runtime holds nothing (parked, or mid-create): nothing to free
 		}
 		switch resp.GetStatus().GetPhase() {
