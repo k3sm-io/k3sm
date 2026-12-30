@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -32,34 +33,314 @@ import (
 
 // This file runs the restore and undo recipes of docs/user/keys.md as they
 // are written: the blocks are read from the guide, only their absolute paths
-// are pointed at a temp directory, and /bin/sh runs them with sudo and every
-// command that needs root, a node or a real process list replaced by a shell
-// function.
+// are pointed at a temp directory, and /bin/sh runs them.
+//
+// The guide is prose that anyone may edit, so what a block can do is an
+// allow-list, twice over. checkRecipe reads the block before a shell does and
+// refuses any character, word, variable or path it does not know. Then the
+// shell's PATH holds only the scripts of recipeTools, each of which refuses a
+// path outside the recipe's tree before it calls the system's tool, and
+// recipeStubs, which call nothing. A refusal by either fails the test.
 
-// recipePrelude replaces what the recipes run. sudo runs its arguments, and
-// only commands the recipes are known to use, so nothing else in the guide
-// is ever run by a test; the owner options of install and find need root, so
-// install copies and find answers that its one path matches. pgrep prints a
-// process ID and matches when the test says one is left. rm, mv, mkdir,
-// rmdir and test are the system's own.
-const recipePrelude = `
-sudo() {
+// toolHead starts each script of recipeTools. TOP is the tree, with no
+// symlink in its path, and LOG the file a refusal is written to: a block's
+// own "|| exit 1" hides the script's exit code, never that file.
+//
+// inside refuses $1 unless it names something in the tree: no option, no ".."
+// or "." or empty part, no trailing slash, not a symlink itself, and under a
+// directory that is in the tree once every symlink on the way is followed.
+const toolHead = `#!/bin/sh
+set -eu
+top=TOP
+refuse() {
+	printf '%s: %s\n' "${0##*/}" "$1" >>LOG
+	printf '%s: %s\n' "${0##*/}" "$1" >&2
+	exit 97
+}
+inside() {
 	case "$1" in
-	test|mv|rm|mkdir|rmdir|ditto|install|find|k3sm) "$@" ;;
-	*) echo "the recipe runs sudo $1, which this test does not know" >&2; exit 97 ;;
+	''|-*) refuse "$1 is not a path" ;;
+	/*) p=$1 ;;
+	*) p=$PWD/$1 ;;
+	esac
+	case "$p/" in
+	*//*|*/./*|*/../*) refuse "$1 is not a plain path" ;;
+	esac
+	[ ! -L "$p" ] || refuse "$1 is a symlink"
+	d=${p%/*}
+	while [ ! -d "$d" ]; do
+		[ -n "$d" ] || refuse "$1 is outside the test's tree"
+		if [ -e "$d" ] || [ -L "$d" ]; then refuse "$1 is under something other than a directory"; fi
+		d=${d%/*}
+	done
+	real=$(cd -P "$d" && pwd -P) || refuse "$1 cannot be resolved"
+	case "$real/" in
+	"$top"/*) ;;
+	*) refuse "$1 is outside the test's tree" ;;
 	esac
 }
-k3sm() { [ "$1" = stop ]; }
-pgrep() { [ -n "$RECIPE_PGREP" ] && echo "$RECIPE_PGREP"; }
-ditto() { cp -R "$1" "$2"; }
-install() { [ "$1 $2 $3 $4 $5 $6" = "-o root -g wheel -m 0644" ] && cp "$7" "$8"; }
-find() { echo "$1"; }
+paths() {
+	want=$1
+	shift
+	[ $# -eq "$want" ] || refuse "$# paths, not $want"
+	for arg in "$@"; do inside "$arg"; done
+}
+`
+
+// recipeTools are the commands that change files, each with what its script
+// does after toolHead: take the options the recipes use and no other, check
+// every path, and only then call the system's tool by its absolute path.
+// ditto and install copy with cp, since install's owner needs root, and
+// refuse a directory that is there, whose links a copy would follow.
+var recipeTools = map[string]string{
+	"rm": `
+opt=
+case "${1-}" in -f|-rf) opt=$1; shift ;; esac
+paths 1 "$@"
+exec /bin/rm ${opt:+"$opt"} "$1"
+`,
+	"mv": `
+opt=
+case "${1-}" in -n) opt=$1; shift ;; esac
+paths 2 "$@"
+exec /bin/mv ${opt:+"$opt"} "$1" "$2"
+`,
+	"mkdir": `
+case "${1-}" in
+-p) shift; paths 1 "$@"; exec /bin/mkdir -p "$1" ;;
+-m) [ "${2-}" = 0700 ] || refuse "mode ${2-}"; shift 2; paths 1 "$@"; exec /bin/mkdir -m 0700 "$1" ;;
+esac
+paths 1 "$@"
+exec /bin/mkdir "$1"
+`,
+	"rmdir": `
+paths 1 "$@"
+exec /bin/rmdir "$1"
+`,
+	"ditto": `
+paths 2 "$@"
+[ ! -d "$2" ] || refuse "$2 is a directory already"
+exec /bin/cp -R "$1" "$2"
+`,
+	"install": `
+[ "${1-} ${2-} ${3-} ${4-} ${5-} ${6-}" = "-o root -g wheel -m 0644" ] || refuse "options this test does not know"
+shift 6
+paths 2 "$@"
+[ ! -d "$2" ] || refuse "$2 is a directory already"
+exec /bin/cp "$1" "$2"
+`,
+	"cp": `
+paths 2 "$@"
+[ ! -d "$2" ] || refuse "$2 is a directory already"
+exec /bin/cp "$1" "$2"
+`,
+	"ln": `
+paths 2 "$@"
+[ ! -d "$2" ] || refuse "$2 is a directory already"
+exec /bin/ln "$1" "$2"
+`,
+	"touch": `
+paths 1 "$@"
+exec /usr/bin/touch "$1"
+`,
+	"chmod": `
+mode=${1-}
+case "$mode" in ''|*[!0-7]*) refuse "mode $mode" ;; esac
+shift
+paths 1 "$@"
+exec /bin/chmod "$mode" "$1"
+`,
+	"chown": `
+owner=${1-}
+case "$owner" in ''|-*) refuse "owner $owner" ;; esac
+shift
+paths 1 "$@"
+exec /usr/sbin/chown "$owner" "$1"
+`,
+}
+
+// refusingStub is the script of a command no recipe that is run here uses.
+const refusingStub = `
+refuse "this test never runs it"
+`
+
+// recipeStubs are the other commands on the PATH, none of which calls a real
+// one. k3sm only stops, and pgrep prints a process ID and matches when the
+// test says one is left. sudo and command are shell functions first
+// (recipePrelude), so their scripts are for anything that gets past those.
+var recipeStubs = map[string]string{
+	"k3sm": `
+[ "$*" = stop ] || refuse "k3sm $*"
+`,
+	"pgrep": `
+[ "$*" = "-u _k3sm" ] || refuse "pgrep $*"
+[ -n "$RECIPE_PGREP" ] || exit 1
+echo "$RECIPE_PGREP"
+`,
+	"sudo":      refusingStub,
+	"command":   refusingStub,
+	"env":       refusingStub,
+	"find":      refusingStub,
+	"launchctl": refusingStub,
+	"pkill":     refusingStub,
+}
+
+// sudoCommands are what the sudo function runs, all but test, the shell's
+// own, by a script on the PATH.
+var sudoCommands = append([]string{"test", "k3sm"}, slices.Sorted(maps.Keys(recipeTools))...)
+
+// recipePrelude goes before each block. sudo is a function, so the many sudo
+// test lines start no process; command is one, since the shell's own would
+// get past a function.
+var recipePrelude = `set -eu
+sudo() {
+	case "${1-}" in
+	` + strings.Join(sudoCommands, "|") + `) "$@" ;;
+	*) env sudo "$@" ;;
+	esac
+}
+command() { env command "$@"; }
 B=saved
 `
 
+// backupOwnerChecks are the two lines of the restore that need root's own
+// directories and a command substitution, which checkRecipe refuses. Each is
+// replaced whole, only when it is exactly this, by a check that its directory
+// is there.
+var backupOwnerChecks = map[string]string{
+	`test "$(sudo find /path/to/backup -maxdepth 0 -user root \! -perm +022 | grep -c .)" -eq 1 || exit 1`: `sudo test -d /path/to/backup || exit 1`,
+	`test "$(sudo find /path/to/backup/$B -maxdepth 0 -user root -perm 0700 | grep -c .)" -eq 1 || exit 1`: `sudo test -d /path/to/backup/$B || exit 1`,
+}
+
+// treeMark stands for a path in the tree while checkRecipe reads a block.
+const treeMark = '\x00'
+
+// checkRecipe refuses script, a block whose paths point into the tree,
+// unless all it holds is known: words of plain characters and $B, joined by
+// &&, ||, ;, { } and !; at each command's place exit, pgrep or one of
+// sudoCommands, or sudo with one of those; and a / only in a path that starts with one of roots,
+// each a directory of the tree as script quotes it. So no other variable or
+// quote, no ~, backquote, $( ), redirect, glob, assignment or background job
+// reaches a shell.
+func checkRecipe(script string, roots []string) error {
+	if strings.ContainsRune(script, treeMark) {
+		return errors.New("the recipe holds a NUL")
+	}
+	for _, root := range roots {
+		script = strings.ReplaceAll(script, root, string(treeMark))
+	}
+	for _, line := range strings.Split(script, "\n") {
+		words, err := recipeWords(line)
+		if err == nil {
+			err = checkRecipeWords(words)
+		}
+		if err != nil {
+			return fmt.Errorf("the recipe line %q: %w", line, err)
+		}
+	}
+	return nil
+}
+
+// recipeWords splits line into words and the operators &&, || and ;, and
+// refuses a character that is not known, or not where it is known.
+func recipeWords(line string) ([]string, error) {
+	var words []string
+	word := ""
+	end := func() {
+		if word != "" {
+			words = append(words, word)
+		}
+		word = ""
+	}
+	name := func(i int) bool {
+		if i >= len(line) {
+			return false
+		}
+		c := line[i]
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case c == ' ':
+			end()
+		case c == ';':
+			end()
+			words = append(words, ";")
+		case c == '&' || c == '|':
+			if i+1 == len(line) || line[i+1] != c {
+				return nil, fmt.Errorf("a single %c", c)
+			}
+			end()
+			words = append(words, line[i:i+2])
+			i++
+		case c == '$':
+			if i+1 == len(line) || line[i+1] != 'B' || name(i+2) {
+				return nil, errors.New("a $ that is not $B")
+			}
+			word += "$B"
+			i++
+		case c == treeMark:
+			if word != "" || i+1 < len(line) && !strings.ContainsRune("/ ;", rune(line[i+1])) {
+				return nil, errors.New("a path of the tree inside another word")
+			}
+			word = string(treeMark)
+		case name(i) || strings.ContainsRune("-./{}!", rune(c)):
+			word += string(rune(c))
+		default:
+			return nil, fmt.Errorf("the character %q", c)
+		}
+	}
+	end()
+	return words, nil
+}
+
+// checkRecipeWords refuses a line of words, as recipeWords split it, unless
+// each command and each path in it is known.
+func checkRecipeWords(words []string) error {
+	const (
+		wantCommand = iota
+		wantSudoCommand
+		wantArgument
+	)
+	at := wantCommand
+	for _, w := range words {
+		switch {
+		case w == "&&" || w == "||" || w == ";":
+			if at == wantSudoCommand {
+				return errors.New("a sudo with no command")
+			}
+			at = wantCommand
+		case at == wantCommand && (w == "{" || w == "!"):
+		case at == wantCommand && w == "}":
+			at = wantArgument
+		case at == wantCommand && w == "sudo":
+			at = wantSudoCommand
+		case at == wantCommand && (w == "exit" || w == "pgrep") || at != wantArgument && slices.Contains(sudoCommands, w):
+			at = wantArgument
+		case at != wantArgument:
+			return fmt.Errorf("the command %q", w)
+		case w == "!":
+		case strings.ContainsAny(w, "{}!"):
+			return fmt.Errorf("the word %q", w)
+		case strings.Contains(w, "/") && w[0] != treeMark:
+			return fmt.Errorf("the path %q, which is not in the tree", w)
+		case slices.Contains(strings.Split(w, "/"), "..") || slices.Contains(strings.Split(w, "/"), "."):
+			return fmt.Errorf("the path %q", w)
+		}
+	}
+	if at == wantSudoCommand {
+		return errors.New("a sudo with no command")
+	}
+	return nil
+}
+
 // recipeTree is a data root, a backup and root's home in a temp directory,
-// where the recipes' paths point.
+// where the recipes' paths point. dir holds the tree, top, the directory bin
+// of the scripts a recipe may run, and the file refused they write a refusal
+// to, so no recipe can change the last two.
 type recipeTree struct {
+	dir    string
 	top    string
 	blocks [][]string
 }
@@ -73,7 +354,8 @@ func newRecipeTree(t *testing.T) *recipeTree {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &recipeTree{top: t.TempDir(), blocks: recipeBlocks(string(raw))}
+	r := newSandbox(t)
+	r.blocks = recipeBlocks(string(raw))
 	for name, copyOf := range map[string]string{
 		"data/keystore-floor.json":                             "live",
 		"data/server/keystore/entry":                           "live",
@@ -90,6 +372,38 @@ func newRecipeTree(t *testing.T) *recipeTree {
 	}
 	return r
 }
+
+// newSandbox is an empty tree and the scripts a recipe may run.
+func newSandbox(t *testing.T) *recipeTree {
+	t.Helper()
+	// The scripts compare a path with every symlink followed, and the temp
+	// directory can be under one (/var on macOS).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &recipeTree{dir: dir, top: filepath.Join(dir, "tree")}
+	for _, d := range []string{r.top, r.bin()} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head := strings.NewReplacer("TOP", install.ShellQuote(r.top), "LOG", install.ShellQuote(r.refused())).Replace(toolHead)
+	for _, scripts := range []map[string]string{recipeTools, recipeStubs} {
+		for name, body := range scripts {
+			if err := os.WriteFile(filepath.Join(r.bin(), name), []byte(head+body), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return r
+}
+
+// bin is the directory of the scripts, the shell's whole PATH.
+func (r *recipeTree) bin() string { return filepath.Join(r.dir, "bin") }
+
+// refused is the file the scripts write each refusal to.
+func (r *recipeTree) refused() string { return filepath.Join(r.dir, "refused") }
 
 // path is name in the tree.
 func (r *recipeTree) path(name string) string {
@@ -121,37 +435,57 @@ func (r *recipeTree) undoBack(t *testing.T) []string {
 	return blockWith(t, r.blocks, "sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore && ")
 }
 
-// run runs lines in one shell, as a pasted block, and reports whether they
-// ran to the end. pgrep is what pgrep prints: "" for no process left. Any
-// other end than the steps' own exit 1 fails the test.
-func (r *recipeTree) run(t *testing.T, pgrep string, lines ...string) bool {
-	t.Helper()
-	script := strings.NewReplacer(
-		"/var/lib/k3sm", install.ShellQuote(r.path("data")),
-		"/var/root", install.ShellQuote(r.path("home")),
-		"/path/to/backup", install.ShellQuote(r.path("backup")),
-	).Replace(strings.Join(lines, "\n"))
-	// The temp directory's own name aside, no absolute path is left.
-	rest := strings.ReplaceAll(script, install.ShellQuote(r.path("data")), "")
-	rest = strings.ReplaceAll(rest, install.ShellQuote(r.path("home")), "")
-	rest = strings.ReplaceAll(rest, install.ShellQuote(r.path("backup")), "")
-	for _, f := range strings.Fields(rest) {
-		if strings.HasPrefix(f, "/") && !strings.HasPrefix(f, "/keystore") && !strings.HasPrefix(f, "/pre-restore.d") &&
-			!strings.HasPrefix(f, "/server/") && !strings.HasPrefix(f, "/$B") {
-			t.Fatalf("the recipe names %s, which is not in the temp directory: %s", f, script)
+// script is lines as the block to run, their paths pointed into the tree, or
+// why checkRecipe refuses it.
+func (r *recipeTree) script(lines ...string) (string, error) {
+	lines = slices.Clone(lines)
+	for i, line := range lines {
+		if check, ok := backupOwnerChecks[line]; ok {
+			lines[i] = check
 		}
 	}
+	data, home, backup := install.ShellQuote(r.path("data")), install.ShellQuote(r.path("home")), install.ShellQuote(r.path("backup"))
+	script := strings.NewReplacer("/var/lib/k3sm", data, "/var/root", home, "/path/to/backup", backup).Replace(strings.Join(lines, "\n"))
+	return script, checkRecipe(script, []string{data, home, backup})
+}
+
+// shell runs script in the tree with only the scripts on its PATH, and
+// reports whether it ran to the end. Any other end than the steps' own exit
+// 1, and any refusal by a script, is an error.
+func (r *recipeTree) shell(pgrep, script string) (bool, error) {
 	cmd := exec.Command("/bin/sh", "-c", recipePrelude+script+"\nexit 0\n")
 	cmd.Dir = r.top
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "RECIPE_PGREP=" + pgrep}
+	cmd.Env = []string{"PATH=" + r.bin(), "RECIPE_PGREP=" + pgrep}
 	out, err := cmd.CombinedOutput()
-	if err == nil {
-		return true
+	refused, readErr := os.ReadFile(r.refused())
+	switch {
+	case readErr == nil:
+		return false, fmt.Errorf("a command was refused: %s", refused)
+	case !errors.Is(readErr, fs.ErrNotExist):
+		return false, readErr
+	case err == nil:
+		return true, nil
+	case cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1:
+		return false, fmt.Errorf("it ended with %w: %s", err, out)
 	}
-	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
-		t.Fatalf("the recipe ended with %v: %s", err, out)
+	return false, nil
+}
+
+// run runs lines in one shell, as a pasted block, and reports whether they
+// ran to the end. pgrep is what pgrep prints: "" for no process left. A
+// block that is refused, or ends other than by the steps' own exit 1, fails
+// the test.
+func (r *recipeTree) run(t *testing.T, pgrep string, lines ...string) bool {
+	t.Helper()
+	script, err := r.script(lines...)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return false
+	done, err := r.shell(pgrep, script)
+	if err != nil {
+		t.Fatalf("the recipe %s: %v", script, err)
+	}
+	return done
 }
 
 // data is everything in the data root: each file's content, each symlink's
@@ -230,6 +564,156 @@ func restoredForUndo(t *testing.T, mergedName string) (r *recipeTree, undo, back
 	i := lineIndex(t, back, "sudo test ! -e /var/lib/k3sm/"+pre)
 	back[i] = strings.ReplaceAll(back[i], pre, mergedName)
 	return r, undo, back
+}
+
+// TestRecipeCheckRefusesHostileBlocks: a block that could reach past the tree
+// is refused before any shell reads it. None is ever run, whatever the check
+// says.
+func TestRecipeCheckRefusesHostileBlocks(t *testing.T) {
+	r := newSandbox(t)
+	for _, tt := range []struct{ name, block, want string }{
+		{"an unset variable", `sudo rm -rf $UNSET/*`, "$B"},
+		{"a variable that starts as a known one", `sudo rm -rf $BACKUP`, "$B"},
+		{"a variable in braces", `sudo rm -rf ${B}`, "$B"},
+		{"a glob", `sudo rm /var/lib/k3sm/keystore-floor.json.merged-*`, "character"},
+		{"a double-quoted path", `rm -rf "/"`, "character"},
+		{"a single-quoted path", `rm -rf '/x'`, "character"},
+		{"an absolute path", `sudo rm -rf /x`, "not in the tree"},
+		{"a path that only starts like a root", `sudo rm -rf /var/lib/k3sm2`, "inside another word"},
+		{"a root's path under another", `sudo rm -rf /private/var/root/x`, "inside another word"},
+		{"a parent", `sudo rm -rf /var/lib/k3sm/../../x`, "the path"},
+		{"a relative parent", `sudo rm -rf ..`, "the path"},
+		{"a home directory", `~/x`, "character"},
+		{"a home directory as a path", `sudo rm -rf ~/x`, "character"},
+		{"command", `command sudo rm x`, "the command"},
+		{"env", `env sudo rm x`, "the command"},
+		{"exec", `exec sudo rm x`, "the command"},
+		{"eval", `eval rm x`, "the command"},
+		{"another shell", `sh -c rm`, "the command"},
+		{"a command by its path", `/bin/rm x`, "the command"},
+		{"sudo of a command by its path", `sudo /bin/rm x`, "the command"},
+		{"sudo of sudo", `sudo sudo rm x`, "the command"},
+		{"sudo with an option", `sudo -u root rm x`, "the command"},
+		{"sudo of env", `sudo env rm x`, "the command"},
+		{"launchctl", `sudo launchctl bootout system`, "the command"},
+		{"pkill", `sudo test -e x; pkill -u _k3sm`, "the command"},
+		{"a second command after a check", `test -e x || launchctl list`, "the command"},
+		{"an assignment", `PATH=/bin rm x`, "character"},
+		{"a backquote", "sudo rm `echo x`", "character"},
+		{"a command substitution", `sudo rm $(echo x)`, "$B"},
+		{"a redirect outside", `sudo test -e x > /etc/x`, "character"},
+		{"a redirect of a kind", `sudo test -e x 2>/etc/x`, "character"},
+		{"a pipe", `sudo test -e x | rm x`, "a single |"},
+		{"a background job", `sudo test -e x & rm x`, "a single &"},
+		{"a comment", `sudo test -e x # rm`, "character"},
+		{"a line continued", "sudo rm \\\n/x", "character"},
+		{"a later line", "sudo test -e x\nsudo rm /x", "not in the tree"},
+		{"a changed owner check", `test "$(sudo find / -delete | grep -c .)" -eq 1 || exit 1`, "character"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := r.script(strings.Split(tt.block, "\n")...); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("%q: %v, want it refused for %q", tt.block, err, tt.want)
+			}
+		})
+	}
+	if _, err := r.script(`{ sudo test ! -e /var/lib/k3sm/x; } || rm -f /path/to/backup/$B/x || exit 1`); err != nil {
+		t.Errorf("a block of known parts: %v", err)
+	}
+}
+
+// TestRecipeToolsStayInTheTree: with no check before it, a block that reaches
+// past the tree is refused by the scripts on its PATH, and changes nothing
+// outside. Every path it is given is in this test's own temp directory, so
+// not even a broken script could reach further.
+func TestRecipeToolsStayInTheTree(t *testing.T) {
+	covered := map[string]bool{}
+	for _, tt := range []struct {
+		tool  string // the script that refuses, "" for the shell itself
+		block string // OUT is the directory beside the tree
+	}{
+		{"rm", `sudo rm -f OUT/sentinel || exit 1`},
+		{"rm", `rm -rf OUT`},
+		{"rm", `rm -rf ../outside`},
+		{"rm", `rm -rf in/../../outside`},
+		{"rm", `rm -f link/sentinel`},
+		{"rm", `rm -rf link`},
+		{"rm", `rm -rf link/`},
+		{"rm", `rm -rf .`},
+		{"rm", `rm -rf in OUT`},
+		{"rm", `rm --no-preserve-root OUT`},
+		{"mv", `sudo mv OUT/sentinel in/x`},
+		{"mv", `sudo mv -n in/file OUT/sentinel`},
+		{"mv", `sudo mv in/file link`},
+		{"mkdir", `sudo mkdir -m 0700 OUT/new`},
+		{"mkdir", `sudo mkdir -p link/new/newer`},
+		{"mkdir", `sudo mkdir OUT/new`},
+		{"rmdir", `sudo rmdir OUT/empty`},
+		{"ditto", `sudo ditto in OUT/new`},
+		{"ditto", `sudo ditto in link`},
+		{"install", `sudo install -o root -g wheel -m 0644 in/file OUT/sentinel`},
+		{"install", `sudo install -d OUT/new`},
+		{"cp", `sudo cp in/file OUT/sentinel`},
+		{"cp", `sudo cp in/file filelink`},
+		{"ln", `sudo ln OUT/sentinel in/alias`},
+		{"touch", `sudo touch OUT/new`},
+		{"chmod", `sudo chmod 777 OUT/sentinel`},
+		{"chmod", `sudo chmod -R 777 in`},
+		{"chown", `sudo chown 0:0 OUT/sentinel`},
+		{"env", `sudo env rm -f OUT/sentinel`},
+		{"env", `command sudo rm -f OUT/sentinel`},
+		{"env", `env sudo rm -f OUT/sentinel`},
+		{"launchctl", `launchctl list`},
+		{"pkill", `pkill -u _k3sm`},
+		{"find", `find OUT -delete`},
+		{"k3sm", `sudo k3sm start`},
+		{"pgrep", `pgrep -f x`},
+		{"", `sudo rm -rf $UNSET''OUT/sentinel`},
+		{"", `sh -c "rm -f OUT/sentinel"`},
+	} {
+		covered[tt.tool] = true
+		t.Run(tt.block, func(t *testing.T) {
+			r := newSandbox(t)
+			out := filepath.Join(r.dir, "outside")
+			for _, d := range []string{r.path("in"), out, filepath.Join(out, "empty")} {
+				if err := os.Mkdir(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sentinel := filepath.Join(out, "sentinel")
+			for p, text := range map[string]string{sentinel: "untouched", r.path("in/file"): "in"} {
+				if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, target := range map[string]string{"link": out, "filelink": sentinel} {
+				if err := os.Symlink(target, r.path(name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done, err := r.shell("", strings.ReplaceAll(tt.block, "OUT", install.ShellQuote(out)))
+			if done {
+				t.Error("it ran to the end")
+			}
+			if tt.tool != "" && (err == nil || !strings.Contains(err.Error(), "a command was refused: "+tt.tool+": ")) {
+				t.Errorf("it ended with %v, want a refusal by %s", err, tt.tool)
+			}
+			if b, err := os.ReadFile(sentinel); err != nil || string(b) != "untouched" {
+				t.Errorf("the file outside the tree is %q, %v", b, err)
+			}
+			if fi, err := os.Lstat(sentinel); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("the file outside the tree is now %v, %v", fi, err)
+			}
+			entries, err := os.ReadDir(out)
+			if err != nil || len(entries) != 2 {
+				t.Errorf("the directory outside the tree holds %v, %v; want what it held", entries, err)
+			}
+		})
+	}
+	for name := range recipeTools {
+		if !covered[name] {
+			t.Errorf("no block here tries %s", name)
+		}
+	}
 }
 
 // undoStarts are the names the first merge can have left the moved-aside
