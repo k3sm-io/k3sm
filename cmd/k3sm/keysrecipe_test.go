@@ -20,10 +20,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -187,7 +187,7 @@ echo "$RECIPE_PGREP"
 
 // sudoCommands are what the sudo function runs, all but test, the shell's
 // own, by a script on the PATH.
-var sudoCommands = append([]string{"test", "k3sm"}, slices.Sorted(maps.Keys(recipeTools))...)
+var sudoCommands = append([]string{"test", "k3sm"}, sortedKeys(recipeTools)...)
 
 // recipePrelude goes before each block. sudo is a function, so the many sudo
 // test lines start no process; command is one, since the shell's own would
@@ -759,7 +759,7 @@ func TestRestoreWayBackRefusesAFinishedUndo(t *testing.T) {
 					if r.run(t, "", r.restoreBack(t)...) {
 						t.Error("the restore's way back ran to the end on an undo")
 					}
-					if after := r.data(t); !maps.Equal(before, after) {
+					if after := r.data(t); !reflect.DeepEqual(before, after) {
 						t.Errorf("the restore's way back changed an undo's files:\nbefore %v\nafter  %v", before, after)
 					}
 				})
@@ -778,7 +778,7 @@ func TestRestoreWayBackRefusesAFinishedUndo(t *testing.T) {
 		if !r.run(t, "", r.restoreBack(t)...) {
 			t.Fatal("the way back refused a restore stopped before its merge")
 		}
-		if after := r.data(t); !maps.Equal(before, after) {
+		if after := r.data(t); !reflect.DeepEqual(before, after) {
 			t.Fatalf("the way back left %v, want %v", after, before)
 		}
 	})
@@ -825,7 +825,7 @@ func TestRestoreWayBackAfterEachFailure(t *testing.T) {
 			if !r.run(t, "", back...) {
 				t.Fatalf("the way back stopped, leaving %v", r.data(t))
 			}
-			if after := r.data(t); !maps.Equal(before, after) {
+			if after := r.data(t); !reflect.DeepEqual(before, after) {
 				t.Fatalf("the way back left %v, want %v", after, before)
 			}
 		})
@@ -856,7 +856,7 @@ func TestUndoWayBackAfterEachMove(t *testing.T) {
 				if !r.run(t, "", append([]string{back[0]}, back[1+moves-done:]...)...) {
 					t.Fatalf("the undo's way back stopped, leaving %v", r.data(t))
 				}
-				if got := r.data(t); !maps.Equal(got, want) {
+				if got := r.data(t); !reflect.DeepEqual(got, want) {
 					t.Fatalf("the undo's way back left %v, want %v", got, want)
 				}
 				if !r.run(t, "", undo...) {
@@ -879,7 +879,7 @@ func TestRecipesStopOnAProcessOrALink(t *testing.T) {
 		if r.run(t, pgrep, lines...) {
 			t.Error("the steps ran to the end")
 		}
-		if after := r.data(t); !maps.Equal(before, after) {
+		if after := r.data(t); !reflect.DeepEqual(before, after) {
 			t.Errorf("the steps changed files:\nbefore %v\nafter  %v", before, after)
 		}
 	}
