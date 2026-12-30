@@ -1138,11 +1138,15 @@ always agree.
 - **One Pod per round.** After each eviction k3sm waits for that Pod to stop and for a fresh
   sample, and evicts again only if pressure is not falling. After 3 evictions in 5 minutes it stops
   for the rest of that pressure episode, logs an error, and records an `EvictionCascadeHalted`
-  Event on the node.
+  Event on the node. A kill that fails changes no status and does not count toward that halt: the Pod
+  stays `Running` and may be picked again. If the chosen Pod is already being stopped by something
+  else, k3sm tries the next candidate in the same round.
 - **What an evicted Pod shows.** Phase `Failed`, reason `Evicted`, the kubelet's message, an
-  `Evicted` Event, and the `DisruptionTarget` condition. Its containers are killed at once, with no
-  `preStop` hook, and exit 137. The Pod object stays until it is deleted, so its controller replaces
-  it as it would on a kubelet, and this node never starts it again.
+  `Evicted` Event, and the `DisruptionTarget` condition. The Event is recorded just before the kill;
+  the status, with its phase, reason and condition, is reported only after the kill succeeds.
+  Its containers are killed at once, with no `preStop` hook, and exit 137. The Pod object stays until
+  it is deleted, so its controller replaces it as it would on a kubelet, and this node never starts
+  it again.
 - **Two differences from the kubelet.** Eviction sends SIGKILL at once, with no SIGTERM grace
   window (the kubelet gives about 2 s), and the `EvictionThresholdMet` Event is recorded once per
   pressure episode.
@@ -1164,8 +1168,9 @@ marks every Pod process so that kill picks a Pod before the control plane. The m
 Runbook:
 
 - To tell an eviction from a kernel kill: an evicted Pod is `Failed` with reason `Evicted` and has
-  an `Evicted` Event. A kernel kill leaves a container that exited 137 with no such Event, and a
-  kernel log line you can find with
+  an `Evicted` Event. A Pod that still shows `Running` has not been evicted yet: its kill is still
+  running or failed, and the status is published only after the kill succeeds. A kernel kill leaves
+  a container that exited 137 with no such Event, and a kernel log line you can find with
   `log show --predicate 'sender == "kernel"' --last 1h | grep -i "paging space"`.
 - After upgrading k3sm, recreate long-running Pods. A Pod started by an older version is not marked
   until it is recreated.

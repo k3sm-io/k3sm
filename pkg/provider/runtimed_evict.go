@@ -50,33 +50,40 @@ const (
 // 200 ms doubling to a 3 s cap, about 7 s in all.
 var persistEvictedBackoff = wait.Backoff{Steps: 6, Duration: 200 * time.Millisecond, Factor: 2, Cap: 3 * time.Second}
 
-// markEvicted records st as t's terminal evicted status. It returns false if t
-// was already evicted (the first eviction's status stands). Guarded by
-// restartMu, with the rest of the delete fence.
-func (t *podTrack) markEvicted(st *corev1.PodStatus) bool {
-	t.restartMu.Lock()
-	defer t.restartMu.Unlock()
-	if t.evicted != nil {
-		return false
-	}
-	t.evicted = st
-	return true
-}
-
-// markStopping takes the first stage of a node-side failure other than an
-// eviction (the active deadline): the stop is in flight, but no terminal status
-// is recorded yet. It refuses a track that is deleting, was rejected at
-// admission, is already stopping, or is already terminal. finishStopping
-// records the status once the stop succeeds; clearStopping rolls it back.
-// live is the pod's last live status, read before the mark: the runtime forgets
-// the pod as its stop begins, so the readers report live (stoppingStatus) for
-// the rest of the stop, and after a failed one until the retry, instead of a
-// synthesized creating status. A mark bumps t's stop epoch, so a read issued
-// before it cannot drop that status (observedLive).
+// markStopping takes the first stage of a node-side stop (the active deadline,
+// or an eviction through markEvictionStopping): the stop is in flight, but no
+// terminal status is recorded yet. It refuses a track that is deleting, was
+// rejected at admission, is already stopping, or is already terminal.
+// finishStopping records the status once the stop succeeds; clearStopping
+// rolls it back. live is the pod's last live status, read before the mark: the
+// runtime forgets the pod as its stop begins, so the readers report live
+// (stoppingStatus) for the rest of the stop, and after a failed one until the
+// retry, instead of a synthesized creating status. A mark bumps t's stop epoch,
+// so a read issued before it cannot drop that status (observedLive).
 func (t *podTrack) markStopping(live *corev1.PodStatus) bool {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
-	if t.evicted != nil || t.deleting || t.rejected || t.stopping {
+	if t.deleting {
+		return false
+	}
+	return t.beginStopLocked(live)
+}
+
+// markEvictionStopping is markStopping for an eviction (evictPod). Unlike the
+// deadline it does not refuse a track whose DeletePod has begun since the
+// candidates were listed: the eviction's immediate kill still runs and is
+// recorded, as it always has been.
+func (t *podTrack) markEvictionStopping(live *corev1.PodStatus) bool {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	return t.beginStopLocked(live)
+}
+
+// beginStopLocked takes the stopping mark unless t is terminal (evicted, or
+// rejected at admission) or another node-side stop is already in flight. The
+// caller holds t.restartMu.
+func (t *podTrack) beginStopLocked(live *corev1.PodStatus) bool {
+	if t.evicted != nil || t.rejected || t.stopping {
 		return false
 	}
 	t.stopping = true
@@ -85,10 +92,11 @@ func (t *podTrack) markStopping(live *corev1.PodStatus) bool {
 	return true
 }
 
-// stoppingStatus returns a copy of the last live status markStopping recorded
-// for t's active-deadline stop, or nil. It is kept while the stop is in flight
-// and, after a failed stop, until a runtime read issued after that stop began
-// succeeds (observedLive) or a stop succeeds (finishStopping).
+// stoppingStatus returns a copy of the last live status the stopping mark
+// recorded for t's node-side stop (a deadline's or an eviction's), or nil. It is
+// kept while the stop is in flight and, after a failed stop, until a runtime
+// read issued after that stop began succeeds (observedLive) or a stop succeeds
+// (finishStopping).
 func (t *podTrack) stoppingStatus() *corev1.PodStatus {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
@@ -106,7 +114,7 @@ func (t *podTrack) liveReadEpoch() uint64 {
 	return t.stopEpoch
 }
 
-// observedLive drops the live status a failed deadline stop kept, once the
+// observedLive drops the live status a failed node-side stop kept, once the
 // runtime reports the pod again: its own status is the truth from then on.
 // epoch is t's stop epoch the reader captured (liveReadEpoch) before its
 // runtime call. The status is dropped only when no stop is in flight and no
@@ -121,7 +129,8 @@ func (t *podTrack) observedLive(epoch uint64) {
 	}
 }
 
-// isStopping reports whether t's active-deadline stop is in flight.
+// isStopping reports whether t's node-side stop (an active deadline's or an
+// eviction's) is in flight.
 func (t *podTrack) isStopping() bool {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
@@ -129,8 +138,8 @@ func (t *podTrack) isStopping() bool {
 }
 
 // stopFenced reports whether t is fenced against new work by a node-side stop:
-// it is terminal (evicted, or failed by its deadline) or its active-deadline
-// stop is in flight. The fences (a repeat create, an update, a parked create, a
+// it is terminal (evicted, or failed by its deadline) or its node-side stop
+// (deadline or eviction) is in flight. The fences (a repeat create, an update, a parked create, a
 // restart, eviction) consult it; the status readers consult evictedStatus
 // alone, because a pod being stopped has published nothing yet and must not
 // read Failed.
@@ -144,7 +153,7 @@ func (t *podTrack) stopFenced() bool {
 // which carries its own reason, as t's terminal mark and ends the stopping
 // mark, in one critical section so no tick sees the track neither stopping nor
 // terminal. It returns false, recording nothing, if t was meanwhile made
-// terminal by another path (an eviction), whose status stands.
+// terminal by another path, whose status stands.
 func (t *podTrack) finishStopping(st *corev1.PodStatus) bool {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
@@ -157,27 +166,16 @@ func (t *podTrack) finishStopping(st *corev1.PodStatus) bool {
 	return true
 }
 
-// clearStopping rolls back markStopping after a failed stop, releasing the
-// fence so the next tick retries it. Nothing was published, so nothing is
-// withdrawn. The live status stays: the runtime may already have forgotten the
-// pod, and until the retry the pod must not read as being created, nor the
-// retry build its Failed status from such a read.
+// clearStopping rolls back the stopping mark after a failed stop, releasing the
+// fence so the next tick (or eviction cycle) retries it and the pod, whose
+// processes still run, stays an eviction candidate. Nothing was published, so
+// nothing is withdrawn. The live status stays: the runtime may already have
+// forgotten the pod, and until the retry the pod must not read as being
+// created, nor the retry build its terminal status from such a read.
 func (t *podTrack) clearStopping() {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
 	t.stopping = false
-}
-
-// unmarkEvicted rolls back markEvicted after a failed runtime teardown, so the
-// pod (whose processes are still running) reports its live status again and
-// stays an eviction candidate. Only the status this eviction installed is
-// removed.
-func (t *podTrack) unmarkEvicted(st *corev1.PodStatus) {
-	t.restartMu.Lock()
-	defer t.restartMu.Unlock()
-	if t.evicted == st {
-		t.evicted = nil
-	}
 }
 
 // quiesceForEviction cancels the provider workers that could restart or
@@ -212,7 +210,11 @@ func isEvictedPod(pod *corev1.Pod) bool {
 
 // evictionCandidates implements evictionTarget: every tracked pod the runtime
 // reports as still active (not Succeeded or Failed, not unknown to the runtime),
-// minus pods already evicted or being deleted, each with its memory stats.
+// minus pods rejected at admission, already evicted, being stopped (a
+// deadline's or an eviction's stop in flight) or being deleted, each with its
+// memory stats. A rejected track is excluded on its own mark, not only through
+// its evicted status, because beginStopLocked refuses every rejected track: one
+// listed would be ranked, refused, and ranked again every cycle.
 //
 // Stats come from ONE ListPodStats under ctx, whose deadline the manager keeps
 // shorter than the fast sampling tick. A pod absent from the answer, or every
@@ -239,7 +241,7 @@ func (r *runtimedRuntime) evictionCandidates(ctx context.Context) []evictionCand
 	// no stats, first.
 	probeFailed := map[types.UID]bool{}
 	for _, tr := range all {
-		if tr.t.stopFenced() || trackDeleting(tr.t) {
+		if tr.t.rejected || tr.t.stopFenced() || trackDeleting(tr.t) {
 			continue
 		}
 		resp, err := r.rt.GetPodStatus(ctx, &runtimev1.GetPodStatusRequest{PodId: tr.id})

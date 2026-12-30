@@ -13,6 +13,7 @@ pin, its date, and the tarball's sha256.
 ### Fixed
 
 - A Pod that outlives its `activeDeadlineSeconds` is now stopped and reported `Failed` with reason `DeadlineExceeded` up to about 10 s late, except under `--runtime hostprocess`, which does not enforce it. The Pod is reported `Failed` only after its stop succeeds; until then, and after a stop that failed or timed out, it keeps showing `Running` and the stop is retried at the next check.
+- A Pod evicted under memory pressure is now reported `Failed` with reason `Evicted` only after its kill succeeds. A failed kill leaves the status unchanged and does not count toward the eviction halt, and a Pod already being stopped by something else is skipped for the next candidate in the same round.
 - A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
 
 ## v0.3.1 — 2026-12-15
