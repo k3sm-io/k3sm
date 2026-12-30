@@ -10,6 +10,16 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Fixed
+
+- The node daemon and `k3sm install` no longer follow a symlink or read a FIFO or other non-regular
+  file in place of the crash-loop record, and both read at most 1 MiB of it. The daemon treats such
+  a record as unreadable, the same as a corrupt one. `k3sm install` fails instead of reporting a
+  parked daemon as healthy, and it fails the same way on a record it cannot read for any other
+  reason, such as a permission or I/O error; only a missing record counts as no record. The error
+  names the path, says the new binary is already running, and says that re-running install after
+  you fix or remove the record is safe.
+
 ## v0.3.1 — 2026-12-15
 
 The first published v0.3 release. v0.3.0 was tagged but never published: release signing could
