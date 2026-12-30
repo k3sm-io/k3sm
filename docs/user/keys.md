@@ -649,16 +649,23 @@ sudo install -o root -g wheel -m 0644 /var/root/keystore-floor-backup/$B/keystor
 
 If a line after the first `mv` fails, the keystore stays mid-restore, so it changes nothing and
 the server keeps its user scope off. The way back is to undo, from the last, each step that
-ran. Run every line below, in order, but for the lines named after them. Use them only for a
+ran. Set `B` to the backup you restored, as above, then run every line below, in order, but for the
+lines named after them. Use them only for a
 restore that stopped before its merge, never for an undo, which has its own way back below: with an
 undo's moves done, `pre-restore.d/restored` is the only copy of the keystore you are bringing back,
-and these lines would delete it. The first four are checks. The third stops if an undo was started:
+and these lines would delete it. The first five are checks. The third stops if an undo was started:
 the undo's steps make `pre-restore.d/undo` before they move anything, and a restore never does. The
 fourth stops if something, a link
 included, is at `server/keystore` while a copy is still in `pre-restore.d`. A restore that stopped
 part way does not leave that itself, but a merge that moved the copy into place does, and there the
-`rm` lines would delete a floor or a copy you still need. If the third or fourth check stops the
-steps, nothing has changed: do not remove what it found.
+`rm` lines would delete a floor or a copy you still need. The fifth stops unless the floor in place
+is the one saved with backup `B`, byte for byte, or `install` put none there. An undo puts the floor
+you moved aside back in place, so this also stops for an undo started from an older copy of this
+guide, whose steps made no `pre-restore.d/undo`. If the third, fourth or fifth check stops the
+steps, nothing has changed: do not remove what it found. When the fifth stops, first check that `B`
+names the backup you restored. If it does, and you started an undo, use the undo's own way back
+below. If you started none, a `keys rm` or a merge has recorded deletions in that floor since:
+go on with the merge below instead.
 The `rm -f` removes the floor `install` put in place, and the `rm -rf` the copy `ditto` made. Run
 both even if `install` or `ditto` failed or never ran: a `ditto` that failed part way, on a full
 disk for one, leaves a partial copy that would stop the `rmdir`, and with nothing to remove they
@@ -674,6 +681,7 @@ something there between the check and the move. If it prints process IDs, see
 sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
 sudo test ! -e /var/lib/k3sm/pre-restore.d/undo || exit 1
 { sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore; } || { sudo test ! -e /var/lib/k3sm/pre-restore.d/restored && sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore; } || exit 1
+sudo test ! -L /var/lib/k3sm/keystore-floor.json && { sudo test ! -e /var/lib/k3sm/keystore-floor.json || sudo cmp -s -- /var/root/keystore-floor-backup/"$B"/keystore-floor.json /var/lib/k3sm/keystore-floor.json; } || exit 1
 sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1
 sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1
 sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1

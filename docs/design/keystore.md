@@ -1609,7 +1609,11 @@ before any `mv`, the restored floor goes to `.undo` first, the moved-aside floor
 in place as a restore stopped before its merge, and there `pre-restore.d/restored` is the only copy
 of the keystore being brought back, which the restore's way back deletes. So the undo first makes
 `pre-restore.d/undo`, an empty directory the merge ignores, and the restore's way back refuses
-while it is there (`TestRestoreWayBackRefusesAFinishedUndo`). `list` and `show` run with a warning on stderr and, until the merge, find no
+while it is there. An undo started from an older copy of the guide left no such mark, so the way
+back also refuses unless the live floor is missing or is, byte for byte, the one saved with the
+backup: an undo has put the moved-aside floor there, and the two differ, since a merge refuses a
+moved-aside floor equal to the restored one and an undo only follows a merge
+(`TestRestoreWayBackRefusesAFinishedUndo`). `list` and `show` run with a warning on stderr and, until the merge, find no
 entry, since the restored tree is staged (below). A successful merge renames its input to
 `keystore-floor.json.merged-<unix>` beside it, through the data root descriptor the lock
 judged (never over an existing file, and only if the name is still the file it read), which

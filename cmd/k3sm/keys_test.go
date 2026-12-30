@@ -1098,7 +1098,8 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		// Before either rm it refuses a server/keystore beside a staged copy,
 		// which only a merge or an undo leaves, and any undo by its mark: with
 		// every move done, one looks like a stopped restore otherwise
-		// (TestRestoreWayBackRefusesAFinishedUndo runs them).
+		// (TestRestoreWayBackRefusesAFinishedUndo runs them). An older guide's
+		// undo has no mark, so it also refuses a floor that is not the saved one.
 		if !strings.Contains(doc, "Use them only for a restore that stopped before its merge, never for an undo") {
 			t.Error("docs/user/keys.md does not say the restore's way back is not for an undo")
 		}
@@ -1114,6 +1115,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 				`sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1`,
 				`sudo test ! -e /var/lib/k3sm/pre-restore.d/undo || exit 1`,
 				`{ sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore; } || { sudo test ! -e /var/lib/k3sm/pre-restore.d/restored && sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore; } || exit 1`,
+				`sudo test ! -L /var/lib/k3sm/keystore-floor.json && { sudo test ! -e /var/lib/k3sm/keystore-floor.json || sudo cmp -s -- /var/root/keystore-floor-backup/"$B"/keystore-floor.json /var/lib/k3sm/keystore-floor.json; } || exit 1`,
 				`sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1`,
 				`sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1`,
 				`sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1`,

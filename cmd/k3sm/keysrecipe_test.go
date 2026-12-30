@@ -87,11 +87,13 @@ paths() {
 }
 `
 
-// recipeTools are the commands that change files, each with what its script
+// recipeTools are the commands that act on files, each with what its script
 // does after toolHead: take the options the recipes use and no other, check
 // every path, and only then call the system's tool by its absolute path.
 // ditto and install copy with cp, since install's owner needs root, and
-// refuse a directory that is there, whose links a copy would follow.
+// refuse a directory that is there, whose links a copy would follow. find
+// takes only the restore's two checks of the backup's owner and mode, with the
+// user ID RECIPE_UID for root, and grep only the count at their end.
 var recipeTools = map[string]string{
 	"rm": `
 opt=
@@ -139,6 +141,26 @@ paths 2 "$@"
 [ ! -d "$2" ] || refuse "$2 is a directory already"
 exec /bin/ln "$1" "$2"
 `,
+	"cmp": `
+[ "${1-} ${2-}" = "-s --" ] || refuse "options this test does not know"
+shift 2
+paths 2 "$@"
+exec /usr/bin/cmp -s -- "$1" "$2"
+`,
+	"find": `
+case "$#:${2-} ${3-} ${4-} ${5-} ${6-} ${7-} ${8-}" in
+"8:-maxdepth 0 -user root ! -perm +022"|"7:-maxdepth 0 -user root -perm 0700 ") ;;
+*) refuse "options this test does not know" ;;
+esac
+dir=$1
+shift 5
+paths 1 "$dir"
+exec /usr/bin/find "$dir" -maxdepth 0 -user "$RECIPE_UID" "$@"
+`,
+	"grep": `
+[ "$*" = "-c ." ] || refuse "options this test does not know"
+exec /usr/bin/grep -c .
+`,
 	"touch": `
 paths 1 "$@"
 exec /usr/bin/touch "$1"
@@ -180,7 +202,6 @@ echo "$RECIPE_PGREP"
 	"sudo":      refusingStub,
 	"command":   refusingStub,
 	"env":       refusingStub,
-	"find":      refusingStub,
 	"launchctl": refusingStub,
 	"pkill":     refusingStub,
 }
@@ -189,10 +210,13 @@ echo "$RECIPE_PGREP"
 // own, by a script on the PATH.
 var sudoCommands = append([]string{"test", "k3sm"}, sortedKeys(recipeTools)...)
 
-// recipePrelude goes before each block. sudo is a function, so the many sudo
+// recipePrelude goes before each block. It sets -u, so an unset variable
+// never widens a path, but not -e: a shell an operator pastes into goes on
+// after a line that fails, unless the line itself ends in "|| exit 1", and so
+// must this one, or a check that lost that would still pass here. sudo is a function, so the many sudo
 // test lines start no process; command is one, since the shell's own would
 // get past a function.
-var recipePrelude = `set -eu
+var recipePrelude = `set -u
 sudo() {
 	case "${1-}" in
 	` + strings.Join(sudoCommands, "|") + `) "$@" ;;
@@ -203,13 +227,12 @@ command() { env command "$@"; }
 B=saved
 `
 
-// backupOwnerChecks are the two lines of the restore that need root's own
-// directories and a command substitution, which checkRecipe refuses. Each is
-// replaced whole, only when it is exactly this, by a check that its directory
-// is there.
-var backupOwnerChecks = map[string]string{
-	`test "$(sudo find /path/to/backup -maxdepth 0 -user root \! -perm +022 | grep -c .)" -eq 1 || exit 1`: `sudo test -d /path/to/backup || exit 1`,
-	`test "$(sudo find /path/to/backup/$B -maxdepth 0 -user root -perm 0700 | grep -c .)" -eq 1 || exit 1`: `sudo test -d /path/to/backup/$B || exit 1`,
+// backupOwnerChecks are the two lines of the restore that hold a command
+// substitution, which checkRecipe refuses. A line that is exactly one of them
+// runs as it is written, by the scripts find and grep of recipeTools.
+var backupOwnerChecks = []string{
+	`test "$(sudo find /path/to/backup -maxdepth 0 -user root \! -perm +022 | grep -c .)" -eq 1 || exit 1`,
+	`test "$(sudo find /path/to/backup/$B -maxdepth 0 -user root -perm 0700 | grep -c .)" -eq 1 || exit 1`,
 }
 
 // treeMark stands for a path in the tree while checkRecipe reads a block.
@@ -219,8 +242,8 @@ const treeMark = '\x00'
 // unless all it holds is known: words of plain characters and $B, joined by
 // &&, ||, ;, { } and !; at each command's place exit, pgrep or one of
 // sudoCommands, or sudo with one of those; and a / only in a path that starts with one of roots,
-// each a directory of the tree as script quotes it. So no other variable or
-// quote, no ~, backquote, $( ), redirect, glob, assignment or background job
+// each a directory of the tree as script quotes it. $B may be in double
+// quotes, on its own. So no other variable or quote, no ~, backquote, $( ), redirect, glob, assignment or background job
 // reaches a shell.
 func checkRecipe(script string, roots []string) error {
 	if strings.ContainsRune(script, treeMark) {
@@ -280,6 +303,9 @@ func recipeWords(line string) ([]string, error) {
 			}
 			word += "$B"
 			i++
+		case strings.HasPrefix(line[i:], `"$B"`):
+			word += "$B"
+			i += len(`"$B"`) - 1
 		case c == treeMark:
 			if word != "" || i+1 < len(line) && !strings.ContainsRune("/ ;", rune(line[i+1])) {
 				return nil, errors.New("a path of the tree inside another word")
@@ -338,11 +364,14 @@ func checkRecipeWords(words []string) error {
 // recipeTree is a data root, a backup and root's home in a temp directory,
 // where the recipes' paths point. dir holds the tree, top, the directory bin
 // of the scripts a recipe may run, and the file refused they write a refusal
-// to, so no recipe can change the last two.
+// to, so no recipe can change the last two. rootUID is the user ID the
+// backup's owner checks take for root's: the test's own, which owns the tree,
+// unless a test sets another.
 type recipeTree struct {
-	dir    string
-	top    string
-	blocks [][]string
+	dir     string
+	top     string
+	rootUID int
+	blocks  [][]string
 }
 
 // newRecipeTree is a data root with a live keystore and floor and a backup of
@@ -382,7 +411,7 @@ func newSandbox(t *testing.T) *recipeTree {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &recipeTree{dir: dir, top: filepath.Join(dir, "tree")}
+	r := &recipeTree{dir: dir, top: filepath.Join(dir, "tree"), rootUID: os.Geteuid()}
 	for _, d := range []string{r.top, r.bin()} {
 		if err := os.Mkdir(d, 0o700); err != nil {
 			t.Fatal(err)
@@ -436,17 +465,18 @@ func (r *recipeTree) undoBack(t *testing.T) []string {
 }
 
 // script is lines as the block to run, their paths pointed into the tree, or
-// why checkRecipe refuses it.
+// why checkRecipe refuses it. checkRecipe reads every line but the
+// backupOwnerChecks.
 func (r *recipeTree) script(lines ...string) (string, error) {
-	lines = slices.Clone(lines)
-	for i, line := range lines {
-		if check, ok := backupOwnerChecks[line]; ok {
-			lines[i] = check
+	var checked []string
+	for _, line := range lines {
+		if !slices.Contains(backupOwnerChecks, line) {
+			checked = append(checked, line)
 		}
 	}
 	data, home, backup := install.ShellQuote(r.path("data")), install.ShellQuote(r.path("home")), install.ShellQuote(r.path("backup"))
-	script := strings.NewReplacer("/var/lib/k3sm", data, "/var/root", home, "/path/to/backup", backup).Replace(strings.Join(lines, "\n"))
-	return script, checkRecipe(script, []string{data, home, backup})
+	inTree := strings.NewReplacer("/var/lib/k3sm", data, "/var/root", home, "/path/to/backup", backup)
+	return inTree.Replace(strings.Join(lines, "\n")), checkRecipe(inTree.Replace(strings.Join(checked, "\n")), []string{data, home, backup})
 }
 
 // shell runs script in the tree with only the scripts on its PATH, and
@@ -455,7 +485,7 @@ func (r *recipeTree) script(lines ...string) (string, error) {
 func (r *recipeTree) shell(pgrep, script string) (bool, error) {
 	cmd := exec.Command("/bin/sh", "-c", recipePrelude+script+"\nexit 0\n")
 	cmd.Dir = r.top
-	cmd.Env = []string{"PATH=" + r.bin(), "RECIPE_PGREP=" + pgrep}
+	cmd.Env = []string{"PATH=" + r.bin(), "RECIPE_PGREP=" + pgrep, fmt.Sprintf("RECIPE_UID=%d", r.rootUID)}
 	out, err := cmd.CombinedOutput()
 	refused, readErr := os.ReadFile(r.refused())
 	switch {
@@ -608,6 +638,8 @@ func TestRecipeCheckRefusesHostileBlocks(t *testing.T) {
 		{"a comment", `sudo test -e x # rm`, "character"},
 		{"a line continued", "sudo rm \\\n/x", "character"},
 		{"a later line", "sudo test -e x\nsudo rm /x", "not in the tree"},
+		{"another variable in double quotes", `sudo rm -rf /var/lib/k3sm/"$BACKUP"`, "character"},
+		{"a double quote that goes on after the variable", `sudo rm -rf /var/lib/k3sm/"$B /x"`, "character"},
 		{"a changed owner check", `test "$(sudo find / -delete | grep -c .)" -eq 1 || exit 1`, "character"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -616,7 +648,7 @@ func TestRecipeCheckRefusesHostileBlocks(t *testing.T) {
 			}
 		})
 	}
-	if _, err := r.script(`{ sudo test ! -e /var/lib/k3sm/x; } || rm -f /path/to/backup/$B/x || exit 1`); err != nil {
+	if _, err := r.script(`{ sudo test ! -e /var/lib/k3sm/x; } || rm -f /path/to/backup/$B/x /path/to/backup/"$B"/y || exit 1`); err != nil {
 		t.Errorf("a block of known parts: %v", err)
 	}
 }
@@ -665,10 +697,15 @@ func TestRecipeToolsStayInTheTree(t *testing.T) {
 		{"launchctl", `launchctl list`},
 		{"pkill", `pkill -u _k3sm`},
 		{"find", `find OUT -delete`},
+		{"find", `sudo find OUT -maxdepth 0 -user root -perm 0700`},
+		{"find", `sudo find in -maxdepth 0 -user root -perm 0700 -delete`},
+		{"grep", `grep -c . OUT/sentinel`},
+		{"cmp", `sudo cmp -s -- in/file OUT/sentinel`},
+		{"cmp", `sudo cmp in/file in/file`},
 		{"k3sm", `sudo k3sm start`},
 		{"pgrep", `pgrep -f x`},
 		{"", `sudo rm -rf $UNSET''OUT/sentinel`},
-		{"", `sh -c "rm -f OUT/sentinel"`},
+		{"", `sh -c "rm -f OUT/sentinel" || exit 1`}, // no sh on the PATH, so not run at all
 	} {
 		covered[tt.tool] = true
 		t.Run(tt.block, func(t *testing.T) {
@@ -724,18 +761,204 @@ var undoStarts = map[string]string{
 	"after a merge that renamed no floor": "keystore-floor.json.pre-restore",
 }
 
+// withoutMark is the undo of the older guide, which made no
+// pre-restore.d/undo.
+func withoutMark(t *testing.T, undo []string) []string {
+	t.Helper()
+	i := lineIndex(t, undo, "sudo mkdir -p /var/lib/k3sm/pre-restore.d/undo")
+	return slices.Delete(slices.Clone(undo), i, i+1)
+}
+
+// TestRecipeShellMatchesAnOperatorsPaste: the shell the recipes run in here
+// goes on after a line that fails, as the one an operator pastes a block into
+// does, so only a check's own "|| exit 1" stops a block, and a check of the
+// guide that lost it shows here as a block that went on.
+func TestRecipeShellMatchesAnOperatorsPaste(t *testing.T) {
+	const after = "sudo touch /var/lib/k3sm/after"
+	for _, tt := range []struct {
+		name  string
+		check string
+		stops bool
+	}{
+		{"a check that holds", "sudo test -e /var/lib/k3sm/server || exit 1", false},
+		{"a check that fails and exits", "sudo test -e /var/lib/k3sm/none || exit 1", true},
+		{"a check that fails and does not exit", "sudo test -e /var/lib/k3sm/none", false},
+		{"two checks, the last of which fails, and no exit", "sudo test -e /var/lib/k3sm/server && sudo test -e /var/lib/k3sm/none", false},
+		{"checks in braces that fail, and no exit", "{ sudo test -e /var/lib/k3sm/none || sudo test -e /var/lib/k3sm/none; }", false},
+		{"a process left, and no exit", "pgrep -u _k3sm", false},
+		{"no process left, and an exit", "pgrep -u _k3sm || exit 1", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRecipeTree(t)
+			done := r.run(t, "", tt.check, after)
+			if _, ran := r.data(t)["after"]; done == tt.stops || ran == tt.stops {
+				t.Errorf("after %q: ran to the end %v, the next line ran %v; want both %v", tt.check, done, ran, !tt.stops)
+			}
+		})
+	}
+
+	// The two checks of the restore's way back that a finished undo fails.
+	const (
+		mark  = "sudo test ! -e /var/lib/k3sm/pre-restore.d/undo"
+		floor = "sudo test ! -L /var/lib/k3sm/keystore-floor.json && { "
+	)
+	for _, tt := range []struct {
+		name    string
+		lost    []string // the checks whose "|| exit 1" is gone
+		changes bool
+	}{
+		{"the way back as written", nil, false},
+		{"the way back, the mark's check without its exit", []string{mark}, false},
+		{"the way back, the floor's check without its exit", []string{floor}, false},
+		{"the way back, both without their exits", []string{mark, floor}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, undo, _ := restoredForUndo(t, "keystore-floor.json.merged-1")
+			if !r.run(t, "", undo...) {
+				t.Fatal("the undo's steps stopped")
+			}
+			back := slices.Clone(r.restoreBack(t))
+			for _, prefix := range tt.lost {
+				i := lineIndex(t, back, prefix)
+				line, ok := strings.CutSuffix(back[i], " || exit 1")
+				if !ok {
+					t.Fatalf("%q does not end in || exit 1", back[i])
+				}
+				back[i] = line
+			}
+			before := r.data(t)
+			r.run(t, "", back...)
+			if changed := !reflect.DeepEqual(before, r.data(t)); changed != tt.changes {
+				t.Errorf("the way back changed a finished undo's files: %v, want %v", changed, tt.changes)
+			}
+		})
+	}
+}
+
+// TestRestoreChecksTheBackupsOwnerAndMode: the restore's first checks accept a
+// backup directory of root's that group and others cannot write, holding the
+// backup's own of root's at mode 0700, and stop on any other before anything
+// moves. The test's own user stands for root (recipeTree.rootUID).
+func TestRestoreChecksTheBackupsOwnerAndMode(t *testing.T) {
+	const (
+		parent = `test "$(sudo find /path/to/backup -maxdepth `
+		own    = `test "$(sudo find /path/to/backup/$B -maxdepth `
+	)
+	for _, tt := range []struct {
+		name    string
+		check   string // the line that judges it
+		dir     string
+		mode    fs.FileMode
+		foreign bool // another user than root owns it
+		stops   bool
+	}{
+		{name: "the parent at 0755", check: parent, dir: "backup", mode: 0o755},
+		{name: "the parent at 0700", check: parent, dir: "backup", mode: 0o700},
+		{name: "the parent, group-writable", check: parent, dir: "backup", mode: 0o775, stops: true},
+		{name: "the parent, writable by others", check: parent, dir: "backup", mode: 0o757, stops: true},
+		{name: "the parent, another user's", check: parent, dir: "backup", mode: 0o755, foreign: true, stops: true},
+		{name: "the backup at 0700", check: own, dir: "backup/saved", mode: 0o700},
+		{name: "the backup at 0755", check: own, dir: "backup/saved", mode: 0o755, stops: true},
+		{name: "the backup, group-readable", check: own, dir: "backup/saved", mode: 0o740, stops: true},
+		{name: "the backup, another user's", check: own, dir: "backup/saved", mode: 0o700, foreign: true, stops: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRecipeTree(t)
+			if err := os.Chmod(r.path(tt.dir), tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			if tt.foreign {
+				r.rootUID++
+			}
+			before := r.data(t)
+			restore := r.restore(t)
+			if done := r.run(t, "", restore[lineIndex(t, restore, tt.check)]); done == tt.stops {
+				t.Errorf("the check alone passed: %v, want %v", done, !tt.stops)
+			}
+			if done := r.run(t, "", restore...); done == tt.stops {
+				t.Errorf("the restore ran to the end: %v, want %v", done, !tt.stops)
+			}
+			if after := r.data(t); tt.stops && !reflect.DeepEqual(before, after) {
+				t.Errorf("the restore changed files:\nbefore %v\nafter  %v", before, after)
+			}
+		})
+	}
+}
+
+// TestRestoreWayBackKeepsAFloorThatIsNotTheSavedOne: after a restore stopped
+// before its merge, the way back removes only a floor that is the backup's
+// saved one, byte for byte, and otherwise stops with nothing changed.
+func TestRestoreWayBackKeepsAFloorThatIsNotTheSavedOne(t *testing.T) {
+	const (
+		live  = "data/keystore-floor.json"
+		saved = "home/keystore-floor-backup/saved/keystore-floor.json"
+	)
+	for _, tt := range []struct {
+		name  string
+		alter func(r *recipeTree) error
+	}{
+		{"a deletion recorded in it since", func(r *recipeTree) error {
+			return os.WriteFile(r.path(live), []byte("saved, and a deletion"), 0o600)
+		}},
+		{"no floor saved with the backup B names", func(r *recipeTree) error {
+			return os.Remove(r.path(saved))
+		}},
+		{"a link to the saved one", func(r *recipeTree) error {
+			if err := os.Remove(r.path(live)); err != nil {
+				return err
+			}
+			return os.Symlink(r.path(saved), r.path(live))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRecipeTree(t)
+			if !r.run(t, "", r.restore(t)...) {
+				t.Fatal("the restore's steps stopped")
+			}
+			if err := tt.alter(r); err != nil {
+				t.Fatal(err)
+			}
+			before := r.data(t)
+			if r.run(t, "", r.restoreBack(t)...) {
+				t.Error("the way back ran to the end")
+			}
+			if after := r.data(t); !reflect.DeepEqual(before, after) {
+				t.Errorf("the way back changed files:\nbefore %v\nafter  %v", before, after)
+			}
+		})
+	}
+}
+
 // TestRestoreWayBackRefusesAFinishedUndo runs the restore's way back
 // (docs/user/keys.md) where an undo, not a restore, is part way: with every
-// move of the undo done, and after each earlier one. With every move done the
+// move of the undo done, and after each earlier one, by this guide's undo and
+// by the older one's, which left no mark. With every move done the
 // same names are in place as after a restore that stopped before its merge,
 // and pre-restore.d/restored is the only copy of the keystore being brought
 // back, so the way back must stop and change nothing. After a restore that did
 // stop before its merge it must still run to the end and put the live copies
 // back, or the check would only have broken it.
 func TestRestoreWayBackRefusesAFinishedUndo(t *testing.T) {
+	type start struct {
+		merged string
+		older  bool
+	}
+	starts := map[string]start{}
 	for name, merged := range undoStarts {
+		starts[name] = start{merged: merged}
+		starts[name+", by the older guide"] = start{merged: merged, older: true}
+	}
+	for name, from := range starts {
+		undoing := func(t *testing.T) (*recipeTree, []string) {
+			t.Helper()
+			r, undo, _ := restoredForUndo(t, from.merged)
+			if from.older {
+				undo = withoutMark(t, undo)
+			}
+			return r, undo
+		}
 		t.Run(name, func(t *testing.T) {
-			_, undo, _ := restoredForUndo(t, merged)
+			_, undo := undoing(t)
 			mark := lineIndex(t, undo, "sudo mv ")
 			for done := mark; done <= len(undo); done++ {
 				what := "with every move done"
@@ -743,7 +966,7 @@ func TestRestoreWayBackRefusesAFinishedUndo(t *testing.T) {
 					what = fmt.Sprintf("stopped before line %d", done+1)
 				}
 				t.Run(what, func(t *testing.T) {
-					r, undo, _ := restoredForUndo(t, merged)
+					r, undo := undoing(t)
 					if !r.run(t, "", undo[:done]...) {
 						t.Fatalf("the undo's steps stopped: %q", undo[:done])
 					}
