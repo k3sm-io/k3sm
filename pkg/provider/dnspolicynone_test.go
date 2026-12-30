@@ -267,6 +267,23 @@ func TestToPodBoxDNSPolicyNoneInjectsCustomConfig(t *testing.T) {
 		if st.Phase != corev1.PodPending {
 			t.Errorf("phase = %s, want Pending", st.Phase)
 		}
+		// No address was drawn, so the parked status publishes none, on the
+		// GetPodStatus path and on the GetPods backstop alike.
+		if st.PodIP != "" || len(st.PodIPs) != 0 {
+			t.Errorf("status PodIP = %q, PodIPs = %v, want none for a refused pod", st.PodIP, st.PodIPs)
+		}
+		pods, err := r.GetPods(ctx)
+		if err != nil {
+			t.Fatalf("GetPods: %v", err)
+		}
+		for _, p := range pods {
+			if p.UID != pod.UID {
+				continue
+			}
+			if p.Status.PodIP != "" || len(p.Status.PodIPs) != 0 || p.Status.Phase != corev1.PodPending {
+				t.Errorf("GetPods status: phase %s, PodIP %q, PodIPs %v, want Pending with no address", p.Status.Phase, p.Status.PodIP, p.Status.PodIPs)
+			}
+		}
 		w := waitingOf(st, "c0")
 		if w == nil || w.Reason != reasonCreateContainerConfigError {
 			t.Fatalf("c0 waiting = %+v, want Waiting{CreateContainerConfigError}", w)

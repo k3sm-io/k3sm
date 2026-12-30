@@ -10,6 +10,11 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Fixed
+
+- A `dnsPolicy: None` pod that lists IPv6 nameservers before its IPv4 ones now runs on its IPv4
+  nameservers instead of being refused as IPv6-only.
+
 ## v0.3.1 — 2026-12-15
 
 The first published v0.3 release. v0.3.0 was tagged but never published: release signing could
