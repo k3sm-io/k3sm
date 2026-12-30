@@ -523,6 +523,13 @@ func (r *runtimedRuntime) runPullRetry(ctx context.Context, t *podTrack, pr *ima
 			return // the pod was deleted / replaced while the RPC was in flight
 		}
 		switch {
+		case isParkableCreateRefusal(err):
+			// A parked pod's retry the runtime refused beside an earlier run's live
+			// processes: no image is at fault, so the back-off no longer fits. The
+			// schedule is dropped and the next status observation files the quiet
+			// re-check the record now calls for (retryParkedCreate updated it).
+			r.dropPull(t, pr, gen, image)
+			return
 		case err != nil:
 			r.log.Warn("image pull retry could not reach the runtime; retrying under the pull back-off",
 				"pod", podID, "image", image, "err", err)
@@ -555,6 +562,10 @@ func (r *runtimedRuntime) runPullOnce(ctx context.Context, t *podTrack, pr *imag
 	switch {
 	case ctx.Err() != nil:
 		return
+	case isParkableCreateRefusal(err):
+		// The runtime's text was logged once, at the park; a repeat is not news.
+		r.log.Debug("a parked create is still refused beside an earlier run's live processes; it is re-attempted once per resync",
+			"pod", podID)
 	case err != nil:
 		r.log.Warn("resync-cadence image re-attempt could not reach the runtime",
 			"pod", podID, "image", image, "err", err)
@@ -938,7 +949,55 @@ type createFailure struct {
 	// pullClassSpecChange, so it is never re-attempted and its one Warning Event,
 	// recorded at the park, is never repeated on a resync.
 	specOnly bool
+	// kind says what refused the create: an image (the zero value, everything
+	// above) or the runtime's refusal to build beside processes an earlier run of
+	// the pod left alive (createBlocked). The class, the status and the Event
+	// branch on it.
+	kind createFailureKind
 }
+
+// createFailureKind is what a parked create was refused for.
+type createFailureKind int
+
+const (
+	// createFailureImage is a CONTAINER-class image refusal: reason and message
+	// are runtimed's typed cause.
+	createFailureImage createFailureKind = iota
+	// createBlocked is a create the runtime refused because a process group or a
+	// vm host helper an earlier run of the pod started is still alive
+	// (parkableCreateRefusals). It heals on its own once those exit, so it is
+	// re-attempted quietly once per resync; message is the runtime's error text.
+	createBlocked
+)
+
+// parkableCreateRefusals is the one list of runtime errors a CreatePod is parked
+// on rather than failed: each says the runtime refused to build the pod beside
+// processes an earlier run left alive, which clears once they exit. It is closed
+// on purpose, as isContainerClassFailure is: a wrong yes hides a failed pod
+// behind a Pending that retries forever. runtimed.ErrPodCreateInFlight is not
+// here: runtimed refuses a second create while the first is in flight, which
+// says nothing about processes left alive. CreatePod returns it as an error.
+var parkableCreateRefusals = []error{
+	runtimed.ErrVMHelperUnadoptable,
+	runtimed.ErrPodGroupStillAlive,
+}
+
+// isParkableCreateRefusal reports whether err, returned by the runtime's
+// CreatePod, is one of parkableCreateRefusals.
+func isParkableCreateRefusal(err error) bool {
+	for _, s := range parkableCreateRefusals {
+		if errors.Is(err, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// msgCreateBlocked is the waiting message and the Event text of a create parked
+// beside live processes of an earlier run. It is a plain sentence on purpose:
+// the runtime's error names a process group id and a local record directory,
+// which belong in the node's log (logged once per park), not in the pod's status.
+const msgCreateBlocked = "waiting for processes from the pod's previous run to exit before the pod is created; the node's k3sm log has the details"
 
 // isContainerClassFailure reports whether a CreatePod refusal is about a
 // CONTAINER's image rather than about the pod.
@@ -994,6 +1053,18 @@ func (t *podTrack) parkedFailure() *createFailure {
 	return t.parked
 }
 
+// parkedState reports whether the track holds a parked create and whether that
+// park is of the createBlocked kind, read under the lock the record is updated
+// under.
+func (t *podTrack) parkedState() (parked, blocked bool) {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	if t.parked == nil {
+		return false, false
+	}
+	return true, t.parked.kind == createBlocked
+}
+
 // updateParked refreshes the record with the cause of the latest failed retry,
 // keeping the schedule key: the backoff is per (pod UID × image), and the image
 // being retried has not changed.
@@ -1004,6 +1075,23 @@ func (t *podTrack) updateParked(reason runtimev1.FailureReason, message string) 
 		return
 	}
 	t.parked.reason, t.parked.message = reason, message
+	t.parked.kind = createFailureImage
+}
+
+// updateParkedBlocked refreshes the record with a retry the runtime refused
+// beside live processes of an earlier run, keeping the schedule key. It reports
+// whether the record was of another kind before, which is a new cause and earns
+// its one Event.
+func (t *podTrack) updateParkedBlocked(message string) bool {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	if t.parked == nil {
+		return false
+	}
+	changed := t.parked.kind != createBlocked
+	t.parked.reason, t.parked.message = runtimev1.FailureReason_FAILURE_REASON_UNSPECIFIED, message
+	t.parked.kind = createBlocked
+	return changed
 }
 
 // markDeleting closes the track to any further create. DeletePod sets it BEFORE
@@ -1022,6 +1110,15 @@ func (r *runtimedRuntime) parkCreate(pod *corev1.Pod, t *podTrack, reason runtim
 	r.park(pod, t, &createFailure{reason: reason, message: message})
 }
 
+// parkBlockedCreate records a create the runtime refused beside live processes of
+// an earlier run (parkableCreateRefusals). The pod keeps its track and its
+// address, reports ContainerCreating with msgCreateBlocked, records one Warning
+// Event here, and is re-created quietly once per resync until the processes have
+// exited or the pod is deleted. The runtime's own text goes to the node log only.
+func (r *runtimedRuntime) parkBlockedCreate(pod *corev1.Pod, t *podTrack, cause error) {
+	r.park(pod, t, &createFailure{kind: createBlocked, message: cause.Error()})
+}
+
 // parkDNSRefusal parks a dnsPolicy None pod the in-pod resolver cannot honor, as
 // a CONTAINER_CONFIG refusal that is never retried (createFailure.specOnly): its
 // Failed Warning Event is recorded once, here.
@@ -1037,10 +1134,15 @@ func (r *runtimedRuntime) parkDNSRefusal(pod *corev1.Pod, t *podTrack, refusal *
 // its Events.
 func (r *runtimedRuntime) park(pod *corev1.Pod, t *podTrack, cf *createFailure) {
 	message := cf.message
-	if isArtifactPullRefusal(message) {
+	switch {
+	case cf.kind == createBlocked:
+		// No image is at fault: the schedule keys on the pod's first image, as a
+		// pod-wide refusal's does, and no container is named.
+		cf.image, cf.container = attributeCreateFailure(pod, "")
+	case isArtifactPullRefusal(message):
 		cf.volume, cf.image = attributeArtifactFailure(pod, message)
 	}
-	if cf.image == "" {
+	if cf.image == "" && cf.kind != createBlocked {
 		cf.image, cf.container = attributeCreateFailure(pod, message)
 	}
 	podID := string(pod.UID)
@@ -1065,10 +1167,7 @@ func (r *runtimedRuntime) park(pod *corev1.Pod, t *podTrack, cf *createFailure) 
 // Caller holds t.restartMu and t.parked is non-nil.
 func (r *runtimedRuntime) observeParkedLocked(t *podTrack, podID string) []podEvent {
 	cf := t.parked
-	cls := failureClass(cf.reason, cf.message)
-	if cf.specOnly {
-		cls = pullClassSpecChange
-	}
+	cls := parkedClass(cf)
 	pr, fresh := t.pullFor(cf.image, cls, r.clk)
 	// A one-shot re-attempt that failed for a cause of another class leaves its
 	// schedule behind with no worker (runPullOnce keeps the entry, so a resync
@@ -1111,6 +1210,21 @@ func (r *runtimedRuntime) observeParkedLocked(t *podTrack, podID string) []podEv
 	}
 }
 
+// parkedClass is the re-attempt cadence of a parked create. A create blocked
+// beside live processes is re-checked quietly once per resync: it clears on its
+// own, its one Event was recorded at the park, and a fixed exponential schedule
+// would only delay the create past the moment the processes are gone.
+func parkedClass(cf *createFailure) pullRetryClass {
+	switch {
+	case cf.specOnly:
+		return pullClassSpecChange
+	case cf.kind == createBlocked:
+		return pullClassRecheck
+	default:
+		return failureClass(cf.reason, cf.message)
+	}
+}
+
 // parkEventFor is the Warning Event a parked create's cause records: the image
 // path's pullEventFor, except for an image volume refused for naming a foreign
 // registry, which records ArtifactPullRefused with the message the provider's
@@ -1118,6 +1232,9 @@ func (r *runtimedRuntime) observeParkedLocked(t *podTrack, podID string) []podEv
 // accepts, never the pod's reference). An artifact's other refusals read as an
 // image pull of the artifact's reference, which is what they are.
 func (r *runtimedRuntime) parkEventFor(cf *createFailure) podEvent {
+	if cf.kind == createBlocked {
+		return podEvent{corev1.EventTypeWarning, reasonFailedCreatePodSandBox, msgCreateBlocked}
+	}
 	if cf.volume != "" && cf.reason == runtimev1.FailureReason_FAILURE_REASON_INVALID_POD_BOX && isArtifactPullRefusal(cf.message) {
 		return podEvent{corev1.EventTypeWarning, reasonArtifactPullRefused, msgArtifactPullRefused(cf.volume, r.clusterRegistry)}
 	}
@@ -1255,6 +1372,13 @@ func parkedRuntimeStatus(pod *corev1.Pod, cf *createFailure) *runtimev1.PodStatu
 	// translation of a runtime report never sees.
 	artifactReason := artifactWaitingReason(cf.reason, cf.message)
 	entry := func(c *corev1.Container) *runtimev1.ContainerStatus {
+		if cf.kind == createBlocked {
+			// Not a failure of any container: every one is still being created,
+			// and the message says what the create waits on.
+			cs := creatingContainerStatus(c, reasonContainerCreating)
+			cs.State.Waiting.Message = msgCreateBlocked
+			return cs
+		}
 		if cf.container != "" && c.Name != cf.container {
 			return creatingContainerStatus(c, reasonContainerCreating)
 		}
@@ -1305,15 +1429,21 @@ func (r *runtimedRuntime) synthesizedStatus(pod *corev1.Pod, t *podTrack) *runti
 // nothing exists there to start.
 func (r *runtimedRuntime) attemptPull(ctx context.Context, t *podTrack, podID, image string) (runtimev1.FailureReason, string, error) {
 	pod := r.trackPod(t)
-	parked := t.parkedFailure() != nil
+	parked, blocked := t.parkedState()
 	// A parked retry rebuilds the WHOLE pod, so every pullable container is part
 	// of this attempt; a started pod's retry touches only this image.
 	selector := image
 	if parked {
 		selector = ""
 	}
-	for _, e := range r.notePullDispatch(t, pullableContainers(pod, selector)) {
-		r.recordPodEvent(podID, e)
+	// A create blocked beside an earlier run's processes pulls nothing the
+	// runtime would report as Pulled, so it opens no pull window and records no
+	// Pulling Event: the window would never close and the Event would repeat on
+	// every re-check.
+	if !blocked {
+		for _, e := range r.notePullDispatch(t, pullableContainers(pod, selector)) {
+			r.recordPodEvent(podID, e)
+		}
 	}
 	if parked {
 		return r.retryParkedCreate(ctx, pod, t)
@@ -1385,6 +1515,17 @@ func (r *runtimedRuntime) retryParkedCreate(ctx context.Context, pod *corev1.Pod
 			fmt.Errorf("translate pod %s/%s: %w", pod.Namespace, pod.Name, err)
 	}
 	resp, err := r.rt.CreatePod(ctx, &runtimev1.CreatePodRequest{Pod: box})
+	if err != nil && isParkableCreateRefusal(err) {
+		// Still beside the earlier run's processes: the pod stays parked, its
+		// address reserved, and the next resync tries again. A cause new to this
+		// record is announced once; a repeat is only logged.
+		if t.updateParkedBlocked(err.Error()) {
+			r.log.Warn("runtimed refused a parked pod's create retry beside an earlier run's live processes; the pod is kept and re-checked",
+				"namespace", pod.Namespace, "name", pod.Name, "pod", string(pod.UID), "err", err)
+			r.recordPodEvent(string(pod.UID), r.parkEventFor(&createFailure{kind: createBlocked, message: err.Error()}))
+		}
+		return runtimev1.FailureReason_FAILURE_REASON_UNSPECIFIED, "", fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, err)
+	}
 	if err != nil {
 		// No guest to compensate for: see the same return in CreatePod.
 		return runtimev1.FailureReason_FAILURE_REASON_UNSPECIFIED, "",
