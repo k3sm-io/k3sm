@@ -10,6 +10,13 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Added
+
+- `k3sm status` tells a control plane that is waiting between slow start attempts on a loaded Mac from
+  one that keeps failing: the server row's `wide` gains `crash-loop-phase` (`backing-off` or
+  `attempting`) and `crash-loop-next-attempt`, and the alert names the next attempt. `crash-loop`
+  still reads `restarting`. See [the status JSON](docs/user/status-json.md#daemon-row-states).
+
 ### Fixed
 
 - The node daemon and `k3sm install` no longer follow a symlink or read a FIFO or other non-regular
