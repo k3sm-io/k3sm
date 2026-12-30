@@ -20,6 +20,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +30,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"k3sm.io/k3sm/internal/boundedread"
 	"k3sm.io/k3sm/pkg/dataroot"
 	"k3sm.io/k3sm/pkg/executor"
 )
@@ -123,7 +126,11 @@ func TestClassifyCrashLoop(t *testing.T) {
 			[]string{"crashed", "never came up"}},
 		{"permission denied is unreadable, named as the user's posture",
 			executor.CrashRecord{}, os.ErrPermission, PostureUnreadable, []string{"not readable by this user"}, nil},
-		{"any other read error is unreadable with the error",
+		{"a refused record is not a benign unreadable one",
+			executor.CrashRecord{}, fmt.Errorf("a symlink: %w", boundedread.ErrRefused), PostureRefused, []string{"unreadable", "a symlink"}, nil},
+		{"an I/O error on the record is refused too, as the installer fails on it",
+			executor.CrashRecord{}, &fs.PathError{Op: "read", Path: path, Err: errors.New("input/output error")}, PostureRefused, []string{"input/output error"}, nil},
+		{"a malformed record is unreadable with the error",
 			executor.CrashRecord{}, errors.New("disk on fire"), PostureUnreadable, []string{"disk on fire"}, nil},
 	}
 	for _, tc := range tests {
@@ -182,6 +189,21 @@ func TestApplyCrashLoopOnTheServerRow(t *testing.T) {
 		row := running()
 		applyCrashLoop(&row, CrashLoopVerdict{Posture: PostureUnreadable, Detail: "not readable"})
 		if row.Severity != SeverityOK || row.Wide["crash-loop"] != "not readable" {
+			t.Fatalf("%+v", row)
+		}
+	})
+	t.Run("refused is a WARN over a running row, with fixed text", func(t *testing.T) {
+		row := running()
+		applyCrashLoop(&row, CrashLoopVerdict{Posture: PostureRefused, Detail: "the read error"})
+		if row.Severity != SeverityWarn || row.State != StateUnknown || row.Detail != crashRecordRefusedDetail ||
+			row.Remedy != crashRecordRefusedRemedy || row.Wide["crash-loop"] != "the read error" {
+			t.Fatalf("%+v", row)
+		}
+	})
+	t.Run("refused never softens or rewords a row launchd already failed", func(t *testing.T) {
+		row := Row{Name: RowServer, State: StateFailed, Severity: SeverityFail, Detail: "1 run, last exit 1", Remedy: "r", Wide: map[string]string{}}
+		applyCrashLoop(&row, CrashLoopVerdict{Posture: PostureRefused, Detail: "the read error"})
+		if row.Severity != SeverityFail || row.State != StateFailed || row.Detail != "1 run, last exit 1" || row.Remedy != "r" || row.Wide["crash-loop"] != "the read error" {
 			t.Fatalf("%+v", row)
 		}
 	})
@@ -254,8 +276,9 @@ func TestCollectorServerRowReadsTheCrashRecord(t *testing.T) {
 // plain os.ReadFile would honour: a symlink to a valid tripped record (followed,
 // FAIL), a FIFO (the open blocks, status hangs) and a valid tripped record
 // padded past executor.CrashRecordMaxBytes (parsed whole, FAIL). Each must
-// render as the unreadable note on an otherwise untouched row instead. A
-// normal record still renders, and a missing one is no record.
+// make the row a WARN that says the record cannot be read, with the reason in the
+// wide note, and the default screen must show it. A malformed record, which the
+// installer passes over, stays a wide note. A normal record still renders, and a missing one is no record.
 func TestCrashRecordRowRefusesSymlinkFIFOAndOversize(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
@@ -285,10 +308,13 @@ func TestCrashRecordRowRefusesSymlinkFIFOAndOversize(t *testing.T) {
 			return Row{}
 		}
 	}
-	assertUnreadable := func(t *testing.T, row Row) {
+	assertRefused := func(t *testing.T, row Row) {
 		t.Helper()
-		if row.Severity != SeverityOK || row.State != StateRunning || row.Detail != "" || row.Remedy != "" {
-			t.Fatalf("a refused record judged the row: %+v", row)
+		if row.Severity != SeverityWarn || row.State != StateUnknown || row.Detail != crashRecordRefusedDetail || row.Remedy != crashRecordRefusedRemedy {
+			t.Fatalf("a refused record did not make the row a WARN: %+v", row)
+		}
+		if out := Render(Report{Role: dataroot.RoleServer, Rows: []Row{row}}, Style{}); !strings.Contains(out, crashRecordRefusedDetail) {
+			t.Errorf("the default view does not show the refused record:\n%s", out)
 		}
 		if !strings.HasPrefix(row.Wide["crash-loop"], "crash-loop record unreadable") {
 			t.Fatalf("crash-loop note = %q, want the unreadable note", row.Wide["crash-loop"])
@@ -305,7 +331,7 @@ func TestCrashRecordRowRefusesSymlinkFIFOAndOversize(t *testing.T) {
 		if err := os.Symlink(target, executor.CrashLoopPath(workDir)); err != nil {
 			t.Fatal(err)
 		}
-		assertUnreadable(t, collect(t, workDir))
+		assertRefused(t, collect(t, workDir))
 	})
 	t.Run("fifo", func(t *testing.T) {
 		t.Parallel()
@@ -313,7 +339,7 @@ func TestCrashRecordRowRefusesSymlinkFIFOAndOversize(t *testing.T) {
 		if err := unix.Mkfifo(executor.CrashLoopPath(workDir), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		assertUnreadable(t, collect(t, workDir))
+		assertRefused(t, collect(t, workDir))
 	})
 	t.Run("oversize", func(t *testing.T) {
 		t.Parallel()
@@ -324,7 +350,26 @@ func TestCrashRecordRowRefusesSymlinkFIFOAndOversize(t *testing.T) {
 		if err := os.WriteFile(executor.CrashLoopPath(workDir), big, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		assertUnreadable(t, collect(t, workDir))
+		assertRefused(t, collect(t, workDir))
+	})
+	t.Run("directory", func(t *testing.T) {
+		t.Parallel()
+		workDir := t.TempDir()
+		if err := os.Mkdir(executor.CrashLoopPath(workDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		assertRefused(t, collect(t, workDir))
+	})
+	t.Run("malformed is a note", func(t *testing.T) {
+		t.Parallel()
+		workDir := t.TempDir()
+		if err := os.WriteFile(executor.CrashLoopPath(workDir), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		row := collect(t, workDir)
+		if row.Severity != SeverityOK || row.State != StateRunning || !strings.HasPrefix(row.Wide["crash-loop"], "crash-loop record unreadable") {
+			t.Fatalf("%+v", row)
+		}
 	})
 	t.Run("normal record renders", func(t *testing.T) {
 		t.Parallel()

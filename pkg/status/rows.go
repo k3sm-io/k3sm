@@ -1778,8 +1778,9 @@ func plural(n int, noun string) string {
 // unbounded file. The owned reader opens O_NOFOLLOW|O_NONBLOCK, refuses
 // anything but a regular file up to executor.CrashRecordMaxBytes, and returns
 // a missing file as the empty record, which classifies as quiet and leaves the
-// row alone. A refused, failed or malformed read renders as the unreadable
-// posture; it never fails status.
+// row alone. A refused or failed read makes an OK row an unknown-state WARN; a
+// permission error or a malformed record is a wide-view note only. None of them
+// fails status.
 func (c Collector) crashLoop(row *Row) {
 	if c.FS == nil || c.ReadCrashRecord == nil || c.Paths.WorkDir == "" {
 		return

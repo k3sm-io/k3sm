@@ -608,7 +608,9 @@ state first:
   system/<label>`.
 - **`failed`** or **`crash-loop`**: it exited with an error. The row quotes the last line of its
   log, and `k3sm status logs <row>` prints more. Fix what the log names, then restart it.
-- **`unknown`** with a warning: launchd says it is running but its process is gone. Restart it.
+- **`unknown`** with a warning: launchd says it is running but its process is gone. Restart it. On the
+  server row it can instead say that the crash-loop record cannot be read: see
+  [The crash-loop breaker tripped](#the-crash-loop-breaker-tripped).
 
 The labels are `io.k3sm.netd`, `io.k3sm.server` on a control-plane Mac and `io.k3sm.agent` on a
 worker. When netd is down, pods on that Mac lose their network and cluster names stop resolving on
@@ -631,8 +633,10 @@ crash-loop record.
 `k3sm status` shows text from three sources as plain text: the crash-loop record, the stop
 marker and the applied LAN report. It strips control characters, invisible format characters such
 as bidirectional text controls and zero-width characters, and the line and paragraph separators.
-JSON output is unchanged. A record that is a symlink, is not a regular file or is over 1 MiB is not
-read, and status reports it as unreadable. `sudo k3sm install` fails on such a record, and the
+JSON output is unchanged. A record that is a symlink, is not a regular file, is over 1 MiB or fails
+with an I/O error is not used, and the server row then reads `unknown` with a warning, because a
+parked server cannot be told from a healthy one. A user who may not read the record sees no warning;
+run `sudo k3sm status` to check it. `sudo k3sm install` fails on such a record, and the
 error names its path. Remove the record with `sudo k3sm server --clear-crashloop`, which deletes
 `/var/lib/k3sm/server/crashloop.json` itself, then run the install again. Re-running is safe
 because the new binary is already running and install boots each daemon out and in again.

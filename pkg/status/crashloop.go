@@ -19,9 +19,11 @@ package status
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"time"
 
+	"k3sm.io/k3sm/internal/boundedread"
 	"k3sm.io/k3sm/internal/termsafe"
 	"k3sm.io/k3sm/pkg/executor"
 )
@@ -63,8 +65,21 @@ const (
 	// nothing until an operator clears the record.
 	PostureParked
 	// PostureUnreadable: the record exists (or may) but this process may not
-	// read it — a plain-user run against the service-owned work dir.
+	// read it — a plain-user run against the service-owned work dir — or it
+	// does not parse, which the daemon and the installer both treat as empty.
 	PostureUnreadable
+	// PostureRefused: something is at the record's path that is not a record
+	// the daemon wrote (a link, a non-regular file, one over the size bound),
+	// or the read failed for a reason other than permission. The installer
+	// fails on the same file: it may stand where a tripped record was.
+	PostureRefused
+)
+
+// crashRecordRefusedDetail and crashRecordRefusedRemedy are the server row's
+// fixed text for PostureRefused; the read error itself goes to the wide view.
+const (
+	crashRecordRefusedDetail = "crash-loop record cannot be read, so whether the server is parked is unknown"
+	crashRecordRefusedRemedy = "sudo k3sm server --clear-crashloop   # removes whatever is at the record's path"
 )
 
 // CrashLoopVerdict is the row-shaped reading of a record.
@@ -110,7 +125,12 @@ func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now
 			return CrashLoopVerdict{Posture: PostureUnreadable,
 				Detail: "crash-loop record not readable by this user (run as root to read it)"}
 		}
-		return CrashLoopVerdict{Posture: PostureUnreadable,
+		posture := PostureUnreadable
+		var pathErr *fs.PathError
+		if errors.Is(readErr, boundedread.ErrRefused) || errors.As(readErr, &pathErr) {
+			posture = PostureRefused
+		}
+		return CrashLoopVerdict{Posture: posture,
 			Detail: "crash-loop record unreadable: " + errText(readErr)}
 	}
 	lostNote := leaderLostNote(rec, now)
@@ -265,7 +285,10 @@ func neverCameUp(last executor.Crash) bool {
 // applyCrashLoop folds the verdict into the server row. A parked daemon is a
 // FAIL whatever launchd says (it is running, and serving nothing); restarting
 // is a WARN on a running row; unreadable is a wide-view note only, never a
-// severity, because "we could not look" is not a finding.
+// severity, because "we could not look" is not a finding. Refused is one: a
+// file the daemon never writes stands where its record belongs, so a row that
+// was OK becomes an unknown-state WARN, and a row that already reports a problem
+// keeps it.
 func applyCrashLoop(row *Row, v CrashLoopVerdict) {
 	if v.LeaderLost != "" {
 		row.Wide["leader-lost"] = v.LeaderLost
@@ -290,6 +313,12 @@ func applyCrashLoop(row *Row, v CrashLoopVerdict) {
 		if v.Phase == PhaseBackingOff && !v.Until.IsZero() {
 			row.Wide["crash-loop-next-attempt"] = v.Until.UTC().Format(time.RFC3339)
 		}
+	case PostureRefused:
+		if row.Severity == SeverityOK {
+			row.State, row.Severity = StateUnknown, SeverityWarn
+			row.Detail, row.Remedy = crashRecordRefusedDetail, crashRecordRefusedRemedy
+		}
+		row.Wide["crash-loop"] = v.Detail
 	case PostureUnreadable:
 		row.Wide["crash-loop"] = v.Detail
 	}

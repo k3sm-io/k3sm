@@ -580,6 +580,9 @@ func daemonAlert(r Row, ac alertContext) *Alert {
 	switch crash := r.Wide["crash-loop"]; {
 	case crash == "tripped":
 		return crashLoopParkedAlert(r)
+	case r.State == StateUnknown && r.Detail == crashRecordRefusedDetail:
+		return alert("Something other than a readable crash-loop record is at the record's path, so a server that parked itself could not be told from a healthy one.",
+			docsCrashLoop, steps...)
 	case r.Severity == SeverityWarn && r.State == StateRunning && r.Detail == r.Wide["cp-binaries"]:
 		return stagedAlert(r)
 	case crash == "restarting" && strings.HasPrefix(r.Detail, "lost the leader lease"):

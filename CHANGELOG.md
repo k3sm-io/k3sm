@@ -27,7 +27,8 @@ pin, its date, and the tarball's sha256.
   names the path, says the new binary is already running, and says that re-running install after
   you fix or remove the record is safe.
 - `k3sm status` no longer follows a symlink or reads a FIFO or other non-regular file, or a file
-  over 1 MiB, in place of the crash-loop record, and reports the record as unreadable. It shows text
+  over 1 MiB, in place of the crash-loop record. The server row then reads `unknown` with a warning
+  instead of `running`, as it does when the read fails with an I/O error. Status shows text
   from the crash-loop record, the stop marker and the applied LAN report as data: control
   characters, invisible format characters such as bidirectional text controls and zero-width
   characters, and the line and paragraph separators are stripped from all human output. A repair

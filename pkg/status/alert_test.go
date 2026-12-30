@@ -22,6 +22,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -43,6 +44,7 @@ import (
 
 	netv1alpha1 "k3sm.io/apis/net/v1alpha1"
 	runtimev1 "k3sm.io/apis/runtime/v1"
+	"k3sm.io/k3sm/internal/boundedread"
 	"k3sm.io/k3sm/pkg/certs"
 	"k3sm.io/k3sm/pkg/dataroot"
 	"k3sm.io/k3sm/pkg/executor"
@@ -386,6 +388,12 @@ func alertCases() []alertCase {
 		})},
 		{"server parked on leader-lease loss", built(func(t *testing.T) Row {
 			return parkedServer(t, executor.CrashRecord{Crashes: crashes(executor.LeaderLostThreshold, "kube-scheduler", executor.CrashOriginLeaderLost), TrippedAt: tripped()})
+		})},
+		{"server with a refused crash record", built(func(t *testing.T) Row {
+			r := launchdRow(t, RowServer, "launchctl_netd_running.txt", LivenessRunning)
+			err := fmt.Errorf("crashloop.json is a symlink: %w", boundedread.ErrRefused)
+			applyCrashLoop(&r, ClassifyCrashLoop(executor.CrashRecord{}, err, "/var/lib/k3sm/server/crashloop.json", goldenTime, true))
+			return r
 		})},
 		{"server restarting", built(func(t *testing.T) Row {
 			return parkedServer(t, executor.CrashRecord{Crashes: crashes(2, "kube-apiserver", "")})
