@@ -19,6 +19,7 @@ package executor
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -36,11 +37,15 @@ import (
 // processExited. The second result reports a probe that could not run at all.
 func observeProcessState() (map[processObservation]error, error) {
 	// The child blocks on its stdin and exits when that closes, so the probe needs
-	// no permission to signal it.
+	// no permission to signal it. Its stdout reaches end of file when it exits.
 	cmd := exec.Command("/bin/sh", "-c", "read _")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("open the probe child's stdin: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("open the probe child's stdout: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start the probe child: %w", err)
@@ -73,8 +78,14 @@ func observeProcessState() (map[processObservation]error, error) {
 		return false, readErr
 	}
 	_ = stdin.Close()
-	// Running out of polls with every read answered is not a refusal: it is left
-	// to the tests, which then fail on it.
+	if _, err := io.Copy(io.Discard, stdout); err != nil {
+		_ = cmd.Wait() // reap before failing; the copy error is the failure
+		return nil, fmt.Errorf("wait for the probe child to exit: %w", err)
+	}
+	// The kernel closes an exiting process's files shortly before it marks the
+	// process a zombie, so only that remainder is polled for. Running out of polls
+	// with every read answered is not a refusal: it is left to the tests, which
+	// then fail if the exit is never reported to them either.
 	const maxPolls = 30_000
 	for range maxPolls {
 		gone, err := exited()
@@ -85,7 +96,7 @@ func observeProcessState() (map[processObservation]error, error) {
 			refused[readUnreapedExit] = err
 			break
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 	}
 	_ = cmd.Wait() // the status of a read at end of file is not of interest
 	_, refused[readReapedExit] = exited()
