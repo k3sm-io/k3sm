@@ -19,9 +19,12 @@ package status
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"time"
 
+	"k3sm.io/k3sm/internal/boundedread"
+	"k3sm.io/k3sm/internal/termsafe"
 	"k3sm.io/k3sm/pkg/executor"
 )
 
@@ -40,8 +43,11 @@ import (
 // it is already redacted, but a status report is the one output an operator
 // pastes into an issue, and a component name plus a count is what the decision
 // needs. A parked record whose last entry is a PERMANENT bring-up failure does
-// name its fix: that is the entry's Remedy, a fixed string pkg/executor owns
-// (never log text), so the row stays paste-safe and says what to do.
+// name its fix, but the record is a file the service uid can write, so its
+// Remedy field is untrusted data: the row shows it only when it is exactly one
+// of pkg/executor's fixed remedy strings (executor.IsKnownRemedy) and otherwise
+// keeps the generic clear-the-record remedy. The renderer also strips control
+// bytes from every remedy step.
 
 // CrashLoopPosture is what the record says about the server job. Exactly one
 // of the Severity-bearing states is returned; a record that is absent or empty
@@ -59,8 +65,21 @@ const (
 	// nothing until an operator clears the record.
 	PostureParked
 	// PostureUnreadable: the record exists (or may) but this process may not
-	// read it — a plain-user run against the service-owned work dir.
+	// read it — a plain-user run against the service-owned work dir — or it
+	// does not parse, which the daemon and the installer both treat as empty.
 	PostureUnreadable
+	// PostureRefused: something is at the record's path that is not a record
+	// the daemon wrote (a link, a non-regular file, one over the size bound),
+	// or the read failed for a reason other than permission. The installer
+	// fails on the same file: it may stand where a tripped record was.
+	PostureRefused
+)
+
+// crashRecordRefusedDetail and crashRecordRefusedRemedy are the server row's
+// fixed text for PostureRefused; the read error itself goes to the wide view.
+const (
+	crashRecordRefusedDetail = "crash-loop record cannot be read, so whether the server is parked is unknown"
+	crashRecordRefusedRemedy = "sudo k3sm server --clear-crashloop   # removes whatever is at the record's path"
 )
 
 // CrashLoopVerdict is the row-shaped reading of a record.
@@ -72,7 +91,23 @@ type CrashLoopVerdict struct {
 	// an HA server's scheduler or controller-manager that exited on a lost lease,
 	// which restarts the daemon but is not a crash. Empty when there are none.
 	LeaderLost string
+	// Phase names where a slow bring-up streak stands, set only by the two
+	// slow-streak readings: PhaseBackingOff while the daemon waits between slow
+	// attempts, PhaseAttempting while an attempt runs on a live server. Every
+	// other verdict leaves it empty, so a real crash pattern never carries it.
+	Phase string
+	// Until is when the next bring-up attempt may start; set only with
+	// PhaseBackingOff.
+	Until time.Time
 }
+
+// The slow-streak phases. The state word stays "restarting" for both; the phase
+// tells a reader that the daemon is pacing itself on a loaded host rather than
+// failing over and over.
+const (
+	PhaseBackingOff = "backing-off"
+	PhaseAttempting = "attempting"
+)
 
 // restartingFloor is how many crashes inside the window make the row say so.
 // One crash is a fact for the log; two is a pattern worth a WARN before the
@@ -80,14 +115,22 @@ type CrashLoopVerdict struct {
 const restartingFloor = 2
 
 // ClassifyCrashLoop reads a record into a verdict. Pure: the caller passes the
-// record (or the read error) and the clock.
-func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now time.Time) CrashLoopVerdict {
+// record (or the read error), the clock, and server, the server row's state
+// (launchd's, with a running one confirmed in the process table). The record
+// cannot say whether anything acts on it: a stop or kill during a slow streak
+// leaves SlowStreak > 0 with no attempt behind it.
+func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now time.Time, server RowState) CrashLoopVerdict {
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrPermission) {
 			return CrashLoopVerdict{Posture: PostureUnreadable,
 				Detail: "crash-loop record not readable by this user (run as root to read it)"}
 		}
-		return CrashLoopVerdict{Posture: PostureUnreadable,
+		posture := PostureUnreadable
+		var pathErr *fs.PathError
+		if errors.Is(readErr, boundedread.ErrRefused) || errors.As(readErr, &pathErr) {
+			posture = PostureRefused
+		}
+		return CrashLoopVerdict{Posture: posture,
 			Detail: "crash-loop record unreadable: " + errText(readErr)}
 	}
 	lostNote := leaderLostNote(rec, now)
@@ -97,7 +140,7 @@ func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now
 			return CrashLoopVerdict{
 				Posture: PostureParked,
 				Detail: fmt.Sprintf("crash-loop breaker tripped at %s on repeated leader-lease loss: %s lost its leader lease %d times within %s while its etcd, kine and apiserver children were running (lost etcd quorum, an overloaded apiserver or datastore, or a clock jump all do this); the daemon is parked and serves nothing, which also removes it as an etcd voter",
-					rec.TrippedAt.Format(time.RFC3339), last.Component, n, executor.CrashLoopWindow),
+					rec.TrippedAt.Format(time.RFC3339), shownComponent(last), n, executor.CrashLoopWindow),
 				Remedy:     "find why the lease is not renewed: etcd quorum and apiserver health on every server (sudo k3sm status on each), then sudo k3sm server --clear-crashloop   # the parked daemon restarts itself",
 				LeaderLost: lostNote,
 			}
@@ -107,16 +150,20 @@ func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now
 	if rec.Tripped() {
 		n := rec.Recent(*rec.TrippedAt)
 		detail := fmt.Sprintf("crash-loop breaker tripped at %s: %s crashed %d times within %s; the daemon is parked and serves nothing",
-			rec.TrippedAt.Format(time.RFC3339), last.Component, n, executor.CrashLoopWindow)
+			rec.TrippedAt.Format(time.RFC3339), shownComponent(last), n, executor.CrashLoopWindow)
 		if neverCameUp(last) {
 			detail = fmt.Sprintf("crash-loop breaker tripped at %s: the control plane never came up (last: %s), %d failures within %s; the daemon is parked and serves nothing",
-				rec.TrippedAt.Format(time.RFC3339), last.Component, n, executor.CrashLoopWindow)
+				rec.TrippedAt.Format(time.RFC3339), shownComponent(last), n, executor.CrashLoopWindow)
 		}
 		remedy := "sudo k3sm server --clear-crashloop   # after fixing the fault named in " + path + "; the parked daemon restarts itself"
 		if neverCameUp(last) && last.Permanent && last.Remedy != "" {
 			detail = fmt.Sprintf("crash-loop breaker tripped at %s: the control plane never came up (last: %s) with a fault that cannot heal on retry; the daemon is parked and serves nothing",
-				rec.TrippedAt.Format(time.RFC3339), last.Component)
-			remedy = last.Remedy + "; then sudo k3sm server --clear-crashloop   # the parked daemon restarts itself"
+				rec.TrippedAt.Format(time.RFC3339), shownComponent(last))
+			// Only a remedy this binary owns is shown; any other text in the
+			// field keeps the generic remedy above, which names the record.
+			if executor.IsKnownRemedy(last.Remedy) {
+				remedy = last.Remedy + "; then sudo k3sm server --clear-crashloop   # the parked daemon restarts itself"
+			}
 		}
 		return CrashLoopVerdict{
 			Posture:    PostureParked,
@@ -127,10 +174,10 @@ func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now
 	}
 	if n := rec.Recent(now); n >= restartingFloor {
 		detail := fmt.Sprintf("restarted %d times in the last %s (last crash: %s at %s); trips at %d",
-			n, executor.CrashLoopWindow, last.Component, last.At.Format(time.RFC3339), executor.CrashLoopThreshold)
+			n, executor.CrashLoopWindow, shownComponent(last), last.At.Format(time.RFC3339), executor.CrashLoopThreshold)
 		if neverCameUp(last) {
 			detail = fmt.Sprintf("the control plane never came up (last: %s), %d failures in the last %s (latest at %s); trips at %d",
-				last.Component, n, executor.CrashLoopWindow, last.At.Format(time.RFC3339), executor.CrashLoopThreshold)
+				shownComponent(last), n, executor.CrashLoopWindow, last.At.Format(time.RFC3339), executor.CrashLoopThreshold)
 		}
 		return CrashLoopVerdict{
 			Posture:    PostureRestarting,
@@ -144,33 +191,53 @@ func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now
 		return CrashLoopVerdict{
 			Posture: PostureRestarting,
 			Detail: fmt.Sprintf("lost the leader lease %d times in the last %s (last: %s at %s) while the control plane kept running; each loss restarts the daemon and is not a crash; trips at %d",
-				n, executor.CrashLoopWindow, lost.Component, lost.At.Format(time.RFC3339), executor.LeaderLostThreshold),
+				n, executor.CrashLoopWindow, shownComponent(lost), lost.At.Format(time.RFC3339), executor.LeaderLostThreshold),
 			Remedy:     "sudo k3sm status   # on every server: is etcd quorum or the apiserver flapping?",
 			LeaderLost: lostNote,
 		}
 	}
-	if wait, until := rec.BringUpBackoff(now); wait > 0 {
+	if wait, until := rec.BringUpBackoff(now); wait > 0 && restartScheduled(server) {
 		return CrashLoopVerdict{
 			Posture: PostureRestarting,
 			Detail: fmt.Sprintf("bring-up backing off until %s: %d consecutive bring-ups timed out while the host was under pressure; parks at %d",
 				until.Format(time.RFC3339), rec.SlowStreak, executor.BringUpSlowStreakLimit),
 			Remedy:     "uptime; memory_pressure   # what is loading the host?",
 			LeaderLost: lostNote,
+			Phase:      PhaseBackingOff,
+			Until:      until,
 		}
 	}
-	if rec.SlowStreak > 0 {
+	if rec.SlowStreak > 0 && server == StateRunning {
 		// The backoff is over and the next attempt is running (or about to): the
 		// streak is still live until that attempt reaches healthz, so the row
-		// keeps saying so instead of going quiet mid-attempt.
+		// keeps saying so instead of going quiet mid-attempt. Only a running
+		// server has an attempt: a stop or kill mid-streak leaves the count in
+		// the record with nothing behind it, which is quiet.
 		return CrashLoopVerdict{
 			Posture: PostureRestarting,
 			Detail: fmt.Sprintf("bring-up attempt %d in progress: %d consecutive bring-ups timed out while the host was under pressure; parks at %d",
 				rec.SlowStreak+1, rec.SlowStreak, executor.BringUpSlowStreakLimit),
 			Remedy:     "uptime; memory_pressure   # what is loading the host?",
 			LeaderLost: lostNote,
+			Phase:      PhaseAttempting,
 		}
 	}
 	return CrashLoopVerdict{Posture: PostureQuiet, LeaderLost: lostNote}
+}
+
+// restartScheduled reports whether a server in state s will make the next
+// bring-up attempt by itself. The wait between slow attempts runs inside the
+// daemon, and the server job is KeepAlive, so launchd respawns it whenever it is
+// loaded and not running, and the new process waits out what is left. `k3sm
+// stop` disables and unloads the job, which ends that: in a not-loaded or
+// disabled job, or one whose state could not be read, no attempt is known to be
+// coming, whatever time the record implies.
+func restartScheduled(s RowState) bool {
+	switch s {
+	case StateRunning, StateStopped, StateFailed, StateCrashLoop:
+		return true
+	}
+	return false
 }
 
 // lastFailure is the record's most recent crash or bring-up failure — the entry
@@ -206,8 +273,12 @@ func leaderLostNote(rec executor.CrashRecord, now time.Time) string {
 	}
 	lost := lastLeaderLost(rec)
 	return fmt.Sprintf("%d in the last %s (last: %s at %s; not a crash)",
-		n, executor.CrashLoopWindow, lost.Component, lost.At.Format(time.RFC3339))
+		n, executor.CrashLoopWindow, shownComponent(lost), lost.At.Format(time.RFC3339))
 }
+
+// shownComponent is c's component as a human screen may show it
+// (termsafe.Component: a name executor.IsComponentName refuses reads "unknown").
+func shownComponent(c executor.Crash) string { return termsafe.Component(c.Component) }
 
 // neverCameUp reports whether the record's last entry was a BRING-UP failure
 // rather than a crash. The breaker counts two different failures now, and they
@@ -229,7 +300,10 @@ func neverCameUp(last executor.Crash) bool {
 // applyCrashLoop folds the verdict into the server row. A parked daemon is a
 // FAIL whatever launchd says (it is running, and serving nothing); restarting
 // is a WARN on a running row; unreadable is a wide-view note only, never a
-// severity, because "we could not look" is not a finding.
+// severity, because "we could not look" is not a finding. Refused is one: a
+// file the daemon never writes stands where its record belongs, so a row that
+// was OK becomes an unknown-state WARN, and a row that already reports a problem
+// keeps it.
 func applyCrashLoop(row *Row, v CrashLoopVerdict) {
 	if v.LeaderLost != "" {
 		row.Wide["leader-lost"] = v.LeaderLost
@@ -248,6 +322,18 @@ func applyCrashLoop(row *Row, v CrashLoopVerdict) {
 			row.Remedy = v.Remedy
 		}
 		row.Wide["crash-loop"] = "restarting"
+		if v.Phase != "" {
+			row.Wide["crash-loop-phase"] = v.Phase
+		}
+		if v.Phase == PhaseBackingOff && !v.Until.IsZero() {
+			row.Wide["crash-loop-next-attempt"] = v.Until.UTC().Format(time.RFC3339)
+		}
+	case PostureRefused:
+		if row.Severity == SeverityOK {
+			row.State, row.Severity = StateUnknown, SeverityWarn
+			row.Detail, row.Remedy = crashRecordRefusedDetail, crashRecordRefusedRemedy
+		}
+		row.Wide["crash-loop"] = v.Detail
 	case PostureUnreadable:
 		row.Wide["crash-loop"] = v.Detail
 	}
