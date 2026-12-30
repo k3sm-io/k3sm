@@ -138,6 +138,7 @@ func TestStopHonoursItsContextAfterSIGKILL(t *testing.T) {
 	const margin = 4 * time.Second
 
 	t.Run("a component whose reaper never observes the exit does not outlive the budget", func(t *testing.T) {
+		requireProcessStateReadable(t) // processGone below reads it
 		s := NewSupervised(Config{WorkDir: t.TempDir()})
 		// Start order, which is what Stop receives: kine first, apiserver second.
 		// shutdownOrder then stops the apiserver first and kine last, so the

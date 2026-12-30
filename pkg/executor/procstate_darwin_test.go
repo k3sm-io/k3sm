@@ -17,6 +17,7 @@ limitations under the License.
 package executor
 
 import (
+	"os"
 	"os/exec"
 	"runtime"
 	"sync"
@@ -27,6 +28,26 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// requireProcessStateReadable skips t when the kernel does not let this process
+// read process state, as in a sandbox that denies the kern.proc sysctls. There
+// processExited fails safe and reports every child, dead ones included, as
+// running, so a test that needs its verdict on a real process has nothing to test.
+//
+// It reads this test's own pid through procSysctlRaw, the read behind
+// processExited. The own pid is always in the process table, so an empty record is
+// as much a refusal as an error is. A record of an unexpected size is not: that is
+// a defect in the decoding, and the calling test must fail on it.
+func requireProcessStateReadable(t *testing.T) {
+	t.Helper()
+	raw, err := procSysctlRaw(os.Getpid())
+	if err != nil {
+		t.Skipf("process state is not readable here: kern.proc.pid of the test's own pid: %v", err)
+	}
+	if len(raw) == 0 {
+		t.Skip("process state is not readable here: kern.proc.pid of the test's own pid is empty")
+	}
+}
+
 // TestProcessExitedMonotoneAcrossReapSmoke exercises the real kernel as a smoke
 // test; the deterministic claim lives in TestProcessExitedMonotoneAcrossReapSeam.
 // It pins that processExited never flips back to
@@ -34,6 +55,7 @@ import (
 // exited while, and after, the reaper's wait4 removes it from the process table. A
 // verdict built from two kernel reads straddling the reap answered false here.
 func TestProcessExitedMonotoneAcrossReapSmoke(t *testing.T) {
+	requireProcessStateReadable(t)
 	children := 300
 	if testing.Short() {
 		children = 20
