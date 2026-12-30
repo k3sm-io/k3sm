@@ -2675,6 +2675,16 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		r.parkBlockedCreate(pod, t, err)
 		return nil
 	}
+	if old != nil && !old.claimWaiting() && errors.Is(err, runtimed.ErrPodCreateInFlight) {
+		// The create in flight is the one the replaced track is waiting for, and it
+		// decides what becomes of the pod. Dropping the pod here would have that create
+		// find no track and delete the guest it built, and an error would have Virtual
+		// Kubelet write a restartPolicy Never pod Failed while it runs.
+		r.log.Info("CreatePod: another create of the pod is in flight in runtimed; leaving the pod to it",
+			"namespace", pod.Namespace, "name", pod.Name, "uid", id)
+		r.restoreReplacedTrack(id, t, old)
+		return nil
+	}
 	if err != nil {
 		// No guest to compensate for: r.rt is the runtime in process, and its error
 		// returns come before it builds (TestCreateRPCHasNoTransportToLoseAGuest).
@@ -2685,7 +2695,7 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		if old == nil || !r.runtimeHoldsPod(ctx, id) {
 			r.untrackFailedCreate(id, t)
 		}
-		return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, &createRPCError{cause: err})
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
 		// A CONTAINER-class image failure failed the WHOLE create, which is the vm
@@ -2728,29 +2738,31 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		}
 		return fmt.Errorf("runtimed create pod %s/%s rejected: %s (%s)", pod.Namespace, pod.Name, e.GetMessage(), resp.GetFailureReason().String())
 	}
-	if r.createBehindDelete(id, t) {
+	if cause := r.createBehindDelete(id, t); cause != "" {
 		// runtimed registers a pod only when its create finishes, and its DeletePod
 		// answers success for an id it has not registered, so a delete inside this
 		// RPC stopped nothing and the guest is running. The delete has the rest of
 		// the pod: the release and the track are createDone's. Behind a node-side
 		// stop there is no delete yet, and both stay for the one that comes.
-		r.compensateLateCreate(pod, t.lateCreateCause())
+		r.compensateLateCreate(pod, cause)
 		return nil
 	}
 	r.completeCreate(pod, t, resp.GetStatus())
 	return nil
 }
 
-// createBehindDelete reports whether a delete of pod id has begun, which is what a
-// create that has just landed has to answer: quiesce marks the track before the
-// delete's RPC, so unmarked means that RPC is still to come and will reach what the
-// create built. A delete that began on a replacement of t marks only the replacement.
+// createBehindDelete returns what a create that has just landed is behind, or "" when the
+// create is to be adopted. The first it answers is a delete of pod id that has begun:
+// quiesce marks the track before the delete's RPC, so unmarked means that RPC is still to
+// come and will reach what the create built. A delete that began on a replacement of t marks only the replacement.
 // Deleting again when the first delete did reach it is a no-op.
 //
 // A node-side stop (an active deadline's or an eviction's) that has begun or succeeded
 // is answered the same way: it can have reached the runtime before the create had
 // registered anything, and so stopped nothing. Its track stays, with the address and the
 // Failed status, for the pod's own DeletePod (commitParkedCreate, for a parked retry).
+//
+// t is read once (lateCreateCause), for the decision and the cause together.
 //
 // A refusal owed is no delete: the create that landed keeps its guest, and the refusal
 // is withdrawn in the same decision.
@@ -2761,22 +2773,26 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 // is another CreatePod. Its queue keeps its own delete of the pod out of a create
 // (TestPodControllerRunsOneCallPerPodKey, vkadapter), so what reaches this is the
 // orphan reaper's delete, off that queue. A same-name successor is another UID.
-func (r *runtimedRuntime) createBehindDelete(id string, t *podTrack) bool {
+func (r *runtimedRuntime) createBehindDelete(id string, t *podTrack) (cause string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if del := r.deleteOwed[id]; (del != nil && !del.refusal) || trackDeleting(t) || r.deleteInRPC[id] != 0 {
+	cause = t.lateCreateCause()
+	if del := r.deleteOwed[id]; (del != nil && !del.refusal) || cause == causePodDeleted || r.deleteInRPC[id] != 0 {
 		t.landedBehindDelete = true
-		return true
+		if cause == "" {
+			cause = causePodDeleted // on another track of the pod, or on none
+		}
+		return cause
 	}
-	if t.stopFenced() {
-		return true
+	if cause != "" {
+		return cause
 	}
 	if live := r.track[id]; live != nil && trackDeleting(live) {
 		t.landedBehindDelete = true
-		return true
+		return causePodDeleted
 	}
 	r.withdrawRefusalLocked(id, t)
-	return false
+	return ""
 }
 
 // untrackRejectedCreate forgets a pod runtimed refused to create at the pod
