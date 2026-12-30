@@ -10,6 +10,14 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Fixed
+
+- A sharded `MLXModel` whose rank Pod the scheduler cannot place no longer reads as a plain `Pending`
+  with nothing to say why. After 30 seconds its `Ready` condition carries the reason
+  `RankUnschedulable`, naming the rank and quoting the scheduler's message, unless another rank
+  already has a reason of its own, such as crashing, failing an image pull, or downloading, which
+  keeps that reason. No rank Pod is deleted or re-placed for it, and `ShardsPlaced` stays `True`.
+
 ## v0.3.1 — 2026-12-15
 
 The first published v0.3 release. v0.3.0 was tagged but never published: release signing could
