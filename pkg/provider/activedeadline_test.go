@@ -19,6 +19,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -513,8 +514,8 @@ func (h *heldStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePo
 }
 
 // TestResyncNotBlockedByDeadlineStop pins the deadline stop off the tick: a
-// stop held open in the runtime does not hold the resync, the held pod already
-// reads Failed/DeadlineExceeded, a second due pod is stopped meanwhile, an
+// stop held open in the runtime does not hold the resync, the held pod does not
+// read Failed before its stop succeeds, a second due pod is stopped meanwhile, an
 // unrelated pod's status is still published, each failed pod gets one Event, and
 // shutdown waits for the stop still in flight.
 func TestResyncNotBlockedByDeadlineStop(t *testing.T) {
@@ -584,8 +585,8 @@ func TestResyncNotBlockedByDeadlineStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPodStatus A: %v", err)
 	}
-	if st.Phase != corev1.PodFailed || st.Reason != reasonDeadlineExceeded {
-		t.Fatalf("A status = %s/%s while its stop is held, want Failed/%s", st.Phase, st.Reason, reasonDeadlineExceeded)
+	if st.Phase == corev1.PodFailed || st.Reason == reasonDeadlineExceeded {
+		t.Fatalf("A status = %s/%s while its stop is held, want not Failed until the stop succeeds", st.Phase, st.Reason)
 	}
 	waitBounded(t, "pod B's stop while A's is held", func() bool {
 		f.mu.Lock()
@@ -836,6 +837,888 @@ func TestActiveDeadlineLeavesAFinishedPodAlone(t *testing.T) {
 			}
 			if st.Phase != c.want || st.Reason == reasonDeadlineExceeded {
 				t.Errorf("status = %s/%s, want %s, not %s", st.Phase, st.Reason, c.want, reasonDeadlineExceeded)
+			}
+		})
+	}
+}
+
+// deadlineStopHarness is a provider over rt with a fake clock, a recorder, and a
+// log of every status the resync published for one pod.
+type deadlineStopHarness struct {
+	r   *runtimedRuntime
+	clk *testclock.FakeClock
+	rec *record.FakeRecorder
+	pod *corev1.Pod
+
+	mu        sync.Mutex
+	published []corev1.PodStatus
+}
+
+func newDeadlineStopHarness(t *testing.T, rt runtimev1.RuntimeServer, name string) *deadlineStopHarness {
+	t.Helper()
+	deadline := int64(60)
+	pod := pullPod(name)
+	pod.Spec.ActiveDeadlineSeconds = &deadline
+	h := &deadlineStopHarness{rec: record.NewFakeRecorder(64), pod: pod}
+	h.r = newRuntimedWith(rt, RuntimedConfig{
+		NodeName: "n",
+		NodeIP:   testNodeIP,
+		Root:     t.TempDir(), PodLogsDir: t.TempDir(),
+		Recorder: h.rec,
+		Network:  NewPodNetAdapter(newFakeIPAM(t, "100.64.0.0/24"), testNodeIP, nil),
+	}, nil, nil)
+	h.clk = testclock.NewFakeClock(time.Now())
+	h.r.clk = h.clk
+	h.r.notify = func(p *corev1.Pod) {
+		if p.Name != name {
+			return
+		}
+		h.mu.Lock()
+		h.published = append(h.published, *p.Status.DeepCopy())
+		h.mu.Unlock()
+	}
+	if err := h.r.CreatePod(context.Background(), pod); err != nil {
+		t.Fatalf("CreatePod: %v", err)
+	}
+	return h
+}
+
+// failedPublications counts the published statuses that report the pod Failed.
+func (h *deadlineStopHarness) failedPublications() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, st := range h.published {
+		if st.Phase == corev1.PodFailed {
+			n++
+		}
+	}
+	return n
+}
+
+// assertNotFailed checks every status surface (GetPodStatus, GetPods, the
+// resync's publications) reports the pod as anything but Failed.
+func (h *deadlineStopHarness) assertNotFailed(t *testing.T, when string) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := h.r.GetPodStatus(ctx, h.pod.Namespace, h.pod.Name)
+	if err != nil {
+		t.Fatalf("GetPodStatus %s: %v", when, err)
+	}
+	if st.Phase == corev1.PodFailed || st.Reason == reasonDeadlineExceeded {
+		t.Errorf("GetPodStatus %s = %s/%s, want not Failed", when, st.Phase, st.Reason)
+	}
+	pods, err := h.r.GetPods(ctx)
+	if err != nil {
+		t.Fatalf("GetPods %s: %v", when, err)
+	}
+	for _, p := range pods {
+		if p.Name == h.pod.Name && (p.Status.Phase == corev1.PodFailed || p.Status.Reason == reasonDeadlineExceeded) {
+			t.Errorf("GetPods %s = %s/%s, want not Failed", when, p.Status.Phase, p.Status.Reason)
+		}
+	}
+	if n := h.failedPublications(); n != 0 {
+		t.Errorf("Failed publications %s = %d, want 0", when, n)
+	}
+}
+
+// assertDeadlineFailed checks the pod reads Failed/DeadlineExceeded with exactly
+// one Warning Event over the whole test.
+func (h *deadlineStopHarness) assertDeadlineFailed(t *testing.T, events []string) {
+	t.Helper()
+	st, err := h.r.GetPodStatus(context.Background(), h.pod.Namespace, h.pod.Name)
+	if err != nil {
+		t.Fatalf("GetPodStatus: %v", err)
+	}
+	if st.Phase != corev1.PodFailed || st.Reason != reasonDeadlineExceeded {
+		t.Errorf("status after the stop = %s/%s, want Failed/%s", st.Phase, st.Reason, reasonDeadlineExceeded)
+	}
+	if n := countEvents(events, "Warning "+reasonDeadlineExceeded); n != 1 {
+		t.Errorf("Warning DeadlineExceeded events = %d (%v), want 1", n, events)
+	}
+}
+
+// TestDeadlineStopFailureNeverPublishesFailedThenRunning pins the two-stage
+// deadline mark: a pod past its deadline reads Failed/DeadlineExceeded only once
+// its runtime stop has succeeded. While the stop is held no status surface says
+// Failed and a later tick starts no second stop; a stop that fails publishes
+// nothing, so no reader ever sees Failed and then Running again, and the next
+// tick retries it.
+func TestDeadlineStopFailureNeverPublishesFailedThenRunning(t *testing.T) {
+	t.Run("a held stop", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFakeRuntimeServer()
+		hs := &heldStopRuntime{fakeRuntimeServer: f, hold: make(chan struct{}), entered: make(chan struct{})}
+		h := newDeadlineStopHarness(t, hs, "deadline-held")
+		hs.holdID = string(h.pod.UID)
+		var released atomic.Bool
+		release := func() {
+			if released.CompareAndSwap(false, true) {
+				close(hs.hold)
+			}
+		}
+		t.Cleanup(h.r.shutdown)
+		t.Cleanup(release)
+		var events []string
+		events = append(events, recordedEvents(h.rec.Events)...)
+
+		h.clk.Step(20 * time.Minute)
+		h.r.resync(ctx)
+		select {
+		case <-hs.entered:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the deadline stop never reached the runtime")
+		}
+		h.assertNotFailed(t, "while the stop is held")
+
+		h.clk.Step(10 * time.Second)
+		h.r.resync(ctx)
+		h.assertNotFailed(t, "on a second tick while the stop is held")
+
+		release()
+		waitDeadlineStops(h.r)
+		if n := f.deleteCount(); n != 1 {
+			t.Errorf("runtime DeletePod calls = %d, want 1: a tick during the stop started a second one", n)
+		}
+		events = append(events, recordedEvents(h.rec.Events)...)
+		h.assertDeadlineFailed(t, events)
+	})
+
+	t.Run("a stop that fails once", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFakeRuntimeServer()
+		f.deleteFIFO = append(f.deleteFIFO, status.Error(codes.Unavailable, "runtime unavailable"))
+		// The failing stop is held inside the RPC, so the tick's own publication
+		// runs while it is in flight; the closed channel holds no later call.
+		hold := make(chan struct{})
+		f.deleteHold = hold
+		var released atomic.Bool
+		release := func() {
+			if released.CompareAndSwap(false, true) {
+				close(hold)
+			}
+		}
+		h := newDeadlineStopHarness(t, f, "deadline-fails-once")
+		t.Cleanup(h.r.shutdown)
+		t.Cleanup(release)
+		var events []string
+		events = append(events, recordedEvents(h.rec.Events)...)
+
+		h.clk.Step(20 * time.Minute)
+		h.r.resync(ctx)
+		waitBounded(t, "the deadline stop to reach the runtime", func() bool { return f.deleteCount() == 1 })
+		h.assertNotFailed(t, "while the failing stop is in flight")
+		release()
+		waitDeadlineStops(h.r)
+		h.assertNotFailed(t, "after the stop failed")
+		events = append(events, recordedEvents(h.rec.Events)...)
+		if n := countEvents(events, reasonDeadlineExceeded); n != 0 {
+			t.Errorf("DeadlineExceeded events after the failed stop = %d, want 0", n)
+		}
+
+		h.clk.Step(10 * time.Second)
+		h.r.resync(ctx)
+		waitDeadlineStops(h.r)
+		if n := f.deleteCount(); n != 2 {
+			t.Errorf("runtime DeletePod calls = %d, want 2: the next tick retries the failed stop", n)
+		}
+		events = append(events, recordedEvents(h.rec.Events)...)
+		h.assertDeadlineFailed(t, events)
+	})
+}
+
+// TestDeadlineStopFencesThePodWhileItRuns pins the fences of a deadline stop in
+// flight: while the runtime stop is held the pod reads live (not Failed), yet a
+// repeat CreatePod starts no second runtime create, an UpdatePod makes no runtime
+// update, a container exit the teardown produces schedules no restart of a
+// restartPolicy Always pod, and the pod is not an eviction candidate.
+func TestDeadlineStopFencesThePodWhileItRuns(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeRuntimeServer()
+	hs := &heldStopRuntime{fakeRuntimeServer: f, hold: make(chan struct{}), entered: make(chan struct{})}
+	h := newDeadlineStopHarness(t, hs, "deadline-fenced")
+	id := string(h.pod.UID)
+	hs.holdID = id
+	var released atomic.Bool
+	release := func() {
+		if released.CompareAndSwap(false, true) {
+			close(hs.hold)
+		}
+	}
+	t.Cleanup(h.r.shutdown)
+	t.Cleanup(release)
+	tr := h.r.trackByID(id)
+	if tr == nil {
+		t.Fatal("pod not tracked after CreatePod")
+	}
+	if h.pod.Spec.RestartPolicy != corev1.RestartPolicyAlways {
+		t.Fatalf("restartPolicy = %s, want Always", h.pod.Spec.RestartPolicy)
+	}
+
+	h.clk.Step(20 * time.Minute)
+	h.r.resync(ctx)
+	select {
+	case <-hs.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the deadline stop never reached the runtime")
+	}
+	h.assertNotFailed(t, "while the stop is held")
+
+	creates := f.createCount()
+	if err := h.r.CreatePod(ctx, h.pod.DeepCopy()); err != nil {
+		t.Fatalf("repeat CreatePod: %v", err)
+	}
+	if n := f.createCount(); n != creates {
+		t.Errorf("runtime CreatePod calls = %d, want %d: a repeat create during the stop started a second one", n, creates)
+	}
+
+	updated := h.pod.DeepCopy()
+	updated.Labels = map[string]string{"edited": "true"}
+	if err := h.r.UpdatePod(ctx, updated); err != nil {
+		t.Errorf("UpdatePod: %v (a runtime update was attempted for a pod being stopped)", err)
+	}
+	if n := f.updateCount(); n != 0 {
+		t.Errorf("runtime UpdatePod calls = %d, want 0: a pod being stopped was updated", n)
+	}
+
+	h.r.buildStatus(h.pod.DeepCopy(), tr, exitStatus(id, 143, "Error", 0, h.clk.Now()), nil)
+	if restartScheduled(tr, "c0") {
+		t.Error("an exit observed during the deadline stop scheduled a restart")
+	}
+
+	for _, c := range h.r.evictionCandidates(ctx) {
+		if c.pod.UID == h.pod.UID {
+			t.Error("a pod whose deadline stop is in flight is an eviction candidate")
+		}
+	}
+
+	release()
+	waitDeadlineStops(h.r)
+	if n := f.deleteCount(); n != 1 {
+		t.Errorf("runtime DeletePod calls = %d, want 1", n)
+	}
+	if got, _ := f.restartState(); got != 0 {
+		t.Errorf("RestartContainer calls = %d, want 0", got)
+	}
+	if st := tr.evictedStatus(); st == nil || st.Reason != reasonDeadlineExceeded {
+		t.Errorf("track status = %v, want Failed/%s once the stop succeeded", st, reasonDeadlineExceeded)
+	}
+}
+
+// TestDeadlineStopKeepsTheLastLiveStatusWhileTheRuntimeForgetsThePod pins the
+// status of a pod whose deadline stop is in flight once the runtime has
+// forgotten it: the runtime drops the pod as its DeletePod begins (the base
+// fake deletes its record before waiting on deleteHold), and the pod must go on
+// reading its last live status (Running, no container Waiting) on every
+// surface, never the synthesized creating status (Pending, ContainerCreating),
+// until the stop succeeds and it reads Failed/DeadlineExceeded.
+func TestDeadlineStopKeepsTheLastLiveStatusWhileTheRuntimeForgetsThePod(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeRuntimeServer()
+	hold := make(chan struct{})
+	f.deleteHold = hold
+	var released atomic.Bool
+	release := func() {
+		if released.CompareAndSwap(false, true) {
+			close(hold)
+		}
+	}
+	h := newDeadlineStopHarness(t, f, "deadline-forgotten")
+	t.Cleanup(h.r.shutdown)
+	t.Cleanup(release)
+	var events []string
+	events = append(events, recordedEvents(h.rec.Events)...)
+
+	assertLive := func(t *testing.T, surface string, st corev1.PodStatus) {
+		t.Helper()
+		if st.Phase != corev1.PodRunning {
+			t.Errorf("%s phase = %s, want %s", surface, st.Phase, corev1.PodRunning)
+		}
+		for _, cs := range st.ContainerStatuses {
+			if cs.State.Waiting != nil {
+				t.Errorf("%s container %s Waiting (%s), want not Waiting", surface, cs.Name, cs.State.Waiting.Reason)
+			}
+		}
+	}
+	st, err := h.r.GetPodStatus(ctx, h.pod.Namespace, h.pod.Name)
+	if err != nil {
+		t.Fatalf("GetPodStatus before the deadline: %v", err)
+	}
+	assertLive(t, "GetPodStatus before the deadline", *st)
+
+	h.mu.Lock()
+	h.published = nil
+	h.mu.Unlock()
+	h.clk.Step(20 * time.Minute)
+	h.r.resync(ctx)
+	waitBounded(t, "the deadline stop to reach the runtime", func() bool { return f.deleteCount() == 1 })
+	f.mu.Lock()
+	_, known := f.created[string(h.pod.UID)]
+	f.mu.Unlock()
+	if known {
+		t.Fatal("the fake runtime still knows the pod inside its held DeletePod")
+	}
+
+	// A second tick while the stop is held publishes from the runtime's NotFound.
+	h.clk.Step(10 * time.Second)
+	h.r.resync(ctx)
+	st, err = h.r.GetPodStatus(ctx, h.pod.Namespace, h.pod.Name)
+	if err != nil {
+		t.Fatalf("GetPodStatus while the stop is held: %v", err)
+	}
+	assertLive(t, "GetPodStatus while the stop is held", *st)
+	pods, err := h.r.GetPods(ctx)
+	if err != nil {
+		t.Fatalf("GetPods while the stop is held: %v", err)
+	}
+	for _, p := range pods {
+		if p.Name == h.pod.Name {
+			assertLive(t, "GetPods while the stop is held", p.Status)
+		}
+	}
+	h.mu.Lock()
+	published := append([]corev1.PodStatus(nil), h.published...)
+	h.mu.Unlock()
+	if len(published) == 0 {
+		t.Fatal("no status published while the stop is held")
+	}
+	for i, p := range published {
+		assertLive(t, fmt.Sprintf("publication %d while the stop is held", i), p)
+	}
+
+	release()
+	waitDeadlineStops(h.r)
+	events = append(events, recordedEvents(h.rec.Events)...)
+	h.assertDeadlineFailed(t, events)
+}
+
+// hungStopRuntime hangs the first runtime stop of one pod id until its context
+// is done and then returns the context's error, as a wedged runtime would; it
+// records each stop's grace. Later stops reach the fake runtime.
+type hungStopRuntime struct {
+	*fakeRuntimeServer
+	hangID  string
+	entered chan struct{}
+
+	mu     sync.Mutex
+	hung   bool
+	graces []int64
+}
+
+func (h *hungStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
+	h.mu.Lock()
+	h.graces = append(h.graces, req.GetGracePeriodSeconds())
+	hang := req.GetPodId() == h.hangID && !h.hung
+	if hang {
+		h.hung = true
+	}
+	h.mu.Unlock()
+	if hang {
+		close(h.entered)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return h.fakeRuntimeServer.DeletePod(ctx, req)
+}
+
+func (h *hungStopRuntime) stopGraces() []int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]int64(nil), h.graces...)
+}
+
+// TestDeadlineStopTimesOutAndIsRetried pins the bound on one deadline stop: a
+// runtime stop that hangs returns once the pod's grace plus deadlineStopSlack
+// has passed, the pod's stopping mark (and with it its fence) is released, no
+// surface reads Failed, and the next tick starts a second stop.
+func TestDeadlineStopTimesOutAndIsRetried(t *testing.T) {
+	saved := deadlineStopSlack
+	deadlineStopSlack = 100 * time.Millisecond
+	t.Cleanup(func() { deadlineStopSlack = saved })
+
+	ctx := context.Background()
+	f := newFakeRuntimeServer()
+	hs := &hungStopRuntime{fakeRuntimeServer: f, entered: make(chan struct{})}
+	h := newDeadlineStopHarness(t, hs, "deadline-hung")
+	id := string(h.pod.UID)
+	hs.hangID = id
+	t.Cleanup(h.r.shutdown)
+	tr := h.r.trackByID(id)
+	if tr == nil {
+		t.Fatal("pod not tracked after CreatePod")
+	}
+	grace := int64(1)
+	h.r.mu.Lock()
+	tr.pod.Spec.TerminationGracePeriodSeconds = &grace
+	h.r.mu.Unlock()
+	bound := time.Duration(floorGrace(grace))*time.Second + deadlineStopSlack
+
+	began := time.Now()
+	h.clk.Step(20 * time.Minute)
+	h.r.resync(ctx)
+	select {
+	case <-hs.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the deadline stop never reached the runtime")
+	}
+	if !tr.isStopping() {
+		t.Error("the pod is not stopping while its stop hangs")
+	}
+	stopped := make(chan struct{})
+	go func() {
+		waitDeadlineStops(h.r)
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(bound + 10*time.Second):
+		t.Fatalf("the hung deadline stop did not return within %v: it fences the pod until shutdown", bound+10*time.Second)
+	}
+	if elapsed := time.Since(began); elapsed < bound {
+		t.Errorf("the stop returned after %v, before its bound %v", elapsed, bound)
+	}
+	if tr.isStopping() {
+		t.Error("the pod is still stopping after its stop timed out")
+	}
+	h.assertNotFailed(t, "after the stop timed out")
+	if events := recordedEvents(h.rec.Events); countEvents(events, reasonDeadlineExceeded) != 0 {
+		t.Errorf("DeadlineExceeded events after the timed-out stop = %v, want none", events)
+	}
+
+	h.clk.Step(10 * time.Second)
+	h.r.resync(ctx)
+	waitDeadlineStops(h.r)
+	if got := hs.stopGraces(); len(got) != 2 || got[0] != floorGrace(grace) || got[1] != floorGrace(grace) {
+		t.Errorf("runtime stop graces = %v, want two stops of %d s: the next tick retries the timed-out stop", got, floorGrace(grace))
+	}
+}
+
+// forgettingStopRuntime fails the first runtime stop of one pod id after
+// forgetting the pod, as runtimed does: the daemon drops the pod as its
+// DeletePod begins, so the pod reads NotFound even though the stop then
+// failed. With hang the stop hangs until its context is done (the per-stop
+// timeout); otherwise it returns Unavailable. With keep the stop fails before
+// the runtime forgets the pod, which it then still knows. Later stops reach the
+// fake runtime, which answers a stop of a forgotten pod with success.
+type forgettingStopRuntime struct {
+	*fakeRuntimeServer
+	failID string
+	hang   bool
+	keep   bool
+
+	mu     sync.Mutex
+	failed bool
+	stops  int
+}
+
+func (f *forgettingStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
+	f.mu.Lock()
+	f.stops++
+	fail := req.GetPodId() == f.failID && !f.failed
+	if fail {
+		f.failed = true
+	}
+	f.mu.Unlock()
+	if !fail {
+		return f.fakeRuntimeServer.DeletePod(ctx, req)
+	}
+	if !f.keep {
+		f.fakeRuntimeServer.mu.Lock()
+		delete(f.fakeRuntimeServer.created, req.GetPodId())
+		f.fakeRuntimeServer.mu.Unlock()
+	}
+	if f.hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return nil, status.Error(codes.Unavailable, "runtime unavailable")
+}
+
+func (f *forgettingStopRuntime) stopCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stops
+}
+
+// TestFailedDeadlineStopKeepsTheLiveStatusUntilTheRetry pins the status of a
+// pod whose deadline stop failed after the runtime had already forgotten it:
+// between the failure and the next tick's retry every surface (GetPodStatus,
+// GetPods, a tick's publication) goes on reading the pod's last live status,
+// Running with no container Waiting, never the synthesized creating status;
+// and the Failed/DeadlineExceeded status the retry publishes is built from
+// that live status, so no container in it is Waiting and each carries the
+// start time it was running from.
+func TestFailedDeadlineStopKeepsTheLiveStatusUntilTheRetry(t *testing.T) {
+	saved := deadlineStopSlack
+	deadlineStopSlack = 100 * time.Millisecond
+	t.Cleanup(func() { deadlineStopSlack = saved })
+
+	for _, c := range []struct {
+		name string
+		hang bool
+	}{
+		{name: "the stop fails Unavailable"},
+		{name: "the stop hangs until its timeout", hang: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			fs := &forgettingStopRuntime{fakeRuntimeServer: newFakeRuntimeServer(), hang: c.hang}
+			h := newDeadlineStopHarness(t, fs, "deadline-forgotten-failed")
+			id := string(h.pod.UID)
+			fs.failID = id
+			t.Cleanup(h.r.shutdown)
+			tr := h.r.trackByID(id)
+			if tr == nil {
+				t.Fatal("pod not tracked after CreatePod")
+			}
+			grace := int64(1)
+			h.r.mu.Lock()
+			tr.pod.Spec.TerminationGracePeriodSeconds = &grace
+			h.r.mu.Unlock()
+
+			noWaiting := func(t *testing.T, surface string, st corev1.PodStatus) {
+				t.Helper()
+				for _, cs := range st.ContainerStatuses {
+					if cs.State.Waiting != nil {
+						t.Errorf("%s container %s Waiting (%s), want not Waiting", surface, cs.Name, cs.State.Waiting.Reason)
+					}
+				}
+			}
+			assertLive := func(t *testing.T, surface string, st corev1.PodStatus) {
+				t.Helper()
+				if st.Phase != corev1.PodRunning {
+					t.Errorf("%s phase = %s, want %s", surface, st.Phase, corev1.PodRunning)
+				}
+				noWaiting(t, surface, st)
+			}
+			st, err := h.r.GetPodStatus(ctx, h.pod.Namespace, h.pod.Name)
+			if err != nil {
+				t.Fatalf("GetPodStatus before the deadline: %v", err)
+			}
+			assertLive(t, "GetPodStatus before the deadline", *st)
+
+			// The first tick starts the stop; the runtime forgets the pod and the
+			// stop fails (or times out). Nothing is Failed yet.
+			h.clk.Step(20 * time.Minute)
+			h.r.resync(ctx)
+			waitDeadlineStops(h.r)
+			if n := fs.stopCount(); n != 1 {
+				t.Fatalf("runtime stops after the first tick = %d, want 1", n)
+			}
+			if tr.isStopping() {
+				t.Fatal("the pod is still stopping after its stop failed: the fence was not released")
+			}
+			fs.fakeRuntimeServer.mu.Lock()
+			_, known := fs.fakeRuntimeServer.created[id]
+			fs.fakeRuntimeServer.mu.Unlock()
+			if known {
+				t.Fatal("the fake runtime still knows the pod after its failed stop")
+			}
+
+			// Between the failure and the retry.
+			st, err = h.r.GetPodStatus(ctx, h.pod.Namespace, h.pod.Name)
+			if err != nil {
+				t.Fatalf("GetPodStatus after the failed stop: %v", err)
+			}
+			assertLive(t, "GetPodStatus after the failed stop", *st)
+			pods, err := h.r.GetPods(ctx)
+			if err != nil {
+				t.Fatalf("GetPods after the failed stop: %v", err)
+			}
+			for _, p := range pods {
+				if p.Name == h.pod.Name {
+					assertLive(t, "GetPods after the failed stop", p.Status)
+				}
+			}
+			// A tick that publishes without retrying: the tracked spec's deadline
+			// is lifted for this one tick (the pointer is swapped, as UpdatePod
+			// does, and restored after).
+			h.mu.Lock()
+			h.published = nil
+			h.mu.Unlock()
+			h.r.mu.Lock()
+			withDeadline := tr.pod
+			lifted := withDeadline.DeepCopy()
+			lifted.Spec.ActiveDeadlineSeconds = nil
+			tr.pod = lifted
+			h.r.mu.Unlock()
+			h.r.resync(ctx)
+			h.r.mu.Lock()
+			tr.pod = withDeadline
+			h.r.mu.Unlock()
+			if n := fs.stopCount(); n != 1 {
+				t.Fatalf("runtime stops after the publishing tick = %d, want 1", n)
+			}
+			h.mu.Lock()
+			published := append([]corev1.PodStatus(nil), h.published...)
+			h.published = nil
+			h.mu.Unlock()
+			if len(published) == 0 {
+				t.Fatal("no status published between the failure and the retry")
+			}
+			for i, p := range published {
+				assertLive(t, fmt.Sprintf("publication %d after the failed stop", i), p)
+			}
+
+			// The retry.
+			h.clk.Step(10 * time.Second)
+			h.r.resync(ctx)
+			waitDeadlineStops(h.r)
+			if n := fs.stopCount(); n != 2 {
+				t.Errorf("runtime stops after the retry tick = %d, want 2", n)
+			}
+			h.r.resync(ctx)
+			st, err = h.r.GetPodStatus(ctx, h.pod.Namespace, h.pod.Name)
+			if err != nil {
+				t.Fatalf("GetPodStatus after the retry: %v", err)
+			}
+			if st.Phase != corev1.PodFailed || st.Reason != reasonDeadlineExceeded {
+				t.Fatalf("status after the retry = %s/%s, want Failed/%s", st.Phase, st.Reason, reasonDeadlineExceeded)
+			}
+			h.mu.Lock()
+			published = append([]corev1.PodStatus(nil), h.published...)
+			h.mu.Unlock()
+			failed := 0
+			for i, p := range append(published, *st) {
+				surface := fmt.Sprintf("publication %d from the retry", i)
+				if i == len(published) {
+					surface = "GetPodStatus after the retry"
+				}
+				if p.Phase != corev1.PodFailed {
+					assertLive(t, surface, p)
+					continue
+				}
+				failed++
+				noWaiting(t, surface, p)
+				for _, cs := range p.ContainerStatuses {
+					if term := cs.State.Terminated; term != nil && term.StartedAt.IsZero() {
+						t.Errorf("%s container %s terminated with no start time: built from a not-running status", surface, cs.Name)
+					}
+				}
+			}
+			if failed == 0 {
+				t.Error("the retry published no Failed status")
+			}
+		})
+	}
+}
+
+// heldReadKey marks the context of the one status read a heldReadRuntime holds.
+type heldReadKey struct{}
+
+// heldReadRuntime holds the runtime GetPodStatus whose context carries
+// heldReadKey after the runtime has answered it: the answer is fixed when the
+// read arrives, entered is closed, and the read returns once release is
+// closed. Other reads, and stops, go to the forgettingStopRuntime.
+type heldReadRuntime struct {
+	*forgettingStopRuntime
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h *heldReadRuntime) GetPodStatus(ctx context.Context, req *runtimev1.GetPodStatusRequest) (*runtimev1.GetPodStatusResponse, error) {
+	resp, err := h.forgettingStopRuntime.GetPodStatus(ctx, req)
+	if ctx.Value(heldReadKey{}) != nil {
+		close(h.entered)
+		<-h.release
+	}
+	return resp, err
+}
+
+// liveStatusReaders are the two status surfaces that read the runtime and drop
+// a failed stop's live status on a successful read (observedLive).
+var liveStatusReaders = []struct {
+	name string
+	read func(ctx context.Context, h *deadlineStopHarness) (corev1.PodStatus, error)
+}{
+	{name: "GetPodStatus", read: func(ctx context.Context, h *deadlineStopHarness) (corev1.PodStatus, error) {
+		st, err := h.r.GetPodStatus(ctx, h.pod.Namespace, h.pod.Name)
+		if err != nil {
+			return corev1.PodStatus{}, err
+		}
+		return *st, nil
+	}},
+	{name: "GetPods", read: func(ctx context.Context, h *deadlineStopHarness) (corev1.PodStatus, error) {
+		pods, err := h.r.GetPods(ctx)
+		if err != nil {
+			return corev1.PodStatus{}, err
+		}
+		for _, p := range pods {
+			if p.Name == h.pod.Name {
+				return p.Status, nil
+			}
+		}
+		return corev1.PodStatus{}, fmt.Errorf("pod %s not listed", h.pod.Name)
+	}},
+}
+
+// assertRunningNotWaiting checks st is Running with no container Waiting: the
+// pod's live status, not the synthesized creating one.
+func assertRunningNotWaiting(t *testing.T, surface string, st corev1.PodStatus) {
+	t.Helper()
+	if st.Phase != corev1.PodRunning {
+		t.Errorf("%s phase = %s, want %s", surface, st.Phase, corev1.PodRunning)
+	}
+	for _, cs := range st.ContainerStatuses {
+		if cs.State.Waiting != nil {
+			t.Errorf("%s container %s Waiting (%s), want not Waiting", surface, cs.Name, cs.State.Waiting.Reason)
+		}
+	}
+}
+
+// failOneDeadlineStop runs the tick that starts h's pod's deadline stop, which
+// fs fails, and checks the stop is over and its live status kept.
+func failOneDeadlineStop(t *testing.T, h *deadlineStopHarness, fs *forgettingStopRuntime, tr *podTrack) {
+	t.Helper()
+	h.clk.Step(20 * time.Minute)
+	h.r.resync(context.Background())
+	waitDeadlineStops(h.r)
+	if n := fs.stopCount(); n != 1 {
+		t.Fatalf("runtime stops after the tick = %d, want 1", n)
+	}
+	if tr.isStopping() {
+		t.Fatal("the pod is still stopping after its stop failed")
+	}
+	if tr.stoppingStatus() == nil {
+		t.Fatal("the failed stop did not keep the pod's live status")
+	}
+}
+
+// TestFailedDeadlineStopOfAKnownPodDropsTheLiveStatusOnTheNextRead pins
+// observedLive for a stop that failed before the runtime forgot the pod: the
+// next successful runtime read, on either surface, drops the kept live status,
+// and the pod then reads the runtime's own live status.
+func TestFailedDeadlineStopOfAKnownPodDropsTheLiveStatusOnTheNextRead(t *testing.T) {
+	for _, reader := range liveStatusReaders {
+		t.Run(reader.name, func(t *testing.T) {
+			ctx := context.Background()
+			fs := &forgettingStopRuntime{fakeRuntimeServer: newFakeRuntimeServer(), keep: true}
+			h := newDeadlineStopHarness(t, fs, "deadline-known-failed")
+			id := string(h.pod.UID)
+			fs.failID = id
+			t.Cleanup(h.r.shutdown)
+			tr := h.r.trackByID(id)
+			if tr == nil {
+				t.Fatal("pod not tracked after CreatePod")
+			}
+			failOneDeadlineStop(t, h, fs, tr)
+			fs.fakeRuntimeServer.mu.Lock()
+			_, known := fs.fakeRuntimeServer.created[id]
+			fs.fakeRuntimeServer.mu.Unlock()
+			if !known {
+				t.Fatal("the fake runtime forgot the pod: the stop was to fail before that")
+			}
+
+			st, err := reader.read(ctx, h)
+			if err != nil {
+				t.Fatalf("%s after the failed stop: %v", reader.name, err)
+			}
+			if tr.stoppingStatus() != nil {
+				t.Errorf("%s read the pod from the runtime but kept the failed stop's live status", reader.name)
+			}
+			assertRunningNotWaiting(t, reader.name+" after the failed stop", st)
+		})
+	}
+}
+
+// TestReadIssuedBeforeAFailedDeadlineStopKeepsTheLiveStatus pins the stop
+// epoch: a runtime read issued before a deadline stop began, which the runtime
+// answers with the pod still known but which completes only after the stop
+// failed (and the runtime forgot the pod), does not drop the failed stop's
+// live status, so the next read, which the runtime answers NotFound, still
+// reports the pod Running and not as being created.
+func TestReadIssuedBeforeAFailedDeadlineStopKeepsTheLiveStatus(t *testing.T) {
+	for _, reader := range liveStatusReaders {
+		t.Run(reader.name, func(t *testing.T) {
+			ctx := context.Background()
+			hr := &heldReadRuntime{
+				forgettingStopRuntime: &forgettingStopRuntime{fakeRuntimeServer: newFakeRuntimeServer()},
+				entered:               make(chan struct{}),
+				release:               make(chan struct{}),
+			}
+			h := newDeadlineStopHarness(t, hr, "deadline-late-read")
+			id := string(h.pod.UID)
+			hr.failID = id
+			t.Cleanup(h.r.shutdown)
+			var released atomic.Bool
+			release := func() {
+				if released.CompareAndSwap(false, true) {
+					close(hr.release)
+				}
+			}
+			t.Cleanup(release)
+			tr := h.r.trackByID(id)
+			if tr == nil {
+				t.Fatal("pod not tracked after CreatePod")
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := reader.read(context.WithValue(ctx, heldReadKey{}, true), h)
+				done <- err
+			}()
+			select {
+			case <-hr.entered:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the held read never reached the runtime")
+			}
+			failOneDeadlineStop(t, h, hr.forgettingStopRuntime, tr)
+
+			release()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("the held %s: %v", reader.name, err)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("the held read never returned")
+			}
+			if tr.stoppingStatus() == nil {
+				t.Errorf("the %s issued before the stop dropped the failed stop's live status", reader.name)
+			}
+			st, err := reader.read(ctx, h)
+			if err != nil {
+				t.Fatalf("%s after the late read: %v", reader.name, err)
+			}
+			assertRunningNotWaiting(t, reader.name+" after the late read", st)
+		})
+	}
+}
+
+// TestFailedDeadlineStopKeepsTheLiveStatusOverATransportError pins that a
+// runtime read failing in transport (not NotFound) after a failed deadline
+// stop reports the kept live status, on either surface, and keeps it.
+func TestFailedDeadlineStopKeepsTheLiveStatusOverATransportError(t *testing.T) {
+	for _, reader := range liveStatusReaders {
+		t.Run(reader.name, func(t *testing.T) {
+			ctx := context.Background()
+			fs := &forgettingStopRuntime{fakeRuntimeServer: newFakeRuntimeServer()}
+			h := newDeadlineStopHarness(t, fs, "deadline-transport")
+			id := string(h.pod.UID)
+			fs.failID = id
+			t.Cleanup(h.r.shutdown)
+			tr := h.r.trackByID(id)
+			if tr == nil {
+				t.Fatal("pod not tracked after CreatePod")
+			}
+			failOneDeadlineStop(t, h, fs, tr)
+
+			fs.fakeRuntimeServer.mu.Lock()
+			fs.fakeRuntimeServer.statusFIFO = append(fs.fakeRuntimeServer.statusFIFO, status.Error(codes.Unavailable, "runtime unavailable"))
+			fs.fakeRuntimeServer.mu.Unlock()
+			st, err := reader.read(ctx, h)
+			if err != nil {
+				t.Fatalf("%s over a transport error: %v, want the kept live status", reader.name, err)
+			}
+			fs.fakeRuntimeServer.mu.Lock()
+			left := len(fs.fakeRuntimeServer.statusFIFO)
+			fs.fakeRuntimeServer.mu.Unlock()
+			if left != 0 {
+				t.Fatalf("the queued transport error was not served (%d left)", left)
+			}
+			assertRunningNotWaiting(t, reader.name+" over a transport error", st)
+			if tr.stoppingStatus() == nil {
+				t.Errorf("%s over a transport error dropped the failed stop's live status", reader.name)
 			}
 		})
 	}

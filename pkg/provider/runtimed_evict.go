@@ -63,18 +63,109 @@ func (t *podTrack) markEvicted(st *corev1.PodStatus) bool {
 	return true
 }
 
-// markTerminal is markEvicted's sibling for a node-side failure other than an
-// eviction (the active deadline): it records st, which carries its own reason,
-// in the same terminal mark, and refuses a track that is deleting, was rejected
-// at admission, or is already terminal. unmarkEvicted rolls it back.
-func (t *podTrack) markTerminal(st *corev1.PodStatus) bool {
+// markStopping takes the first stage of a node-side failure other than an
+// eviction (the active deadline): the stop is in flight, but no terminal status
+// is recorded yet. It refuses a track that is deleting, was rejected at
+// admission, is already stopping, or is already terminal. finishStopping
+// records the status once the stop succeeds; clearStopping rolls it back.
+// live is the pod's last live status, read before the mark: the runtime forgets
+// the pod as its stop begins, so the readers report live (stoppingStatus) for
+// the rest of the stop, and after a failed one until the retry, instead of a
+// synthesized creating status. A mark bumps t's stop epoch, so a read issued
+// before it cannot drop that status (observedLive).
+func (t *podTrack) markStopping(live *corev1.PodStatus) bool {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
-	if t.evicted != nil || t.deleting || t.rejected {
+	if t.evicted != nil || t.deleting || t.rejected || t.stopping {
+		return false
+	}
+	t.stopping = true
+	t.stopEpoch++
+	t.stoppingLive = live
+	return true
+}
+
+// stoppingStatus returns a copy of the last live status markStopping recorded
+// for t's active-deadline stop, or nil. It is kept while the stop is in flight
+// and, after a failed stop, until a runtime read issued after that stop began
+// succeeds (observedLive) or a stop succeeds (finishStopping).
+func (t *podTrack) stoppingStatus() *corev1.PodStatus {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	if t.stoppingLive == nil {
+		return nil
+	}
+	return t.stoppingLive.DeepCopy()
+}
+
+// liveReadEpoch returns t's stop epoch, which a status reader captures BEFORE
+// its runtime GetPodStatus and hands to observedLive with the read's result.
+func (t *podTrack) liveReadEpoch() uint64 {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	return t.stopEpoch
+}
+
+// observedLive drops the live status a failed deadline stop kept, once the
+// runtime reports the pod again: its own status is the truth from then on.
+// epoch is t's stop epoch the reader captured (liveReadEpoch) before its
+// runtime call. The status is dropped only when no stop is in flight and no
+// stop began since that capture: a stop in flight may yet make the runtime
+// forget the pod, and a read issued before a stop that has since failed saw
+// the pod before the runtime forgot it, so it says nothing about the pod now.
+func (t *podTrack) observedLive(epoch uint64) {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	if !t.stopping && t.stopEpoch == epoch {
+		t.stoppingLive = nil
+	}
+}
+
+// isStopping reports whether t's active-deadline stop is in flight.
+func (t *podTrack) isStopping() bool {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	return t.stopping
+}
+
+// stopFenced reports whether t is fenced against new work by a node-side stop:
+// it is terminal (evicted, or failed by its deadline) or its active-deadline
+// stop is in flight. The fences (a repeat create, an update, a parked create, a
+// restart, eviction) consult it; the status readers consult evictedStatus
+// alone, because a pod being stopped has published nothing yet and must not
+// read Failed.
+func (t *podTrack) stopFenced() bool {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	return t.evicted != nil || t.stopping
+}
+
+// finishStopping is the second stage, after the stop succeeded: it records st,
+// which carries its own reason, as t's terminal mark and ends the stopping
+// mark, in one critical section so no tick sees the track neither stopping nor
+// terminal. It returns false, recording nothing, if t was meanwhile made
+// terminal by another path (an eviction), whose status stands.
+func (t *podTrack) finishStopping(st *corev1.PodStatus) bool {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	t.stopping = false
+	t.stoppingLive = nil
+	if t.evicted != nil || t.rejected {
 		return false
 	}
 	t.evicted = st
 	return true
+}
+
+// clearStopping rolls back markStopping after a failed stop, releasing the
+// fence so the next tick retries it. Nothing was published, so nothing is
+// withdrawn. The live status stays: the runtime may already have forgotten the
+// pod, and until the retry the pod must not read as being created, nor the
+// retry build its Failed status from such a read.
+func (t *podTrack) clearStopping() {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	t.stopping = false
 }
 
 // unmarkEvicted rolls back markEvicted after a failed runtime teardown, so the
@@ -148,7 +239,7 @@ func (r *runtimedRuntime) evictionCandidates(ctx context.Context) []evictionCand
 	// no stats, first.
 	probeFailed := map[types.UID]bool{}
 	for _, tr := range all {
-		if tr.t.evictedStatus() != nil || trackDeleting(tr.t) {
+		if tr.t.stopFenced() || trackDeleting(tr.t) {
 			continue
 		}
 		resp, err := r.rt.GetPodStatus(ctx, &runtimev1.GetPodStatusRequest{PodId: tr.id})
