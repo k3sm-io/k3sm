@@ -641,4 +641,26 @@ func TestCrashLoopSlowStreakNeedsALiveServer(t *testing.T) {
 			}
 		})
 	}
+
+	// The collector takes liveness from the server row it folds into.
+	// The record reaches the collector through the ReadCrashRecord seam (a
+	// nil seam reads nothing), from a real work dir, as the collector tests
+	// above do.
+	b, _ := json.Marshal(streak)
+	workDir := t.TempDir()
+	if err := os.WriteFile(executor.CrashLoopPath(workDir), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := Collector{FS: fakeFS{}, ReadCrashRecord: executor.ReadCrashRecord,
+		Paths: Paths{WorkDir: workDir}, Now: func() time.Time { return now }}
+	for _, st := range []struct {
+		state RowState
+		want  string
+	}{{StateRunning, "restarting"}, {StateStopped, ""}} {
+		row := Row{Name: RowServer, State: st.state, Severity: SeverityOK, Wide: map[string]string{}}
+		c.crashLoop(&row)
+		if row.Wide["crash-loop"] != st.want {
+			t.Errorf("server row %s: crash-loop = %q, want %q (%+v)", st.state, row.Wide["crash-loop"], st.want, row)
+		}
+	}
 }
