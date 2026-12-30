@@ -89,6 +89,9 @@ type fakeRuntimeServer struct {
 	// workers BEFORE the RPC — is observable.
 	createCalls int
 	createFIFO  []*runtimev1.CreatePodResponse
+	// createErrs are errors the next CreatePod calls return as the RPC's own, before
+	// anything is created and ahead of createFIFO.
+	createErrs []error
 	// createHold parks every subsequent CreatePod inside the RPC, AFTER the call
 	// is recorded, so a test can act while the provider is mid-create. Unlike the
 	// StartContainer hold it deliberately IGNORES the caller's context: a create
@@ -317,6 +320,11 @@ func (f *fakeRuntimeServer) CreatePod(ctx context.Context, req *runtimev1.Create
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	box := req.GetPod()
+	if len(f.createErrs) > 0 {
+		var err error
+		err, f.createErrs = f.createErrs[0], f.createErrs[1:]
+		return nil, err
+	}
 	// A queued refusal leaves the pod UNcreated, which is the vm reality the
 	// parked-create path exists for: the guest was never built, so a later
 	// GetPodStatus answers NotFound and the provider must synthesize.

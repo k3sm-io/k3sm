@@ -2655,9 +2655,15 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		return nil
 	}
 	if err != nil {
-		// No guest to compensate for: r.rt is the runtime in process, and its one
-		// error return comes before it builds (TestCreateRPCHasNoTransportToLoseAGuest).
+		// No guest to compensate for: r.rt is the runtime in process, and its error
+		// returns come before it builds (TestCreateRPCHasNoTransportToLoseAGuest).
+		// So this call created nothing, whatever the error, and VK's retry has to
+		// reach CreatePod again: the track goes, for the reason a pod-level
+		// refusal's does below. A re-create asks the runtime first, as there.
 		r.log.Error("CreatePod: runtimed RPC", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+		if old == nil || !r.runtimeHoldsPod(ctx, id) {
+			r.untrackFailedCreate(id, t)
+		}
 		return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, err)
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
@@ -2799,6 +2805,35 @@ func (r *runtimedRuntime) untrackRejectedCreate(pod *corev1.Pod, t *podTrack) {
 	if claim != nil {
 		r.removePodLogs(pod)
 	}
+}
+
+// untrackFailedCreate forgets the track t of a create whose RPC returned an error the
+// pod is not parked on (parkableCreateRefusals), so GetPod answers NotFound and Virtual
+// Kubelet's retry is another CreatePod.
+//
+// Unlike untrackRejectedCreate it releases nothing. The runtime returns an error, not
+// a refusal in the response, when something of an earlier instance of the pod may
+// remain, such as a delete that has not finished. That instance may still answer on
+// the pod's /32 and write to its log tree, so neither may be freed for this. The pod is
+// left as a failed translation leaves it: the retry takes the same address, and
+// DeletePod, a later refusal, or the orphan reaper once the apiserver no longer holds
+// the pod, frees what it holds.
+//
+// A track replaced since is left alone, and so is one whose delete has begun or is
+// owed: that delete, or the last call out, forgets it. One that is terminal, or whose
+// node-side stop is in flight (stopFenced), also stays: the track carries the pod's
+// Failed status and any write of it still owed (podTrack.unpersisted). An UpdatePod in
+// flight needs no fence, since what it acquires is what the pod still holds; the
+// runtime answers it NotFound, and Virtual Kubelet's retry of the update is a create.
+func (r *runtimedRuntime) untrackFailedCreate(id string, t *podTrack) {
+	r.mu.Lock()
+	if _, owed := r.deleteOwed[id]; !owed && r.track[id] == t && !trackDeleting(t) && !t.stopFenced() {
+		delete(r.track, id)
+	}
+	r.mu.Unlock()
+	t.cancelRestarts()
+	t.cancelPulls()
+	t.cancelPostStart()
 }
 
 // runtimeHoldsPod reports whether runtimed knows the pod, the question a refused
