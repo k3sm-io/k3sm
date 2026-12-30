@@ -520,11 +520,16 @@ func TestReadCrashRecordFileClassifiesFailures(t *testing.T) {
 			if got := isCrashRecordRefused(err); got != tc.wantRefused {
 				t.Errorf("isCrashRecordRefused(%q) = %v, want %v", err, got, tc.wantRefused)
 			}
+			// Plain rm fails on a directory, which is one of the irregular entries.
+			rm := "rm"
+			if errors.Is(err, ErrNotRegularFile) {
+				rm = "rm -r"
+			}
 			var re *crashRecordReadError
 			if !errors.As(err, &re) {
 				t.Errorf("error %q is not a crashRecordReadError, so no caller can branch on its class", err)
 			}
-			for _, w := range append(tc.want, "sudo rm -- "+shellQuote(path)) {
+			for _, w := range append(tc.want, "sudo "+rm+" -- "+shellQuote(path)) {
 				if !strings.Contains(err.Error(), w) {
 					t.Errorf("error %q must carry %q", err, w)
 				}
@@ -549,7 +554,7 @@ func TestCrashRecordRemedyQuotesPath(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.path, func(t *testing.T) {
-			got := crashRecordRemedy("remove it", tc.path)
+			got := crashRecordRemedy("remove it", "rm", tc.path)
 			if !strings.HasSuffix(got, ": "+tc.want) {
 				t.Errorf("crashRecordRemedy(%q) = %q, want it to end in %q", tc.path, got, tc.want)
 			}

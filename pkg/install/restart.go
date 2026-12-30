@@ -1100,25 +1100,27 @@ func readCrashRecordFile(sys System, role, path string) ([]byte, bool, error) {
 		return nil, false, nil
 	case errors.Is(err, ErrNotRegularFile):
 		return nil, false, &crashRecordReadError{refused: true, err: fmt.Errorf("the %s's crash-loop record %s is not a regular file, so this install cannot tell whether the daemon is parked (%w); %s",
-			role, path, err, crashRecordRemedy("remove it", path))}
+			role, path, err, crashRecordRemedy("remove it", "rm -r", path))}
 	case errors.Is(err, ErrFileTooLarge):
 		// A regular file over the bound, by its fstat size or by what the read
 		// found: a record the daemon did not write.
 		return nil, false, &crashRecordReadError{refused: true, err: fmt.Errorf("the %s's crash-loop record %s could not be read within %d bytes, so this install cannot tell whether the daemon is parked (%w); %s",
-			role, path, executor.CrashRecordMaxBytes, err, crashRecordRemedy("remove it", path))}
+			role, path, executor.CrashRecordMaxBytes, err, crashRecordRemedy("remove it", "rm", path))}
 	default:
 		// Any other failure, including one after the entry was opened and
 		// judged regular, is the unreadable case, not the size bound.
 		return nil, false, &crashRecordReadError{err: fmt.Errorf("the %s's crash-loop record %s could not be read, so this install cannot tell whether the daemon is parked (%w); %s",
-			role, path, err, crashRecordRemedy("fix or remove it", path))}
+			role, path, err, crashRecordRemedy("fix or remove it", "rm", path))}
 	}
 }
 
 // crashRecordRemedy is the shared tail of readCrashRecordFile's errors. fix
 // names what the operator does to the record ("remove it", "fix or remove
-// it"); path is quoted for the shell, since the data root is operator-chosen.
-func crashRecordRemedy(fix, path string) string {
-	return "the new binary is already running, and re-running install after you " + fix + " is safe: sudo rm -- " + shellQuote(path)
+// it"); rm is the command that removes it, "rm -r" when the entry is not a
+// regular file and so may be a directory (on a link, it removes the link only);
+// path is quoted for the shell, since the data root is operator-chosen.
+func crashRecordRemedy(fix, rm, path string) string {
+	return "the new binary is already running, and re-running install after you " + fix + " is safe: sudo " + rm + " -- " + shellQuote(path)
 }
 
 // shellQuote quotes s as ONE POSIX shell word: single quotes around it, each
