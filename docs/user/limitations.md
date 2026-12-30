@@ -1019,6 +1019,10 @@ process that exits stays exited until a `Deployment`/`Job` controller replaces t
 
 **An image edit on a running Pod does not restart its container, as it does upstream.** The container stays on its image and `containerStatuses[].image` keeps naming it until the Pod is recreated: a `vm` Pod records a `Warning` `ImageEditNotApplied` Event, while a native Pod on the default runtime records no warning and can report `Pulling` and `Pulled` for the new image though nothing runs it. A `vm` Pod parked on an image failure takes the edit at its next retry.
 
+### `activeDeadlineSeconds` Is Enforced on the Default Runtime, Not on `hostprocess`
+
+A Pod that runs past its `activeDeadlineSeconds` is marked `Failed` with reason `DeadlineExceeded`. The check runs every 10 s, so this can happen up to about 10 s after the deadline. The Pod's IP address stays reserved until you delete the Pod. Its containers get the Pod's `terminationGracePeriodSeconds` to stop, but never less than 2 s. `preStop` hooks do not run. With `--runtime hostprocess` the deadline is not enforced and the Pod keeps running, so delete it yourself or use the default runtime.
+
 ### What Survives a Node-Daemon Restart
 
 A Pod's processes outlive the node daemon, on the default runtime and in the `vm` RuntimeClass

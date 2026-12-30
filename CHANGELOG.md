@@ -12,6 +12,7 @@ pin, its date, and the tarball's sha256.
 
 ### Fixed
 
+- A Pod that outlives its `activeDeadlineSeconds` is now stopped and reported `Failed` with reason `DeadlineExceeded` up to about 10 s late, except under `--runtime hostprocess`, which does not enforce it.
 - A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
 
 ## v0.3.1 — 2026-12-15
