@@ -553,3 +553,87 @@ func TestDeleteCutsADeadlineStopToItsOwnGrace(t *testing.T) {
 		})
 	}
 }
+
+// TestDeleteGivesUpOnAStopThatOutlastsItsCut: a stop that does not end even when it is cut
+// holds a delete for deadlineStopSlack more, and no longer. The delete then fails with
+// nothing released. Fails when the wait has no end of its own.
+func TestDeleteGivesUpOnAStopThatOutlastsItsCut(t *testing.T) {
+	x := newStopOverlap(t, pullPod("delete-outlasted"))
+	tr := x.create(t)
+	x.passDeadline(t)
+
+	done := make(chan error, 1)
+	go func() { done <- x.r.DeletePod(context.Background(), x.pod) }()
+	awaitDeleting(t, tr)
+	waitBounded(t, "the delete to wait out its grace", x.clk.HasWaiters)
+	x.clk.Step(graceDuration(deleteStopGrace(x.pod)))
+	waitBounded(t, "the delete to wait out the slack", x.clk.HasWaiters)
+	x.clk.Step(deadlineStopSlack)
+	if err := awaitErr(t, done, "the delete"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("DeletePod = %v, want %v", err, context.DeadlineExceeded)
+	}
+	x.assertHolds(t, true, "after the delete gave up")
+}
+
+// gatedStopRuntime holds an eviction's stop (grace 0) and any other apart, each until its
+// own gate is closed. Both forget the pod as they begin.
+type gatedStopRuntime struct {
+	*firstStopHeldRuntime
+	deleteEntered, deleteGate     chan struct{}
+	evictionEntered, evictionGate chan struct{}
+}
+
+func (g *gatedStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
+	resp, err := g.fakeRuntimeServer.DeletePod(ctx, req)
+	entered, gate := g.deleteEntered, g.deleteGate
+	if req.GetGracePeriodSeconds() == 0 {
+		entered, gate = g.evictionEntered, g.evictionGate
+	}
+	close(entered)
+	<-gate
+	return resp, err
+}
+
+// TestDeleteWaitsForAnEvictionThatOvertakesIt: an eviction that begins once the delete is
+// already in its own runtime stop is waited for before anything is released, though that
+// stop has succeeded. Fails when teardownPod releases on its own stop's answer.
+func TestDeleteWaitsForAnEvictionThatOvertakesIt(t *testing.T) {
+	x := newStopOverlap(t, pullPod("eviction-overtakes"))
+	g := &gatedStopRuntime{
+		firstStopHeldRuntime: x.f,
+		deleteEntered:        make(chan struct{}), deleteGate: make(chan struct{}),
+		evictionEntered: make(chan struct{}), evictionGate: make(chan struct{}),
+	}
+	x.r.rt = g
+	releaseDelete := sync.OnceFunc(func() { close(g.deleteGate) })
+	releaseEviction := sync.OnceFunc(func() { close(g.evictionGate) })
+	defer releaseEviction()
+	defer releaseDelete()
+	x.create(t)
+
+	done := make(chan error, 1)
+	go func() { done <- x.r.DeletePod(context.Background(), x.pod) }()
+	awaitClosed(t, g.deleteEntered, "the delete to reach the runtime")
+	evicted := make(chan error, 1)
+	go func() {
+		evicted <- x.r.evictPod(context.Background(), x.pod, evictionNotice{signal: signalCompressor, message: "evicted for the test"})
+	}()
+	awaitClosed(t, g.evictionEntered, "the eviction to reach the runtime")
+
+	releaseDelete()
+	select {
+	case err := <-done:
+		t.Fatalf("DeletePod returned %v with the eviction's stop still in flight", err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	x.assertHolds(t, true, "while the eviction's stop is in flight")
+
+	releaseEviction()
+	if err := awaitErr(t, evicted, "the eviction"); err != nil {
+		t.Errorf("evictPod: %v", err)
+	}
+	if err := awaitErr(t, done, "the delete"); err != nil {
+		t.Fatalf("DeletePod: %v", err)
+	}
+	x.assertHolds(t, false, "after both stops")
+}
