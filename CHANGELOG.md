@@ -31,6 +31,9 @@ pin, its date, and the tarball's sha256.
   recorded failure detail is cut at 512 characters.
 - `k3sm status top` strips control and invisible format characters from the text it gets from the
   cluster: the cluster error, the metrics condition, and node, namespace and pod names.
+- `k3sm status` refuses a symlink, a FIFO or other non-regular file, or a file over 16 MiB where it
+  reads a whole file on this Mac, so a planted file cannot hang it or make it read without limit. The
+  admin kubeconfig may still be a symlink.
 
 ## v0.3.1 — 2026-12-15
 
