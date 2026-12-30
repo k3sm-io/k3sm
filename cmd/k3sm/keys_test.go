@@ -967,10 +967,17 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			"sudo k3sm keys floor merge",
 			"sudo k3sm keys rm system/<name> --yes",
 			"sudo k3sm start",
+			// The moved-aside copies go only once no merge or undo is
+			// unfinished.
+			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1",
+			"sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1",
+			"sudo rm -rf /var/lib/k3sm/pre-restore.d",
+			"sudo rm /var/lib/k3sm/keystore-floor.json.merged-*",
 			// The undo: the floors moved back, then the reverse merge, the
 			// restored floor as the input, so a deletion made after the
 			// restore survives the undo.
-			"sudo k3sm stop",
+			"sudo k3sm stop || exit 1",
 			"! pgrep -u _k3sm || exit 1",
 			// Every precondition before any mv; then the floors, renamed
 			// so a pending name (.undo or .pre-restore) is there at every
@@ -986,10 +993,14 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			"sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
 			"sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/pre-restore.d/restored || exit 1",
 			"sudo mv -n /var/lib/k3sm/server/keystore /var/lib/k3sm/pre-restore.d/keystore || exit 1",
-			"sudo k3sm keys floor merge --undo --dry-run",
-			"sudo k3sm keys floor merge --undo",
-			"sudo rm -rf /var/lib/k3sm/pre-restore.d",
+			"sudo k3sm keys floor merge --undo --dry-run || exit 1",
+			"sudo k3sm keys floor merge --undo || exit 1",
 			"sudo k3sm start",
+			"sudo k3sm keys list",
+			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1",
+			"sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1",
+			"sudo rm -rf /var/lib/k3sm/pre-restore.d",
 		}
 		at := 0
 		for _, step := range steps {
@@ -1008,6 +1019,9 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		for name, block := range map[string][]string{"restore": restore, "undo": undo} {
 			firstMv := -1
 			for i, line := range block {
+				if !strings.HasSuffix(line, " || exit 1") {
+					t.Errorf("the %s recipe goes on after %q fails", name, line)
+				}
 				if strings.HasPrefix(line, "sudo mv ") && firstMv < 0 {
 					firstMv = i
 				}
@@ -1030,6 +1044,27 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		}
 		if mvs != 5 {
 			t.Errorf("the undo recipe has %d mv lines, want 5", mvs)
+		}
+		// pre-restore.d holds the only copy of a keystore until the merge
+		// is done, so each block that deletes it first checks that none is
+		// pending, and holds nothing else before the rm.
+		deletes := 0
+		for _, block := range blocks {
+			at := slices.Index(block, "sudo rm -rf /var/lib/k3sm/pre-restore.d")
+			if at < 0 {
+				continue
+			}
+			deletes++
+			if want := []string{
+				"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+				"sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1",
+				"sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1",
+			}; !slices.Equal(block[:at], want) {
+				t.Errorf("before the rm -rf of pre-restore.d: %q, want %q", block[:at], want)
+			}
+		}
+		if deletes != 2 {
+			t.Errorf("%d recipe blocks delete pre-restore.d, want 2, the restore's and the undo's", deletes)
 		}
 	})
 	// A recursive ownership, mode or flag change run as root over a tree the
