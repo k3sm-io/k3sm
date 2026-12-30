@@ -2091,9 +2091,12 @@ multi-byte character as a class of its bytes, and differs on top-level alternati
 `keystorePrefixPattern`). So a `\x`, `\u` or `\p` escape, a `(?` group, a non-ASCII byte inside
 `[...]`, a top-level `|`, a trailing `$`, an alternation of whole spellings, or a group missing
 a fold or carrying a spelling beyond it is refused as `OffPodProfile`, however Go would read it:
-a profile without the shape fails the check (`TestProfileDeniesSocket`). The check is lexical and narrower than Seatbelt: it reads
-top-level `(allow ...)` and `(deny ...)` forms only, so a rule nested in any other form is not
-seen; only an exact `(subpath "P")` filter, bare or under `(remote unix-socket ...)`, covers the
+a profile without the shape fails the check (`TestProfileDeniesSocket`). The check is lexical and narrower than Seatbelt, and
+refuses a profile holding a form it does not read (`TestProfileCheckRefusesUnreadShapes`): each
+top-level form must be `(version N)`, `(import "system.sb")`, which counts as an allow of
+everything when it comes after a deny, or an `(allow ...)` or `(deny ...)` of plain operation names
+and then filters, with no rule, import or definition inside a filter; and a symbol holding `#`, `|`
+or a quote mark, a `#| |#` comment among them, is refused. Only an exact `(subpath "P")` filter, bare or under `(remote unix-socket ...)`, covers the
 socket's directory, so a `literal`, `prefix` or `regex` filter, or one under `require-any` or
 `require-all`, does not; paths are compared as text in the spellings above, with no symlink
 resolved; and the `regex` counts only in the shape above, read as text, so the check does not
