@@ -3514,8 +3514,9 @@ func (t *podTrack) quiesce() {
 //
 // Success from the RPC proves the containers gone only when no node-side stop of the pod
 // is in flight: the runtime forgets a pod as a stop begins and answers the next one at
-// once. Both callers wait such a stop out first (awaitNodeStop); an eviction can still
-// begin after that, so it is waited for again here, and a wait that gives up is a failed
+// once. DeletePod waits such a stop out first (awaitNodeStop) and the orphan reaper skips
+// the pod until it is over; an eviction, an immediate kill, can still begin after that, so
+// it is waited for here, and a wait that gives up is a failed
 // stop: nothing is released, and the caller retries.
 func (r *runtimedRuntime) teardownPod(ctx context.Context, pod *corev1.Pod, grace int64, owned *podTrack) error {
 	id := string(pod.UID)

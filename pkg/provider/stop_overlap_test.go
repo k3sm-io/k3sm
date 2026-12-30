@@ -226,11 +226,11 @@ func awaitDeleting(t *testing.T, tr *podTrack) {
 	waitBounded(t, "the teardown to mark the track deleting", func() bool { return trackDeleting(tr) })
 }
 
-// TestTeardownWaitsForANodeSideStop: a teardown that arrives while a deadline or eviction
+// TestDeleteWaitsForANodeSideStop: a delete that arrives while a deadline or eviction
 // stop is still ending the pod's processes releases nothing until that stop returns, though
 // the runtime, which has forgotten the pod, answers a second stop with success at once.
-// Fails when the teardown takes that answer for proof that the processes are gone.
-func TestTeardownWaitsForANodeSideStop(t *testing.T) {
+// Fails when the delete takes that answer for proof that the processes are gone.
+func TestDeleteWaitsForANodeSideStop(t *testing.T) {
 	deadlineStop := func(t *testing.T, x *stopOverlap) { x.passDeadline(t) }
 	evictionStop := func(t *testing.T, x *stopOverlap) {
 		evicted := make(chan struct{})
@@ -246,19 +246,12 @@ func TestTeardownWaitsForANodeSideStop(t *testing.T) {
 		})
 		awaitClosed(t, x.f.entered, "the eviction stop to reach the runtime")
 	}
-	deletePod := func(x *stopOverlap, _ *podTrack) error { return x.r.DeletePod(context.Background(), x.pod) }
-	reap := func(x *stopOverlap, tr *podTrack) error {
-		x.r.reapOrphan(context.Background(), x.pod, tr)
-		return nil
-	}
 	for _, tc := range []struct {
-		name     string
-		stop     func(*testing.T, *stopOverlap)
-		teardown func(*stopOverlap, *podTrack) error
+		name string
+		stop func(*testing.T, *stopOverlap)
 	}{
-		{"a delete behind a deadline stop", deadlineStop, deletePod},
-		{"a delete behind an eviction stop", evictionStop, deletePod},
-		{"the orphan reaper behind a deadline stop", deadlineStop, reap},
+		{"behind a deadline stop", deadlineStop},
+		{"behind an eviction stop", evictionStop},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newStopOverlap(t, pullPod("teardown-behind-stop"))
@@ -266,18 +259,18 @@ func TestTeardownWaitsForANodeSideStop(t *testing.T) {
 			tc.stop(t, x)
 
 			done := make(chan error, 1)
-			go func() { done <- tc.teardown(x, tr) }()
+			go func() { done <- x.r.DeletePod(context.Background(), x.pod) }()
 			awaitDeleting(t, tr)
 			select {
 			case err := <-done:
-				t.Fatalf("the teardown returned %v with the node's stop still in flight", err)
+				t.Fatalf("DeletePod returned %v with the node's stop still in flight", err)
 			case <-time.After(250 * time.Millisecond):
 			}
 			x.assertHolds(t, true, "while the stop is in flight")
 
 			x.f.release()
-			if err := awaitErr(t, done, "the teardown"); err != nil {
-				t.Fatalf("the teardown after the stop: %v", err)
+			if err := awaitErr(t, done, "the delete"); err != nil {
+				t.Fatalf("DeletePod after the stop: %v", err)
 			}
 			waitDeadlineStops(x.r)
 			x.assertHolds(t, false, "after the stop")
@@ -428,4 +421,29 @@ func TestRejectedCreateLeavesATerminalTrack(t *testing.T) {
 			x.assertDeadlineFailed(t)
 		})
 	}
+}
+
+// TestOrphanReaperSkipsAPodTheNodeIsStopping: the reaper, one loop for every orphan of the
+// node, returns from a pod whose deadline stop is still in flight with nothing released,
+// and a later tick reaps it. Fails when it waits for the stop, or tears the pod down.
+func TestOrphanReaperSkipsAPodTheNodeIsStopping(t *testing.T) {
+	x := newStopOverlap(t, pullPod("orphan-being-stopped"))
+	tr := x.create(t)
+	x.passDeadline(t)
+
+	reaped := make(chan struct{})
+	go func() {
+		defer close(reaped)
+		x.r.reapOrphan(context.Background(), x.pod, tr)
+	}()
+	awaitClosed(t, reaped, "the reaper to skip a pod being stopped")
+	x.assertHolds(t, true, "after the skipped reap")
+	if n := x.f.deleteCount(); n != 1 {
+		t.Errorf("runtime stops = %d, want 1, the deadline's", n)
+	}
+
+	x.f.release()
+	waitDeadlineStops(x.r)
+	x.r.reapOrphan(context.Background(), x.pod, tr)
+	x.assertHolds(t, false, "after the next tick's reap")
 }

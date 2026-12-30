@@ -305,11 +305,16 @@ func (r *runtimedRuntime) pruneOrphanGauges(tracked map[string]orphanCandidate) 
 // reap is not the replacement's. A same-name successor is a different UID and
 // therefore a different id, so it is never addressed here at all.
 //
-// The teardown is DeletePod's own (quiesce, awaitNodeStop, teardownPod) minus preStop: the
+// The teardown is DeletePod's own (quiesce, then teardownPod) minus preStop: the
 // pod no longer exists in the cluster, so there is no graceful-termination
 // contract left to honour beyond the SIGTERM grace, which is passed through.
 // A failed runtime RPC leaves the track installed, and the still-committed gauge
 // retries the reap on the next tick.
+//
+// So does a node-side stop still in flight (isStopping), which DeletePod waits out
+// (awaitNodeStop): this loop reaps every orphan of the node, and one pod's grace must
+// not hold the others up. The quiesce comes first, so that no further deadline stop
+// begins and a later tick finds the pod stopped.
 func (r *runtimedRuntime) reapOrphan(ctx context.Context, pod *corev1.Pod, t *podTrack) {
 	id := string(pod.UID)
 	r.mu.Lock()
@@ -329,15 +334,16 @@ func (r *runtimedRuntime) reapOrphan(ctx context.Context, pod *corev1.Pod, t *po
 		r.orphanMu.Unlock()
 		return
 	}
+	t.quiesce()
+	if t.isStopping() {
+		r.log.Debug("orphan reaper: the node is still stopping a pod the apiserver no longer holds; retrying next tick",
+			"namespace", pod.Namespace, "name", pod.Name, "uid", id)
+		return
+	}
 	r.log.Info("orphan reaper: the apiserver no longer holds a pod this node runs; tearing it down",
 		"namespace", pod.Namespace, "name", pod.Name, "uid", id,
 		"consecutiveNotFound", orphanReapThreshold)
-	t.quiesce()
-	err := r.awaitNodeStop(ctx, pod, t)
-	if err == nil {
-		err = r.teardownPod(ctx, pod, floorGrace(graceSeconds(pod)), t)
-	}
-	if err != nil {
+	if err := r.teardownPod(ctx, pod, floorGrace(graceSeconds(pod)), t); err != nil {
 		r.log.Warn("orphan reaper: teardown failed; retrying next tick",
 			"namespace", pod.Namespace, "name", pod.Name, "err", err)
 		return

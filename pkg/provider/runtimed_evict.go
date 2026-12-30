@@ -113,8 +113,8 @@ func (t *podTrack) endStopLocked() {
 // It waits as a delete already waits for a create it overlaps (stopClaimWait) and for its
 // own runtime stop. The wait ends with ctx, or after the longer of the pod's own grace and
 // the delete's plus deadlineStopSlack, which is the bound of the deadline stop itself (real
-// time, as there). It then returns an error with nothing released, and Virtual Kubelet, or
-// the orphan reaper, retries. An error at once would be simpler, but Virtual Kubelet gives
+// time, as there). It then returns an error with nothing released, and Virtual Kubelet
+// retries. An error at once would be simpler, but Virtual Kubelet gives
 // a delete up after a fixed number of retries, which a long grace outlasts.
 //
 // The caller has marked t deleting (quiesce), so no deadline stop begins behind the wait.
