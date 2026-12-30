@@ -732,8 +732,8 @@ func StoreDirNotDir(err error) bool {
 	return StoreDirRefused(err) && errors.As(err, &refused) && refused.notDir
 }
 
-// StoreDirDenied reports whether err, from EnsureDir, is a store directory
-// the server cannot open (EACCES). One such pass may be the race with a
+// StoreDirDenied reports whether err, from EnsureDir or CheckDir, is a store
+// directory the caller cannot open (EACCES). One such pass may be the race with a
 // root put (StoreDirRace); the same error pass after pass is a directory
 // that is not the service user's and stays so: a root put that died
 // before its handover, an operator's mkdir as root, or another uid's.
@@ -767,7 +767,8 @@ func (e *dirRefusal) Error() string { return e.err.Error() }
 func (e *dirRefusal) Unwrap() error { return e.err }
 
 // CheckDir is EnsureDir's judgement, read-only, for doctor, its error
-// classified as EnsureDir's is (StoreDirRefused, StoreDirNotDir): a missing
+// classified as EnsureDir's is (StoreDirRefused, StoreDirNotDir,
+// StoreDirDenied): a missing
 // directory is an error matching fs.ErrNotExist, and nothing is created.
 func (s *FileStore) CheckDir() error {
 	if err := s.checkConfig(); err != nil {

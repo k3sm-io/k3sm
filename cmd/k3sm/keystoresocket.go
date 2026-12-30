@@ -570,7 +570,9 @@ func serverStoreDir(store *keystore.FileStore, cfg keystore.Config) func(context
 
 // doctorStoreDir is doctor's store-directory step: the server's judgement,
 // read-only (keystore.FileStore.CheckDir). A missing directory is one the
-// server has not created yet, since it creates it at start. A refusal names
+// server has not created yet, since it creates it at start. Only a denial
+// (EACCES, keystore.StoreDirDenied) names sudo, never an EPERM, which no
+// ownership change clears. A refusal names
 // the server's repair (storeDirRefusedRepair); any other error stands on its
 // own text. cfg is the store's.
 func doctorStoreDir(store *keystore.FileStore, cfg keystore.Config) func(context.Context) error {
@@ -581,7 +583,7 @@ func doctorStoreDir(store *keystore.FileStore, cfg keystore.Config) func(context
 			return nil
 		case errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("%w (the server creates the store directory at start, and has not yet: a server that is running logs why it could not)", err)
-		case errors.Is(err, fs.ErrPermission):
+		case keystore.StoreDirDenied(err):
 			return fmt.Errorf("%w (sudo k3sm doctor: the store directory is the service user's)", err)
 		case keystore.StoreDirRefused(err):
 			return fmt.Errorf("%w (%s)", err, storeDirRefusedRepair(err, cfg))
