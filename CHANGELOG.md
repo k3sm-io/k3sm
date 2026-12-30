@@ -20,6 +20,7 @@ pin, its date, and the tarball's sha256.
 
 ### Fixed
 
+- A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
 - The node daemon and `k3sm install` no longer follow a symlink or read a FIFO or other non-regular
   file in place of the crash-loop record, and both read at most 1 MiB of it. The daemon treats such
   a record as unreadable, the same as a corrupt one. `k3sm install` fails instead of reporting a

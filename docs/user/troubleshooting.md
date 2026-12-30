@@ -258,6 +258,19 @@ container is restarted in place with an upstream-shaped `CrashLoopBackOff` backo
   replacement boots a guest that supports it. The node keeps retrying under the backoff until then.
 - Stuck rather than exiting? Check the Pod was **adapted** to the native image model, because a raw
   Linux image cannot run as a Darwin process (see [Images](images.md)).
+- Stuck in `ContainerCreating` with the message "waiting for processes from the pod's previous
+  run to exit before the pod is created; the node's k3sm log has the details"? The node will not
+  start a Pod beside processes, or a `vm` Pod's host helper, that an earlier run of the same Pod
+  left alive. `kubectl describe pod` shows one Warning `FailedCreatePodSandBox` Event with the
+  same text. The node's k3sm log says which processes are still running. The Pod stays
+  `Pending`, keeps its address, and the node tries the create again about every 10 seconds, so it
+  starts once those processes are gone. If they do not exit, stop them yourself with `sudo kill`.
+  In that log, `pgid` is a process group, whose processes `pgrep -lg <pgid>` lists; `survivors`, and
+  `pid` for a `vm` Pod, are process ids. Check with `ps` that each process is the Pod's before you
+  stop it. If the log says instead that the process-group records cannot be read, it names no
+  process, and the Pod waits until they can be read. Deleting the Pod does not stop the processes.
+  It ends the retries and frees the Pod's address while they keep running, and a replacement Pod can
+  start beside them, so stop them first.
 
 See [Limitations](limitations.md#restartpolicy-is-honored-on-the-default-runtime-not-on-the-hostprocess-opt-out)
 for the precise scope.
