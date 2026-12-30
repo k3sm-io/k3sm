@@ -337,6 +337,37 @@ func TestStatusLogsPermissionDenied(t *testing.T) {
 	}
 }
 
+// TestStatusLogsStripsControls asserts the log view prints a log line as data: a
+// control or invisible character never reaches the terminal, one hidden inside a
+// token does not defeat the redaction, and a stack trace keeps its indentation.
+func TestStatusLogsStripsControls(t *testing.T) {
+	t.Parallel()
+	const token = "k3sm-DEADBEEFfake0token0for0tests0only"
+	var out, errOut bytes.Buffer
+	r := testRunner(&out, &errOut, func(context.Context) status.Report { return reportOf(status.VerdictRunning) })
+	r.readLog = func(string, int) ([]string, error) {
+		return []string{
+			"level=ERROR \x1b[2J\x1b]0;owned\x07msg=boom\u202e\u200b end",
+			"joined with " + token[:12] + "\u200b" + token[12:],
+			"\t/src/main.go:12",
+		}, nil
+	}
+	if got := r.run(context.Background(), statusOptions{format: "text", view: "logs", target: "server", lines: 10}); got != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr %q)", got, errOut.String())
+	}
+	if strings.ContainsAny(out.String(), "\x1b\x07\u202e\u200b") {
+		t.Errorf("a control or invisible character reached the terminal:\n%q", out.String())
+	}
+	if strings.Contains(out.String(), token) || !strings.Contains(out.String(), "<redacted>") {
+		t.Errorf("a token split by a zero-width space was not redacted:\n%q", out.String())
+	}
+	for _, want := range []string{"level=ERROR [2J]0;ownedmsg=boom end\n", "\n    /src/main.go:12\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%q", want, out.String())
+		}
+	}
+}
+
 // TestStatusLogsRedactsAndSeparates asserts the log view prints redacted lines to
 // stdout and the file headers to stderr, so a redirected stdout holds log lines
 // and nothing else.

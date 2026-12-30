@@ -872,3 +872,19 @@ func mustRecord(t *testing.T, lan install.LAN) []byte {
 	}
 	return data
 }
+
+// TestAppliedLineStripsControls: the applied report is a file the service user
+// can write, so `k3sm network lan status` shows its text as data.
+func TestAppliedLineStripsControls(t *testing.T) {
+	data, err := json.Marshal(install.NetworkApplied{
+		LAN:   install.LAN("on\x1b[2J"),
+		Error: "bind \x1b]0;owned\x07failed\u202e\u200b",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Applied: the node daemon reports LAN access on[2J. Its last change was refused: bind ]0;ownedfailed"
+	if got := appliedLine(data, nil); got != want {
+		t.Errorf("appliedLine = %q, want %q", got, want)
+	}
+}

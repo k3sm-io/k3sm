@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"k3sm.io/k3sm/internal/termsafe"
 	"k3sm.io/k3sm/pkg/install"
 )
 
@@ -428,7 +429,7 @@ func restoreNetworkRecord(ctx context.Context, env networkEnv, role install.Role
 	case !ok:
 		return fmt.Errorf("the node daemon did not confirm LAN access %s within %s", lan, env.Wait)
 	case a.Error != "" || a.LAN != lan:
-		return fmt.Errorf("the node daemon reports LAN access %s (%s)", a.LAN, a.Error)
+		return fmt.Errorf("the node daemon reports LAN access %s (%s)", termsafe.Strip(string(a.LAN)), termsafe.Strip(a.Error))
 	}
 	return verifyDaemonSockets(ctx, env, role, label, lan)
 }
@@ -538,9 +539,10 @@ func appliedLine(data []byte, err error) string {
 	if derr != nil {
 		return fmt.Sprintf("Applied: unknown (%v).", derr)
 	}
-	line := fmt.Sprintf("Applied: the node daemon reports LAN access %s.", a.LAN)
+	// The report is a file the service user can write, so its text is data.
+	line := fmt.Sprintf("Applied: the node daemon reports LAN access %s.", termsafe.Strip(string(a.LAN)))
 	if a.Error != "" {
-		line += " Its last change was refused: " + a.Error
+		line += " Its last change was refused: " + termsafe.Strip(a.Error)
 	}
 	return line
 }

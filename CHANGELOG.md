@@ -56,6 +56,9 @@ pin, its date, and the tarball's sha256.
 - `k3sm status`, `k3sm doctor`, `k3sm network lan` and the server's update check refuse a symlink, a
   FIFO or other non-regular file, or an oversized file in place of the datastore file, the endpoints
   record, the applied LAN report and the update record.
+- `k3sm status logs` and the `k3sm network lan` commands strip control and invisible format characters
+  from the log lines and the applied LAN report they print. In a log line a tab is shown as four
+  spaces.
 
 ## v0.3.1 — 2026-12-15
 
