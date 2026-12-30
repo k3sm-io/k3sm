@@ -17,8 +17,10 @@ limitations under the License.
 package provider
 
 import (
+	"errors"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -101,6 +103,14 @@ func TestVKImportsConfinedToAdapter(t *testing.T) {
 
 	walkErr := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
+			// Walk lstats every name it read from a directory, so a scratch file that
+			// another test's child process creates and unlinks in the tree meanwhile
+			// (a shell's here-document file, say) arrives here as ErrNotExist. An
+			// entry that is gone holds no import: skip it. The root itself must exist,
+			// and every other walk error stays fatal.
+			if path != root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		if info.IsDir() {
@@ -161,6 +171,10 @@ func TestVKImportsConfinedToAdapter(t *testing.T) {
 
 	// Positive controls: prove the walk actually ran and actually inspected VK
 	// imports, so a mis-rooted or zero-file walk cannot green this test vacuously.
+	// goFilesSeen counts only the .go files the walk found present and handed to the
+	// parser. A vanished entry is never counted, and a vanished scratch file is not
+	// one of the module's .go files, so skipping it cannot take the count below the
+	// floor.
 	t.Run("walk_visited_plausible_file_count", func(t *testing.T) {
 		if goFilesSeen <= 20 {
 			t.Fatalf("walk visited only %d .go files under %s; expected the module's full source tree (>20) — the walk is mis-rooted, so a green result would be vacuous", goFilesSeen, root)
