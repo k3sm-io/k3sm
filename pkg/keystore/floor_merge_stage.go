@@ -182,7 +182,7 @@ func (s *FileStore) openStaging(l *floorLock) (st *mergeStaging, err error) {
 		return st, fmt.Errorf("%w: %s: %w", errFloorUntrusted, preRestoreDirName, err)
 	}
 	if perm := opened.Mode().Perm(); perm&0o077 != 0 {
-		return st, fmt.Errorf("%w: %s is mode %04o: it must grant nothing to group or others (sudo mkdir -m 0700)", errFloorUntrusted, preRestoreDirName, perm)
+		return st, fmt.Errorf("%w: %s is mode %04o: it must grant nothing to group or others (sudo chmod -h 0700 %s sets that)", errFloorUntrusted, preRestoreDirName, perm, shellQuote(filepath.Join(s.dataRoot, preRestoreDirName)))
 	}
 	// An ACL entry grants past the mode, so one on pre-restore.d could let
 	// the service user into the staged tree; it is read on the descriptor.
@@ -190,7 +190,7 @@ func (s *FileStore) openStaging(l *floorLock) (st *mergeStaging, err error) {
 	case err != nil:
 		return st, fmt.Errorf("%s: %w", preRestoreDirName, err)
 	case acl:
-		return st, fmt.Errorf("%w: %s has an extended ACL, which can grant past its mode: it must grant nothing to anyone but root (sudo chmod -N %s removes it)", errFloorUntrusted, preRestoreDirName, preRestoreDirName)
+		return st, fmt.Errorf("%w: %s has an extended ACL, which can grant past its mode: it must grant nothing to anyone but root (sudo chmod -h -N %s removes it)", errFloorUntrusted, preRestoreDirName, shellQuote(filepath.Join(s.dataRoot, preRestoreDirName)))
 	}
 	// The staged tree moves to the store's Dir by rename, and what is
 	// planted there moves into pre-restore.d the same way: both

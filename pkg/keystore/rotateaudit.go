@@ -25,7 +25,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -258,7 +260,7 @@ func (s *FileStore) placeArchives(old *oldLog, adir, dir int, present [auditArch
 	if err := unix.Fchmod(nad, archivesDirMode); err != nil {
 		return fmt.Errorf("chmod the new %s: %w", archivesDirName, err)
 	}
-	if err := s.judgeArchivesDir(nad); err != nil {
+	if err := s.judgeArchivesDir(nad, ""); err != nil {
 		return fmt.Errorf("the new %s: %w", archivesDirName, err)
 	}
 	if err := archiveLog(old, nad, auditArchiveName(1)); err != nil {
@@ -298,35 +300,57 @@ func (s *FileStore) openArchivesDir(dir int) (int, error) {
 		return -1, nil
 	}
 	if err != nil {
-		return -1, fmt.Errorf("%w: open %s/%s: %w; as root, move it aside, recreate it root's 0700 and put the archives back in it, then rerun", errLogUntrusted, auditDirName, archivesDirName, err)
+		return -1, fmt.Errorf("%w: open %s/%s: %w; as root, move %s aside, recreate it root's 0700 and put the archives back in it, then rerun", errLogUntrusted, auditDirName, archivesDirName, err, shellQuote(s.archivesPath()))
 	}
-	if err := s.judgeArchivesDir(fd); err != nil {
+	if err := s.judgeArchivesDir(fd, s.archivesPath()); err != nil {
 		_ = unix.Close(fd) // read-only
 		return -1, err
 	}
 	return fd, nil
 }
 
+// archivesPath is the absolute path of the live archives/, for the repair a
+// refusal names: root may run it from any directory.
+func (s *FileStore) archivesPath() string {
+	return filepath.Join(s.dataRoot, logsDirName, auditDirName, archivesDirName)
+}
+
+// logRepair is the end of a refusal of what is at path: do it as root, with
+// commands, each a command line that takes path as its last argument, then
+// rerun the verb. With no path it names no command.
+func logRepair(do, path string, commands ...string) string {
+	if path == "" {
+		return "; rerun the verb"
+	}
+	lines := make([]string, len(commands))
+	for i, c := range commands {
+		lines[i] = "sudo " + c + " " + shellQuote(path)
+	}
+	return "; as root, " + do + " (" + strings.Join(lines, " && ") + "), then rerun"
+}
+
 // judgeArchivesDir refuses the archives directory open at fd unless it is
 // a directory of the data root's owner (root) at mode 0700, with no file
-// flag and no extended ACL.
-func (s *FileStore) judgeArchivesDir(fd int) error {
+// flag and no extended ACL. path is where it is, for the repair the refusal
+// names, or "" for the one rotate has just made in its staging directory,
+// whose refusal names none.
+func (s *FileStore) judgeArchivesDir(fd int, path string) error {
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return fmt.Errorf("stat %s: %w", archivesDirName, err)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR || int64(st.Uid) != int64(s.floorUID) || st.Mode&0o7777 != archivesDirMode {
-		return fmt.Errorf("%w: %s/%s is not a directory of the data root's owner at mode 0700; as root, set it so (sudo chown -h root:wheel and sudo chmod -h 0700), then rerun", errLogUntrusted, auditDirName, archivesDirName)
+		return fmt.Errorf("%w: %s/%s is not a directory of the data root's owner at mode 0700%s", errLogUntrusted, auditDirName, archivesDirName, logRepair("set it so", path, "chown -h root:wheel", "chmod -h 0700"))
 	}
 	fl, err := fdFlags(fd)
 	if err != nil {
 		return fmt.Errorf("%w: read the flags of %s: %w", errLogUntrusted, archivesDirName, err)
 	}
 	if fl != 0 {
-		return fmt.Errorf("%w: %s/%s carries a file flag; as root, clear it (sudo chflags -h 0), then rerun", errLogUntrusted, auditDirName, archivesDirName)
+		return fmt.Errorf("%w: %s/%s carries a file flag%s", errLogUntrusted, auditDirName, archivesDirName, logRepair("clear it", path, "chflags -h 0"))
 	}
 	if err := judgeFlagsACL(fd, func(int) (uint32, error) { return fl, nil }); err != nil {
-		return fmt.Errorf("%s/%s: %w; as root, remove the ACL (sudo chmod -h -N), then rerun", auditDirName, archivesDirName, err)
+		return fmt.Errorf("%s/%s: %w%s", auditDirName, archivesDirName, err, logRepair("remove the ACL", path, "chmod -h -N"))
 	}
 	return nil
 }
@@ -368,7 +392,7 @@ func (s *FileStore) judgeArchives(dir int) ([auditArchives + 1]bool, error) {
 // when it has more than one link.
 func (s *FileStore) judgeArchive(dir int, name string, st *unix.Stat_t) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || int64(st.Uid) != int64(s.floorUID) || st.Mode&0o7777 != logMode || statFlags(st) != 0 {
-		return fmt.Errorf("%w: %s is not an unflagged regular file, root's 0600; as root, move it out of %s/%s/ or set it so, then rerun", errLogUntrusted, name, auditDirName, archivesDirName)
+		return fmt.Errorf("%w: %s is not an unflagged regular file, root's 0600; as root, move %s out of that directory or set it so, then rerun", errLogUntrusted, name, shellQuote(filepath.Join(s.archivesPath(), name)))
 	}
 	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -383,7 +407,7 @@ func (s *FileStore) judgeArchive(dir int, name string, st *unix.Stat_t) error {
 		return fmt.Errorf("%w: %s was replaced while it was judged; rerun", errLogUntrusted, name)
 	}
 	if err := judgeFlagsACL(fd, func(int) (uint32, error) { return statFlags(&ost), nil }); err != nil {
-		return fmt.Errorf("%s/%s/%s: %w; as root, remove the ACL (sudo chmod -h -N), then rerun", auditDirName, archivesDirName, name, err)
+		return fmt.Errorf("%s/%s/%s: %w%s", auditDirName, archivesDirName, name, err, logRepair("remove the ACL", filepath.Join(s.archivesPath(), name), "chmod -h -N"))
 	}
 	if st.Nlink > 1 {
 		slog.Warn("a keystore audit archive has more than one link; it is root's 0600, so the other link gives no other user anything", "archive", name, "links", st.Nlink)

@@ -652,10 +652,13 @@ the server keeps its user scope off. The way back is to undo, from the last, eac
 ran. Run every line below, in order, but for the lines named after them. Use them only for a
 restore that stopped before its merge, never for an undo, which has its own way back below: with an
 undo's moves done, `pre-restore.d/restored` is the only copy of the keystore you are bringing back,
-and these lines would delete it. The first three are checks. The third stops if something, a link
+and these lines would delete it. The first four are checks. The third stops if an undo was started:
+the undo's steps make `pre-restore.d/undo` before they move anything, and a restore never does. The
+fourth stops if something, a link
 included, is at `server/keystore` while a copy is still in `pre-restore.d`. A restore that stopped
-part way does not leave that itself, but a merge that moved the copy into place and an undo that stopped
-part way do, and there the `rm` lines would delete a floor or a copy you still need.
+part way does not leave that itself, but a merge that moved the copy into place does, and there the
+`rm` lines would delete a floor or a copy you still need. If the third or fourth check stops the
+steps, nothing has changed: do not remove what it found.
 The `rm -f` removes the floor `install` put in place, and the `rm -rf` the copy `ditto` made. Run
 both even if `install` or `ditto` failed or never ran: a `ditto` that failed part way, on a full
 disk for one, leaves a partial copy that would stop the `rmdir`, and with nothing to remove they
@@ -669,6 +672,7 @@ something there between the check and the move. If it prints process IDs, see
 ```
 ! pgrep -u _k3sm || exit 1
 sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
+sudo test ! -e /var/lib/k3sm/pre-restore.d/undo || exit 1
 { sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore; } || { sudo test ! -e /var/lib/k3sm/pre-restore.d/restored && sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore; } || exit 1
 sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1
 sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1
@@ -836,7 +840,9 @@ goes back in place, and the restored floor becomes `keystore-floor.json.pre-rest
 merge runs in reverse and keeps every deletion you made after the restore. Every `test` line
 comes first, before anything moves: nothing is at `pre-restore.d/restored` or
 `keystore-floor.json.undo`, and the source of every `mv` is there and, for a keystore, not a link,
-the second floor `mv`'s included. Every `mv` takes `-n`, so it never replaces a file. The floors move next, as in the restore, so the
+the second floor `mv`'s included. `mkdir` then makes `pre-restore.d/undo`, an empty directory that
+marks the undo as started, so the restore's way back above refuses to run from then on. Leave it
+there: it goes with `pre-restore.d` at the end. Every `mv` takes `-n`, so it never replaces a file. The floors move next, as in the restore, so the
 restored floor is `keystore-floor.json.pre-restore` before `server/keystore` leaves: the
 restored floor goes to `keystore-floor.json.undo`, the floor you moved aside into place, and
 `keystore-floor.json.undo` to `keystore-floor.json.pre-restore`. While either
@@ -864,6 +870,7 @@ sudo test ! -L /var/lib/k3sm/pre-restore.d/keystore || exit 1
 sudo test -d /var/lib/k3sm/pre-restore.d/keystore || exit 1
 sudo test ! -L /var/lib/k3sm/server/keystore || exit 1
 sudo test -d /var/lib/k3sm/server/keystore || exit 1
+sudo mkdir -p /var/lib/k3sm/pre-restore.d/undo || exit 1
 sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1
 sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1
 sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
@@ -933,6 +940,8 @@ sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm
 
 If you used `keystore-floor.json.merged-<time>` in the second floor `mv`, use it here too, in place
 of `keystore-floor.json.pre-restore` everywhere in the line that moves `keystore-floor.json`.
+`pre-restore.d/undo` stays: the restore's merge had already moved its copy into place, so the
+restore's own way back is still not the one to run. You can start the undo again from its first line.
 
 The values come back byte for byte: `show --reveal` prints exactly what it printed before. Restore
 the master key the same way, from its own backup, if it was lost too.
@@ -977,7 +986,17 @@ type can name commands that repair it, with the same check. They come in two ste
 one line that stops the node, checks for processes of the service user by its numeric ID, and only
 then makes the repair. Step (2) is `sudo k3sm start`. If step (1) prints process IDs, it repaired
 nothing: end them as above, then run step (1) again. Run step (2) in every case, or the node stays
-stopped.
+stopped. If the directory belongs to a user that is neither root nor the service user, or its owner
+could not be read, step (1) has two commands. The first stops the node and checks. Then you look at
+what is there. The second checks again and moves it aside, to `keystore.aside` beside it, and moves
+nothing if that name is taken. Do not delete it: if the service user once had another user ID, it
+can be your only live keystore. Never hand such a directory to the service user, since nothing in it
+has been checked. A path in a command is in single quotes. If the path itself holds a quote, a
+backslash or a control character, take the command from `sudo k3sm doctor` when it names one. The
+server's log puts the message in double quotes and escapes what is in it: a backslash is written
+`\\`, a double quote `\"`, and a control or other unprintable character as a code such as `\n`, `\t` or
+`\x1b`. In a command copied from the log, read from left to right and turn each `\\` back into `\` and
+each `\"` back into `"`, once each, before you run it. Do not run one that holds any other code.
 
 ### Restoring an older keystore
 
