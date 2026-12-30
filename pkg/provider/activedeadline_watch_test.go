@@ -222,22 +222,12 @@ func TestDeadlineStopNeverPublishesSucceededBeforeFailed(t *testing.T) {
 
 			clk.Step(20 * time.Minute)
 			r.resync(ctx)
-			select {
-			case <-d.entered:
-			case <-time.After(30 * time.Second):
-				t.Fatal("the deadline stop never reached the runtime")
-			}
+			// Wait for the deadline stop to reach the runtime; go test's timeout is the guard.
+			<-d.entered
 			// The sentinel follows the DELETED event on the one stream, so once it
-			// is published the DELETED event has been consumed and emitted.
-			waitSentinel := time.After(30 * time.Second)
-			for done := false; !done; {
-				select {
-				case <-sentinelOK:
-					done = true
-				case <-waitSentinel:
-					t.Fatal("the watch never consumed the events DeletePod published")
-				}
-			}
+			// is published the DELETED event has been consumed and emitted; go test's
+			// timeout is the guard.
+			<-sentinelOK
 			read("while the stop is in flight")
 
 			release()
@@ -404,20 +394,10 @@ func TestDeadlineStopThatFailsPublishesOnlyRunning(t *testing.T) {
 
 	clk.Step(20 * time.Minute)
 	r.resync(ctx)
-	select {
-	case <-d.entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the deadline stop never reached the runtime")
-	}
-	waitSentinel := time.After(30 * time.Second)
-	for done := false; !done; {
-		select {
-		case <-sentinelOK:
-			done = true
-		case <-waitSentinel:
-			t.Fatal("the watch never consumed the events DeletePod published")
-		}
-	}
+	// Wait for the deadline stop to reach the runtime; go test's timeout is the guard.
+	<-d.entered
+	// The watch has consumed DeletePod's events once the sentinel is published.
+	<-sentinelOK
 	read("while the stop is in flight")
 
 	release()

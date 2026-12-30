@@ -23,6 +23,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -480,18 +481,6 @@ func TestActiveDeadlineFencesALateParkedCreate(t *testing.T) {
 	}
 }
 
-// waitBounded polls cond until it holds, failing the test after 30 s.
-func waitBounded(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
 // waitDeadlineStops waits for every active-deadline stop a resync started off
 // the tick to finish.
 func waitDeadlineStops(r *runtimedRuntime) { r.deadlineStops.Wait() }
@@ -505,6 +494,8 @@ type heldStopRuntime struct {
 	hold    chan struct{}
 	entered chan struct{}
 	first   atomic.Bool
+	// stopped, when set, gets the pod id of each stop the fake runtime has carried out.
+	stopped chan string
 }
 
 func (h *heldStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
@@ -512,7 +503,11 @@ func (h *heldStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePo
 		close(h.entered)
 		<-h.hold
 	}
-	return h.fakeRuntimeServer.DeletePod(ctx, req)
+	resp, err := h.fakeRuntimeServer.DeletePod(ctx, req)
+	if h.stopped != nil {
+		h.stopped <- req.GetPodId()
+	}
+	return resp, err
 }
 
 // TestResyncNotBlockedByDeadlineStop pins the deadline stop off the tick: a
@@ -527,7 +522,7 @@ func TestResyncNotBlockedByDeadlineStop(t *testing.T) {
 	a.Spec.ActiveDeadlineSeconds = &deadline
 	b.Spec.ActiveDeadlineSeconds = &deadline
 	f := newFakeRuntimeServer()
-	h := &heldStopRuntime{fakeRuntimeServer: f, holdID: string(a.UID), hold: make(chan struct{}), entered: make(chan struct{})}
+	h := &heldStopRuntime{fakeRuntimeServer: f, holdID: string(a.UID), hold: make(chan struct{}), entered: make(chan struct{}), stopped: make(chan string, 8)}
 	rec := record.NewFakeRecorder(64)
 	r := newRuntimedWith(h, RuntimedConfig{
 		NodeName: "n",
@@ -573,16 +568,10 @@ func TestResyncNotBlockedByDeadlineStop(t *testing.T) {
 		r.resync(ctx)
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(30 * time.Second):
-		t.Fatal("resync is held by a pod's deadline stop")
-	}
-	select {
-	case <-h.entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("pod A's stop never reached the runtime")
-	}
+	// A resync held by the stop hangs here; go test's timeout is the guard.
+	<-done
+	// Wait for pod A's stop to reach the runtime; go test's timeout is the guard.
+	<-h.entered
 	st, err := r.GetPodStatus(ctx, a.Namespace, a.Name)
 	if err != nil {
 		t.Fatalf("GetPodStatus A: %v", err)
@@ -590,16 +579,10 @@ func TestResyncNotBlockedByDeadlineStop(t *testing.T) {
 	if st.Phase == corev1.PodFailed || st.Reason == reasonDeadlineExceeded {
 		t.Fatalf("A status = %s/%s while its stop is held, want not Failed until the stop succeeds", st.Phase, st.Reason)
 	}
-	waitBounded(t, "pod B's stop while A's is held", func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		for _, id := range f.deleteIDs {
-			if id == string(b.UID) {
-				return true
-			}
-		}
-		return false
-	})
+	// Pod B is stopped while A's stop is held; go test's timeout is the guard.
+	if id := <-h.stopped; id != string(b.UID) {
+		t.Fatalf("the first stop carried out was of pod %q, want B's %q", id, b.UID)
+	}
 	pubMu.Lock()
 	pc := published[c.Name]
 	pubMu.Unlock()
@@ -612,27 +595,12 @@ func TestResyncNotBlockedByDeadlineStop(t *testing.T) {
 		r.shutdown()
 		close(shut)
 	}()
-	// Wait until shutdown has ended the lifetime, so the window below measures
-	// its wait on the stop, not a shutdown that has not started yet.
-	waitBounded(t, "shutdown to close the provider's lifetime", func() bool {
-		select {
-		case <-r.lifetime:
-			return true
-		default:
-			return false
-		}
-	})
-	select {
-	case <-shut:
-		t.Fatal("shutdown returned with a deadline stop in flight")
-	case <-time.After(250 * time.Millisecond):
-	}
+	// Shutdown has begun once the lifetime is closed. That it then waits for the
+	// stop is pinned by TestShutdownWaitsForADeadlineStop.
+	<-r.lifetime
 	releaseA()
-	select {
-	case <-shut:
-	case <-time.After(30 * time.Second):
-		t.Fatal("shutdown did not return after the stop finished")
-	}
+	// Shutdown returns once the stop has finished; go test's timeout is the guard.
+	<-shut
 	events := recordedEvents(rec.Events)
 	if n := countEvents(events, "Warning "+reasonDeadlineExceeded); n != 2 {
 		t.Errorf("Warning DeadlineExceeded events = %d (%v), want one per failed pod", n, events)
@@ -642,6 +610,35 @@ func TestResyncNotBlockedByDeadlineStop(t *testing.T) {
 			t.Errorf("%s track status = %v, want Failed/%s", p.Name, st, reasonDeadlineExceeded)
 		}
 	}
+}
+
+// TestShutdownWaitsForADeadlineStop pins that shutdown, having ended the
+// provider's lifetime, does not return while a deadline stop is counted in
+// deadlineStops. The provider is bare, so the bubble holds no file or socket.
+func TestShutdownWaitsForADeadlineStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &runtimedRuntime{lifetime: make(chan struct{})}
+		r.deadlineStops.Add(1)
+		shut := make(chan struct{})
+		go func() {
+			defer close(shut)
+			r.shutdown()
+		}()
+		// Returns once shutdown has returned or can go no further.
+		synctest.Wait()
+		select {
+		case <-r.lifetime:
+		default:
+			t.Error("shutdown waits for the stop without having ended the lifetime")
+		}
+		select {
+		case <-shut:
+			t.Error("shutdown returned with a deadline stop in flight")
+		default:
+		}
+		r.deadlineStops.Done()
+		<-shut
+	})
 }
 
 // TestActiveDeadlineStopDropsStatusOfADeletedPod pins a deadline stop that
@@ -661,7 +658,7 @@ func TestActiveDeadlineStopDropsStatusOfADeletedPod(t *testing.T) {
 		Recorder: record.NewFakeRecorder(64),
 		Network:  NewPodNetAdapter(newFakeIPAM(t, "100.64.0.0/24"), testNodeIP, nil),
 	}, nil, nil)
-	clk := testclock.NewFakeClock(time.Now())
+	clk := newTimerClock()
 	r.clk = clk
 	cs := fake.NewClientset()
 	r.client = cs
@@ -698,27 +695,18 @@ func TestActiveDeadlineStopDropsStatusOfADeletedPod(t *testing.T) {
 
 	clk.Step(20 * time.Minute)
 	r.resync(ctx)
-	select {
-	case <-h.entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the deadline stop never reached the runtime")
-	}
+	// Wait for the deadline stop to reach the runtime; go test's timeout is the guard.
+	<-h.entered
 	writes.Store(0)
 	delDone := make(chan error, 1)
 	go func() { delDone <- r.DeletePod(ctx, pod) }()
-	waitBounded(t, "DeletePod to mark the track deleting", func() bool {
-		d, _ := tr.deleteProgress()
-		return d
-	})
+	// The delete marks the track deleting before it waits for the stop.
+	clk.awaitStopWait(t, delDone)
 	deleted.Store(true)
 	release()
-	select {
-	case err := <-delDone:
-		if err != nil {
-			t.Fatalf("DeletePod: %v", err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("DeletePod did not return after the stop was released")
+	// The delete returns once the stop has; go test's timeout is the guard.
+	if err := <-delDone; err != nil {
+		t.Fatalf("DeletePod: %v", err)
 	}
 	waitDeadlineStops(r)
 	if n := late.Load(); n != 0 {
@@ -973,11 +961,8 @@ func TestDeadlineStopFailureNeverPublishesFailedThenRunning(t *testing.T) {
 
 		h.clk.Step(20 * time.Minute)
 		h.r.resync(ctx)
-		select {
-		case <-hs.entered:
-		case <-time.After(30 * time.Second):
-			t.Fatal("the deadline stop never reached the runtime")
-		}
+		// Wait for the deadline stop to reach the runtime; go test's timeout is the guard.
+		<-hs.entered
 		h.assertNotFailed(t, "while the stop is held")
 
 		h.clk.Step(10 * time.Second)
@@ -998,26 +983,20 @@ func TestDeadlineStopFailureNeverPublishesFailedThenRunning(t *testing.T) {
 		f := newFakeRuntimeServer()
 		f.deleteFIFO = append(f.deleteFIFO, status.Error(codes.Unavailable, "runtime unavailable"))
 		// The failing stop is held inside the RPC, so the tick's own publication
-		// runs while it is in flight; the closed channel holds no later call.
-		hold := make(chan struct{})
-		f.deleteHold = hold
-		var released atomic.Bool
-		release := func() {
-			if released.CompareAndSwap(false, true) {
-				close(hold)
-			}
-		}
-		h := newDeadlineStopHarness(t, f, "deadline-fails-once")
+		// runs while it is in flight; no later stop is held.
+		hs := newFirstStopHeldRuntime(f)
+		h := newDeadlineStopHarness(t, hs, "deadline-fails-once")
 		t.Cleanup(h.r.shutdown)
-		t.Cleanup(release)
+		t.Cleanup(hs.release)
 		var events []string
 		events = append(events, recordedEvents(h.rec.Events)...)
 
 		h.clk.Step(20 * time.Minute)
 		h.r.resync(ctx)
-		waitBounded(t, "the deadline stop to reach the runtime", func() bool { return f.deleteCount() == 1 })
+		// Wait for the deadline stop to reach the runtime; go test's timeout is the guard.
+		<-hs.entered
 		h.assertNotFailed(t, "while the failing stop is in flight")
-		release()
+		hs.release()
 		waitDeadlineStops(h.r)
 		h.assertNotFailed(t, "after the stop failed")
 		events = append(events, recordedEvents(h.rec.Events)...)
@@ -1066,11 +1045,8 @@ func TestDeadlineStopFencesThePodWhileItRuns(t *testing.T) {
 
 	h.clk.Step(20 * time.Minute)
 	h.r.resync(ctx)
-	select {
-	case <-hs.entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the deadline stop never reached the runtime")
-	}
+	// Wait for the deadline stop to reach the runtime; go test's timeout is the guard.
+	<-hs.entered
 	h.assertNotFailed(t, "while the stop is held")
 
 	creates := f.createCount()
@@ -1117,24 +1093,17 @@ func TestDeadlineStopFencesThePodWhileItRuns(t *testing.T) {
 // TestDeadlineStopKeepsTheLastLiveStatusWhileTheRuntimeForgetsThePod pins the
 // status of a pod whose deadline stop is in flight once the runtime has
 // forgotten it: the runtime drops the pod as its DeletePod begins (the base
-// fake deletes its record before waiting on deleteHold), and the pod must go on
+// fake deletes its record before the stop is held), and the pod must go on
 // reading its last live status (Running, no container Waiting) on every
 // surface, never the synthesized creating status (Pending, ContainerCreating),
 // until the stop succeeds and it reads Failed/DeadlineExceeded.
 func TestDeadlineStopKeepsTheLastLiveStatusWhileTheRuntimeForgetsThePod(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeRuntimeServer()
-	hold := make(chan struct{})
-	f.deleteHold = hold
-	var released atomic.Bool
-	release := func() {
-		if released.CompareAndSwap(false, true) {
-			close(hold)
-		}
-	}
-	h := newDeadlineStopHarness(t, f, "deadline-forgotten")
+	hs := newFirstStopHeldRuntime(f)
+	h := newDeadlineStopHarness(t, hs, "deadline-forgotten")
 	t.Cleanup(h.r.shutdown)
-	t.Cleanup(release)
+	t.Cleanup(hs.release)
 	var events []string
 	events = append(events, recordedEvents(h.rec.Events)...)
 
@@ -1160,7 +1129,8 @@ func TestDeadlineStopKeepsTheLastLiveStatusWhileTheRuntimeForgetsThePod(t *testi
 	h.mu.Unlock()
 	h.clk.Step(20 * time.Minute)
 	h.r.resync(ctx)
-	waitBounded(t, "the deadline stop to reach the runtime", func() bool { return f.deleteCount() == 1 })
+	// Wait for the deadline stop to reach the runtime; go test's timeout is the guard.
+	<-hs.entered
 	f.mu.Lock()
 	_, known := f.created[string(h.pod.UID)]
 	f.mu.Unlock()
@@ -1195,7 +1165,7 @@ func TestDeadlineStopKeepsTheLastLiveStatusWhileTheRuntimeForgetsThePod(t *testi
 		assertLive(t, fmt.Sprintf("publication %d while the stop is held", i), p)
 	}
 
-	release()
+	hs.release()
 	waitDeadlineStops(h.r)
 	events = append(events, recordedEvents(h.rec.Events)...)
 	h.assertDeadlineFailed(t, events)
@@ -1265,24 +1235,13 @@ func TestDeadlineStopTimesOutAndIsRetried(t *testing.T) {
 	began := time.Now()
 	h.clk.Step(20 * time.Minute)
 	h.r.resync(ctx)
-	select {
-	case <-hs.entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the deadline stop never reached the runtime")
-	}
+	// Wait for the deadline stop to reach the runtime; go test's timeout is the guard.
+	<-hs.entered
 	if !tr.isStopping() {
 		t.Error("the pod is not stopping while its stop hangs")
 	}
-	stopped := make(chan struct{})
-	go func() {
-		waitDeadlineStops(h.r)
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-	case <-time.After(bound + 10*time.Second):
-		t.Fatalf("the hung deadline stop did not return within %v: it fences the pod until shutdown", bound+10*time.Second)
-	}
+	// A stop with no bound of its own hangs here; go test's timeout is the guard.
+	waitDeadlineStops(h.r)
 	if elapsed := time.Since(began); elapsed < bound {
 		t.Errorf("the stop returned after %v, before its bound %v", elapsed, bound)
 	}
@@ -1666,21 +1625,14 @@ func TestReadIssuedBeforeAFailedDeadlineStopKeepsTheLiveStatus(t *testing.T) {
 				_, err := reader.read(context.WithValue(ctx, heldReadKey{}, true), h)
 				done <- err
 			}()
-			select {
-			case <-hr.entered:
-			case <-time.After(30 * time.Second):
-				t.Fatal("the held read never reached the runtime")
-			}
+			// Wait for the held read to reach the runtime; go test's timeout is the guard.
+			<-hr.entered
 			failOneDeadlineStop(t, h, hr.forgettingStopRuntime, tr)
 
 			release()
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatalf("the held %s: %v", reader.name, err)
-				}
-			case <-time.After(30 * time.Second):
-				t.Fatal("the held read never returned")
+			// The released read returns; go test's timeout is the guard.
+			if err := <-done; err != nil {
+				t.Fatalf("the held %s: %v", reader.name, err)
 			}
 			if tr.stoppingStatus() == nil {
 				t.Errorf("the %s issued before the stop dropped the failed stop's live status", reader.name)

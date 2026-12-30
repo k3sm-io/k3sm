@@ -36,6 +36,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/utils/clock"
 	testclock "k8s.io/utils/clock/testing"
 
 	runtimev1 "k3sm.io/apis/runtime/v1"
@@ -55,11 +56,24 @@ type firstStopHeldRuntime struct {
 	// cut, when set, makes the held stop end with its context too, as runtimed's grace
 	// does, and answer success all the same. It is closed when that happens.
 	cut chan struct{}
+	// heldCtx is the held stop's context, set before entered is closed.
+	heldCtx context.Context
+}
+
+func newFirstStopHeldRuntime(f *fakeRuntimeServer) *firstStopHeldRuntime {
+	hold := make(chan struct{})
+	return &firstStopHeldRuntime{
+		fakeRuntimeServer: f,
+		entered:           make(chan struct{}),
+		hold:              hold,
+		release:           sync.OnceFunc(func() { close(hold) }),
+	}
 }
 
 func (f *firstStopHeldRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
 	resp, err := f.fakeRuntimeServer.DeletePod(ctx, req)
 	if f.first.CompareAndSwap(false, true) {
+		f.heldCtx = ctx
 		close(f.entered)
 		var ended <-chan struct{}
 		if f.cut != nil {
@@ -74,12 +88,44 @@ func (f *firstStopHeldRuntime) DeletePod(ctx context.Context, req *runtimev1.Del
 	return resp, err
 }
 
+// timerClock is a fake clock that announces every timer made on it. A delete makes one to
+// bound its wait for a node-side stop (awaitNodeStop), once it has marked the track
+// deleting and seen the stop in flight, so the announcement places the delete in that wait.
+type timerClock struct {
+	*testclock.FakeClock
+	timers chan time.Duration
+}
+
+func newTimerClock() *timerClock {
+	return &timerClock{FakeClock: testclock.NewFakeClock(time.Now()), timers: make(chan time.Duration, 64)}
+}
+
+func (c *timerClock) NewTimer(d time.Duration) clock.Timer {
+	timer := c.FakeClock.NewTimer(d)
+	c.timers <- d
+	return timer
+}
+
+// awaitStopWait waits for the delete that answers on done to begin a timed wait for the
+// node's stop, and returns how long that wait may last. A delete that returns instead
+// fails the test; go test's timeout guards one that does neither.
+func (c *timerClock) awaitStopWait(t *testing.T, done <-chan error) time.Duration {
+	t.Helper()
+	select {
+	case d := <-c.timers:
+		return d
+	case err := <-done:
+		t.Fatalf("DeletePod returned %v with the node's stop still in flight", err)
+		return 0
+	}
+}
+
 // stopOverlap is a provider over a firstStopHeldRuntime, with pod in the apiserver under
 // a 60 s active deadline and not yet created on the node.
 type stopOverlap struct {
 	r   *runtimedRuntime
 	f   *firstStopHeldRuntime
-	clk *testclock.FakeClock
+	clk *timerClock
 	cs  *fake.Clientset
 	pod *corev1.Pod
 }
@@ -88,12 +134,7 @@ func newStopOverlap(t *testing.T, pod *corev1.Pod) *stopOverlap {
 	t.Helper()
 	deadline := int64(60)
 	pod.Spec.ActiveDeadlineSeconds = &deadline
-	f := &firstStopHeldRuntime{
-		fakeRuntimeServer: newFakeRuntimeServer(),
-		entered:           make(chan struct{}),
-		hold:              make(chan struct{}),
-	}
-	f.release = sync.OnceFunc(func() { close(f.hold) })
+	f := newFirstStopHeldRuntime(newFakeRuntimeServer())
 	r := newRuntimedWith(f, RuntimedConfig{
 		NodeName: "n",
 		NodeIP:   testNodeIP,
@@ -101,7 +142,7 @@ func newStopOverlap(t *testing.T, pod *corev1.Pod) *stopOverlap {
 		Recorder: record.NewFakeRecorder(64),
 		Network:  NewPodNetAdapter(newFakeIPAM(t, "100.64.0.0/24"), testNodeIP, nil),
 	}, nil, nil)
-	clk := testclock.NewFakeClock(time.Now())
+	clk := newTimerClock()
 	r.clk = clk
 	cs := fake.NewClientset()
 	r.client = cs
@@ -234,12 +275,6 @@ func (x *stopOverlap) assertHolds(t *testing.T, want bool, when string) {
 	}
 }
 
-// awaitDeleting waits for a teardown of the pod to have marked its track.
-func awaitDeleting(t *testing.T, tr *podTrack) {
-	t.Helper()
-	waitBounded(t, "the teardown to mark the track deleting", func() bool { return trackDeleting(tr) })
-}
-
 // TestDeleteWaitsForANodeSideStop: a delete that arrives while a deadline or eviction
 // stop is still ending the pod's processes releases nothing until that stop returns, though
 // the runtime, which has forgotten the pod, answers a second stop with success at once.
@@ -269,17 +304,12 @@ func TestDeleteWaitsForANodeSideStop(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newStopOverlap(t, pullPod("teardown-behind-stop"))
-			tr := x.create(t)
+			x.create(t)
 			tc.stop(t, x)
 
 			done := make(chan error, 1)
 			go func() { done <- x.r.DeletePod(context.Background(), x.pod) }()
-			awaitDeleting(t, tr)
-			select {
-			case err := <-done:
-				t.Fatalf("DeletePod returned %v with the node's stop still in flight", err)
-			case <-time.After(250 * time.Millisecond):
-			}
+			x.clk.awaitStopWait(t, done)
 			x.assertHolds(t, true, "while the stop is in flight")
 
 			x.f.release()
@@ -297,14 +327,14 @@ func TestDeleteWaitsForANodeSideStop(t *testing.T) {
 // finishes the teardown once the stop is over.
 func TestDeleteGivesUpOnANodeSideStopWithItsContext(t *testing.T) {
 	x := newStopOverlap(t, pullPod("delete-gives-up"))
-	tr := x.create(t)
+	x.create(t)
 	x.passDeadline(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- x.r.DeletePod(ctx, x.pod) }()
-	awaitDeleting(t, tr)
+	x.clk.awaitStopWait(t, done)
 	cancel()
 	if err := awaitErr(t, done, "the delete"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("DeletePod = %v, want %v", err, context.Canceled)
@@ -324,13 +354,13 @@ func TestDeleteGivesUpOnANodeSideStopWithItsContext(t *testing.T) {
 // not the floor it sends for a pod already stopped.
 func TestDeleteBehindAFailedNodeSideStopUsesThePodsGrace(t *testing.T) {
 	x := newStopOverlap(t, pullPod("delete-behind-failed-stop"))
-	tr := x.create(t)
+	x.create(t)
 	x.f.pushDeleteErr(status.Error(codes.Unavailable, "runtime unavailable"))
 	x.passDeadline(t)
 
 	done := make(chan error, 1)
 	go func() { done <- x.r.DeletePod(context.Background(), x.pod) }()
-	awaitDeleting(t, tr)
+	x.clk.awaitStopWait(t, done)
 	x.f.release()
 	if err := awaitErr(t, done, "the delete"); err != nil {
 		t.Fatalf("DeletePod: %v", err)
@@ -516,7 +546,7 @@ func TestDeleteCutsADeadlineStopToItsOwnGrace(t *testing.T) {
 			pod.Spec.TerminationGracePeriodSeconds = &tc.podGrace
 			x := newStopOverlap(t, pod)
 			x.f.cut = make(chan struct{})
-			tr := x.create(t)
+			x.create(t)
 			x.passDeadline(t)
 
 			deleted := x.pod.DeepCopy()
@@ -526,18 +556,21 @@ func TestDeleteCutsADeadlineStopToItsOwnGrace(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() { done <- x.r.DeletePod(context.Background(), deleted) }()
-			awaitDeleting(t, tr)
-			waitBounded(t, "the delete to wait on the clock", x.clk.HasWaiters)
-
-			before := tc.cutAfter - time.Second
+			before, wait := tc.cutAfter-time.Second, tc.cutAfter
 			if tc.cutAfter == 0 {
-				before = time.Minute
+				before, wait = time.Minute, graceDuration(*tc.deleteGrace)
+			}
+			if got := x.clk.awaitStopWait(t, done); got != wait {
+				t.Fatalf("the delete waits %v before it cuts the stop, want %v", got, wait)
 			}
 			x.clk.Step(before)
-			select {
-			case <-x.f.cut:
-				t.Fatalf("the stop was cut within %v of the delete", before)
-			case <-time.After(100 * time.Millisecond):
+			// Step fires every timer that is due before it returns, and a cut ends the
+			// stop's context at once, so neither check needs to wait.
+			if !x.clk.HasWaiters() {
+				t.Fatalf("the delete's wait was over within %v", before)
+			}
+			if err := x.f.heldCtx.Err(); err != nil {
+				t.Fatalf("the stop was cut within %v of the delete: %v", before, err)
 			}
 			x.assertHolds(t, true, "while the stop is in flight")
 
@@ -551,6 +584,13 @@ func TestDeleteCutsADeadlineStopToItsOwnGrace(t *testing.T) {
 				t.Fatalf("DeletePod: %v", err)
 			}
 			waitDeadlineStops(x.r)
+			if tc.cutAfter == 0 {
+				select {
+				case <-x.f.cut:
+					t.Error("the stop was cut, though the delete left it time")
+				default:
+				}
+			}
 			x.assertHolds(t, false, "after the delete")
 		})
 	}
@@ -561,15 +601,14 @@ func TestDeleteCutsADeadlineStopToItsOwnGrace(t *testing.T) {
 // nothing released. Fails when the wait has no end of its own.
 func TestDeleteGivesUpOnAStopThatOutlastsItsCut(t *testing.T) {
 	x := newStopOverlap(t, pullPod("delete-outlasted"))
-	tr := x.create(t)
+	x.create(t)
 	x.passDeadline(t)
 
 	done := make(chan error, 1)
 	go func() { done <- x.r.DeletePod(context.Background(), x.pod) }()
-	awaitDeleting(t, tr)
-	waitBounded(t, "the delete to wait out its grace", x.clk.HasWaiters)
+	x.clk.awaitStopWait(t, done) // its grace
 	x.clk.Step(graceDuration(deleteStopGrace(x.pod)))
-	waitBounded(t, "the delete to wait out the slack", x.clk.HasWaiters)
+	x.clk.awaitStopWait(t, done) // the slack
 	x.clk.Step(deadlineStopSlack)
 	if err := awaitErr(t, done, "the delete"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("DeletePod = %v, want %v", err, context.DeadlineExceeded)
@@ -623,11 +662,7 @@ func TestDeleteWaitsForAnEvictionThatOvertakesIt(t *testing.T) {
 	awaitClosed(t, g.evictionEntered, "the eviction to reach the runtime")
 
 	releaseDelete()
-	select {
-	case err := <-done:
-		t.Fatalf("DeletePod returned %v with the eviction's stop still in flight", err)
-	case <-time.After(250 * time.Millisecond):
-	}
+	x.clk.awaitStopWait(t, done)
 	x.assertHolds(t, true, "while the eviction's stop is in flight")
 
 	releaseEviction()

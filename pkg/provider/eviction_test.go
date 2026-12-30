@@ -28,7 +28,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -951,20 +950,13 @@ func TestEvictionKillsVictimAndSetsEvictedReason(t *testing.T) {
 // Failed and then Running.
 func TestEvictionStopFailureNeverPublishesFailedThenRunning(t *testing.T) {
 	ctx := context.Background()
-	h := newEvictionHarness(t)
+	r, f, _ := newRestartFake(t)
+	hs := newFirstStopHeldRuntime(f)
+	r.rt = hs
+	h := newEvictionHarnessOn(t, r, f)
 	h.add(evPod("hog", nil, "", ""), "2Gi")
 	h.f.pushDeleteErr(status.Error(codes.Unavailable, "runtime unavailable"))
-	hold := make(chan struct{})
-	h.f.mu.Lock()
-	h.f.deleteHold = hold
-	h.f.mu.Unlock()
-	var released atomic.Bool
-	release := func() {
-		if released.CompareAndSwap(false, true) {
-			close(hold)
-		}
-	}
-	t.Cleanup(release)
+	t.Cleanup(hs.release)
 
 	// reads is every phase a reader saw, in order; read appends the direct
 	// reads and the watch callback's publications since the last call (those
@@ -1001,11 +993,8 @@ func TestEvictionStopFailureNeverPublishesFailedThenRunning(t *testing.T) {
 		defer close(cycled)
 		h.step(compressorAt(85))
 	}()
-	waitBounded(t, "the eviction stop to reach the runtime", func() bool {
-		h.f.mu.Lock()
-		defer h.f.mu.Unlock()
-		return h.f.deleteCalls == 1
-	})
+	// Wait for the eviction stop to reach the runtime; go test's timeout is the guard.
+	<-hs.entered
 	read("while the failing stop is held")
 	for _, c := range h.r.evictionCandidates(ctx) {
 		if c.pod.Name == "hog" {
@@ -1015,12 +1004,9 @@ func TestEvictionStopFailureNeverPublishesFailedThenRunning(t *testing.T) {
 	if n := evictionsTotal(h.m, signalCompressor); n != 0 {
 		t.Errorf("evictions_total while the stop is in flight = %d, want 0", n)
 	}
-	release()
-	select {
-	case <-cycled:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the eviction cycle never returned")
-	}
+	hs.release()
+	// The cycle returns once its stop has; go test's timeout is the guard.
+	<-cycled
 	read("after the stop failed")
 	if n := evictionsTotal(h.m, signalCompressor); n != 0 || len(h.m.evictedAt) != 0 {
 		t.Errorf("a failed eviction was counted: evictions_total=%d cascade entries=%d", n, len(h.m.evictedAt))
@@ -1069,20 +1055,13 @@ func TestEvictionStopFailureNeverPublishesFailedThenRunning(t *testing.T) {
 // never the synthesized creating status, and nothing reads Failed.
 func TestFailedEvictionStopOfAForgottenPodKeepsTheLiveStatus(t *testing.T) {
 	ctx := context.Background()
-	h := newEvictionHarness(t)
+	r, f, _ := newRestartFake(t)
+	hs := newFirstStopHeldRuntime(f)
+	r.rt = hs
+	h := newEvictionHarnessOn(t, r, f)
 	h.add(evPod("hog", nil, "", ""), "2Gi")
 	h.f.pushDeleteErr(status.Error(codes.Unavailable, "runtime unavailable"))
-	hold := make(chan struct{})
-	h.f.mu.Lock()
-	h.f.deleteHold = hold
-	h.f.mu.Unlock()
-	var released atomic.Bool
-	release := func() {
-		if released.CompareAndSwap(false, true) {
-			close(hold)
-		}
-	}
-	t.Cleanup(release)
+	t.Cleanup(hs.release)
 
 	st, err := h.r.GetPodStatus(ctx, "default", "hog")
 	if err != nil {
@@ -1095,22 +1074,16 @@ func TestFailedEvictionStopOfAForgottenPodKeepsTheLiveStatus(t *testing.T) {
 		defer close(cycled)
 		h.step(compressorAt(85))
 	}()
-	waitBounded(t, "the eviction stop to reach the runtime", func() bool {
-		h.f.mu.Lock()
-		defer h.f.mu.Unlock()
-		return h.f.deleteCalls == 1
-	})
+	// Wait for the eviction stop to reach the runtime; go test's timeout is the guard.
+	<-hs.entered
 	// The runtime forgets the pod while its stop is in flight; the stop then
 	// fails.
 	h.f.mu.Lock()
 	delete(h.f.created, "uid-hog")
 	h.f.mu.Unlock()
-	release()
-	select {
-	case <-cycled:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the eviction cycle never returned")
-	}
+	hs.release()
+	// The cycle returns once its stop has; go test's timeout is the guard.
+	<-cycled
 	tr := h.r.trackByID("uid-hog")
 	if tr == nil {
 		t.Fatal("pod not tracked after the failed eviction")
@@ -1136,6 +1109,17 @@ func TestFailedEvictionStopOfAForgottenPodKeepsTheLiveStatus(t *testing.T) {
 		}
 		assertRunningNotWaiting(t, "GetPods after the failed eviction stop", pods[0].Status)
 	}
+}
+
+// heldReadAndStopRuntime is a heldReadRuntime whose stops go to stop, which holds the
+// first of them.
+type heldReadAndStopRuntime struct {
+	*heldReadRuntime
+	stop *firstStopHeldRuntime
+}
+
+func (h *heldReadAndStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
+	return h.stop.DeletePod(ctx, req)
 }
 
 // TestReadIssuedBeforeAFailedEvictionStopKeepsTheLiveStatus pins the stop
@@ -1178,27 +1162,13 @@ func TestReadIssuedBeforeAFailedEvictionStopKeepsTheLiveStatus(t *testing.T) {
 				entered:               make(chan struct{}),
 				release:               make(chan struct{}),
 			}
-			r.rt = hr
+			hs := newFirstStopHeldRuntime(f)
+			r.rt = &heldReadAndStopRuntime{heldReadRuntime: hr, stop: hs}
 			h := newEvictionHarnessOn(t, r, f)
 			h.add(evPod("hog", nil, "", ""), "2Gi")
 			f.pushDeleteErr(status.Error(codes.Unavailable, "runtime unavailable"))
-			hold := make(chan struct{})
-			f.mu.Lock()
-			f.deleteHold = hold
-			f.mu.Unlock()
-			var deleteReleased atomic.Bool
-			releaseDelete := func() {
-				if deleteReleased.CompareAndSwap(false, true) {
-					close(hold)
-				}
-			}
-			t.Cleanup(releaseDelete)
-			var released atomic.Bool
-			release := func() {
-				if released.CompareAndSwap(false, true) {
-					close(hr.release)
-				}
-			}
+			t.Cleanup(hs.release)
+			release := sync.OnceFunc(func() { close(hr.release) })
 			t.Cleanup(release)
 
 			done := make(chan error, 1)
@@ -1206,11 +1176,8 @@ func TestReadIssuedBeforeAFailedEvictionStopKeepsTheLiveStatus(t *testing.T) {
 				_, err := reader.read(context.WithValue(ctx, heldReadKey{}, true), h.r)
 				done <- err
 			}()
-			select {
-			case <-hr.entered:
-			case <-time.After(30 * time.Second):
-				t.Fatal("the held read never reached the runtime")
-			}
+			// Wait for the held read to reach the runtime; go test's timeout is the guard.
+			<-hr.entered
 
 			// The eviction stop begins; the runtime forgets the pod while the stop
 			// is in flight, then the stop fails.
@@ -1219,20 +1186,14 @@ func TestReadIssuedBeforeAFailedEvictionStopKeepsTheLiveStatus(t *testing.T) {
 				defer close(cycled)
 				h.step(compressorAt(85))
 			}()
-			waitBounded(t, "the eviction stop to reach the runtime", func() bool {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				return f.deleteCalls == 1
-			})
+			// Wait for the eviction stop to reach the runtime; go test's timeout is the guard.
+			<-hs.entered
 			f.mu.Lock()
 			delete(f.created, "uid-hog")
 			f.mu.Unlock()
-			releaseDelete()
-			select {
-			case <-cycled:
-			case <-time.After(30 * time.Second):
-				t.Fatal("the eviction cycle never returned")
-			}
+			hs.release()
+			// The cycle returns once its stop has; go test's timeout is the guard.
+			<-cycled
 			tr := h.r.trackByID("uid-hog")
 			if tr == nil {
 				t.Fatal("pod not tracked after the failed eviction")
@@ -1242,13 +1203,9 @@ func TestReadIssuedBeforeAFailedEvictionStopKeepsTheLiveStatus(t *testing.T) {
 			}
 
 			release()
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatalf("the held %s: %v", reader.name, err)
-				}
-			case <-time.After(30 * time.Second):
-				t.Fatal("the held read never returned")
+			// The released read returns; go test's timeout is the guard.
+			if err := <-done; err != nil {
+				t.Fatalf("the held %s: %v", reader.name, err)
 			}
 			st, err := reader.read(ctx, h.r)
 			if err != nil {
