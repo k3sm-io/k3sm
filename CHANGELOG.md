@@ -24,6 +24,17 @@ pin, its date, and the tarball's sha256.
 
 ### Fixed
 
+- The restore steps in [the keys guide](docs/user/keys.md) can no longer be undone with the wrong
+  commands: the undo steps now mark an undo as started, and the way back from a stopped restore
+  refuses while that mark is there. Before, it would have deleted the only copy of the keystore the
+  undo was bringing back.
+- A store directory (`server/keystore`) owned by a user that is neither root nor the service user is
+  now to be inspected and moved aside, never deleted, in the server's log and in `k3sm doctor`. The
+  message no longer suggests handing it to the service user. It names the command that moves it to
+  `keystore.aside` beside it, and how to stop and restart the node for that.
+- The repair commands that `k3sm keys floor merge`, `k3sm keys audit --rotate` and
+  `k3sm keys floor --rebuild` print for the wrong mode, flag or ACL of `pre-restore.d`, the audit
+  archives or `keystore-staging` name the full path, quoted, so they work from any directory.
 - A sharded `MLXModel` whose rank Pod the scheduler cannot place no longer reads as a plain `Pending`
   with nothing to say why. After 30 seconds its `Ready` condition carries the reason
   `RankUnschedulable`, naming the rank and quoting the scheduler's message, unless another rank

@@ -351,6 +351,56 @@ func TestStoreDirNotDir(t *testing.T) {
 	}
 }
 
+// TestStoreDirForeign: a directory EnsureDir and CheckDir refuse is foreign,
+// with its owner, only when that owner is neither the floor owner (root in
+// production) nor the service user, whatever its mode.
+func TestStoreDirForeign(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		mode os.FileMode
+		// The service user's uid and the floor owner's, from the uid that
+		// owns the directory.
+		uid, floorUID func(owner uint32) uint32
+		foreign       bool
+	}{
+		{"a third uid's", 0o700, func(o uint32) uint32 { return o + 1 }, func(o uint32) uint32 { return o + 2 }, true},
+		{"a third uid's of a wider mode", 0o755, func(o uint32) uint32 { return o + 1 }, func(o uint32) uint32 { return o + 2 }, true},
+		{"root's", 0o700, func(o uint32) uint32 { return o + 1 }, func(o uint32) uint32 { return o }, false},
+		{"the service user's of a wider mode", 0o755, func(o uint32) uint32 { return o }, func(o uint32) uint32 { return o + 2 }, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestStore(t)
+			if err := os.Mkdir(s.dir, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(s.dir, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Lstat(s.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner := fi.Sys().(*syscall.Stat_t).Uid
+			if owner == 0 {
+				t.Skip("run as root: the directory is root's, never a third uid's")
+			}
+			s.uid, s.floorUID = tt.uid(owner), int(tt.floorUID(owner))
+			for name, err := range map[string]error{"EnsureDir": s.EnsureDir(), "CheckDir": s.CheckDir()} {
+				if !StoreDirRefused(err) {
+					t.Fatalf("%s = %v, want a refusal", name, err)
+				}
+				got, foreign := StoreDirForeign(err)
+				if foreign != tt.foreign || (foreign && got != owner) {
+					t.Errorf("%s = %v: foreign %v, uid %d; want %v, uid %d", name, err, foreign, got, tt.foreign, owner)
+				}
+			}
+		})
+	}
+	if _, foreign := StoreDirForeign(nil); foreign {
+		t.Error("a nil error is foreign")
+	}
+}
+
 // TestStoreDirUnknownOwnerIsNotTheRace: a store directory whose Lstat
 // fails after its open was denied (it was removed or replaced in between)
 // has no known owner, so it is never the race and its denial is no repair

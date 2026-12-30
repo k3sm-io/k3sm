@@ -1605,7 +1605,11 @@ as pending exactly as `keystore-floor.json.pre-restore` does, in both checks, wi
 refusal naming it (`errUndoPending`, `errMergePending` to `errors.Is`): its preconditions run
 before any `mv`, the restored floor goes to `.undo` first, the moved-aside floor into place, then
 `.undo` to `.pre-restore`, so from its first `mv` a pending name stands at every step
-(`TestMergePending`, `TestKeysRollbackRoundTrip`). `list` and `show` run with a warning on stderr and, until the merge, find no
+(`TestMergePending`, `TestKeysRollbackRoundTrip`). An undo with every move done has the same names
+in place as a restore stopped before its merge, and there `pre-restore.d/restored` is the only copy
+of the keystore being brought back, which the restore's way back deletes. So the undo first makes
+`pre-restore.d/undo`, an empty directory the merge ignores, and the restore's way back refuses
+while it is there (`TestRestoreWayBackRefusesAFinishedUndo`). `list` and `show` run with a warning on stderr and, until the merge, find no
 entry, since the restored tree is staged (below). A successful merge renames its input to
 `keystore-floor.json.merged-<unix>` beside it, through the data root descriptor the lock
 judged (never over an existing file, and only if the name is still the file it read), which
@@ -4440,7 +4444,8 @@ directory is root's"). A worker node runs no listener.
   descriptor with the check `pre-restore.d` gets (`judgeDirACL`), and one that fails is never repaired: the listener stays off as
   `the store directory is missing or refused`, with the open's refusal and its remedy, on
   every pass: for a directory, as root and with the node stopped, make it the service user's at
-  0700 with no extended ACL, or remove it if it holds nothing; for anything else there, only
+  0700 with no extended ACL, or remove it if it holds nothing; for a directory whose owner is
+  neither root nor the service user, inspect it and move it aside; for anything else there, only
   remove it. So a
   fresh install's user scope comes up without a root `keys put`. Only the installed server
   creates it: the step runs after the effective-uid check, and a worker builds no listener. A
@@ -4461,8 +4466,13 @@ directory is root's"). A worker node runs no listener.
     installer makes it, with the steps what was read of `server/` calls for. A `server/` that
     cannot itself be `Lstat`'d names the data root above it (root:wheel, 0755).
   - **A third uid's directory** (neither root nor the service user) is never the race, and
-    nothing in it has been checked: `as root, inspect it, then remove it`. No adopt path is
-    offered.
+    nothing in it has been checked: `as root, inspect it, then move it aside`, with the command that
+    stops the node and checks for processes, then, after the look, the one that checks again and
+    renames it to `keystore.aside` beside it, only if nothing, a link included, has that name. It is
+    never deleted, since it can be the only copy of the keystore, left by a service user that had
+    another uid. No adopt path is offered.
+    One the server, or a doctor run as root, can open is refused on its owner and gets the same
+    remedy (`keystore.StoreDirForeign`, `TestStoreDirForeignOwnerIsInspected`).
   - **Root's or the service user's**: only one an `Lstat` read as root's (the floor owner's) is
     worded as the race, and only on the first of consecutive passes denied: a root-owned one
     before its handover cannot be opened, but neither can one a root put left root's when it

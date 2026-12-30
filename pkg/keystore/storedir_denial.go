@@ -107,7 +107,7 @@ func (s *FileStore) diagnoseDenied(inParent bool) DirDenial {
 		return d
 	}
 	d.read(fi)
-	if d.Known && int64(d.Owner) != int64(s.floorUID) && d.Owner != s.uid {
+	if d.Known && s.foreignOwner(d.Owner) {
 		d.Cause = DeniedForeign
 	}
 	return d
