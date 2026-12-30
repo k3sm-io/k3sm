@@ -399,9 +399,10 @@ func fileOwner(path string) (uint32, error) {
 
 // updateCheckDue is how long a server waits before its next update check: the
 // remainder of interval since the recorded check, so a restart does not ask
-// the index again within the hour. An absent or unreadable record is due now.
+// the index again within the hour. An absent or unreadable record is due now, and
+// so is one the bounded reader refuses (a link, a FIFO, an oversized file).
 func updateCheckDue(workDir string, now time.Time, interval time.Duration) time.Duration {
-	raw, err := os.ReadFile(status.UpdatePath(workDir))
+	raw, err := osStatusFS{}.ReadFile(status.UpdatePath(workDir))
 	if err != nil {
 		return 0
 	}
@@ -614,10 +615,10 @@ func (r updateRecorder) write(rec status.UpdateRecord) {
 }
 
 // readUpdateRecord is the record on disk, or an empty one when there is none
-// or it does not parse (the next check rewrites it whole).
+// or it is refused or does not parse (the next check replaces it whole).
 func readUpdateRecord(workDir string) status.UpdateRecord {
 	var rec status.UpdateRecord
-	if raw, err := os.ReadFile(status.UpdatePath(workDir)); err == nil {
+	if raw, err := (osStatusFS{}).ReadFile(status.UpdatePath(workDir)); err == nil {
 		if json.Unmarshal(raw, &rec) != nil {
 			rec = status.UpdateRecord{}
 		}

@@ -41,6 +41,7 @@ limitations under the License.
 package executor
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -426,8 +427,14 @@ func awaitGone(t *testing.T, pid int, what string) {
 func TestTrackedChildStopReapsTheWholeGroup(t *testing.T) {
 	c, grandchild := spawnGroupLeader(t)
 	leader := c.cmd.Process.Pid
-	if !pidAlive(grandchild) {
-		t.Fatalf("the grandchild (pid %d) was never alive — the probe proves nothing", grandchild)
+	// The same signal 0 pidAlive sends, with the errno kept. EPERM means that the
+	// grandchild exists and this process may not signal it, as in a sandbox that
+	// allows signals to direct children only. Neither its life nor its reaping can
+	// be observed then.
+	if err := syscall.Kill(grandchild, 0); errors.Is(err, syscall.EPERM) {
+		t.Skipf("cannot signal a grandchild here (pid %d): %v", grandchild, err)
+	} else if err != nil {
+		t.Fatalf("the grandchild (pid %d) was never alive (%v) — the probe proves nothing", grandchild, err)
 	}
 	c.stop()
 	awaitGone(t, leader, "the group leader")

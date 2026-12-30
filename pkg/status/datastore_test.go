@@ -18,9 +18,14 @@ package status
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"k3sm.io/k3sm/internal/boundedread"
 )
 
 // TestDatastorePosture exercises the REAL read-only probe against a temp file to
@@ -84,6 +89,44 @@ func TestDatastorePosture(t *testing.T) {
 			t.Fatal("a file that is not a sqlite database reported no error")
 		}
 	})
+
+	t.Run("a truncated header is an error", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "state.db")
+		if err := os.WriteFile(path, []byte("SQLite format 3\x00"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if present, _, _, err := DatastorePosture(path); err == nil || present {
+			t.Fatalf("a 16-byte state.db: present=%v, err=%v; want an error", present, err)
+		}
+	})
+
+	// The service user can write the work dir and status may run as root.
+	for name, plant := range map[string]func(t *testing.T, path string) error{
+		"a link to a valid db": func(t *testing.T, path string) error {
+			target := filepath.Join(t.TempDir(), "other.db")
+			writeFakeSQLiteHeader(t, target, 2, 42)
+			return os.Symlink(target, path)
+		},
+		"a FIFO": func(_ *testing.T, path string) error { return unix.Mkfifo(path, 0o600) },
+	} {
+		t.Run(name+" is refused", func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "state.db")
+			if err := plant(t, path); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, _, _, err := DatastorePosture(path)
+				done <- err
+			}()
+			// A blocked read hangs here; go test's timeout is the guard.
+			if err := <-done; !errors.Is(err, boundedread.ErrRefused) {
+				t.Fatalf("err = %v, want boundedread.ErrRefused", err)
+			}
+		})
+	}
 }
 
 // writeFakeSQLiteHeader writes a minimal 100-byte SQLite database header with the

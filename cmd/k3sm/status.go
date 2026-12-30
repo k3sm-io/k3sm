@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"k3sm.io/k3sm/internal/termsafe"
 	"k3sm.io/k3sm/pkg/dataroot"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/status"
@@ -589,7 +590,7 @@ func (r statusRunner) runWatch(ctx context.Context, o statusOptions) int {
 	}
 }
 
-// runLogs tails the daemons' log files, redacted. It is the one view whose
+// runLogs tails the daemons' log files, redacted and stripped (shownLogLine). It is the one view whose
 // output is not a report, so it carries the file headers on stderr: a caller
 // redirecting stdout gets log lines and nothing else.
 func (r statusRunner) runLogs(o statusOptions) int {
@@ -627,13 +628,22 @@ func (r statusRunner) runLogs(o statusOptions) int {
 			fmt.Fprintf(r.errOut, "==> %s <==\n", path)
 		}
 		for _, line := range lines {
-			if _, werr := fmt.Fprintln(r.out, status.Redact(line)); werr != nil {
+			if _, werr := fmt.Fprintln(r.out, shownLogLine(line)); werr != nil {
 				fmt.Fprintln(r.errOut, "k3sm status logs: write:", werr)
 				return exitInternalError
 			}
 		}
 	}
 	return code
+}
+
+// shownLogLine is one log line as the logs view prints it. The logs carry text
+// from the cluster and the service user can write them, so control and invisible
+// characters are stripped (termsafe.Strip). A tab, which indents a Go stack
+// trace, becomes spaces first. Redact runs last: a character hidden inside a
+// token would otherwise keep the token from matching.
+func shownLogLine(line string) string {
+	return status.Redact(termsafe.Strip(strings.ReplaceAll(line, "\t", "    ")))
 }
 
 // statusArgsExit answers a command line parseStatusArgs refused: --help
