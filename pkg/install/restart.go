@@ -1137,6 +1137,9 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// ShellQuote is shellQuote for the commands other packages print.
+func ShellQuote(s string) string { return shellQuote(s) }
+
 // lastCrash is the newest entry of any origin, for the tripped message — which
 // is about the breaker rather than about this install, so it quotes what the
 // breaker last counted.
