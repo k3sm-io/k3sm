@@ -75,6 +75,19 @@ func (f *lanFakeSys) ReadFile(path string) ([]byte, error) {
 	return nil, fmt.Errorf("open %s: %w", path, fs.ErrNotExist)
 }
 
+// ReadOwnedRegularFile is ReadFile under the caller's bound; the fake holds only
+// regular files.
+func (f *lanFakeSys) ReadOwnedRegularFile(path string, limit int64) ([]byte, install.OwnedEntry, error) {
+	b, err := f.ReadFile(path)
+	if err != nil {
+		return nil, install.OwnedEntry{}, err
+	}
+	if int64(len(b)) > limit {
+		return nil, install.OwnedEntry{}, fmt.Errorf("read %s: %w", path, install.ErrFileTooLarge)
+	}
+	return b, install.OwnedEntry{Path: path, Kind: install.EntryRegular}, nil
+}
+
 func (f *lanFakeSys) put(path string, data []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -858,4 +871,20 @@ func mustRecord(t *testing.T, lan install.LAN) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// TestAppliedLineStripsControls: the applied report is a file the service user
+// can write, so `k3sm network lan status` shows its text as data.
+func TestAppliedLineStripsControls(t *testing.T) {
+	data, err := json.Marshal(install.NetworkApplied{
+		LAN:   install.LAN("on\x1b[2J"),
+		Error: "bind \x1b]0;owned\x07failed\u202e\u200b",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Applied: the node daemon reports LAN access on[2J. Its last change was refused: bind ]0;ownedfailed"
+	if got := appliedLine(data, nil); got != want {
+		t.Errorf("appliedLine = %q, want %q", got, want)
+	}
 }
