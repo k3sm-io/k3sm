@@ -648,9 +648,12 @@ sudo install -o root -g wheel -m 0644 /var/root/keystore-floor-backup/$B/keystor
 
 If a line after the first `mv` fails, the keystore stays mid-restore, so it changes nothing and
 the server keeps its user scope off. The way back is to undo, from the last, each step that
-ran. Each line below undoes one step, in reverse order: start at the line for the last step
-that succeeded, and skip the lines for the steps that never ran. The two checks come first.
-The `rm -f` removes the floor `install` put in place, the `rm -rf` the copy `ditto` made, and
+ran. Run every line below, in order, but for the lines named after them. The first two
+are checks.
+The `rm -f` removes the floor `install` put in place, and the `rm -rf` the copy `ditto` made. Run
+both even if `install` or `ditto` failed or never ran: a `ditto` that failed part way, on a full
+disk for one, leaves a partial copy that would stop the `rmdir`, and with nothing to remove they
+do nothing. The live floor is safe, since the second check has seen it set aside. Then
 the `mv -n` lines put back what moved. Each first checks that nothing, a link included, is where it
 moves to: `mv` would move the copy into a directory there, or into the one a link names, and `-n`
 does not stop that. The `pgrep` line checks that nothing runs as the service user, which could put
@@ -667,7 +670,8 @@ sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm
 ```
 
 If the line that failed is the `mv` of `server/keystore`, skip the line that moves it back, since
-`server/keystore` is still in place.
+`server/keystore` is still in place. If it is the `mkdir`, skip that line and the `rmdir`. Never skip
+the last line, which puts the floor back.
 
 Before you start the server, carry over every deletion recorded since the backup. The floor you
 moved aside records every entry deleted while it was live. Until you merge it, `put`, `rotate`

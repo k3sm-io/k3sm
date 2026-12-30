@@ -1059,7 +1059,12 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		// The ways back, line by line. Each starts with the check that nothing
 		// runs as the service user, and each mv only runs once nothing, a
 		// link included, is at its destination: mv moves into a directory
-		// there, or the one a link names, with -n too.
+		// there, or the one a link names, with -n too. The restore's removes a
+		// partial copy before the rmdir, so a ditto that failed part way does
+		// not keep the floor from going back, and the text says to run it.
+		if !strings.Contains(doc, "Run both even if `install` or `ditto` failed or never ran") {
+			t.Error("docs/user/keys.md does not say to remove a partial copy")
+		}
 		for name, back := range map[string]struct {
 			holds string
 			want  []string
