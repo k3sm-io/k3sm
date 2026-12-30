@@ -487,7 +487,8 @@ func waitDeadlineStops(r *runtimedRuntime) { r.deadlineStops.Wait() }
 
 // heldStopRuntime holds the first runtime stop of one pod id open until hold is
 // closed, signalling entered when that stop arrives. A later stop of the pod returns
-// at once, as runtimed's does: it has forgotten the pod by then.
+// at once. runtimed's does not: it waits for the teardown already running and returns
+// that one's result. No test here needs the wait.
 type heldStopRuntime struct {
 	*fakeRuntimeServer
 	holdID  string

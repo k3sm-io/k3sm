@@ -1680,7 +1680,9 @@ func (r *runtimedRuntime) commitParkedCreate(t *podTrack, podID string) commitRe
 // as in flight (inFlightLocked): the release a delete owes waits for it, and the
 // allocator cannot hand the address to a new pod beside a live guest.
 //
-// cause is what the create landed behind (lateCreateCause), for the log.
+// cause is what the create landed behind (lateCreateCause). It is logged, and it decides
+// the delete's grace and bound (compensatingStop). A create that joins a running loop
+// keeps that loop's cause.
 func (r *runtimedRuntime) compensateLateCreate(pod *corev1.Pod, cause string) {
 	podID := string(pod.UID)
 	r.mu.Lock()
@@ -1702,7 +1704,7 @@ func (r *runtimedRuntime) compensateLateCreate(pod *corev1.Pod, cause string) {
 	}
 	r.log.Warn("a pod's create landed behind a stop of the pod; deleting what it built",
 		"namespace", pod.Namespace, "name", pod.Name, "pod", podID, "cause", cause)
-	go r.runCompensatingDelete(pod, podID)
+	go r.runCompensatingDelete(pod, podID, cause)
 }
 
 // runCompensatingDelete is compensateLateCreate's single retry loop for one pod
@@ -1712,7 +1714,7 @@ func (r *runtimedRuntime) compensateLateCreate(pod *corev1.Pod, cause string) {
 // Once the delete lands, it is the last call out if nothing else is, so it runs the
 // release a delete owes; the entry stays at false while that runs. A shutdown releases
 // nothing, as the guest was never confirmed gone: the next daemon start decides it.
-func (r *runtimedRuntime) runCompensatingDelete(pod *corev1.Pod, podID string) {
+func (r *runtimedRuntime) runCompensatingDelete(pod *corev1.Pod, podID, cause string) {
 	var claim *fenceClaim
 	retired := false
 	defer func() {
@@ -1727,15 +1729,11 @@ func (r *runtimedRuntime) runCompensatingDelete(pod *corev1.Pod, podID string) {
 		delete(r.compensateAgain, podID)
 		r.mu.Unlock()
 	}()
-	// The pod's own grace, floored, as an ordinary delete resolves it. Wire 0
-	// is the apis contract's immediate kill, which only evictPod sends.
-	grace := floorGrace(graceSeconds(pod))
 	backoff := newCrashLoopBackoff(r.clk)
 	// The delete is k3sm's stop: record it before the first attempt.
 	intent := r.recordStopIntent(pod, "")
 	for {
-		_, err := r.rt.DeletePod(context.Background(),
-			&runtimev1.DeletePodRequest{PodId: podID, GracePeriodSeconds: grace})
+		err := r.compensatingStop(pod, podID, cause)
 		if err == nil {
 			var again bool
 			again, claim, retired = r.compensatingDeleteLanded(podID)
@@ -1755,6 +1753,26 @@ func (r *runtimedRuntime) runCompensatingDelete(pod *corev1.Pod, podID string) {
 		case <-r.clk.After(backoff.Next()):
 		}
 	}
+}
+
+// compensatingStop is one attempt of a compensating delete.
+//
+// Behind a deadline stop it is that stop as far as the pod's processes are concerned: the
+// deadline's own reached the runtime before the create had registered anything. So it has
+// the same capped grace (deadlineStopGrace) and the same bound (deadlineStopBound), which
+// each attempt gets anew. Behind anything else it sends the pod's own grace, floored, as an
+// ordinary delete resolves it, with no bound. Wire 0 is the apis contract's immediate kill,
+// which only evictPod sends.
+func (r *runtimedRuntime) compensatingStop(pod *corev1.Pod, podID, cause string) error {
+	ctx, grace := context.Background(), floorGrace(graceSeconds(pod))
+	if cause == causeDeadlineStop {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, deadlineStopBound(pod))
+		defer cancel()
+		grace = deadlineStopGrace(pod)
+	}
+	_, err := r.rt.DeletePod(ctx, &runtimev1.DeletePodRequest{PodId: podID, GracePeriodSeconds: grace})
+	return err
 }
 
 // compensatingDeleteLanded decides, in one r.mu section with the late creates that

@@ -44,14 +44,15 @@ const (
 	msgDeadlineExceeded    = "Pod was active on the node longer than the specified deadline"
 )
 
-// maxDeadlineStopGraceSeconds caps the grace of an active-deadline stop, and of no
-// other stop. The kubelet has no such cap: a pod past its deadline gets its own
+// maxDeadlineStopGraceSeconds caps the grace of an active-deadline stop, and of the
+// delete of a create that lands behind one (compensatingStop), and of no other stop.
+// The kubelet has no such cap: a pod past its deadline gets its own
 // terminationGracePeriodSeconds (calculateEffectiveGracePeriod,
-// pkg/kubelet/pod_workers.go, v1.36.2). k3sm differs because the runtime ends the
-// pod's memory sampler, its only memory limit on the host, as the stop begins, and
-// eviction skips a pod being stopped: uncapped, a pod that ignores SIGTERM would
-// choose how long it runs with neither. 30 s is the Kubernetes default grace, so a
-// pod that sets none is not cut.
+// pkg/kubelet/pod_workers.go, v1.36.2). k3sm differs because the runtime ends the pod's
+// memory sampler, its only memory limit on the host, as the stop begins, and eviction
+// skips a pod being stopped: uncapped, a pod that ignores SIGTERM would choose how long
+// it runs with neither. 30 s is the Kubernetes default grace, so a pod that sets none
+// is not cut.
 const maxDeadlineStopGraceSeconds int64 = 30
 
 // deadlineStopSlack is added to a deadline stop's grace to bound the stop

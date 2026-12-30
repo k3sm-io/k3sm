@@ -24,7 +24,7 @@ pin, its date, and the tarball's sha256.
 
 ### Fixed
 
-- A Pod that outlives its `activeDeadlineSeconds` is now stopped and reported `Failed` with reason `DeadlineExceeded` up to about 10 s late, except under `--runtime hostprocess`, which does not enforce it. Its containers get the Pod's `terminationGracePeriodSeconds` to stop, up to 30 s. The Pod is reported `Failed` once the runtime has accepted and finished the stop; until then, and after a stop that failed or timed out, it keeps showing `Running`, and a failed or timed-out stop is retried at the next check.
+- A Pod that outlives its `activeDeadlineSeconds` is now stopped and reported `Failed` with reason `DeadlineExceeded` up to about 10 s late, except under `--runtime hostprocess`, which does not enforce it. Its containers get the Pod's `terminationGracePeriodSeconds` to stop, up to 30 s, except that a `vm` Pod's guest counts the Pod's own grace period and can run for up to about 60 s. The Pod is reported `Failed` once the runtime has accepted and finished the stop; until then, and after a stop that failed or timed out, it keeps showing `Running`, and a failed or timed-out stop is retried at the next check.
 - A Pod evicted under memory pressure is now reported `Failed` with reason `Evicted` once the runtime has accepted and finished the kill, not before. A failed kill leaves the status unchanged and does not count toward the eviction halt, and a Pod already being stopped by something else is skipped for the next candidate in the same round.
 - A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
 - The node daemon and `k3sm install` no longer follow a symlink or read a FIFO or other non-regular

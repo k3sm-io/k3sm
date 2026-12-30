@@ -50,6 +50,7 @@ type fakeRuntimeServer struct {
 	footprint    map[string]uint64 // pod id -> working-set bytes (metrics)
 	lastGrace    int64             // grace_period_seconds of the last DeletePod
 	graces       []int64           // grace_period_seconds of every DeletePod, in order
+	stopEnds     []time.Time       // context deadline of every DeletePod, in order; zero for none
 	gotSA        string            // ServiceAccount bound on the last CreatePod ctx
 	restartCalls int               // RestartContainer RPC invocations
 	lastRestart  restartRecord     // args of the last RestartContainer RPC
@@ -351,13 +352,15 @@ func (f *fakeRuntimeServer) UpdatePod(_ context.Context, _ *runtimev1.UpdatePodR
 	return nil, errors.New("fake runtime serves no UpdatePod")
 }
 
-func (f *fakeRuntimeServer) DeletePod(_ context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
+func (f *fakeRuntimeServer) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
 	f.mu.Lock()
 	f.checkKnownLocked("DeletePod", req.GetPodId())
 	f.deleteCalls++
 	f.deleteIDs = append(f.deleteIDs, req.GetPodId())
 	f.lastGrace = req.GetGracePeriodSeconds()
 	f.graces = append(f.graces, req.GetGracePeriodSeconds())
+	end, _ := ctx.Deadline()
+	f.stopEnds = append(f.stopEnds, end)
 	var qerr error
 	if len(f.deleteFIFO) > 0 {
 		qerr, f.deleteFIFO = f.deleteFIFO[0], f.deleteFIFO[1:]

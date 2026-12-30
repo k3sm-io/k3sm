@@ -44,9 +44,11 @@ import (
 	runtimed "k3sm.io/runtimed/pkg/runtime"
 )
 
-// firstStopHeldRuntime answers DeletePod as runtimed does: it forgets the pod as the
-// first stop begins and holds only that call, until release. Every later DeletePod finds
-// an unknown pod and returns success at once, while the first is still stopping it.
+// firstStopHeldRuntime forgets the pod as its first stop begins, as runtimed does, and
+// holds that call until release. Every later DeletePod returns success at once, even while
+// the first is still stopping the pod. runtimed's does not: it waits for the teardown
+// already running and returns that one's result. The fake is laxer on purpose, so that a
+// delete that waits for the first stop is one the provider itself made wait.
 type firstStopHeldRuntime struct {
 	*fakeRuntimeServer
 	first   atomic.Bool
@@ -232,6 +234,120 @@ func TestFirstCreateLandingBehindADeadlineStopIsDeleted(t *testing.T) {
 	}
 }
 
+// nthDelete waits for the fake's n-th DeletePod and returns its grace and the deadline of its
+// context, zero for none.
+func (f *fakeRuntimeServer) nthDelete(t *testing.T, n int) (int64, time.Time) {
+	t.Helper()
+	waitRestart(t, fmt.Sprintf("runtime stop %d", n), func() bool { return f.deleteCount() >= n })
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.graces) != n {
+		t.Fatalf("runtime stop graces = %v, want %d stops", f.graces, n)
+	}
+	return f.graces[n-1], f.stopEnds[n-1]
+}
+
+// assertStopBound requires end, the deadline of a stop's context, to be bound after a moment
+// between since and now. A bound of 0 requires no deadline.
+func assertStopBound(t *testing.T, end time.Time, bound time.Duration, since time.Time) {
+	t.Helper()
+	now := time.Now()
+	switch {
+	case bound == 0:
+		if !end.IsZero() {
+			t.Errorf("the stop's context ends in %v, want no bound", end.Sub(now))
+		}
+	case end.IsZero():
+		t.Errorf("the stop's context has no deadline, want one %v after it began", bound)
+	case end.Before(since.Add(bound)) || end.After(now.Add(bound)):
+		t.Errorf("the stop's context ends %v after the test began the stop, want %v", end.Sub(since), bound)
+	}
+}
+
+// TestCompensatingDeleteGrace: the delete of a guest whose create landed behind a deadline
+// stop is the only stop that reaches it, so it has that stop's capped grace and its bound.
+// Behind a delete or an eviction it has the pod's own grace and no bound. Fails when a pod
+// chooses how long it runs past its deadline because its create was slow, or when the cap
+// reaches another stop.
+func TestCompensatingDeleteGrace(t *testing.T) {
+	ctx := context.Background()
+	deadlineStop := func(t *testing.T, x *stopOverlap) {
+		x.passDeadline(t)
+		waitDeadlineStops(x.r)
+	}
+	ordinaryDelete := func(t *testing.T, x *stopOverlap) {
+		if err := x.r.DeletePod(ctx, x.pod.DeepCopy()); err != nil {
+			t.Fatalf("DeletePod: %v", err)
+		}
+	}
+	eviction := func(t *testing.T, x *stopOverlap) {
+		if err := x.r.evictPod(ctx, x.pod, evictionNotice{signal: signalCompressor, message: "evicted for the test"}); err != nil {
+			t.Fatalf("evictPod: %v", err)
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		podGrace  int64
+		stop      func(*testing.T, *stopOverlap)
+		want      int64
+		wantBound time.Duration // 0: none
+	}{
+		{"behind a deadline stop, a larger pod grace is capped", 3600, deadlineStop, 30, 30*time.Second + deadlineStopSlack},
+		{"behind a deadline stop, a smaller pod grace is kept", 7, deadlineStop, 7, 7*time.Second + deadlineStopSlack},
+		{"behind an ordinary delete", 3600, ordinaryDelete, 3600, 0},
+		{"behind an eviction", 3600, eviction, 3600, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := pullPod("late-create-grace")
+			pod.Spec.TerminationGracePeriodSeconds = &tc.podGrace
+			x := newStopOverlap(t, pod)
+			x.f.release() // no stop is held
+			created, land := x.startHeldCreate(t)
+			tc.stop(t, x)
+			if n := x.f.deleteCount(); n != 1 {
+				t.Fatalf("runtime stops before the create landed = %d, want 1", n)
+			}
+
+			since := time.Now()
+			land()
+			if err := awaitErr(t, created, "the create"); err != nil {
+				t.Fatalf("CreatePod: %v", err)
+			}
+			grace, end := x.f.nthDelete(t, 2)
+			if grace != tc.want {
+				t.Errorf("compensating delete's grace = %d, want %d", grace, tc.want)
+			}
+			assertStopBound(t, end, tc.wantBound, since)
+		})
+	}
+
+	t.Run("a parked pod's retry behind a deadline stop", func(t *testing.T) {
+		pod := pullPod("late-retry-grace")
+		deadline, podGrace := int64(60), int64(3600)
+		pod.Spec.ActiveDeadlineSeconds, pod.Spec.TerminationGracePeriodSeconds = &deadline, &podGrace
+		r, f, clk, release := parkedWithHeldRetry(t, pod)
+		defer release()
+		tr := r.trackByID(string(pod.UID))
+		if tr == nil {
+			t.Fatal("pod not tracked after CreatePod")
+		}
+		r.mu.Lock()
+		tr.startTime = metav1.NewTime(clk.Now().Add(-20 * time.Minute))
+		r.mu.Unlock()
+		r.resync(ctx)
+		waitDeadlineStops(r)
+		stops := f.deleteCount()
+
+		since := time.Now()
+		release()
+		grace, end := f.nthDelete(t, stops+1)
+		if grace != 30 {
+			t.Errorf("compensating delete's grace = %d, want 30", grace)
+		}
+		assertStopBound(t, end, 30*time.Second+deadlineStopSlack, since)
+	})
+}
+
 // create runs the pod's create to completion and gives it a log tree.
 func (x *stopOverlap) create(t *testing.T) *podTrack {
 	t.Helper()
@@ -276,9 +392,10 @@ func (x *stopOverlap) assertHolds(t *testing.T, want bool, when string) {
 }
 
 // TestDeleteWaitsForANodeSideStop: a delete that arrives while a deadline or eviction
-// stop is still ending the pod's processes releases nothing until that stop returns, though
-// the runtime, which has forgotten the pod, answers a second stop with success at once.
-// Fails when the delete takes that answer for proof that the processes are gone.
+// stop is still ending the pod's processes releases nothing until that stop returns. The
+// runtime makes a second stop wait for the first; this fake answers it with success at once,
+// so the wait seen here is the provider's own (awaitNodeStop). Fails when the delete takes
+// that answer for proof that the processes are gone.
 func TestDeleteWaitsForANodeSideStop(t *testing.T) {
 	deadlineStop := func(t *testing.T, x *stopOverlap) { x.passDeadline(t) }
 	evictionStop := func(t *testing.T, x *stopOverlap) {
@@ -579,6 +696,16 @@ func TestDeadlineStopGraceIsCapped(t *testing.T) {
 		if got, want := deadlineStopBound(pod), 30*time.Second+deadlineStopSlack; got != want {
 			t.Errorf("deadlineStopBound = %v, want %v", got, want)
 		}
+
+		// The stop itself has that bound: its context is what ends it.
+		x := newStopOverlap(t, pod)
+		x.f.release()
+		x.create(t)
+		since := time.Now()
+		x.passDeadline(t)
+		waitDeadlineStops(x.r)
+		_, end := x.f.nthDelete(t, 1)
+		assertStopBound(t, end, 30*time.Second+deadlineStopSlack, since)
 	})
 }
 
