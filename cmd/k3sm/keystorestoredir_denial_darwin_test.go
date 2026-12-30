@@ -51,7 +51,7 @@ func TestStoreDirDenialNamesItsCause(t *testing.T) {
 			t.Fatalf("chmod +a: %v: %s", err, out)
 		}
 		t.Cleanup(func() { _ = exec.Command("/bin/chmod", "-N", storeCfg.Dir).Run() })
-		step := serverStoreDir(keystore.New(storeCfg), storeCfg.UID, storeCfg.GID)
+		step := serverStoreDir(keystore.New(storeCfg), storeCfg)
 		for pass := 1; pass <= 2; pass++ {
 			err := step(t.Context())
 			if err == nil || !strings.Contains(err.Error(), "chmod -h -N "+storeCfg.Dir) || strings.Contains(err.Error(), storeDirRaceText) {
@@ -71,7 +71,7 @@ func TestStoreDirDenialNamesItsCause(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
-		step := serverStoreDir(keystore.New(storeCfg), storeCfg.UID, storeCfg.GID)
+		step := serverStoreDir(keystore.New(storeCfg), storeCfg)
 		for pass := 1; pass <= 2; pass++ {
 			err := step(t.Context())
 			if err == nil || strings.Contains(err.Error(), storeDirRaceText) || !strings.Contains(err.Error(), parent+" denies the service user") || !strings.Contains(err.Error(), "chmod -h 700 "+parent) {
@@ -92,7 +92,7 @@ func TestStoreDirDenialNamesItsCause(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(storeCfg.Dir, 0o700) })
-		step := serverStoreDir(keystore.New(storeCfg), storeCfg.UID, storeCfg.GID)
+		step := serverStoreDir(keystore.New(storeCfg), storeCfg)
 		want := fmt.Sprintf("owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then remove it", os.Getuid())
 		for pass := 1; pass <= 2; pass++ {
 			err := step(t.Context())

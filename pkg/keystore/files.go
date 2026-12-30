@@ -90,7 +90,7 @@ func (s *FileStore) openDir(path string, create bool) (*os.Root, error) {
 		return nil, err
 	}
 	if !named.IsDir() {
-		return nil, &dirRefusal{fmt.Errorf("%s is not a directory (mode %s)", path, named.Mode())}
+		return nil, &dirRefusal{err: fmt.Errorf("%s is not a directory (mode %s)", path, named.Mode()), notDir: true}
 	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
@@ -174,7 +174,7 @@ func (s *FileStore) checkRoot(root *os.Root, named fs.FileInfo) error {
 		return errors.New("changed while it was opened")
 	}
 	if err := s.checkOwned(opened, dirMode); err != nil {
-		return &dirRefusal{err}
+		return &dirRefusal{err: err}
 	}
 	return nil
 }
@@ -684,11 +684,10 @@ func judgeDirACL(root *os.Root, path string) error {
 }
 
 // dirACLRefusal is judgeDirACL's refusal of path, a store directory with an
-// extended ACL. Its repair takes -h: the service user can plant a symlink
-// at path, and a root chmod -N that followed it would strip the ACL of
-// whatever it points at (TestStoreDirACLRepairIsSymlinkSafe).
+// extended ACL. It names no command: the caller's remedy does, behind the
+// checks a root change at path needs (TestStoreDirACLRefusalNamesNoCommand).
 func dirACLRefusal(path string) error {
-	return &dirRefusal{fmt.Errorf("%s has an extended ACL, which can grant past its mode (sudo chmod -h -N %s removes it, and never follows a symlink)", path, path)}
+	return &dirRefusal{err: fmt.Errorf("%s has an extended ACL, which can grant past its mode", path)}
 }
 
 // closeAfter closes root once err, the judgement made on it, is known, and
@@ -715,13 +714,22 @@ type storeDirError struct {
 func (e *storeDirError) Error() string { return e.err.Error() }
 func (e *storeDirError) Unwrap() error { return e.err }
 
-// StoreDirRefused reports whether err, from EnsureDir, refuses an existing
-// store directory on what it is: not a directory, another owner, a mode
-// granting group or others anything, or an extended ACL. Only a change to
-// the directory clears it.
+// StoreDirRefused reports whether err, from EnsureDir or CheckDir, refuses
+// what is at the store directory's path on what it is: not a directory
+// (StoreDirNotDir), another owner, a mode granting group or others anything,
+// or an extended ACL. Only a change there clears it.
 func StoreDirRefused(err error) bool {
 	var e *storeDirError
 	return errors.As(err, &e) && !e.race && !e.denied
+}
+
+// StoreDirNotDir reports whether err is a refusal (StoreDirRefused) of
+// something other than a directory at the store directory's path: a file, a
+// symlink, a FIFO or a socket. It is only ever to be removed: a hard link
+// there is another file, so a change of its owner or mode is that file's.
+func StoreDirNotDir(err error) bool {
+	var refused *dirRefusal
+	return StoreDirRefused(err) && errors.As(err, &refused) && refused.notDir
 }
 
 // StoreDirDenied reports whether err, from EnsureDir, is a store directory
@@ -747,23 +755,32 @@ func StoreDirRace(err error) bool {
 }
 
 // dirRefusal marks openDir's refusal of a directory on what it is (not a
-// directory, its owner, its mode). Its text and chain are err's.
-type dirRefusal struct{ err error }
+// directory, its owner, its mode, an extended ACL). Its text and chain are
+// err's.
+type dirRefusal struct {
+	err error
+	// notDir is set when what is there is not a directory (StoreDirNotDir).
+	notDir bool
+}
 
 func (e *dirRefusal) Error() string { return e.err.Error() }
 func (e *dirRefusal) Unwrap() error { return e.err }
 
-// CheckDir is EnsureDir's judgement, read-only, for doctor: a missing
+// CheckDir is EnsureDir's judgement, read-only, for doctor, its error
+// classified as EnsureDir's is (StoreDirRefused, StoreDirNotDir): a missing
 // directory is an error matching fs.ErrNotExist, and nothing is created.
 func (s *FileStore) CheckDir() error {
 	if err := s.checkConfig(); err != nil {
 		return err
 	}
 	root, err := s.openDir(s.dir, false)
-	if err != nil {
-		return err
+	if err == nil {
+		err = closeAfter(root, judgeDirACL(root, s.dir))
 	}
-	return closeAfter(root, judgeDirACL(root, s.dir))
+	if err != nil {
+		return s.openError(err)
+	}
+	return nil
 }
 
 // openLocked opens the entries' directory, creating it with create set, and

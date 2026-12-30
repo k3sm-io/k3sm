@@ -65,6 +65,10 @@ type DirDenial struct {
 	Mode      fs.FileMode
 	Immutable bool
 	Known     bool
+	// NotDir is set when the Lstat found something other than a directory (a
+	// file, a symlink, a FIFO, a socket): its owner and mode are never
+	// repaired, since a hard link there is another file.
+	NotDir bool
 	// ACL reports an extended ACL entry; ACLUnknown that it could not be
 	// read, so one may be there.
 	ACL        bool
@@ -125,6 +129,7 @@ func (d *DirDenial) read(fi fs.FileInfo) {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st != nil {
 		d.Owner, d.Immutable, d.Known = st.Uid, statImmutable(st), true
 	}
+	d.NotDir = !fi.IsDir()
 	d.Mode = fi.Mode().Perm()
 	acl, err := linkHasExtendedACL(d.Path)
 	d.ACL, d.ACLUnknown = acl, err != nil

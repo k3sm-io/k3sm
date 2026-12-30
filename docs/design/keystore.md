@@ -4437,9 +4437,10 @@ directory is root's"). A worker node runs no listener.
   is judged as every open of the store judges it (a directory, the service user's, granting
   nothing to group or others), and as carrying no extended ACL, read on the opened directory's
   descriptor with the check `pre-restore.d` gets (`judgeDirACL`), and one that fails is never repaired: the listener stays off as
-  `the store directory is missing or refused`, with the open's refusal and its repair (as root,
-  make it the service user's at 0700 with no extended ACL, or remove it if it holds nothing), on
-  every pass. So a
+  `the store directory is missing or refused`, with the open's refusal and its remedy, on
+  every pass: for a directory, as root and with the server stopped, make it the service user's at
+  0700 with no extended ACL, or remove it if it holds nothing; for anything else there, only
+  remove it. So a
   fresh install's user scope comes up without a root `keys put`. Only the installed server
   creates it: the step runs after the effective-uid check, and a worker builds no listener. A
   root `put` racing the step is safe: whichever `mkdir` lands first makes the directory and the
@@ -4481,11 +4482,18 @@ directory is root's"). A worker node runs no listener.
     extended ACL is there or cannot be read, `chown -h <uid>:<gid>` when the owner is wrong,
     `chmod -h 700` when the owner lacks a mode bit, or, when nothing read explains the denial,
     `chmod -h -N`, `chown -h` and `chmod -h 700` all; `or remove it if it holds nothing`.
-  Every root repair command these remedies and the refusals of an existing directory name takes
-  `-h` (valid for `chown`, `chmod` and `chflags` on macOS): the service user can plant a
-  symlink at the store directory, and a root command that followed it would change whatever it
-  points at, so `-h` changes the link itself (`TestStoreDirRepairIsSymlinkSafe`,
-  `TestStoreDirACLRepairIsSymlinkSafe`).
+  The service user can write `server/`, so it chooses what is at the store directory's name when
+  root acts on it. Two rules follow, for these remedies and for a refusal's:
+  - **Anything but a directory is only removed**: the remedy is `sudo rm` of that one path, with
+    the server stopped, and names no change of owner, mode, ACL or flags. A hard link there is the
+    file it names, so `-h` would not keep root's `chown` from handing that file, `keystore-floor.json`
+    say, to the service user (`TestStoreDirRemedyForNonDirectory`, `TestStoreDirNotDir`).
+  - **A directory is changed only behind checks**, in one `&&` line: `sudo k3sm stop`, no process of
+    the service user left (`! pgrep -u <uid>`), so nothing can replace the name after it is checked,
+    `test -d` and `test ! -L`, then the changes, each with `-h` (valid for `chown`, `chmod` and
+    `chflags` on macOS), so a symlink is changed itself and never followed, then `sudo k3sm start`
+    (`TestStoreDirRepairIsSymlinkSafe`). The store's own ACL refusal names no command
+    (`TestStoreDirACLRefusalNamesNoCommand`).
   The server's step keeps the count; a pass that runs the step and is not denied
   resets it. A refusal of an existing directory on what it is (not a directory, its owner, its
   mode, an extended ACL: `keystore.StoreDirRefused`) names its repair on every pass

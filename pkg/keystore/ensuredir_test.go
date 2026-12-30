@@ -303,25 +303,51 @@ func TestMkdirAtExistingSyncFailureKeepsErrExist(t *testing.T) {
 	}
 }
 
-// TestStoreDirACLRepairIsSymlinkSafe: the repair the store directory's ACL
-// refusal names takes -h, so a root chmod -N run on a symlink the service
-// user planted at the store directory never strips the ACL of the file it
-// points at; the refusal stays a refusal of the existing directory.
-func TestStoreDirACLRepairIsSymlinkSafe(t *testing.T) {
-	const path = "/var/lib/k3sm/server/keystore"
-	err := dirACLRefusal(path)
-	if !strings.Contains(err.Error(), "sudo chmod -h -N "+path) {
-		t.Fatalf("the ACL refusal %q does not name chmod -h -N %s", err, path)
-	}
-	for _, w := range strings.Fields(err.Error()) {
-		if w == "chmod" || w == "chown" || w == "chflags" {
-			if !strings.Contains(err.Error(), w+" -h ") || strings.Count(err.Error(), w+" ") != strings.Count(err.Error(), w+" -h ") {
-				t.Fatalf("the ACL refusal %q names %s without -h", err, w)
-			}
+// TestStoreDirACLRefusalNamesNoCommand: the ACL refusal of the store
+// directory names no command itself, since a root change at that path needs
+// the checks the caller's remedy puts before it; it stays a refusal of the
+// existing directory.
+func TestStoreDirACLRefusalNamesNoCommand(t *testing.T) {
+	err := &storeDirError{err: dirACLRefusal("/var/lib/k3sm/server/keystore")}
+	for _, w := range []string{"sudo", "chmod", "chown", "chflags"} {
+		if strings.Contains(err.Error(), w) {
+			t.Errorf("the ACL refusal %q names %s", err, w)
 		}
 	}
-	if !StoreDirRefused(&storeDirError{err: err}) {
-		t.Fatalf("the ACL refusal is not a store-directory refusal")
+	if !StoreDirRefused(err) || StoreDirNotDir(err) {
+		t.Fatalf("the ACL refusal: refused %v not a directory %v, want a refusal of a directory", StoreDirRefused(err), StoreDirNotDir(err))
+	}
+}
+
+// TestStoreDirNotDir: something other than a directory at the store
+// directory's path is refused as such by EnsureDir and CheckDir, and a
+// denial's read of it says so too; a directory refused on its mode is not.
+func TestStoreDirNotDir(t *testing.T) {
+	s, _ := newTestStore(t)
+	if err := os.WriteFile(s.dir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{"EnsureDir": s.EnsureDir(), "CheckDir": s.CheckDir()} {
+		if !StoreDirRefused(err) || !StoreDirNotDir(err) {
+			t.Errorf("%s of a file = %v: refused %v not a directory %v, want both", name, err, StoreDirRefused(err), StoreDirNotDir(err))
+		}
+	}
+	if d := s.diagnoseDenied(false); !d.NotDir {
+		t.Errorf("the denial's read of a file: %+v, want NotDir", d)
+	}
+	if err := os.Remove(s.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(s.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{"EnsureDir": s.EnsureDir(), "CheckDir": s.CheckDir()} {
+		if !StoreDirRefused(err) || StoreDirNotDir(err) {
+			t.Errorf("%s of a 0755 directory = %v: refused %v not a directory %v, want a refusal of a directory", name, err, StoreDirRefused(err), StoreDirNotDir(err))
+		}
 	}
 }
 
