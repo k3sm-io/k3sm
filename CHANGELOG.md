@@ -28,7 +28,10 @@ pin, its date, and the tarball's sha256.
   commands: the undo steps now mark an undo as started, and the way back from a stopped restore
   refuses while that mark is there. Before, it would have deleted the only copy of the keystore the
   undo was bringing back. The way back also refuses unless the floor in place is the one saved with
-  the backup, so it stops for an undo started from an older copy of the guide, which left no mark.
+  the backup, so it stops for an undo started from an older copy of the guide, which left no mark,
+  unless the keystore held no live system entry. Each block of these steps that moves or removes
+  anything is now one `( ... )` group, so a check that fails ends all of it, in a root shell too, and
+  leaves the shell open.
 - A store directory (`server/keystore`) owned by a user that is neither root nor the service user is
   now to be inspected and moved aside, never deleted, in the server's log and in `k3sm doctor`. The
   message no longer suggests handing it to the service user. It names the command that moves it to

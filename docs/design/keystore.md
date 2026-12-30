@@ -1611,9 +1611,17 @@ of the keystore being brought back, which the restore's way back deletes. So the
 `pre-restore.d/undo`, an empty directory the merge ignores, and the restore's way back refuses
 while it is there. An undo started from an older copy of the guide left no such mark, so the way
 back also refuses unless the live floor is missing or is, byte for byte, the one saved with the
-backup: an undo has put the moved-aside floor there, and the two differ, since a merge refuses a
-moved-aside floor equal to the restored one and an undo only follows a merge
-(`TestRestoreWayBackRefusesAFinishedUndo`). `list` and `show` run with a warning on stderr and, until the merge, find no
+backup: an undo has put the moved-aside floor there, and an undo only follows a merge
+(`TestRestoreWayBackRefusesAFinishedUndo`). The two floors differ when they hold a live entry: a merge
+of equal floors would then add a fence, and a merge that changes anything refuses a moved-aside floor
+equal to the restored one (`checkMergeInput`). With no live entry in them a merge of equal floors
+changes nothing, is not refused, and moves the staged tree in as `already merged`, so an undo of that
+restore by the older guide passes this check; the guide says so. Each block of the recipe that moves or
+removes anything is one `( ... )` group, which a shell reads whole before it runs any of it. Pasted
+line by line into a shell started from another, such as `sudo -s`, a check's `exit 1` would end only
+the inner shell, and the outer one would run the lines after it; in the group it ends the group's
+subshell, and `$B` is still set there, which it would not be in a `sh -c`
+(`TestRecipeShellMatchesAnOperatorsPaste`). `list` and `show` run with a warning on stderr and, until the merge, find no
 entry, since the restored tree is staged (below). A successful merge renames its input to
 `keystore-floor.json.merged-<unix>` beside it, through the data root descriptor the lock
 judged (never over an existing file, and only if the name is still the file it read), which

@@ -213,11 +213,13 @@ var sudoCommands = append([]string{"test", "k3sm"}, sortedKeys(recipeTools)...)
 // recipePrelude goes before each block. It sets -u, so an unset variable
 // never widens a path, but not -e: a shell an operator pastes into goes on
 // after a line that fails, unless the line itself ends in "|| exit 1", and so
-// must this one, or a check that lost that would still pass here. sudo is a function, so the many sudo
+// must this one, or a check that lost that would still pass here. sudo adds
+// what it is given to the file RECIPE_RAN. It is a function, so the many sudo
 // test lines start no process; command is one, since the shell's own would
 // get past a function.
 var recipePrelude = `set -u
 sudo() {
+	printf '%s\n' "$*" >>"$RECIPE_RAN"
 	case "${1-}" in
 	` + strings.Join(sudoCommands, "|") + `) "$@" ;;
 	*) env sudo "$@" ;;
@@ -227,10 +229,13 @@ command() { env command "$@"; }
 B=saved
 `
 
-// backupOwnerChecks are the two lines of the restore that hold a command
-// substitution, which checkRecipe refuses. A line that is exactly one of them
-// runs as it is written, by the scripts find and grep of recipeTools.
-var backupOwnerChecks = []string{
+// knownLines are the lines checkRecipe would refuse that run all the same, as
+// they are written, when a line is exactly one of them: the restore's two
+// checks of the backup's owner and mode, a command substitution of the scripts
+// find and grep of recipeTools, and the cleanup's glob, whose matches rm's
+// script checks.
+var knownLines = []string{
+	`sudo rm /var/lib/k3sm/keystore-floor.json.merged-*`,
 	`test "$(sudo find /path/to/backup -maxdepth 0 -user root \! -perm +022 | grep -c .)" -eq 1 || exit 1`,
 	`test "$(sudo find /path/to/backup/$B -maxdepth 0 -user root -perm 0700 | grep -c .)" -eq 1 || exit 1`,
 }
@@ -431,6 +436,9 @@ func newSandbox(t *testing.T) *recipeTree {
 // bin is the directory of the scripts, the shell's whole PATH.
 func (r *recipeTree) bin() string { return filepath.Join(r.dir, "bin") }
 
+// ran is the file the sudo function writes each of its commands to.
+func (r *recipeTree) ran() string { return filepath.Join(r.dir, "ran") }
+
 // refused is the file the scripts write each refusal to.
 func (r *recipeTree) refused() string { return filepath.Join(r.dir, "refused") }
 
@@ -447,30 +455,47 @@ func (r *recipeTree) rename(t *testing.T, from, to string) {
 	}
 }
 
-// restore, restoreBack, undo and undoBack are the guide's four blocks.
+// restore, restoreBack, undo and undoBack, and below them the two cleanups,
+// are the lines in the groups of the guide's six blocks that move or remove
+// anything (groupSteps).
 func (r *recipeTree) restore(t *testing.T) []string {
-	return blockWith(t, r.blocks, "sudo ditto /path/to/backup/$B/keystore /var/lib/k3sm/pre-restore.d/restored")
+	return groupSteps(t, blockWith(t, r.blocks, "sudo ditto /path/to/backup/$B/keystore /var/lib/k3sm/pre-restore.d/restored"))
 }
 
 func (r *recipeTree) restoreBack(t *testing.T) []string {
-	return blockWith(t, r.blocks, "sudo rmdir /var/lib/k3sm/pre-restore.d")
+	return groupSteps(t, blockWith(t, r.blocks, "sudo rmdir /var/lib/k3sm/pre-restore.d"))
 }
 
 func (r *recipeTree) undo(t *testing.T) []string {
-	return blockWith(t, r.blocks, "sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo")
+	return groupSteps(t, blockWith(t, r.blocks, "sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo"))
 }
 
 func (r *recipeTree) undoBack(t *testing.T) []string {
-	return blockWith(t, r.blocks, "sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore && ")
+	return groupSteps(t, blockWith(t, r.blocks, "sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore && "))
+}
+
+func (r *recipeTree) restoreCleanup(t *testing.T) []string {
+	return groupSteps(t, blockWith(t, r.blocks, "sudo rm /var/lib/k3sm/keystore-floor.json.merged-*"))
+}
+
+func (r *recipeTree) undoCleanup(t *testing.T) []string {
+	t.Helper()
+	for _, b := range r.blocks {
+		if slices.Contains(b, "sudo rm -rf /var/lib/k3sm/pre-restore.d") && !slices.Contains(b, "sudo rm /var/lib/k3sm/keystore-floor.json.merged-*") {
+			return groupSteps(t, b)
+		}
+	}
+	t.Fatal("no recipe block is the undo's cleanup")
+	return nil
 }
 
 // script is lines as the block to run, their paths pointed into the tree, or
 // why checkRecipe refuses it. checkRecipe reads every line but the
-// backupOwnerChecks.
+// knownLines.
 func (r *recipeTree) script(lines ...string) (string, error) {
 	var checked []string
 	for _, line := range lines {
-		if !slices.Contains(backupOwnerChecks, line) {
+		if !slices.Contains(knownLines, line) {
 			checked = append(checked, line)
 		}
 	}
@@ -483,9 +508,20 @@ func (r *recipeTree) script(lines ...string) (string, error) {
 // reports whether it ran to the end. Any other end than the steps' own exit
 // 1, and any refusal by a script, is an error.
 func (r *recipeTree) shell(pgrep, script string) (bool, error) {
-	cmd := exec.Command("/bin/sh", "-c", recipePrelude+script+"\nexit 0\n")
+	return r.finish(r.command(pgrep, "-c", recipePrelude+script+"\nexit 0\n"))
+}
+
+// command is /bin/sh with args, in the tree, with only the scripts on its
+// PATH.
+func (r *recipeTree) command(pgrep string, args ...string) *exec.Cmd {
+	cmd := exec.Command("/bin/sh", args...)
 	cmd.Dir = r.top
-	cmd.Env = []string{"PATH=" + r.bin(), "RECIPE_PGREP=" + pgrep, fmt.Sprintf("RECIPE_UID=%d", r.rootUID)}
+	cmd.Env = []string{"PATH=" + r.bin(), "RECIPE_PGREP=" + pgrep, "RECIPE_RAN=" + r.ran(), fmt.Sprintf("RECIPE_UID=%d", r.rootUID)}
+	return cmd
+}
+
+// finish runs cmd and reports as shell does.
+func (r *recipeTree) finish(cmd *exec.Cmd) (bool, error) {
 	out, err := cmd.CombinedOutput()
 	refused, readErr := os.ReadFile(r.refused())
 	switch {
@@ -516,6 +552,55 @@ func (r *recipeTree) run(t *testing.T, pgrep string, lines ...string) bool {
 		t.Fatalf("the recipe %s: %v", script, err)
 	}
 	return done
+}
+
+// pasteMarker is the file in the data root that the line pasted after a block
+// makes, in whichever shell reads it.
+const pasteMarker = "after-the-block"
+
+// paste runs lines as a paste into a shell started from another, as sudo -s
+// is: both read the one input line by line, so once the inner shell ends, the
+// outer one runs what is left of it. group puts lines in the group the guide
+// has them in. A line that makes pasteMarker comes after them, and must have
+// run. paste returns the commands sudo ran, in order.
+func (r *recipeTree) paste(t *testing.T, pgrep string, group bool, lines ...string) []string {
+	t.Helper()
+	block, err := r.script(lines...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker, err := r.script("sudo touch /var/lib/k3sm/" + pasteMarker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group {
+		block = "(\n" + block + "\n)"
+	}
+	// What the tree's own steps ran before is not this block's.
+	if err := os.Remove(r.ran()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	cmd := r.command(pgrep, "-s")
+	cmd.Stdin = strings.NewReader(recipePrelude + "/bin/sh -s\n" + recipePrelude + block + "\n" + marker + "\n")
+	if done, err := r.finish(cmd); err != nil || !done {
+		t.Fatalf("the pasted recipe %s: ran to the end %v, %v", block, done, err)
+	}
+	if _, err := os.Lstat(r.path("data/" + pasteMarker)); err != nil {
+		t.Fatalf("the line pasted after the block did not run: %v", err)
+	}
+	out, err := os.ReadFile(r.ran())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+}
+
+// pasted is data after a paste, less pasteMarker.
+func (r *recipeTree) pasted(t *testing.T) map[string]string {
+	t.Helper()
+	got := r.data(t)
+	delete(got, pasteMarker)
+	return got
 }
 
 // data is everything in the data root: each file's content, each symlink's
@@ -596,6 +681,17 @@ func restoredForUndo(t *testing.T, mergedName string) (r *recipeTree, undo, back
 	return r, undo, back
 }
 
+// undoneTree is a tree with every move of an undo done, after a merge that
+// renamed no floor, so the guide's lines need no other name in them.
+func undoneTree(t *testing.T) *recipeTree {
+	t.Helper()
+	r, undo, _ := restoredForUndo(t, "keystore-floor.json.pre-restore")
+	if !r.run(t, "", undo...) {
+		t.Fatal("the undo's steps stopped")
+	}
+	return r
+}
+
 // TestRecipeCheckRefusesHostileBlocks: a block that could reach past the tree
 // is refused before any shell reads it. None is ever run, whatever the check
 // says.
@@ -605,7 +701,9 @@ func TestRecipeCheckRefusesHostileBlocks(t *testing.T) {
 		{"an unset variable", `sudo rm -rf $UNSET/*`, "$B"},
 		{"a variable that starts as a known one", `sudo rm -rf $BACKUP`, "$B"},
 		{"a variable in braces", `sudo rm -rf ${B}`, "$B"},
-		{"a glob", `sudo rm /var/lib/k3sm/keystore-floor.json.merged-*`, "character"},
+		{"a glob", `sudo rm /var/lib/k3sm/keystore-floor.json.*`, "character"},
+		{"a glob after a known line", "sudo rm /var/lib/k3sm/keystore-floor.json.merged-*\nsudo rm -rf /var/lib/k3sm/*", "character"},
+		{"a group", "(\nsudo rm -rf x\n)", "character"},
 		{"a double-quoted path", `rm -rf "/"`, "character"},
 		{"a single-quoted path", `rm -rf '/x'`, "character"},
 		{"an absolute path", `sudo rm -rf /x`, "not in the tree"},
@@ -772,7 +870,10 @@ func withoutMark(t *testing.T, undo []string) []string {
 // TestRecipeShellMatchesAnOperatorsPaste: the shell the recipes run in here
 // goes on after a line that fails, as the one an operator pastes a block into
 // does, so only a check's own "|| exit 1" stops a block, and a check of the
-// guide that lost it shows here as a block that went on.
+// guide that lost it shows here as a block that went on. Each block that moves
+// or removes anything is also pasted, line by line, into a shell started from
+// another (recipeTree.paste): a check that fails, at any line of it, ends the
+// block as a whole, and only what was pasted after the block still runs.
 func TestRecipeShellMatchesAnOperatorsPaste(t *testing.T) {
 	const after = "sudo touch /var/lib/k3sm/after"
 	for _, tt := range []struct {
@@ -796,6 +897,88 @@ func TestRecipeShellMatchesAnOperatorsPaste(t *testing.T) {
 			}
 		})
 	}
+
+	const failing = "sudo test -e /var/lib/k3sm/none || exit 1"
+	for _, tt := range []struct {
+		name    string
+		start   func(t *testing.T) *recipeTree // where the block can run to its end
+		steps   func(r *recipeTree, t *testing.T) []string
+		pending bool // it checks for an unfinished undo, not for a process
+	}{
+		{"the restore", newRecipeTree, (*recipeTree).restore, false},
+		{"the restore's way back", func(t *testing.T) *recipeTree {
+			r := newRecipeTree(t)
+			if !r.run(t, "", r.restore(t)...) {
+				t.Fatal("the restore's steps stopped")
+			}
+			return r
+		}, (*recipeTree).restoreBack, false},
+		{"the restore's cleanup", func(t *testing.T) *recipeTree {
+			r, _, _ := restoredForUndo(t, "keystore-floor.json.merged-1")
+			return r
+		}, (*recipeTree).restoreCleanup, true},
+		{"the undo", func(t *testing.T) *recipeTree {
+			r, _, _ := restoredForUndo(t, "keystore-floor.json.pre-restore")
+			return r
+		}, (*recipeTree).undo, false},
+		{"the undo's way back", undoneTree, (*recipeTree).undoBack, false},
+		{"the undo's cleanup", func(t *testing.T) *recipeTree {
+			r := undoneTree(t)
+			r.rename(t, "pre-restore.d/restored", "server/keystore")
+			r.rename(t, "keystore-floor.json.pre-restore", "keystore-floor.json.merged-2")
+			return r
+		}, (*recipeTree).undoCleanup, true},
+	} {
+		// The block as the guide has it, stopped by its own check.
+		t.Run(tt.name+", pasted, its own check fails", func(t *testing.T) {
+			r, pgrep := tt.start(t), "4242"
+			if tt.pending {
+				pgrep = ""
+				if err := os.WriteFile(r.path("data/keystore-floor.json.undo"), []byte("pending"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := r.data(t)
+			r.paste(t, pgrep, true, tt.steps(r, t)...)
+			if after := r.pasted(t); !reflect.DeepEqual(before, after) {
+				t.Errorf("the block changed files:\nbefore %v\nafter  %v", before, after)
+			}
+		})
+		// The block with a check that fails in place of each line in turn, and
+		// last as it is, against a run of only the lines before it.
+		for i := range len(tt.steps(newRecipeTree(t), t)) + 1 {
+			t.Run(fmt.Sprintf("%s, pasted, stopped at line %d", tt.name, i+1), func(t *testing.T) {
+				want := tt.start(t)
+				if !want.run(t, "", tt.steps(want, t)[:i]...) {
+					t.Fatal("the lines before it stopped")
+				}
+				r := tt.start(t)
+				steps, last := slices.Clone(tt.steps(r, t)), []string(nil)
+				if i < len(steps) {
+					steps[i] = failing
+					last = []string{"test -e " + r.path("data/none")}
+				}
+				ran := r.paste(t, "", true, steps...)
+				last = append(last, "touch "+r.path("data/"+pasteMarker))
+				if len(ran) < len(last) || !slices.Equal(ran[len(ran)-len(last):], last) {
+					t.Errorf("the commands run were %q, want them to end in %q", ran, last)
+				}
+				if got, want := r.pasted(t), want.data(t); !reflect.DeepEqual(got, want) {
+					t.Errorf("the block left %v, want %v", got, want)
+				}
+			})
+		}
+	}
+	// What the group is for, which also shows that paste would catch a block
+	// without one: after a merge whose last rename is missing, the outer shell
+	// runs the lines after the check that ended the inner one.
+	t.Run("a cleanup that is no group goes on in the outer shell", func(t *testing.T) {
+		r, _, _ := restoredForUndo(t, "keystore-floor.json.pre-restore")
+		r.paste(t, "", false, r.restoreCleanup(t)...)
+		if _, ok := r.pasted(t)["pre-restore.d"]; ok {
+			t.Error("the lines after the failed check did not run, so this shell is not the one a paste meets")
+		}
+	})
 
 	// The two checks of the restore's way back that a finished undo fails.
 	const (
@@ -882,6 +1065,32 @@ func TestRestoreChecksTheBackupsOwnerAndMode(t *testing.T) {
 				t.Errorf("the restore changed files:\nbefore %v\nafter  %v", before, after)
 			}
 		})
+	}
+}
+
+// TestRestoreWayBackAfterAnInstallCutOff: a floor the restore's install line
+// left partial stops the way back, and that line run again on its own, as the
+// guide says, lets the way back put the live copies back.
+func TestRestoreWayBackAfterAnInstallCutOff(t *testing.T) {
+	r := newRecipeTree(t)
+	before, restore := r.data(t), r.restore(t)
+	if !r.run(t, "", restore...) {
+		t.Fatal("the restore's steps stopped")
+	}
+	if err := os.WriteFile(r.path("data/keystore-floor.json"), []byte("sav"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r.run(t, "", r.restoreBack(t)...) {
+		t.Fatal("the way back ran to the end over a partial floor")
+	}
+	if !r.run(t, "", restore[lineIndex(t, restore, "sudo install ")]) {
+		t.Fatal("the install line does not run again")
+	}
+	if !r.run(t, "", r.restoreBack(t)...) {
+		t.Fatal("the way back stopped after the install line ran again")
+	}
+	if after := r.data(t); !reflect.DeepEqual(before, after) {
+		t.Fatalf("the way back left %v, want %v", after, before)
 	}
 }
 

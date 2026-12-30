@@ -609,8 +609,10 @@ file owned by root is refused too. The message names the path inside the copy. L
 directory or link the service user made, the merge moves it into `pre-restore.d` as
 `planted-<time>`, where only root can reach it, without reading it or following a link. It says
 so on stderr and in a `moved aside` line of its report, then goes on, and exits 4 so you read it. With `--dry-run` it prints
-where it would move it and moves nothing. Every line ends in
-`|| exit 1`, so the first one that fails stops the steps (and closes the shell), and no later
+where it would move it and moves nothing. The steps are one
+group, from `(` to `)`: paste it whole, both brackets included, into zsh, bash or sh. The shell reads
+all of it before it runs any of it, and every line ends in `|| exit 1`, so the first one that fails
+ends the group: nothing after it runs, your shell stays open, and no later
 line moves a copy into or over one that is set aside. Every check comes before the first `mv`,
 so a check that fails stops the steps with nothing moved. The first three lines check that
 nothing runs as the service user, that `/path/to/backup` is owned by root with no write access
@@ -629,6 +631,7 @@ and start again. The
 `test ! -L` on the backup's `keystore` stops if it is a link, which `ditto` would follow:
 
 ```
+(
 ! pgrep -u _k3sm || exit 1
 test "$(sudo find /path/to/backup -maxdepth 0 -user root \! -perm +022 | grep -c .)" -eq 1 || exit 1
 test "$(sudo find /path/to/backup/$B -maxdepth 0 -user root -perm 0700 | grep -c .)" -eq 1 || exit 1
@@ -645,12 +648,14 @@ sudo mkdir -m 0700 /var/lib/k3sm/pre-restore.d || exit 1
 sudo mv /var/lib/k3sm/server/keystore /var/lib/k3sm/pre-restore.d/keystore || exit 1
 sudo ditto /path/to/backup/$B/keystore /var/lib/k3sm/pre-restore.d/restored || exit 1
 sudo install -o root -g wheel -m 0644 /var/root/keystore-floor-backup/$B/keystore-floor.json /var/lib/k3sm/keystore-floor.json || exit 1
+)
 ```
 
 If a line after the first `mv` fails, the keystore stays mid-restore, so it changes nothing and
 the server keeps its user scope off. The way back is to undo, from the last, each step that
-ran. Set `B` to the backup you restored, as above, then run every line below, in order, but for the
-lines named after them. Use them only for a
+ran. Set `B` to the backup you restored, as above, take out of the group below only the lines that the
+text after it names for your case, and paste the rest whole, both brackets included. As above, the
+first line that fails ends the group: nothing after it runs, and your shell stays open. Use them only for a
 restore that stopped before its merge, never for an undo, which has its own way back below: with an
 undo's moves done, `pre-restore.d/restored` is the only copy of the keystore you are bringing back,
 and these lines would delete it. The first five are checks. The third stops if an undo was started:
@@ -664,8 +669,14 @@ you moved aside back in place, so this also stops for an undo started from an ol
 guide, whose steps made no `pre-restore.d/undo`. If the third, fourth or fifth check stops the
 steps, nothing has changed: do not remove what it found. When the fifth stops, first check that `B`
 names the backup you restored. If it does, and you started an undo, use the undo's own way back
-below. If you started none, a `keys rm` or a merge has recorded deletions in that floor since:
-go on with the merge below instead.
+below. If you started none and the `install` line of the restore was cut off, by a power loss for one,
+the floor is only a part of the saved one, which the merge cannot read either: run that `install`
+line again on its own, then these lines from the first. If you started none and `install` finished, a
+`keys rm` or a merge has recorded deletions in that floor since: go on with the merge below instead.
+The fifth check has a limit: it does not recognize an undo started from an older copy of this guide
+when the floor you moved aside held no live entry (every system entry deleted, or none ever stored)
+and is the same as the saved one. These lines would then delete the copy that undo is bringing back,
+so if you may have started an undo, do not run them: use the undo's own way back below.
 The `rm -f` removes the floor `install` put in place, and the `rm -rf` the copy `ditto` made. Run
 both even if `install` or `ditto` failed or never ran: a `ditto` that failed part way, on a full
 disk for one, leaves a partial copy that would stop the `rmdir`, and with nothing to remove they
@@ -677,6 +688,7 @@ something there between the check and the move. If it prints process IDs, see
 [When `pgrep` prints process IDs](#when-pgrep-prints-process-ids):
 
 ```
+(
 ! pgrep -u _k3sm || exit 1
 sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
 sudo test ! -e /var/lib/k3sm/pre-restore.d/undo || exit 1
@@ -687,11 +699,12 @@ sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1
 sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1
 sudo rmdir /var/lib/k3sm/pre-restore.d || exit 1
 sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm/keystore-floor.json && sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1
+)
 ```
 
-If the line that failed is the `mv` of `server/keystore`, skip the line that moves it back, since
-`server/keystore` is still in place. If it is the `mkdir`, skip that line and the `rmdir`. Never skip
-the last line, which puts the floor back.
+If the line that failed is the `mv` of `server/keystore`, take out the line that moves it back, since
+`server/keystore` is still in place. If it is the `mkdir`, take out that line and the `rmdir`. Never
+take out a check, or the last `mv`, which puts the floor back.
 
 Before you start the server, carry over every deletion recorded since the backup. The floor you
 moved aside records every entry deleted while it was live. Until you merge it, `put`, `rotate`
@@ -830,20 +843,24 @@ A restore puts back the whole keystore as it was when you saved it, not one entr
 
 Only when `list` shows every entry `ok`, delete the copies you moved aside. The `test` lines stop
 before the first `rm` if a merge or an undo is unfinished, since `pre-restore.d` then holds the
-only copy of a keystore:
+only copy of a keystore. Paste the group whole, both brackets included: a `test` that fails ends it,
+nothing after it runs, and your shell stays open:
 
 ```
+(
 sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
 sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1
 sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1
 sudo rm -rf /var/lib/k3sm/pre-restore.d
 sudo rm /var/lib/k3sm/keystore-floor.json.merged-*
+)
 ```
 
 To undo the restore instead, stop the server and stage the two copies the other way round inside
 `pre-restore.d`: the copy you moved aside becomes `restored`, which the merge moves into place,
-and the restored `keystore/` becomes the moved-aside copy. Every line of the first block ends in
-`|| exit 1`, as above. The floors swap places: the floor you moved aside
+and the restored `keystore/` becomes the moved-aside copy. The first block is one group, as above:
+paste it whole, both brackets included. The first line that fails ends it, nothing after it runs, and
+your shell stays open. The floors swap places: the floor you moved aside
 goes back in place, and the restored floor becomes `keystore-floor.json.pre-restore`, so the
 merge runs in reverse and keeps every deletion you made after the restore. Every `test` line
 comes first, before anything moves: nothing is at `pre-restore.d/restored` or
@@ -868,6 +885,7 @@ the steps while anything still runs as the service user, as in the restore. If i
 IDs, see [When `pgrep` prints process IDs](#when-pgrep-prints-process-ids).
 
 ```
+(
 sudo k3sm stop || exit 1
 ! pgrep -u _k3sm || exit 1
 sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1
@@ -884,6 +902,7 @@ sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-
 sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
 sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/pre-restore.d/restored || exit 1
 sudo mv -n /var/lib/k3sm/server/keystore /var/lib/k3sm/pre-restore.d/keystore || exit 1
+)
 ```
 
 Until the merge has finished, `pre-restore.d/restored` is the only copy of the keystore you are
@@ -921,29 +940,37 @@ sudo k3sm keys list
 ```
 
 Only when `list` shows every entry `ok`, delete the restored copy, which the steps above left in
-`pre-restore.d`. The `test` lines stop before the `rm -rf` if the undo is unfinished:
+`pre-restore.d`. The `test` lines stop before the `rm -rf` if the undo is unfinished. Paste the group
+whole, both brackets included: a `test` that fails ends it, nothing after it runs, and your shell
+stays open:
 
 ```
+(
 sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
 sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1
 sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1
 sudo rm -rf /var/lib/k3sm/pre-restore.d
+)
 ```
 
 If an `mv` line fails, the keystore stays mid-restore at every step, as above, so it changes
 nothing until you finish or go back. The way back is the same moves in reverse, each with
-`-n` and, as in the restore's way back, only where nothing is at the name it moves to. Run the
-`pgrep` line first, whatever failed, and if it prints process IDs, see
-[When `pgrep` prints process IDs](#when-pgrep-prints-process-ids). Then start at the line that undoes the last `mv` that
-succeeded, and run every line after it:
+`-n` and, as in the restore's way back, only where nothing is at the name it moves to. The first `mv`
+line below undoes the last `mv` of the undo, and so on back. Take out of the group the lines that undo
+an `mv` that did not run, but never the `pgrep` line, and paste the rest whole, both brackets
+included. The first line that fails ends the group: nothing after it runs, and your shell stays open.
+If `pgrep` prints process IDs, see
+[When `pgrep` prints process IDs](#when-pgrep-prints-process-ids):
 
 ```
+(
 ! pgrep -u _k3sm || exit 1
 sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1
 sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore && sudo test ! -L /var/lib/k3sm/pre-restore.d/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/restored /var/lib/k3sm/pre-restore.d/keystore || exit 1
 sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo && sudo test ! -L /var/lib/k3sm/keystore-floor.json.undo && sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json.undo || exit 1
 sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore && sudo test ! -L /var/lib/k3sm/keystore-floor.json.pre-restore && sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
 sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm/keystore-floor.json && sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json || exit 1
+)
 ```
 
 If you used `keystore-floor.json.merged-<time>` in the second floor `mv`, use it here too, in place
