@@ -976,8 +976,7 @@ const (
 // on purpose, as isContainerClassFailure is: a wrong yes hides a failed pod
 // behind a Pending that retries forever. runtimed.ErrPodCreateInFlight is not
 // here: runtimed refuses a second create while the first is in flight, which
-// says nothing about processes left alive. CreatePod returns it as an error and
-// Virtual Kubelet's retry asks again.
+// says nothing about processes left alive. CreatePod returns it as an error.
 var parkableCreateRefusals = []error{
 	runtimed.ErrVMHelperUnadoptable,
 	runtimed.ErrPodGroupStillAlive,
@@ -1113,9 +1112,9 @@ func (r *runtimedRuntime) parkCreate(pod *corev1.Pod, t *podTrack, reason runtim
 
 // parkBlockedCreate records a create the runtime refused beside live processes of
 // an earlier run (parkableCreateRefusals). The pod keeps its track and its
-// address, reports ContainerCreating with the runtime's text, records one Warning
+// address, reports ContainerCreating with msgCreateBlocked, records one Warning
 // Event here, and is re-created quietly once per resync until the processes have
-// exited or the pod is deleted.
+// exited or the pod is deleted. The runtime's own text goes to the node log only.
 func (r *runtimedRuntime) parkBlockedCreate(pod *corev1.Pod, t *podTrack, cause error) {
 	r.park(pod, t, &createFailure{kind: createBlocked, message: cause.Error()})
 }
