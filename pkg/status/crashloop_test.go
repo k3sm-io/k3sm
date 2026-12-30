@@ -129,7 +129,7 @@ func TestClassifyCrashLoop(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			v := ClassifyCrashLoop(tc.rec, tc.err, path, now)
+			v := ClassifyCrashLoop(tc.rec, tc.err, path, now, true)
 			if v.Posture != tc.wantPosture {
 				t.Fatalf("posture = %v, want %v (%+v)", v.Posture, tc.wantPosture, v)
 			}
@@ -368,7 +368,7 @@ func TestHostileCrashRecordRendersAsData(t *testing.T) {
 	}
 	screens := func(remedy string) string {
 		row := Row{Name: RowServer, State: StateRunning, Severity: SeverityOK, Detail: "pid 42", Wide: map[string]string{}}
-		applyCrashLoop(&row, ClassifyCrashLoop(record(remedy), nil, path, now))
+		applyCrashLoop(&row, ClassifyCrashLoop(record(remedy), nil, path, now, true))
 		r := Report{Role: dataroot.RoleServer, Rows: []Row{row}}
 		return Render(r, Style{}) + RenderDaemons(r, Style{}) + Render(r, Style{Wide: true})
 	}
@@ -437,7 +437,7 @@ func TestHostileCrashRecordRendersAsData(t *testing.T) {
 	t.Run("the JSON output carries the record as escaped data", func(t *testing.T) {
 		t.Parallel()
 		row := Row{Name: RowServer, State: StateRunning, Severity: SeverityOK, Detail: "pid 42", Wide: map[string]string{}}
-		applyCrashLoop(&row, ClassifyCrashLoop(record(hostileRemedy), nil, path, now))
+		applyCrashLoop(&row, ClassifyCrashLoop(record(hostileRemedy), nil, path, now, true))
 		// A second row whose remedy carries the hostile bytes outright, so the
 		// document holds them as data whatever the classifier kept.
 		raw := Row{Name: RowAPIServer, State: StateFailed, Severity: SeverityFail, Detail: "d\x1b[31m",
@@ -545,7 +545,7 @@ func TestHostileCrashRecordComponentShowsUnknown(t *testing.T) {
 	}
 	screens := func(rec executor.CrashRecord) string {
 		row := Row{Name: RowServer, State: StateRunning, Severity: SeverityOK, Detail: "pid 42", Wide: map[string]string{}}
-		applyCrashLoop(&row, ClassifyCrashLoop(rec, nil, path, now))
+		applyCrashLoop(&row, ClassifyCrashLoop(rec, nil, path, now, true))
 		r := Report{Role: dataroot.RoleServer, Rows: []Row{row}}
 		return Render(r, Style{}) + RenderDaemons(r, Style{}) + Render(r, Style{Wide: true})
 	}
@@ -593,5 +593,52 @@ func TestRenderStripsControlsFromTheLogLine(t *testing.T) {
 	}
 	if !strings.Contains(out, "log: level=ERROR [2J]0;ownedmsg=boom") {
 		t.Errorf("output lacks the stripped log line:\n%q", out)
+	}
+}
+
+// A stop or kill during a slow bring-up streak leaves SlowStreak > 0 in the
+// record with no attempt behind it. Only a running server has a bring-up
+// attempt in progress; without one the elapsed streak is quiet, while the
+// postures the record alone proves (parked, a crash pattern) are unchanged.
+func TestCrashLoopSlowStreakNeedsALiveServer(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
+	path := "/var/lib/k3sm/server/crashloop.json"
+	// Past the slow backoff: the record says only "a streak of N".
+	elapsed := now.Add(-time.Hour)
+	streak := executor.CrashRecord{SlowStreak: 2, LastSlowAt: &elapsed}
+	tripped := now.Add(-time.Minute)
+	parked := executor.CrashRecord{SlowStreak: 2, LastSlowAt: &tripped, TrippedAt: &tripped,
+		Crashes: []executor.Crash{{At: tripped, Component: "kube-apiserver", Origin: executor.CrashOriginBringUpSlow}}}
+	crashing := executor.CrashRecord{SlowStreak: 1, LastSlowAt: &elapsed, Crashes: []executor.Crash{
+		{At: now.Add(-2 * time.Minute), Component: "kine", Origin: executor.CrashOriginCrash},
+		{At: now.Add(-time.Minute), Component: "kine", Origin: executor.CrashOriginCrash}}}
+
+	tests := []struct {
+		name        string
+		rec         executor.CrashRecord
+		live        bool
+		wantPosture CrashLoopPosture
+		wantIn      string
+	}{
+		{"a live server with a streak is mid-attempt", streak, true, PostureRestarting, "bring-up attempt 3 in progress"},
+		{"a stopped server with a streak is quiet", streak, false, PostureQuiet, ""},
+		{"a stopped server still reads as parked", parked, false, PostureParked, "tripped"},
+		{"a stopped server still shows the crash pattern", crashing, false, PostureRestarting, "restarted 2 times"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			v := ClassifyCrashLoop(tc.rec, nil, path, now, tc.live)
+			if v.Posture != tc.wantPosture {
+				t.Fatalf("posture = %v, want %v (%+v)", v.Posture, tc.wantPosture, v)
+			}
+			if !strings.Contains(v.Detail, tc.wantIn) {
+				t.Errorf("detail lacks %q: %+v", tc.wantIn, v)
+			}
+			if !tc.live && strings.Contains(v.Detail, "in progress") {
+				t.Errorf("no server is running, yet the verdict claims an attempt: %+v", v)
+			}
+		})
 	}
 }

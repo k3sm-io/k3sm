@@ -34,6 +34,12 @@ pin, its date, and the tarball's sha256.
 - `k3sm status` refuses a symlink, a FIFO or other non-regular file, or a file over 16 MiB where it
   reads a whole file on this Mac, so a planted file cannot hang it or make it read without limit. The
   admin kubeconfig may still be a symlink.
+- `k3sm status` reports a bring-up attempt in progress only while the server is running. A server
+  stopped in the middle of a slow bring-up streak no longer reads as mid-attempt.
+- A control-plane component's log is no longer written, kept or rotated through a symlink or a
+  non-regular file. Such a file, or a hard link, at the log path stops that component from starting,
+  and the error names the path. In a work dir that others can write, the previous run's log is not
+  kept and the server logs a warning.
 
 ## v0.3.1 — 2026-12-15
 
