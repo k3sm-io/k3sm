@@ -262,14 +262,14 @@ func TestCreateRefusedBesideLiveProcessesParksNotFails(t *testing.T) {
 	t.Run("a create in flight elsewhere is an error, not a park", func(t *testing.T) {
 		ctx := context.Background()
 		pod := pullPod("inflight")
-		cause := fmt.Errorf("create pod x: waiting: %w: %w", runtimed.ErrPodCreateInFlight, context.Canceled)
+		cause := fmt.Errorf("create pod x: %w: %w", runtimed.ErrPodCreateInFlight, context.Canceled)
 		r, _, _, _ := newBlockedCreateProvider(t, cause)
 		err := r.CreatePod(ctx, pod)
 		if err == nil || !errors.Is(err, runtimed.ErrPodCreateInFlight) {
 			t.Fatalf("CreatePod = %v, want the in-flight error returned", err)
 		}
 		if tr := r.trackByID(string(pod.UID)); tr != nil && tr.parkedFailure() != nil {
-			t.Error("an in-flight wait was parked")
+			t.Error("an in-flight create refusal was parked")
 		}
 		if isParkableCreateRefusal(cause) {
 			t.Error("ErrPodCreateInFlight is in the parkable list")
