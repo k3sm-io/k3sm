@@ -35,6 +35,16 @@ pin, its date, and the tarball's sha256.
 - The repair commands that `k3sm keys floor merge`, `k3sm keys audit --rotate` and
   `k3sm keys floor --rebuild` print for the wrong mode, flag or ACL of `pre-restore.d`, the audit
   archives or `keystore-staging` name the full path, quoted, so they work from any directory.
+- A sharded `MLXModel` whose rank Pod the scheduler cannot place no longer reads as a plain `Pending`
+  with nothing to say why. After 30 seconds its `Ready` condition carries the reason
+  `RankUnschedulable`, naming the rank and quoting the scheduler's message, unless another rank
+  already has a reason of its own, such as crashing, failing an image pull, or downloading, which
+  keeps that reason. No rank Pod is deleted or re-placed for it, and `ShardsPlaced` stays `True`.
+- A sharded MLX model on the Thunderbolt path whose image's engine fails a startup check (a patched
+  `mlx_lm.server` function that has changed) is now restarted as an ordinary failure, not reported
+  as a lost Thunderbolt link that moves the model onto the network. The rank exits 1 instead of 2;
+  exit 2 still means the rank had no Thunderbolt address. The fix takes effect with the next
+  mlx-serve image; a model running an older image still exits 2 on this path.
 - A Pod that outlives its `activeDeadlineSeconds` is now stopped and reported `Failed` with reason `DeadlineExceeded` up to about 10 s late, except under `--runtime hostprocess`, which does not enforce it. Its containers get the Pod's `terminationGracePeriodSeconds` to stop, up to 30 s, except that a `vm` Pod's guest counts the Pod's own grace period and can run for up to about 60 s. The Pod is reported `Failed` once the runtime has accepted and finished the stop; until then, and after a stop that failed or timed out, it keeps showing `Running`, and a failed or timed-out stop is retried at the next check.
 - A Pod evicted under memory pressure is now reported `Failed` with reason `Evicted` once the runtime has accepted and finished the kill, not before. A failed kill leaves the status unchanged and does not count toward the eviction halt, and a Pod already being stopped by something else is skipped for the next candidate in the same round.
 - A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
