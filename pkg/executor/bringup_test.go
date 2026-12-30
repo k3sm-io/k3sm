@@ -180,6 +180,8 @@ func TestSpawnChildExitSurfacesLog(t *testing.T) {
 // the tie-break exists for. Deleting the tie-break reddens this test on every
 // run, not on a loaded one.
 func TestSpawnChildExitTieBreaksAnExpiredDeadline(t *testing.T) {
+	// Both exits: the reaper may or may not have run when exitedNow is asked.
+	requireProcessStateReadable(t, readUnreapedExit, readReapedExit)
 	wd := t.TempDir()
 	if err := os.MkdirAll(binDir(wd), 0o755); err != nil {
 		t.Fatal(err)
@@ -197,9 +199,15 @@ func TestSpawnChildExitTieBreaksAnExpiredDeadline(t *testing.T) {
 	defer func() { _ = s.Stop(context.Background()) }()
 
 	// Barrier, not budget: processExited is monotone once the child is gone, so
-	// this returns as soon as the kernel agrees the child has exited and never
-	// depends on how long that took.
-	for !c.exitedNow() {
+	// this returns as soon as the kernel agrees the child has exited. The poll
+	// count is only there so that a probe which never reports the exit fails here,
+	// by name, instead of holding the whole package until its timeout.
+	const maxPolls = 30_000
+	for polls := 0; !c.exitedNow(); polls++ {
+		if polls == maxPolls {
+			t.Fatalf("waited %d polls for exitedNow to report that the %s child (pid %d) exited; it still reads as running",
+				maxPolls, c.name, c.cmd.Process.Pid)
+		}
 		time.Sleep(time.Millisecond)
 	}
 
@@ -290,6 +298,7 @@ func TestAwaitHealthyExitBeatsExpiredDeadline(t *testing.T) {
 // tie-break against real children: a running child must report false (or the
 // probe would defeat every legitimate health timeout) and an exited one true.
 func TestComponentExitedNowTracksTheChild(t *testing.T) {
+	requireProcessStateReadable(t, readRunningChild, readReapedExit)
 	wd := t.TempDir()
 	if err := os.MkdirAll(binDir(wd), 0o755); err != nil {
 		t.Fatal(err)

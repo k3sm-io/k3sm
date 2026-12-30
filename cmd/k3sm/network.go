@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"k3sm.io/k3sm/internal/termsafe"
 	"k3sm.io/k3sm/pkg/install"
 )
 
@@ -428,7 +429,7 @@ func restoreNetworkRecord(ctx context.Context, env networkEnv, role install.Role
 	case !ok:
 		return fmt.Errorf("the node daemon did not confirm LAN access %s within %s", lan, env.Wait)
 	case a.Error != "" || a.LAN != lan:
-		return fmt.Errorf("the node daemon reports LAN access %s (%s)", a.LAN, a.Error)
+		return fmt.Errorf("the node daemon reports LAN access %s (%s)", termsafe.Strip(string(a.LAN)), termsafe.Strip(a.Error))
 	}
 	return verifyDaemonSockets(ctx, env, role, label, lan)
 }
@@ -463,7 +464,7 @@ func waitNetworkApplied(ctx context.Context, env networkEnv, role install.Role, 
 	path := install.NetworkAppliedPath(env.DataRoot, role)
 	deadline := time.Now().Add(env.Wait)
 	for {
-		if data, err := env.Sys.ReadFile(path); err == nil {
+		if data, err := readApplied(env.Sys, path); err == nil {
 			if a, err := install.DecodeNetworkApplied(data); err == nil && a.Serial == serial {
 				return a, true, nil
 			}
@@ -477,6 +478,15 @@ func waitNetworkApplied(ctx context.Context, env networkEnv, role install.Role, 
 		case <-time.After(env.Poll):
 		}
 	}
+}
+
+// readApplied reads the node daemon's applied report at path. The report lives
+// in the service user's work dir and this command may run as root, so a link or
+// a non-regular file there is refused, never followed or blocked on, and the
+// size is bounded.
+func readApplied(sys install.System, path string) ([]byte, error) {
+	data, _, err := sys.ReadOwnedRegularFile(path, install.MaxNetworkAppliedBytes)
+	return data, err
 }
 
 // networkLANStatus is `k3sm network lan status`: the recorded setting (and
@@ -507,7 +517,7 @@ func networkLANStatus(ctx context.Context, env networkEnv) int {
 	}
 	fmt.Fprintf(env.Stdout, "Covers: %s\n", strings.Join(install.LANCovers(role), ", "))
 	fmt.Fprintf(env.Stdout, "Always on: %s\n", strings.Join(install.LANAlwaysOn(role), ", "))
-	fmt.Fprintln(env.Stdout, appliedLine(env.Sys.ReadFile(install.NetworkAppliedPath(env.DataRoot, role))))
+	fmt.Fprintln(env.Stdout, appliedLine(readApplied(env.Sys, install.NetworkAppliedPath(env.DataRoot, role))))
 	for _, line := range lanExposureFor(ctx, env, role).lines() {
 		fmt.Fprintln(env.Stdout, line)
 	}
@@ -529,9 +539,10 @@ func appliedLine(data []byte, err error) string {
 	if derr != nil {
 		return fmt.Sprintf("Applied: unknown (%v).", derr)
 	}
-	line := fmt.Sprintf("Applied: the node daemon reports LAN access %s.", a.LAN)
+	// The report is a file the service user can write, so its text is data.
+	line := fmt.Sprintf("Applied: the node daemon reports LAN access %s.", termsafe.Strip(string(a.LAN)))
 	if a.Error != "" {
-		line += " Its last change was refused: " + a.Error
+		line += " Its last change was refused: " + termsafe.Strip(a.Error)
 	}
 	return line
 }

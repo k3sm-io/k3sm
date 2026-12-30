@@ -675,7 +675,7 @@ func TestWriteServiceUserFileOnDisk(t *testing.T) {
 		if err == nil {
 			t.Fatal("operatorJoinToken accepted a world-readable join token file")
 		}
-		if !strings.Contains(err.Error(), "chmod 600") {
+		if !strings.Contains(err.Error(), "chmod -- 600 ") {
 			t.Errorf("error %q does not name the remedy", err)
 		}
 		if strings.Contains(err.Error(), strings.TrimSpace(token)) {
@@ -1800,7 +1800,8 @@ func TestEnsureRunDirAppliesTheRunRow(t *testing.T) {
 // TestReadOwnedRegularFileOnDisk is the on-disk half of the admin-token carry's
 // read: the owner and mode come from the descriptor read, a symlink and a fifo
 // are refused as non-regular (the fifo without parking the open), and a file
-// past the limit is refused.
+// past the limit is refused. The unix socket case needs a real socket, so it is
+// TestReadOwnedRegularFileRefusesASocket in the integration tier.
 func TestReadOwnedRegularFileOnDisk(t *testing.T) {
 	dir := t.TempDir()
 	tok := filepath.Join(dir, "token")
@@ -1821,8 +1822,8 @@ func TestReadOwnedRegularFileOnDisk(t *testing.T) {
 		if err := os.Symlink(tok, link); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := readOwnedRegularFile(link, 256); !errors.Is(err, ErrNotRegularFile) {
-			t.Errorf("readOwnedRegularFile(symlink) = %v, want ErrNotRegularFile", err)
+		if _, _, err := readOwnedRegularFile(link, 256); !errors.Is(err, ErrNotRegularFile) || errors.Is(err, ErrFileTooLarge) {
+			t.Errorf("readOwnedRegularFile(symlink) = %v, want ErrNotRegularFile and not ErrFileTooLarge", err)
 		}
 	})
 	t.Run("a fifo is refused without blocking", func(t *testing.T) {
@@ -1830,13 +1831,17 @@ func TestReadOwnedRegularFileOnDisk(t *testing.T) {
 		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := readOwnedRegularFile(fifo, 256); !errors.Is(err, ErrNotRegularFile) {
-			t.Errorf("readOwnedRegularFile(fifo) = %v, want ErrNotRegularFile", err)
+		if _, _, err := readOwnedRegularFile(fifo, 256); !errors.Is(err, ErrNotRegularFile) || errors.Is(err, ErrFileTooLarge) {
+			t.Errorf("readOwnedRegularFile(fifo) = %v, want ErrNotRegularFile and not ErrFileTooLarge", err)
 		}
 	})
 	t.Run("a file past the limit is refused", func(t *testing.T) {
-		if _, _, err := readOwnedRegularFile(tok, 4); err == nil {
-			t.Error("readOwnedRegularFile read a file larger than its limit")
+		// The read-past-limit path (a file that grows between fstat and
+		// read) cannot be reached without racing a writer; the stat-size
+		// refusal is the deterministic one.
+		_, _, err := readOwnedRegularFile(tok, 4)
+		if !errors.Is(err, ErrFileTooLarge) || errors.Is(err, ErrNotRegularFile) {
+			t.Errorf("readOwnedRegularFile(oversize) = %v, want ErrFileTooLarge and not ErrNotRegularFile", err)
 		}
 	})
 	t.Run("a missing file keeps the not-exist contract", func(t *testing.T) {
@@ -1988,7 +1993,7 @@ func TestEnsureFileOwnedByRefusesHardlinkWithRemedy(t *testing.T) {
 	if !errors.Is(err, errHardlinkRefused) || !errors.Is(err, ErrNotRegularFile) {
 		t.Fatalf("ensureFileOwnedBy = %v, want the hard link refusal", err)
 	}
-	for _, want := range []string{"sudo rm " + path, "safe to remove", "no state"} {
+	for _, want := range []string{"sudo rm -- " + shellQuote(path), "safe to remove", "no state"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not contain %q", err, want)
 		}
@@ -2237,12 +2242,12 @@ func TestLockDirectoryRemedy(t *testing.T) {
 	if !errors.Is(err, ErrNotRegularFile) || errors.Is(err, errHardlinkRefused) {
 		t.Fatalf("ensureFileOwnedBy = %v, want ErrNotRegularFile and not the hard link refusal", err)
 	}
-	for _, want := range []string{"directory", "sudo rmdir " + path, "sudo rm -rf " + path, "no state"} {
+	for _, want := range []string{"directory", "sudo rmdir -- " + shellQuote(path), "sudo rm -rf -- " + shellQuote(path), "no state"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not contain %q", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "sudo rm "+path) {
+	if strings.Contains(err.Error(), "sudo rm -- "+shellQuote(path)) {
 		t.Errorf("error %q offers `sudo rm`, which fails on a directory", err)
 	}
 	if fi, statErr := os.Lstat(path); statErr != nil || !fi.IsDir() {

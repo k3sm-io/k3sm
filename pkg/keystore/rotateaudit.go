@@ -316,17 +316,17 @@ func (s *FileStore) judgeArchivesDir(fd int) error {
 		return fmt.Errorf("stat %s: %w", archivesDirName, err)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR || int64(st.Uid) != int64(s.floorUID) || st.Mode&0o7777 != archivesDirMode {
-		return fmt.Errorf("%w: %s/%s is not a directory of the data root's owner at mode 0700; as root, set it so (sudo chown root:wheel and sudo chmod 0700), then rerun", errLogUntrusted, auditDirName, archivesDirName)
+		return fmt.Errorf("%w: %s/%s is not a directory of the data root's owner at mode 0700; as root, set it so (sudo chown -h root:wheel and sudo chmod -h 0700), then rerun", errLogUntrusted, auditDirName, archivesDirName)
 	}
 	fl, err := fdFlags(fd)
 	if err != nil {
 		return fmt.Errorf("%w: read the flags of %s: %w", errLogUntrusted, archivesDirName, err)
 	}
 	if fl != 0 {
-		return fmt.Errorf("%w: %s/%s carries a file flag; as root, clear it (sudo chflags 0), then rerun", errLogUntrusted, auditDirName, archivesDirName)
+		return fmt.Errorf("%w: %s/%s carries a file flag; as root, clear it (sudo chflags -h 0), then rerun", errLogUntrusted, auditDirName, archivesDirName)
 	}
 	if err := judgeFlagsACL(fd, func(int) (uint32, error) { return fl, nil }); err != nil {
-		return fmt.Errorf("%s/%s: %w; as root, remove the ACL (sudo chmod -N), then rerun", auditDirName, archivesDirName, err)
+		return fmt.Errorf("%s/%s: %w; as root, remove the ACL (sudo chmod -h -N), then rerun", auditDirName, archivesDirName, err)
 	}
 	return nil
 }
@@ -383,7 +383,7 @@ func (s *FileStore) judgeArchive(dir int, name string, st *unix.Stat_t) error {
 		return fmt.Errorf("%w: %s was replaced while it was judged; rerun", errLogUntrusted, name)
 	}
 	if err := judgeFlagsACL(fd, func(int) (uint32, error) { return statFlags(&ost), nil }); err != nil {
-		return fmt.Errorf("%s/%s/%s: %w; as root, remove the ACL (sudo chmod -N), then rerun", auditDirName, archivesDirName, name, err)
+		return fmt.Errorf("%s/%s/%s: %w; as root, remove the ACL (sudo chmod -h -N), then rerun", auditDirName, archivesDirName, name, err)
 	}
 	if st.Nlink > 1 {
 		slog.Warn("a keystore audit archive has more than one link; it is root's 0600, so the other link gives no other user anything", "archive", name, "links", st.Nlink)

@@ -250,6 +250,7 @@ func TestEtcdRestoreRefusals(t *testing.T) {
 			}},
 		{name: "daemon running: the recorded etcd pid is alive", want: ErrControlPlaneRunning, say: "SIGKILL",
 			setup: func(t *testing.T, f *restoreFixture, o *EtcdRestoreOptions, _ *etcdRestoreSeams) {
+				requireProcessStateReadable(t, readRunningChild) // an unreadable pid is refused too, so the case would prove nothing
 				o.Snapshot = f.good
 				writeEtcdStatusPID(t, f.wd, startFakeEtcd(t))
 			}},
@@ -356,6 +357,7 @@ func startFakeEtcd(t *testing.T) int {
 // TestEtcdRestoreStalePIDIsNotARefusal: a recorded pid that a different program now
 // holds (the pid was recycled) does not block a restore forever.
 func TestEtcdRestoreStalePIDIsNotARefusal(t *testing.T) {
+	requireProcessStateReadable(t, readOwnPID) // the recorded pid is this process
 	f := newRestoreFixture(t, true)
 	writeEtcdStatusPID(t, f.wd, os.Getpid())
 	if _, err := restoreEtcdSnapshot(t.Context(), f.opts(f.good), fakeRestoreSeams(t, nil)); err != nil {

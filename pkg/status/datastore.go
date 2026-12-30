@@ -21,13 +21,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"io/fs"
+
+	"k3sm.io/k3sm/internal/boundedread"
 )
 
+// sqliteHeaderSize is the fixed length of a SQLite database header.
+const sqliteHeaderSize = 100
+
 // DatastorePosture reads the kine SQLite datastore posture WITHOUT creating,
-// writing, or checkpointing the db. It os.Stat's the path first (absent →
-// present false), then opens the file READ-ONLY and parses the 100-byte SQLite
-// database header directly:
+// writing, or checkpointing the db. It opens the file READ-ONLY (absent → present
+// false) and parses the 100-byte SQLite database header directly:
 //
 //	offset 0..15  magic string "SQLite format 3\000"
 //	offset 18     file-format write version (1 = rollback journal, 2 = WAL)
@@ -37,25 +41,24 @@ import (
 // state.db on a fresh node — a forbidden side effect — and would need a cgo
 // sqlite driver dependency. The header parse avoids both.
 //
+// The work dir is writable by the service user and the reader may be root, so
+// the header is read through boundedread.ReadHeadBounded: a symlink or a
+// non-regular file at path is an error (boundedread.ErrRefused), never followed
+// or blocked on.
+//
 // It lives here rather than beside `k3sm doctor` because both commands report
 // the same posture, and two header parsers would eventually disagree about what
 // "wal" means.
 func DatastorePosture(path string) (present bool, userVersion int, journalMode string, err error) {
-	if _, statErr := os.Stat(path); statErr != nil {
-		if os.IsNotExist(statErr) {
-			return false, 0, "", nil
-		}
-		return false, 0, "", statErr
+	hdr, err := boundedread.ReadHeadBounded(path, sqliteHeaderSize) // read-only; never creates
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, 0, "", nil
 	}
-	f, err := os.Open(path) // read-only; never creates
 	if err != nil {
 		return false, 0, "", err
 	}
-	defer func() { _ = f.Close() }()
-
-	var hdr [100]byte
-	if _, err := io.ReadFull(f, hdr[:]); err != nil {
-		return false, 0, "", fmt.Errorf("read sqlite header: %w", err)
+	if len(hdr) < sqliteHeaderSize {
+		return false, 0, "", fmt.Errorf("read sqlite header: %w", io.ErrUnexpectedEOF)
 	}
 	if string(hdr[0:16]) != "SQLite format 3\x00" {
 		return false, 0, "", errors.New("not a sqlite database (bad header magic)")

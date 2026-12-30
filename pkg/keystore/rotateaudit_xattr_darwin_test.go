@@ -216,7 +216,7 @@ func TestJudgeArchiveRefusesACL(t *testing.T) {
 		t.Fatalf("an archive with no ACL: present %v, %v; want it judged present", present[1], err)
 	}
 	addACL(t, p)
-	if _, err := s.judgeArchives(fd); !errors.Is(err, errLogUntrusted) || !strings.Contains(err.Error(), "extended ACL") || !strings.Contains(err.Error(), "chmod -N") {
-		t.Fatalf("an archive with an ACL: %v, want a refusal naming the ACL and chmod -N", err)
+	if _, err := s.judgeArchives(fd); !errors.Is(err, errLogUntrusted) || !strings.Contains(err.Error(), "extended ACL") || !strings.Contains(err.Error(), "chmod -h -N") {
+		t.Fatalf("an archive with an ACL: %v, want a refusal naming the ACL and chmod -h -N", err)
 	}
 }
