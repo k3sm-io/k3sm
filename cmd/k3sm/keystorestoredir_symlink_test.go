@@ -22,10 +22,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
+	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/keystore"
 )
 
@@ -188,9 +190,9 @@ func TestStoreDirRemedyForNonDirectory(t *testing.T) {
 					t.Fatalf("%s accepts it", who)
 				}
 				text := step.Error()
-				stop, remove := strings.Index(text, "sudo k3sm stop && ! pgrep -u "), strings.Index(text, "sudo rm "+storeCfg.Dir+" ")
+				stop, remove := strings.Index(text, "sudo k3sm stop && ! pgrep -u "), strings.Index(text, "sudo rm "+install.ShellQuote(storeCfg.Dir)+"`")
 				if tt.isDir {
-					if !repairCommand.MatchString(text) || unguardedRepair(text) || remove >= 0 || !strings.Contains(text, "sudo rmdir "+storeCfg.Dir+" ") {
+					if !repairCommand.MatchString(text) || unguardedRepair(text) || remove >= 0 || !strings.Contains(text, "sudo rmdir "+install.ShellQuote(storeCfg.Dir)+"`") {
 						t.Errorf("%s: %s; want guarded changes, or rmdir, of the directory", who, text)
 					}
 					continue
@@ -200,6 +202,84 @@ func TestStoreDirRemedyForNonDirectory(t *testing.T) {
 				}
 				if stop < 0 || remove < stop {
 					t.Errorf("%s: %s; want sudo rm of the one path, after the server's stop", who, text)
+				}
+			}
+		})
+	}
+}
+
+// TestStoreDirRemedyCommands pins the commands of each store directory
+// remedy as literals: every path is one quoted shell word, the check that no
+// process of the service user is left stays between the stop and the first
+// change, and the start of the node is a command of its own, so a check that
+// stops the first never leaves the node with no way back. Each remedy also
+// says that the stop is the whole node's and how to end what the check
+// finds.
+func TestStoreDirRemedyCommands(t *testing.T) {
+	const uid, gid = 270, 270
+	const guard = "sudo k3sm stop && ! pgrep -u 270 && "
+	recovery := []string{
+		"sudo k3sm start",
+		"ps -f -u 270",
+		"sudo launchctl bootout user/270; sudo pkill -u 270",
+	}
+	for _, tt := range []struct {
+		name    string
+		dir     string
+		quoted  string
+		parentQ string // dir's parent, quoted
+	}{
+		{"a plain path", "/var/lib/k3sm/server/keystore", `'/var/lib/k3sm/server/keystore'`, `'/var/lib/k3sm/server'`},
+		{"a path with a space", "/Volumes/k3sm data/server/keystore", `'/Volumes/k3sm data/server/keystore'`, `'/Volumes/k3sm data/server'`},
+		{"a path with a single quote", "/Volumes/it's/server/keystore", `'/Volumes/it'\''s/server/keystore'`, `'/Volumes/it'\''s/server'`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := keystore.Config{Dir: tt.dir, UID: uid, GID: gid}
+			checked := func(q string) string { return guard + "sudo test -d " + q + " && sudo test ! -L " + q + " && " }
+			rmdir := guard + "sudo rmdir " + tt.quoted
+			all := "sudo chmod -h -N " + tt.quoted + " && sudo chown -h 270:270 " + tt.quoted + " && sudo chmod -h 700 " + tt.quoted
+			for _, r := range []struct {
+				name string
+				text string
+				want []string // the commands before the recovery's
+			}{
+				{"a refused directory", storeDirRefusedRepair(errors.New("refused"), cfg), []string{checked(tt.quoted) + all, rmdir}},
+				{"not a directory", storeDirRemoveOnly(tt.dir, uid), []string{guard + "sudo rm " + tt.quoted}},
+				{
+					"an immutable directory of root's",
+					storeDirAccessRepair(keystore.DirDenial{Cause: keystore.DeniedOwn, Path: tt.dir, Known: true, Immutable: true, Mode: 0o700}, uid, gid),
+					[]string{checked(tt.quoted) + "sudo chflags -h nouchg,noschg " + tt.quoted + " && sudo chown -h 270:270 " + tt.quoted, rmdir},
+				},
+				{
+					"nothing explains the denial",
+					storeDirAccessRepair(keystore.DirDenial{Cause: keystore.DeniedOwn, Path: tt.dir, Known: true, Owner: uid, Mode: 0o700}, uid, gid),
+					[]string{checked(tt.quoted) + all, rmdir},
+				},
+				{
+					"a parent of a narrower mode",
+					storeDirAccessRepair(keystore.DirDenial{Cause: keystore.DeniedParent, Path: filepath.Dir(tt.dir), Known: true, Owner: uid}, uid, gid),
+					[]string{checked(tt.parentQ) + "sudo chmod -h 700 " + tt.parentQ},
+				},
+				{
+					"an unreachable parent",
+					storeDirAccessRepair(keystore.DirDenial{Cause: keystore.DeniedParent, Path: tt.dir, Unreachable: true}, uid, gid),
+					[]string{checked(tt.parentQ) + "sudo chown -h root:wheel " + tt.parentQ + " && sudo chmod -h 755 " + tt.parentQ},
+				},
+			} {
+				// The commands are what stands between backquotes.
+				var got []string
+				for i, part := range strings.Split(r.text, "`") {
+					if i%2 == 1 {
+						got = append(got, part)
+					}
+				}
+				if want := append(r.want, recovery...); !slices.Equal(got, want) {
+					t.Errorf("%s names the commands %q, want %q", r.name, got, want)
+				}
+				for _, want := range []string{"k3sm stop stops the whole node", "brings the node back at any point", "If (1) prints process IDs", "then run (1) again"} {
+					if !strings.Contains(r.text, want) {
+						t.Errorf("%s does not say %q: %s", r.name, want, r.text)
+					}
 				}
 			}
 		})

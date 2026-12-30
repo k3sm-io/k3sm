@@ -4439,7 +4439,7 @@ directory is root's"). A worker node runs no listener.
   nothing to group or others), and as carrying no extended ACL, read on the opened directory's
   descriptor with the check `pre-restore.d` gets (`judgeDirACL`), and one that fails is never repaired: the listener stays off as
   `the store directory is missing or refused`, with the open's refusal and its remedy, on
-  every pass: for a directory, as root and with the server stopped, make it the service user's at
+  every pass: for a directory, as root and with the node stopped, make it the service user's at
   0700 with no extended ACL, or remove it if it holds nothing; for anything else there, only
   remove it. So a
   fresh install's user scope comes up without a root `keys put`. Only the installed server
@@ -4492,9 +4492,18 @@ directory is root's"). A worker node runs no listener.
   - **A directory is changed only behind checks**, in one `&&` line: `sudo k3sm stop`, no process of
     the service user left (`! pgrep -u <uid>`), so nothing can replace the name after it is checked,
     `test -d` and `test ! -L`, then the changes, each with `-h` (valid for `chown`, `chmod` and
-    `chflags` on macOS), so a symlink is changed itself and never followed, then `sudo k3sm start`
+    `chflags` on macOS), so a symlink is changed itself and never followed
     (`TestStoreDirRepairIsSymlinkSafe`). The store's own ACL refusal names no command
     (`TestStoreDirACLRefusalNamesNoCommand`).
+
+  The check is for any process of the service user, not only k3sm's, since any of them can write
+  `server/`, and `k3sm stop` does not end them all: launchd keeps a domain for the user and restarts
+  the agents in it. So `sudo k3sm start` is a second command of its own, never the end of the `&&`
+  line, and the remedy says that the stop is the whole node's, that the start brings the node back at
+  any point, and how to end what the check finds (`launchctl bootout user/<uid>`, then `pkill -u
+  <uid>`, the order `uninstall --purge` uses) before running the first line again. Every path in a
+  command is quoted for the shell (`TestStoreDirRemedyCommands`).
+
   The server's step keeps the count; a pass that runs the step and is not denied
   resets it. A refusal of an existing directory on what it is (not a directory, its owner, its
   mode, an extended ACL: `keystore.StoreDirRefused`) names its repair on every pass

@@ -407,12 +407,14 @@ func storeDirRefusedRepair(err error, cfg keystore.Config) string {
 	if keystore.StoreDirNotDir(err) {
 		return storeDirRemoveOnly(cfg.Dir, cfg.UID)
 	}
+	dir := install.ShellQuote(cfg.Dir)
 	steps := []string{
-		"chmod -h -N " + cfg.Dir,
-		fmt.Sprintf("chown -h %d:%d %s", cfg.UID, cfg.GID, cfg.Dir),
-		"chmod -h 700 " + cfg.Dir,
+		"chmod -h -N " + dir,
+		fmt.Sprintf("chown -h %d:%d %s", cfg.UID, cfg.GID, dir),
+		"chmod -h 700 " + dir,
 	}
-	return fmt.Sprintf("%s: as root, with the server stopped, make it the service user's at mode 0700 with no extended ACL (%s), or remove it if it holds nothing (%s), and the next start check creates it", storeDirRepair, guardedRepair(cfg.Dir, cfg.UID, steps), stoppedStep(cfg.UID, "rmdir "+cfg.Dir))
+	return fmt.Sprintf("%s: as root, make it the service user's at mode 0700 with no extended ACL, or remove it if it holds nothing, and the next start check creates it: %s",
+		storeDirRepair, repairOrRemove(cfg.UID, guardedRepair(cfg.Dir, cfg.UID, steps), cfg.Dir))
 }
 
 // storeDirRemoveOnly is the remedy for something other than a directory at
@@ -422,24 +424,47 @@ func storeDirRefusedRepair(err error, cfg keystore.Config) string {
 // the file, so the change would hand that file to the service user. rm takes
 // the name away and leaves the file, and removes no directory.
 func storeDirRemoveOnly(path string, uid uint32) string {
-	return fmt.Sprintf("%s is not a directory, so remove it and change nothing on it (a hard link there is another file, which root would change): as root, with the server stopped, %s, and the next start check creates the directory", path, stoppedStep(uid, "rm "+path))
+	return fmt.Sprintf("%s is not a directory, so remove it and change nothing on it (a hard link there is another file, which root would change), and the next start check creates the directory: %s", path, numberedRemedy(uid, stoppedStep(uid, "rm "+install.ShellQuote(path))))
 }
 
-// stoppedStep is step as root between a stop and a start of the server, run
-// only when no process of the service user uid is left, so nothing can
-// replace the name step acts on. Each part runs only if the one before it
-// succeeded.
+// numberedRemedy is a remedy's commands: first, one or more stoppedStep
+// lines to choose from, then the start of the node on its own, so a first
+// command that stops at its check never leaves the node with no way back.
+// It says that the stop is the whole node's, and what to do when the check
+// still finds processes of the service user uid. k3sm stop ends k3sm's own
+// processes, not every one of that user's: launchd keeps a domain for the
+// user and restarts the agents in it (distnoted, say) when they are killed,
+// so the domain is booted out before the kill, as uninstall --purge does.
+// Running first again is safe: k3sm stop of a stopped node succeeds.
+func numberedRemedy(uid uint32, first string) string {
+	return fmt.Sprintf("(1) run %s; k3sm stop stops the whole node, its pods included; "+
+		"(2) run `sudo k3sm start`, which brings the node back at any point, even if (1) failed. "+
+		"If (1) prints process IDs, processes of the service user are still running and it repaired nothing: "+
+		"list them with `ps -f -u %d`, end them with `sudo launchctl bootout user/%d; sudo pkill -u %d`, then run (1) again", first, uid, uid, uid)
+}
+
+// repairOrRemove is numberedRemedy for a directory at path: repair, or its
+// removal if it holds nothing.
+func repairOrRemove(uid uint32, repair, path string) string {
+	return numberedRemedy(uid, repair+", or, to remove it, "+stoppedStep(uid, "rmdir "+install.ShellQuote(path)))
+}
+
+// stoppedStep is step as root after a stop of the node, run only when no
+// process of the service user uid is left: any of them, not only k3sm's,
+// can write the store directory's parent and so replace the name step acts
+// on. Each part runs only if the one before it succeeded.
 func stoppedStep(uid uint32, step string) string {
-	return fmt.Sprintf("sudo k3sm stop && ! pgrep -u %d && sudo %s && sudo k3sm start", uid, step)
+	return fmt.Sprintf("`sudo k3sm stop && ! pgrep -u %d && sudo %s`", uid, step)
 }
 
 // guardedRepair is steps, each an owner, mode, ACL or flag change of path,
 // as one command line that runs them only with the server stopped
 // (stoppedStep) and only once path is seen to be a directory and no
 // symlink: a change to any other file there would be root's change to a
-// file the service user chose.
+// file the service user chose. Each step names path quoted for the shell.
 func guardedRepair(path string, uid uint32, steps []string) string {
-	checked := append([]string{"test -d " + path, "test ! -L " + path}, steps...)
+	q := install.ShellQuote(path)
+	checked := append([]string{"test -d " + q, "test ! -L " + q}, steps...)
 	return stoppedStep(uid, strings.Join(checked, " && sudo "))
 }
 
@@ -469,10 +494,11 @@ func storeDirAccessRepair(d keystore.DirDenial, uid, gid uint32) string {
 		return storeDirRemoveOnly(d.Path, uid)
 	case d.Cause == keystore.DeniedParent && d.Unreachable:
 		up := filepath.Dir(d.Path)
-		steps := []string{"chown -h root:wheel " + up, "chmod -h 755 " + up}
-		return fmt.Sprintf("%s cannot be reached: the data root above it denies the service user its search, and a root keys put never changes it: as root, with the server stopped, make %s root:wheel at mode 0755, as the installer makes it: %s", d.Path, up, guardedRepair(up, uid, steps))
+		q := install.ShellQuote(up)
+		steps := []string{"chown -h root:wheel " + q, "chmod -h 755 " + q}
+		return fmt.Sprintf("%s cannot be reached: the data root above it denies the service user its search, and a root keys put never changes it: as root, make %s root:wheel at mode 0755, as the installer makes it: %s", d.Path, up, numberedRemedy(uid, guardedRepair(up, uid, steps)))
 	case d.Cause == keystore.DeniedParent:
-		return fmt.Sprintf("%s denies the service user its search or read, so the store directory cannot be reached, and a root keys put never changes it: as root, with the server stopped, make it the service user's at mode 0700, as the installer makes it: %s", d.Path, dirRepair(d, uid, gid))
+		return fmt.Sprintf("%s denies the service user its search or read, so the store directory cannot be reached, and a root keys put never changes it: as root, make it the service user's at mode 0700, as the installer makes it: %s", d.Path, numberedRemedy(uid, dirRepair(d, uid, gid)))
 	case d.Cause == keystore.DeniedForeign:
 		return fmt.Sprintf("the store directory is owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then remove it, with the server stopped, and the next start check creates it", d.Owner)
 	case !d.Known:
@@ -482,7 +508,7 @@ func storeDirAccessRepair(d keystore.DirDenial, uid, gid uint32) string {
 	if d.Owner == 0 {
 		why = "root owns it: a root keys put died before handing it over, or root made it"
 	}
-	return fmt.Sprintf("if this persists, it is not the race: %s; as root, with the server stopped, %s, or remove it if it holds nothing (%s)", why, dirRepair(d, uid, gid), stoppedStep(uid, "rmdir "+d.Path))
+	return fmt.Sprintf("if this persists, it is not the race: %s; as root, repair it, or remove it if it holds nothing: %s", why, repairOrRemove(uid, dirRepair(d, uid, gid), d.Path))
 }
 
 // dirRepair is the guarded command line (guardedRepair) that repairs d.Path,
@@ -496,11 +522,12 @@ func storeDirAccessRepair(d keystore.DirDenial, uid, gid uint32) string {
 // check is changed itself, never followed.
 func dirRepair(d keystore.DirDenial, uid, gid uint32) string {
 	var steps, why []string
+	path := install.ShellQuote(d.Path)
 	if d.Immutable {
-		steps = append(steps, "chflags -h nouchg,noschg "+d.Path)
+		steps = append(steps, "chflags -h nouchg,noschg "+path)
 		why = append(why, "it is immutable, and every later step fails on it until then")
 	}
-	acl := "chmod -h -N " + d.Path
+	acl := "chmod -h -N " + path
 	switch {
 	case d.ACL:
 		steps = append(steps, acl)
@@ -509,8 +536,8 @@ func dirRepair(d keystore.DirDenial, uid, gid uint32) string {
 		steps = append(steps, acl)
 		why = append(why, "its ACL could not be read, and one can deny the open")
 	}
-	chown := fmt.Sprintf("chown -h %d:%d %s", uid, gid, d.Path)
-	chmod := "chmod -h 700 " + d.Path
+	chown := fmt.Sprintf("chown -h %d:%d %s", uid, gid, path)
+	chmod := "chmod -h 700 " + path
 	if !d.Known || d.Owner != uid {
 		steps = append(steps, chown)
 	}

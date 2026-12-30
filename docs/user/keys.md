@@ -621,8 +621,9 @@ lines then check that no earlier restore is set aside (`keystore-floor.json.pre-
 `keystore`). `test -d` follows a link, so each `keystore` is also checked with `test ! -L`: a link
 at `server/keystore`, which the service user could have made, is not the live keystore, so moving it
 aside would save nothing.
-If `pgrep` prints process IDs, the server has not stopped yet: wait for it and start the steps
-again. If the second or third check fails, fix the owner or mode it names (`sudo chown root:wheel`
+If `pgrep` prints process IDs, something still runs as the service user and nothing has moved:
+see [When `pgrep` prints process IDs](#when-pgrep-prints-process-ids), then set `B` and start the
+steps in this block again. If the second or third check fails, fix the owner or mode it names (`sudo chown root:wheel`
 on either directory, `sudo chmod go-w /path/to/backup`, `sudo chmod 0700 /path/to/backup/$B`)
 and start again. The
 `test ! -L` on the backup's `keystore` stops if it is a link, which `ditto` would follow:
@@ -662,7 +663,8 @@ do nothing. The live floor is safe, since the second check has seen it set aside
 the `mv -n` lines put back what moved. Each first checks that nothing, a link included, is where it
 moves to: `mv` would move the copy into a directory there, or into the one a link names, and `-n`
 does not stop that. The `pgrep` line checks that nothing runs as the service user, which could put
-something there between the check and the move:
+something there between the check and the move. If it prints process IDs, see
+[When `pgrep` prints process IDs](#when-pgrep-prints-process-ids):
 
 ```
 ! pgrep -u _k3sm || exit 1
@@ -848,7 +850,8 @@ first merge retired; leave that record in place. `--undo` uses only the record w
 the floor you put back, so it refuses when that floor is not the first merge's input, or when no
 record matches it, and says so. If you never ran the first merge there is no record and `--undo`
 refuses: run the dry run and the merge below without `--undo`. The `pgrep` line stops
-the steps while anything still runs as the service user, as in the restore.
+the steps while anything still runs as the service user, as in the restore. If it prints process
+IDs, see [When `pgrep` prints process IDs](#when-pgrep-prints-process-ids).
 
 ```
 sudo k3sm stop || exit 1
@@ -915,7 +918,8 @@ sudo rm -rf /var/lib/k3sm/pre-restore.d
 If an `mv` line fails, the keystore stays mid-restore at every step, as above, so it changes
 nothing until you finish or go back. The way back is the same moves in reverse, each with
 `-n` and, as in the restore's way back, only where nothing is at the name it moves to. Run the
-`pgrep` line first, whatever failed. Then start at the line that undoes the last `mv` that
+`pgrep` line first, whatever failed, and if it prints process IDs, see
+[When `pgrep` prints process IDs](#when-pgrep-prints-process-ids). Then start at the line that undoes the last `mv` that
 succeeded, and run every line after it:
 
 ```
@@ -932,6 +936,48 @@ of `keystore-floor.json.pre-restore` everywhere in the line that moves `keystore
 
 The values come back byte for byte: `show --reveal` prints exactly what it printed before. Restore
 the master key the same way, from its own backup, if it was lost too.
+
+### When `pgrep` prints process IDs
+
+`sudo k3sm stop` stops the whole node: the control plane, the node and its pods. It does not end
+every process of the service user, `_k3sm`. macOS runs a few background agents for that user, such
+as `distnoted agent`, and a process a pod left behind can still be running. Any of them could
+change what the next commands act on, so the `pgrep` check stops the steps there. Waiting does not
+help, since these processes do not end on their own. List them:
+
+```
+ps -f -u _k3sm
+```
+
+With the node stopped, nothing the node needs runs as `_k3sm`. If the list shows the server itself
+(`k3sm server`), the stop did not finish: run `sudo k3sm stop` again first. Then end the rest. The
+first line shuts down the user's background agents, which macOS would otherwise start again, and
+the second ends what is left:
+
+```
+sudo launchctl bootout "user/$(id -u _k3sm)"
+sudo pkill -u _k3sm
+```
+
+Run the check again, and go on only when it prints nothing:
+
+```
+pgrep -u _k3sm
+```
+
+If a process is still listed after a few seconds, end it with `sudo pkill -KILL -u _k3sm` and check
+again. Never skip the check.
+
+`sudo k3sm start` brings the node back at any point, even if you have not finished the steps. A
+restore or an undo that is part way stays so: the keystore changes nothing until you finish it or go
+back, and you stop the node again before you do.
+
+A k3sm message about the directory `/var/lib/k3sm/server/keystore` having the wrong owner, mode or
+type can name commands that repair it, with the same check. They come in two steps. Step (1) is
+one line that stops the node, checks for processes of the service user by its numeric ID, and only
+then makes the repair. Step (2) is `sudo k3sm start`. If step (1) prints process IDs, it repaired
+nothing: end them as above, then run step (1) again. Run step (2) in every case, or the node stays
+stopped.
 
 ### Restoring an older keystore
 

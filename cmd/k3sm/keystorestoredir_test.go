@@ -267,7 +267,7 @@ func TestStoreDirRaceTextIsTransient(t *testing.T) {
 		// chmod, not a chown it does not need, from the first pass.
 		for pass := 1; pass <= 2; pass++ {
 			err := step(t.Context())
-			if err == nil || strings.Contains(err.Error(), storeDirRaceText) || !strings.Contains(err.Error(), access) || !strings.Contains(err.Error(), "chmod -h 700 "+storeCfg.Dir) || strings.Contains(err.Error(), "chown") {
+			if err == nil || strings.Contains(err.Error(), storeDirRaceText) || !strings.Contains(err.Error(), access) || !strings.Contains(err.Error(), "chmod -h 700 "+install.ShellQuote(storeCfg.Dir)) || strings.Contains(err.Error(), "chown") {
 				t.Fatalf("pass %d: %v, want chmod -h 700, no chown, and not the race", pass, err)
 			}
 		}
