@@ -18,18 +18,24 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/record"
 	testclock "k8s.io/utils/clock/testing"
 
 	runtimev1 "k3sm.io/apis/runtime/v1"
+	"k3sm.io/k3sm/pkg/provider/podlogs"
 )
 
 // firstStopHeldRuntime answers DeletePod as runtimed does: it forgets the pod as the
@@ -167,4 +173,164 @@ func TestFirstCreateLandingBehindADeadlineStopIsDeleted(t *testing.T) {
 			x.assertDeadlineFailed(t)
 		})
 	}
+}
+
+// create runs the pod's create to completion and gives it a log tree.
+func (x *stopOverlap) create(t *testing.T) *podTrack {
+	t.Helper()
+	if err := x.r.CreatePod(context.Background(), x.pod.DeepCopy()); err != nil {
+		t.Fatalf("CreatePod: %v", err)
+	}
+	if err := os.MkdirAll(x.logs(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tr := x.r.trackByID(string(x.pod.UID))
+	if tr == nil {
+		t.Fatal("pod not tracked after CreatePod")
+	}
+	return tr
+}
+
+func (x *stopOverlap) logs() string {
+	return podlogs.BuildPodLogsDirectory(x.r.logGC.PodLogsDir, x.pod.Namespace, x.pod.Name, string(x.pod.UID))
+}
+
+// assertHolds requires the pod to hold everything its teardown releases (want true), or
+// none of it: its address, its log tree, its track and its apiserver object.
+func (x *stopOverlap) assertHolds(t *testing.T, want bool, when string) {
+	t.Helper()
+	id := string(x.pod.UID)
+	if got := addressHeld(x.r, id); got != want {
+		t.Errorf("address held %s = %v, want %v", when, got, want)
+	}
+	if _, err := os.Stat(x.logs()); (err == nil) != want {
+		t.Errorf("log tree %s: %v, want present %v", when, err, want)
+	}
+	if got := x.r.trackByID(id) != nil; got != want {
+		t.Errorf("tracked %s = %v, want %v", when, got, want)
+	}
+	_, err := x.cs.CoreV1().Pods(x.pod.Namespace).Get(context.Background(), x.pod.Name, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		t.Fatalf("apiserver get %s: %v", when, err)
+	}
+	if (err == nil) != want {
+		t.Errorf("Pod object %s: %v, want present %v", when, err, want)
+	}
+}
+
+// awaitDeleting waits for a teardown of the pod to have marked its track.
+func awaitDeleting(t *testing.T, tr *podTrack) {
+	t.Helper()
+	waitBounded(t, "the teardown to mark the track deleting", func() bool { return trackDeleting(tr) })
+}
+
+// TestTeardownWaitsForANodeSideStop: a teardown that arrives while a deadline or eviction
+// stop is still ending the pod's processes releases nothing until that stop returns, though
+// the runtime, which has forgotten the pod, answers a second stop with success at once.
+// Fails when the teardown takes that answer for proof that the processes are gone.
+func TestTeardownWaitsForANodeSideStop(t *testing.T) {
+	deadlineStop := func(t *testing.T, x *stopOverlap) { x.passDeadline(t) }
+	evictionStop := func(t *testing.T, x *stopOverlap) {
+		evicted := make(chan struct{})
+		go func() {
+			defer close(evicted)
+			if err := x.r.evictPod(context.Background(), x.pod, evictionNotice{signal: signalCompressor, message: "evicted for the test"}); err != nil {
+				t.Errorf("evictPod: %v", err)
+			}
+		}()
+		t.Cleanup(func() {
+			x.f.release()
+			awaitClosed(t, evicted, "the eviction to return")
+		})
+		awaitClosed(t, x.f.entered, "the eviction stop to reach the runtime")
+	}
+	deletePod := func(x *stopOverlap, _ *podTrack) error { return x.r.DeletePod(context.Background(), x.pod) }
+	reap := func(x *stopOverlap, tr *podTrack) error {
+		x.r.reapOrphan(context.Background(), x.pod, tr)
+		return nil
+	}
+	for _, tc := range []struct {
+		name     string
+		stop     func(*testing.T, *stopOverlap)
+		teardown func(*stopOverlap, *podTrack) error
+	}{
+		{"a delete behind a deadline stop", deadlineStop, deletePod},
+		{"a delete behind an eviction stop", evictionStop, deletePod},
+		{"the orphan reaper behind a deadline stop", deadlineStop, reap},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newStopOverlap(t, pullPod("teardown-behind-stop"))
+			tr := x.create(t)
+			tc.stop(t, x)
+
+			done := make(chan error, 1)
+			go func() { done <- tc.teardown(x, tr) }()
+			awaitDeleting(t, tr)
+			select {
+			case err := <-done:
+				t.Fatalf("the teardown returned %v with the node's stop still in flight", err)
+			case <-time.After(250 * time.Millisecond):
+			}
+			x.assertHolds(t, true, "while the stop is in flight")
+
+			x.f.release()
+			if err := awaitErr(t, done, "the teardown"); err != nil {
+				t.Fatalf("the teardown after the stop: %v", err)
+			}
+			waitDeadlineStops(x.r)
+			x.assertHolds(t, false, "after the stop")
+		})
+	}
+}
+
+// TestDeleteGivesUpOnANodeSideStopWithItsContext: a delete whose context ends while it
+// waits returns an error, which Virtual Kubelet retries, and releases nothing; the retry
+// finishes the teardown once the stop is over.
+func TestDeleteGivesUpOnANodeSideStopWithItsContext(t *testing.T) {
+	x := newStopOverlap(t, pullPod("delete-gives-up"))
+	tr := x.create(t)
+	x.passDeadline(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- x.r.DeletePod(ctx, x.pod) }()
+	awaitDeleting(t, tr)
+	cancel()
+	if err := awaitErr(t, done, "the delete"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("DeletePod = %v, want %v", err, context.Canceled)
+	}
+	x.assertHolds(t, true, "after the delete gave up")
+
+	x.f.release()
+	waitDeadlineStops(x.r)
+	if err := x.r.DeletePod(context.Background(), x.pod); err != nil {
+		t.Fatalf("the retried DeletePod: %v", err)
+	}
+	x.assertHolds(t, false, "after the retry")
+}
+
+// TestDeleteBehindAFailedNodeSideStopUsesThePodsGrace: when the stop a delete waited for
+// fails, the pod is still running, so the delete stops it itself with the pod's own grace,
+// not the floor it sends for a pod already stopped.
+func TestDeleteBehindAFailedNodeSideStopUsesThePodsGrace(t *testing.T) {
+	x := newStopOverlap(t, pullPod("delete-behind-failed-stop"))
+	tr := x.create(t)
+	x.f.pushDeleteErr(status.Error(codes.Unavailable, "runtime unavailable"))
+	x.passDeadline(t)
+
+	done := make(chan error, 1)
+	go func() { done <- x.r.DeletePod(context.Background(), x.pod) }()
+	awaitDeleting(t, tr)
+	x.f.release()
+	if err := awaitErr(t, done, "the delete"); err != nil {
+		t.Fatalf("DeletePod: %v", err)
+	}
+	x.f.mu.Lock()
+	graces := append([]int64(nil), x.f.graces...)
+	x.f.mu.Unlock()
+	if want := floorGrace(graceSeconds(x.pod)); len(graces) != 2 || graces[1] != want {
+		t.Errorf("stop graces = %v, want the failed stop and then one of %d s", graces, want)
+	}
+	x.assertHolds(t, false, "after the delete")
 }

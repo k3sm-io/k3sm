@@ -496,19 +496,20 @@ func waitBounded(t *testing.T, what string, cond func() bool) {
 // the tick to finish.
 func waitDeadlineStops(r *runtimedRuntime) { r.deadlineStops.Wait() }
 
-// heldStopRuntime holds the runtime stop of one pod id open until hold is
-// closed, signalling entered when that stop arrives.
+// heldStopRuntime holds the first runtime stop of one pod id open until hold is
+// closed, signalling entered when that stop arrives. A later stop of the pod returns
+// at once, as runtimed's does: it has forgotten the pod by then.
 type heldStopRuntime struct {
 	*fakeRuntimeServer
 	holdID  string
 	hold    chan struct{}
 	entered chan struct{}
-	once    sync.Once
+	first   atomic.Bool
 }
 
 func (h *heldStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
-	if req.GetPodId() == h.holdID {
-		h.once.Do(func() { close(h.entered) })
+	if req.GetPodId() == h.holdID && h.first.CompareAndSwap(false, true) {
+		close(h.entered)
 		<-h.hold
 	}
 	return h.fakeRuntimeServer.DeletePod(ctx, req)

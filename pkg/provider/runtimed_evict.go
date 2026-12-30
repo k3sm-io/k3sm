@@ -87,10 +87,59 @@ func (t *podTrack) beginStopLocked(live *corev1.PodStatus) bool {
 		return false
 	}
 	t.stopping = true
+	t.stopDone = make(chan struct{})
 	t.stopEpoch++
 	t.stoppingLive = live
 	t.stopExits = nil
 	return true
+}
+
+// endStopLocked drops the stopping mark and wakes the teardowns waiting on the stop
+// (awaitNodeStop). The caller holds t.restartMu.
+func (t *podTrack) endStopLocked() {
+	t.stopping = false
+	t.stopExits = nil
+	if t.stopDone != nil {
+		close(t.stopDone)
+		t.stopDone = nil
+	}
+}
+
+// awaitNodeStop waits until no node-side stop of t (an active deadline's or an
+// eviction's) is in flight, for a teardown of pod. The runtime forgets a pod as a stop of
+// it begins and answers a second DeletePod at once, so a teardown that did not wait would
+// release the pod's address and logs, and its object, with its processes still running.
+//
+// It waits as a delete already waits for a create it overlaps (stopClaimWait) and for its
+// own runtime stop. The wait ends with ctx, or after the longer of the pod's own grace and
+// the delete's plus deadlineStopSlack, which is the bound of the deadline stop itself (real
+// time, as there). It then returns an error with nothing released, and Virtual Kubelet, or
+// the orphan reaper, retries. An error at once would be simpler, but Virtual Kubelet gives
+// a delete up after a fixed number of retries, which a long grace outlasts.
+//
+// The caller has marked t deleting (quiesce), so no deadline stop begins behind the wait.
+func (r *runtimedRuntime) awaitNodeStop(ctx context.Context, pod *corev1.Pod, t *podTrack) error {
+	if t == nil {
+		return nil
+	}
+	r.mu.Lock()
+	grace := max(graceSeconds(t.pod), graceSeconds(pod))
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(floorGrace(grace))*time.Second+deadlineStopSlack)
+	defer cancel()
+	for {
+		t.restartMu.Lock()
+		done := t.stopDone
+		t.restartMu.Unlock()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return fmt.Errorf("wait for the node's own stop of the pod to end: %w", ctx.Err())
+		}
+	}
 }
 
 // stoppingStatus returns a copy of the last live status the stopping mark
@@ -158,9 +207,8 @@ func (t *podTrack) stopFenced() bool {
 func (t *podTrack) finishStopping(st *corev1.PodStatus) bool {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
-	t.stopping = false
+	t.endStopLocked()
 	t.stoppingLive = nil
-	t.stopExits = nil
 	if t.evicted != nil || t.rejected {
 		return false
 	}
@@ -177,8 +225,7 @@ func (t *podTrack) finishStopping(st *corev1.PodStatus) bool {
 func (t *podTrack) clearStopping() {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
-	t.stopping = false
-	t.stopExits = nil
+	t.endStopLocked()
 }
 
 // takeStopExits returns the container terminations captured for t's stop in

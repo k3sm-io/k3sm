@@ -511,6 +511,10 @@ type podTrack struct {
 	// evictPod sets evicted. Cleared by that, or by a failed stop.
 	// Guarded by restartMu.
 	stopping bool
+	// stopDone is closed when the stop that set stopping ends, however it ended, and
+	// is nil while none is in flight: what a teardown of the pod waits on
+	// (awaitNodeStop). Guarded by restartMu; the channel is closed under it.
+	stopDone chan struct{}
 	// stoppingLive is the pod's last live status, read just before stopping was
 	// set. The runtime forgets the pod as its DeletePod begins, so while the
 	// stop is in flight a NotFound (or a failed read) reports this instead of a
@@ -3290,12 +3294,18 @@ func (r *runtimedRuntime) DeletePod(ctx context.Context, pod *corev1.Pod) error 
 		r.forgetRejected(ctx, pod, t)
 		return nil
 	}
+	// A node-side stop still in flight is waited for: which teardown the pod needs
+	// depends on how it ends (awaitNodeStop). One that failed leaves an ordinary pod
+	// to stop, with its own grace.
+	if err := r.awaitNodeStop(ctx, pod, t); err != nil {
+		return fmt.Errorf("delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
+	}
 	// An evicted pod's processes are already gone (evictPod stopped them), so
 	// there is nothing for a preStop hook to run in: finish the teardown it left
 	// for this call (the /32, the log tree, the track, the apiserver object).
 	// The grace is the floor, not 0: runtimed already forgot the pod, and wire 0
 	// is reserved for evictPod's immediate kill.
-	if t != nil && t.stopFenced() {
+	if t != nil && t.evictedStatus() != nil {
 		return r.teardownPod(ctx, pod, minimumGracePeriodSeconds, nil)
 	}
 	// The kubelet's killContainer records Killing for each container it stops
@@ -3487,6 +3497,12 @@ func (t *podTrack) quiesce() {
 // runs one call per pod, so what reaches this overlap is the orphan reaper and a held
 // pod's claim worker. An update stops at its next check, and a create at its fence,
 // since owing the delete is what they read.
+//
+// Success from the RPC proves the containers gone only when no node-side stop of the pod
+// is in flight: the runtime forgets a pod as a stop begins and answers the next one at
+// once. Both callers wait such a stop out first (awaitNodeStop); an eviction can still
+// begin after that, so it is waited for again here, and a wait that gives up is a failed
+// stop: nothing is released, and the caller retries.
 func (r *runtimedRuntime) teardownPod(ctx context.Context, pod *corev1.Pod, grace int64, owned *podTrack) error {
 	id := string(pod.UID)
 	r.stopVMProbes(pod)
@@ -3498,6 +3514,9 @@ func (r *runtimedRuntime) teardownPod(ctx context.Context, pod *corev1.Pod, grac
 	r.beginDeleteRPCLocked(id)
 	r.mu.Unlock()
 	_, err := r.rt.DeletePod(ctx, &runtimev1.DeletePodRequest{PodId: id, GracePeriodSeconds: grace})
+	if err == nil {
+		err = r.awaitNodeStop(ctx, pod, t)
+	}
 	t.endRuntimeStop(err)
 	if err != nil {
 		r.mu.Lock()

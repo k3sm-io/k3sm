@@ -305,7 +305,7 @@ func (r *runtimedRuntime) pruneOrphanGauges(tracked map[string]orphanCandidate) 
 // reap is not the replacement's. A same-name successor is a different UID and
 // therefore a different id, so it is never addressed here at all.
 //
-// The teardown is DeletePod's own (quiesce, then teardownPod) minus preStop: the
+// The teardown is DeletePod's own (quiesce, awaitNodeStop, teardownPod) minus preStop: the
 // pod no longer exists in the cluster, so there is no graceful-termination
 // contract left to honour beyond the SIGTERM grace, which is passed through.
 // A failed runtime RPC leaves the track installed, and the still-committed gauge
@@ -333,7 +333,11 @@ func (r *runtimedRuntime) reapOrphan(ctx context.Context, pod *corev1.Pod, t *po
 		"namespace", pod.Namespace, "name", pod.Name, "uid", id,
 		"consecutiveNotFound", orphanReapThreshold)
 	t.quiesce()
-	if err := r.teardownPod(ctx, pod, floorGrace(graceSeconds(pod)), t); err != nil {
+	err := r.awaitNodeStop(ctx, pod, t)
+	if err == nil {
+		err = r.teardownPod(ctx, pod, floorGrace(graceSeconds(pod)), t)
+	}
+	if err != nil {
 		r.log.Warn("orphan reaper: teardown failed; retrying next tick",
 			"namespace", pod.Namespace, "name", pod.Name, "err", err)
 		return
