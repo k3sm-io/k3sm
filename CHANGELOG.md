@@ -29,6 +29,8 @@ pin, its date, and the tarball's sha256.
 - `k3sm install` and `k3sm start` show text from the crash-loop record as data. An unknown component
   or origin reads `unknown`, control and invisible format characters are stripped, and an agent's
   recorded failure detail is cut at 512 characters.
+- `k3sm status top` strips control and invisible format characters from the text it gets from the
+  cluster: the cluster error, the metrics condition, and node, namespace and pod names.
 
 ## v0.3.1 — 2026-12-15
 
