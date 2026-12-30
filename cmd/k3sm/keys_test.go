@@ -996,8 +996,11 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			"sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
 			"sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/pre-restore.d/restored || exit 1",
 			"sudo mv -n /var/lib/k3sm/server/keystore /var/lib/k3sm/pre-restore.d/keystore || exit 1",
-			"sudo k3sm keys floor merge --undo --dry-run || exit 1",
-			"sudo k3sm keys floor merge --undo || exit 1",
+			// The dry run, then what to do with its report, then the merge.
+			"sudo k3sm keys floor merge --undo --dry-run",
+			"Read the `--dry-run` report before you run the merge",
+			"unless you run the merge with `--keep system/<name>` for it",
+			"sudo k3sm keys floor merge --undo",
 			"sudo k3sm start",
 			"sudo k3sm keys list",
 			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
@@ -1018,7 +1021,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		// and every mv of the undo takes -n, so it never replaces a file.
 		blocks := recipeBlocks(string(raw))
 		restore := blockWith(t, blocks, "sudo ditto /path/to/backup/$B/keystore /var/lib/k3sm/pre-restore.d/restored")
-		undo := blockWith(t, blocks, "sudo k3sm keys floor merge --undo --dry-run")
+		undo := blockWith(t, blocks, "sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1")
 		for name, block := range map[string][]string{"restore": restore, "undo": undo} {
 			firstMv := -1
 			for i, line := range block {
@@ -1056,12 +1059,47 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		if mvs != 5 {
 			t.Errorf("the undo recipe has %d mv lines, want 5", mvs)
 		}
+		// The reverse merge deletes the files of each entry the restore
+		// retired, and its dry run exits 0 when it would, so no exit code
+		// stops a pasted block between the two: each is alone in its block,
+		// and the text between says to read the report and name --keep.
+		dryRun, merge := "sudo k3sm keys floor merge --undo --dry-run", "sudo k3sm keys floor merge --undo"
+		var undoMerges [][]string
+		for _, block := range blocks {
+			if slices.ContainsFunc(block, func(line string) bool { return strings.Contains(line, merge) }) {
+				undoMerges = append(undoMerges, block)
+			}
+		}
+		if len(undoMerges) != 2 || !slices.Equal(undoMerges[0], []string{dryRun}) || !slices.Equal(undoMerges[1], []string{merge}) {
+			t.Errorf("the blocks that run the undo's merge are %q, want the dry run alone, then the merge alone", undoMerges)
+		}
+		_, after, _ := strings.Cut(string(raw), "\n"+dryRun+"\n```\n")
+		between, _, ok := strings.Cut(after, "\n```\n"+merge+"\n```\n")
+		if !ok {
+			t.Error("docs/user/keys.md does not run the undo's merge in a block after the dry run's")
+		}
+		between = strings.Join(strings.Fields(between), " ")
+		for _, want := range []string{
+			"Read the `--dry-run` report before you run the merge",
+			"it exits 0 even when the merge would delete entries",
+			"unless you run the merge with `--keep system/<name>` for it",
+		} {
+			if !strings.Contains(between, want) {
+				t.Errorf("between the undo's dry run and its merge, docs/user/keys.md does not say %q", want)
+			}
+		}
 		// The ways back, line by line. Each starts with the check that nothing
 		// runs as the service user, and each mv only runs once nothing, a
 		// link included, is at its destination: mv moves into a directory
 		// there, or the one a link names, with -n too. The restore's removes a
 		// partial copy before the rmdir, so a ditto that failed part way does
 		// not keep the floor from going back, and the text says to run it.
+		// Before either rm it refuses a server/keystore beside a staged copy,
+		// which only a merge or an undo leaves. An undo with every move done
+		// looks like a stopped restore, so the text rules that out.
+		if !strings.Contains(doc, "Use them only for a restore that stopped before its merge, never for an undo") {
+			t.Error("docs/user/keys.md does not say the restore's way back is not for an undo")
+		}
 		if !strings.Contains(doc, "Run both even if `install` or `ditto` failed or never ran") {
 			t.Error("docs/user/keys.md does not say to remove a partial copy")
 		}
@@ -1072,6 +1110,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			"restore": {"sudo rmdir /var/lib/k3sm/pre-restore.d", []string{
 				`! pgrep -u _k3sm || exit 1`,
 				`sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1`,
+				`{ sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore; } || { sudo test ! -e /var/lib/k3sm/pre-restore.d/restored && sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore; } || exit 1`,
 				`sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1`,
 				`sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1`,
 				`sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1`,

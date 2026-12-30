@@ -648,8 +648,13 @@ sudo install -o root -g wheel -m 0644 /var/root/keystore-floor-backup/$B/keystor
 
 If a line after the first `mv` fails, the keystore stays mid-restore, so it changes nothing and
 the server keeps its user scope off. The way back is to undo, from the last, each step that
-ran. Run every line below, in order, but for the lines named after them. The first two
-are checks.
+ran. Run every line below, in order, but for the lines named after them. Use them only for a
+restore that stopped before its merge, never for an undo, which has its own way back below: with an
+undo's moves done, `pre-restore.d/restored` is the only copy of the keystore you are bringing back,
+and these lines would delete it. The first three are checks. The third stops if something, a link
+included, is at `server/keystore` while a copy is still in `pre-restore.d`. A restore that stopped
+part way does not leave that itself, but a merge that moved the copy into place and an undo that stopped
+part way do, and there the `rm` lines would delete a floor or a copy you still need.
 The `rm -f` removes the floor `install` put in place, and the `rm -rf` the copy `ditto` made. Run
 both even if `install` or `ditto` failed or never ran: a `ditto` that failed part way, on a full
 disk for one, leaves a partial copy that would stop the `rmdir`, and with nothing to remove they
@@ -662,6 +667,7 @@ something there between the check and the move:
 ```
 ! pgrep -u _k3sm || exit 1
 sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
+{ sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore; } || { sudo test ! -e /var/lib/k3sm/pre-restore.d/restored && sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore; } || exit 1
 sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1
 sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1
 sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1
@@ -822,8 +828,8 @@ sudo rm /var/lib/k3sm/keystore-floor.json.merged-*
 
 To undo the restore instead, stop the server and stage the two copies the other way round inside
 `pre-restore.d`: the copy you moved aside becomes `restored`, which the merge moves into place,
-and the restored `keystore/` becomes the moved-aside copy. Every line ends in `|| exit 1`, as
-above. The floors swap places: the floor you moved aside
+and the restored `keystore/` becomes the moved-aside copy. Every line of the first block ends in
+`|| exit 1`, as above. The floors swap places: the floor you moved aside
 goes back in place, and the restored floor becomes `keystore-floor.json.pre-restore`, so the
 merge runs in reverse and keeps every deletion you made after the restore. Every `test` line
 comes first, before anything moves: nothing is at `pre-restore.d/restored` or
@@ -841,7 +847,7 @@ merge left beside that file, `keystore-floor.json.merged-<time>.retired`, which 
 first merge retired; leave that record in place. `--undo` uses only the record whose merge read
 the floor you put back, so it refuses when that floor is not the first merge's input, or when no
 record matches it, and says so. If you never ran the first merge there is no record and `--undo`
-refuses: run the two merge lines without `--undo`. The `pgrep` line stops
+refuses: run the dry run and the merge below without `--undo`. The `pgrep` line stops
 the steps while anything still runs as the service user, as in the restore.
 
 ```
@@ -860,17 +866,36 @@ sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-
 sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
 sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/pre-restore.d/restored || exit 1
 sudo mv -n /var/lib/k3sm/server/keystore /var/lib/k3sm/pre-restore.d/keystore || exit 1
-sudo k3sm keys floor merge --undo --dry-run || exit 1
-sudo k3sm keys floor merge --undo || exit 1
 ```
 
 Until the merge has finished, `pre-restore.d/restored` is the only copy of the keystore you are
-bringing back, so delete nothing yet. The merge and its dry run also stop the steps when they exit
-4, which means there is something in the report to read. After a dry run that exits 4, read it, then
-run the merge line by itself. The `|| exit 1` hides the merge's own exit code, so go by what it
-printed: a refusal (exit 1) says why and prints no finished report, so fix what it names and run the
+bringing back, so delete nothing yet. Next, print what the merge would do. This changes nothing:
+
+```
+sudo k3sm keys floor merge --undo --dry-run
+```
+
+Read the `--dry-run` report before you run the merge, whatever the dry run's exit code: it exits 0
+even when the merge would delete entries. A `buried live` line names an entry that
+the restored floor records as deleted, and says which kind it is. `retired by the restore` is a
+version the first merge retired, live again in the keystore you moved back: the reverse merge
+deletes it, files and all, unless you run the merge with `--keep system/<name>` for it, so name
+each one you want with `--keep` and run `--dry-run` with the same flags first to check that none is
+left. `deleted since the restore` is an entry you deleted after the restore: it stays deleted, the
+merge removes its files, and `--keep` on it is refused. If the dry run refuses (exit 1), fix what it
+names and run it again.
+
+Only when the report lists no entry you want to bring back as `buried live`, run the merge, with the
+same `--keep` flags as the last dry run added to the line:
+
+```
+sudo k3sm keys floor merge --undo
+```
+
+A refusal (exit 1) says why and prints no finished report, so fix what it names and run the
 merge again; an exit 5 says to run it again; an exit 4 is a finished merge that has moved the copy
-into place. When the merge has finished, start the server and check the entries:
+into place, with something in its report to read. When the merge has finished, start the
+server and check the entries:
 
 ```
 sudo k3sm start
@@ -904,14 +929,6 @@ sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm
 
 If you used `keystore-floor.json.merged-<time>` in the second floor `mv`, use it here too, in place
 of `keystore-floor.json.pre-restore` everywhere in the line that moves `keystore-floor.json`.
-
-Read the `--dry-run` report before you run the merge. A `buried live` line names an entry that
-the restored floor records as deleted, and says which kind it is. `retired by the restore` is a
-version the first merge retired, live again in the keystore you moved back: the reverse merge
-deletes it, files and all, unless you run the merge with `--keep system/<name>` for it, so name
-each one with `--keep` and run `--dry-run` with the same flags first to check that none is left.
-`deleted since the restore` is an entry you deleted after the restore: it stays deleted, the
-merge removes its files, and `--keep` on it is refused.
 
 The values come back byte for byte: `show --reveal` prints exactly what it printed before. Restore
 the master key the same way, from its own backup, if it was lost too.
