@@ -19,7 +19,6 @@ package main
 import (
 	"errors"
 	"io/fs"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -136,12 +135,14 @@ func TestStoreDirRepairIsSymlinkSafe(t *testing.T) {
 }
 
 // TestStoreDirRemedyForNonDirectory: whatever but a directory is at the
-// store directory's path, a file, a hard link to another file, a symlink, a
-// FIFO or a socket, the server's and doctor's remedy is to remove that one
-// name with the server stopped, and names no chown, chmod or chflags: a hard
-// link is the file it names, so -h would not keep root from handing that
-// file to the service user. A directory's remedy is the other shape, its
-// changes behind the stop and the checks.
+// store directory's path, a file, a hard link to another file, a symlink or
+// a FIFO, the server's and doctor's remedy is to remove that one name with
+// the server stopped, and names no chown, chmod or chflags: a hard link is
+// the file it names, so -h would not keep root from handing that file to the
+// service user. A directory's remedy is the other shape, its changes behind
+// the stop and the checks. A socket has no row: the store refuses whatever
+// Lstat says is no directory, before any open, so it takes the FIFO's path,
+// and making one would open a real socket in a unit test.
 func TestStoreDirRemedyForNonDirectory(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -163,16 +164,6 @@ func TestStoreDirRemedyForNonDirectory(t *testing.T) {
 		}},
 		{name: "a FIFO", plant: func(_ *testing.T, dir string) error {
 			return syscall.Mkfifo(dir, 0o600)
-		}},
-		{name: "a socket", plant: func(t *testing.T, dir string) error {
-			// Bound by its base name: a socket path is limited to 104 bytes.
-			t.Chdir(filepath.Dir(dir))
-			l, err := net.Listen("unix", filepath.Base(dir))
-			if err != nil {
-				return err
-			}
-			t.Cleanup(func() { _ = l.Close() })
-			return nil
 		}},
 		{name: "a directory of a wider mode", isDir: true, plant: func(_ *testing.T, dir string) error {
 			if err := os.Mkdir(dir, 0o700); err != nil {
