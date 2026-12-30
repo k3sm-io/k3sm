@@ -14,8 +14,9 @@ pin, its date, and the tarball's sha256.
 
 - `k3sm status` tells a control plane that is waiting between slow start attempts on a loaded Mac from
   one that keeps failing: the server row's `wide` gains `crash-loop-phase` (`backing-off` or
-  `attempting`) and `crash-loop-next-attempt`, and the alert names the next attempt. `crash-loop`
-  still reads `restarting`. See [the status JSON](docs/user/status-json.md#daemon-row-states).
+  `attempting`) and `crash-loop-next-attempt`, and the alert names the next attempt and
+  lists both keys in its evidence. `crash-loop` still reads `restarting`. After `k3sm stop` nothing is
+  waiting to start, so neither key is there and the row no longer says it is backing off. See [the status JSON](docs/user/status-json.md#daemon-row-states).
 
 ### Fixed
 

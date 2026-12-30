@@ -106,7 +106,7 @@ func launchdRow(t *testing.T, name, fixtureName string, procs Liveness) Row {
 func parkedServer(t *testing.T, rec executor.CrashRecord) Row {
 	t.Helper()
 	r := launchdRow(t, RowServer, "launchctl_netd_running.txt", LivenessRunning)
-	applyCrashLoop(&r, ClassifyCrashLoop(rec, nil, "/var/lib/k3sm/server/crashloop.json", goldenTime, r.State == StateRunning))
+	applyCrashLoop(&r, ClassifyCrashLoop(rec, nil, "/var/lib/k3sm/server/crashloop.json", goldenTime, r.State))
 	return r
 }
 
@@ -392,7 +392,7 @@ func alertCases() []alertCase {
 		{"server with a refused crash record", built(func(t *testing.T) Row {
 			r := launchdRow(t, RowServer, "launchctl_netd_running.txt", LivenessRunning)
 			err := fmt.Errorf("crashloop.json is a symlink: %w", boundedread.ErrRefused)
-			applyCrashLoop(&r, ClassifyCrashLoop(executor.CrashRecord{}, err, "/var/lib/k3sm/server/crashloop.json", goldenTime, true))
+			applyCrashLoop(&r, ClassifyCrashLoop(executor.CrashRecord{}, err, "/var/lib/k3sm/server/crashloop.json", goldenTime, StateRunning))
 			return r
 		})},
 		{"server restarting", built(func(t *testing.T) Row {

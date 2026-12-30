@@ -187,8 +187,13 @@ keys say when a `restarting` row is a start that is slow on a loaded Mac rather 
 
 | wide key | values, when present |
 |---|---|
-| `crash-loop-phase` | `backing-off` while the daemon waits between slow start attempts, `attempting` while a slow start attempt runs; absent for a crash pattern, a tripped breaker, or a stopped server |
+| `crash-loop-phase` | `backing-off` while the daemon waits between slow start attempts, `attempting` while a slow start attempt runs; absent for a crash pattern or a tripped breaker, and when no start attempt is running or scheduled |
 | `crash-loop-next-attempt` | when the next start attempt begins, in UTC RFC 3339; present only with `backing-off` |
+
+After `k3sm stop`, or whenever the server's launchd job is disabled or not loaded, both keys are absent:
+nothing will start the server again. A server that exits during the wait while its job is still loaded
+keeps `backing-off` and the time, because launchd starts it again and it then waits out the rest.
+The server row's alert repeats both keys in its `evidence`.
 
 ## The full report
 

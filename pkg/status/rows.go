@@ -1792,6 +1792,6 @@ func (c Collector) crashLoop(row *Row) {
 	}
 	rec, err := c.ReadCrashRecord(path)
 	// The row's state is launchd's verdict already checked against the process
-	// table (daemonRow): a running server is the only one with an attempt live.
-	applyCrashLoop(row, ClassifyCrashLoop(rec, err, path, now, row.State == StateRunning))
+	// table (daemonRow): it says whether an attempt is live or still coming.
+	applyCrashLoop(row, ClassifyCrashLoop(rec, err, path, now, row.State))
 }

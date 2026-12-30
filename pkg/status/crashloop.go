@@ -115,11 +115,11 @@ const (
 const restartingFloor = 2
 
 // ClassifyCrashLoop reads a record into a verdict. Pure: the caller passes the
-// record (or the read error), the clock, and serverLive, whether a server
-// daemon is running right now (launchd's running state, confirmed in the
-// process table). The record cannot say that itself: a stop or kill during a
-// slow streak leaves SlowStreak > 0 with no attempt behind it.
-func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now time.Time, serverLive bool) CrashLoopVerdict {
+// record (or the read error), the clock, and server, the server row's state
+// (launchd's, with a running one confirmed in the process table). The record
+// cannot say whether anything acts on it: a stop or kill during a slow streak
+// leaves SlowStreak > 0 with no attempt behind it.
+func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now time.Time, server RowState) CrashLoopVerdict {
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrPermission) {
 			return CrashLoopVerdict{Posture: PostureUnreadable,
@@ -196,7 +196,7 @@ func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now
 			LeaderLost: lostNote,
 		}
 	}
-	if wait, until := rec.BringUpBackoff(now); wait > 0 {
+	if wait, until := rec.BringUpBackoff(now); wait > 0 && restartScheduled(server) {
 		return CrashLoopVerdict{
 			Posture: PostureRestarting,
 			Detail: fmt.Sprintf("bring-up backing off until %s: %d consecutive bring-ups timed out while the host was under pressure; parks at %d",
@@ -207,7 +207,7 @@ func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now
 			Until:      until,
 		}
 	}
-	if rec.SlowStreak > 0 && serverLive {
+	if rec.SlowStreak > 0 && server == StateRunning {
 		// The backoff is over and the next attempt is running (or about to): the
 		// streak is still live until that attempt reaches healthz, so the row
 		// keeps saying so instead of going quiet mid-attempt. Only a running
@@ -223,6 +223,21 @@ func ClassifyCrashLoop(rec executor.CrashRecord, readErr error, path string, now
 		}
 	}
 	return CrashLoopVerdict{Posture: PostureQuiet, LeaderLost: lostNote}
+}
+
+// restartScheduled reports whether a server in state s will make the next
+// bring-up attempt by itself. The wait between slow attempts runs inside the
+// daemon, and the server job is KeepAlive, so launchd respawns it whenever it is
+// loaded and not running, and the new process waits out what is left. `k3sm
+// stop` disables and unloads the job, which ends that: in a not-loaded or
+// disabled job, or one whose state could not be read, no attempt is known to be
+// coming, whatever time the record implies.
+func restartScheduled(s RowState) bool {
+	switch s {
+	case StateRunning, StateStopped, StateFailed, StateCrashLoop:
+		return true
+	}
+	return false
 }
 
 // lastFailure is the record's most recent crash or bring-up failure — the entry

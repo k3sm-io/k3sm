@@ -136,7 +136,7 @@ func TestClassifyCrashLoop(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			v := ClassifyCrashLoop(tc.rec, tc.err, path, now, true)
+			v := ClassifyCrashLoop(tc.rec, tc.err, path, now, StateRunning)
 			if v.Posture != tc.wantPosture {
 				t.Fatalf("posture = %v, want %v (%+v)", v.Posture, tc.wantPosture, v)
 			}
@@ -413,7 +413,7 @@ func TestHostileCrashRecordRendersAsData(t *testing.T) {
 	}
 	screens := func(remedy string) string {
 		row := Row{Name: RowServer, State: StateRunning, Severity: SeverityOK, Detail: "pid 42", Wide: map[string]string{}}
-		applyCrashLoop(&row, ClassifyCrashLoop(record(remedy), nil, path, now, true))
+		applyCrashLoop(&row, ClassifyCrashLoop(record(remedy), nil, path, now, StateRunning))
 		r := Report{Role: dataroot.RoleServer, Rows: []Row{row}}
 		return Render(r, Style{}) + RenderDaemons(r, Style{}) + Render(r, Style{Wide: true})
 	}
@@ -482,7 +482,7 @@ func TestHostileCrashRecordRendersAsData(t *testing.T) {
 	t.Run("the JSON output carries the record as escaped data", func(t *testing.T) {
 		t.Parallel()
 		row := Row{Name: RowServer, State: StateRunning, Severity: SeverityOK, Detail: "pid 42", Wide: map[string]string{}}
-		applyCrashLoop(&row, ClassifyCrashLoop(record(hostileRemedy), nil, path, now, true))
+		applyCrashLoop(&row, ClassifyCrashLoop(record(hostileRemedy), nil, path, now, StateRunning))
 		// A second row whose remedy carries the hostile bytes outright, so the
 		// document holds them as data whatever the classifier kept.
 		raw := Row{Name: RowAPIServer, State: StateFailed, Severity: SeverityFail, Detail: "d\x1b[31m",
@@ -590,7 +590,7 @@ func TestHostileCrashRecordComponentShowsUnknown(t *testing.T) {
 	}
 	screens := func(rec executor.CrashRecord) string {
 		row := Row{Name: RowServer, State: StateRunning, Severity: SeverityOK, Detail: "pid 42", Wide: map[string]string{}}
-		applyCrashLoop(&row, ClassifyCrashLoop(rec, nil, path, now, true))
+		applyCrashLoop(&row, ClassifyCrashLoop(rec, nil, path, now, StateRunning))
 		r := Report{Role: dataroot.RoleServer, Rows: []Row{row}}
 		return Render(r, Style{}) + RenderDaemons(r, Style{}) + Render(r, Style{Wide: true})
 	}
@@ -662,26 +662,26 @@ func TestCrashLoopSlowStreakNeedsALiveServer(t *testing.T) {
 	tests := []struct {
 		name        string
 		rec         executor.CrashRecord
-		live        bool
+		server      RowState
 		wantPosture CrashLoopPosture
 		wantIn      string
 	}{
-		{"a live server with a streak is mid-attempt", streak, true, PostureRestarting, "bring-up attempt 3 in progress"},
-		{"a stopped server with a streak is quiet", streak, false, PostureQuiet, ""},
-		{"a stopped server still reads as parked", parked, false, PostureParked, "tripped"},
-		{"a stopped server still shows the crash pattern", crashing, false, PostureRestarting, "restarted 2 times"},
+		{"a live server with a streak is mid-attempt", streak, StateRunning, PostureRestarting, "bring-up attempt 3 in progress"},
+		{"a stopped server with a streak is quiet", streak, StateStopped, PostureQuiet, ""},
+		{"a stopped server still reads as parked", parked, StateStopped, PostureParked, "tripped"},
+		{"a stopped server still shows the crash pattern", crashing, StateStopped, PostureRestarting, "restarted 2 times"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			v := ClassifyCrashLoop(tc.rec, nil, path, now, tc.live)
+			v := ClassifyCrashLoop(tc.rec, nil, path, now, tc.server)
 			if v.Posture != tc.wantPosture {
 				t.Fatalf("posture = %v, want %v (%+v)", v.Posture, tc.wantPosture, v)
 			}
 			if !strings.Contains(v.Detail, tc.wantIn) {
 				t.Errorf("detail lacks %q: %+v", tc.wantIn, v)
 			}
-			if !tc.live && strings.Contains(v.Detail, "in progress") {
+			if tc.server != StateRunning && strings.Contains(v.Detail, "in progress") {
 				t.Errorf("no server is running, yet the verdict claims an attempt: %+v", v)
 			}
 		})
@@ -727,7 +727,7 @@ func TestCrashLoopBackingOffHasItsOwnWideValue(t *testing.T) {
 	tests := []struct {
 		name      string
 		rec       executor.CrashRecord
-		live      bool
+		server    RowState
 		wantPhase string
 		wantNext  time.Time // zero: no next-attempt key
 		wantCrash string
@@ -735,21 +735,30 @@ func TestCrashLoopBackingOffHasItsOwnWideValue(t *testing.T) {
 		wantSev   Severity
 	}{
 		{"a live slow-streak wait is backing off",
-			executor.CrashRecord{SlowStreak: 2, LastSlowAt: &recent}, true,
+			executor.CrashRecord{SlowStreak: 2, LastSlowAt: &recent}, StateRunning,
 			PhaseBackingOff, recent.Add(2 * executor.BringUpSlowBackoffBase), "restarting", StateCrashLoop, SeverityWarn},
 		{"an elapsed streak on a running server is attempting",
-			executor.CrashRecord{SlowStreak: 2, LastSlowAt: &elapsed}, true,
+			executor.CrashRecord{SlowStreak: 2, LastSlowAt: &elapsed}, StateRunning,
 			PhaseAttempting, time.Time{}, "restarting", StateCrashLoop, SeverityWarn},
 		{"an elapsed streak on a stopped server has no phase",
-			executor.CrashRecord{SlowStreak: 2, LastSlowAt: &elapsed}, false,
+			executor.CrashRecord{SlowStreak: 2, LastSlowAt: &elapsed}, StateStopped,
+			"", time.Time{}, "", StateRunning, SeverityOK},
+		{"a server killed during the wait keeps it, since launchd respawns the loaded job",
+			executor.CrashRecord{SlowStreak: 2, LastSlowAt: &recent}, StateCrashLoop,
+			PhaseBackingOff, recent.Add(2 * executor.BringUpSlowBackoffBase), "restarting", StateCrashLoop, SeverityWarn},
+		{"a server stopped with k3sm stop during the wait has no phase",
+			executor.CrashRecord{SlowStreak: 2, LastSlowAt: &recent}, StateDisabled,
+			"", time.Time{}, "", StateRunning, SeverityOK},
+		{"an unloaded server during the wait has no phase",
+			executor.CrashRecord{SlowStreak: 2, LastSlowAt: &recent}, StateNotLoaded,
 			"", time.Time{}, "", StateRunning, SeverityOK},
 		{"a real crash pattern has no phase",
-			executor.CrashRecord{SlowStreak: 1, LastSlowAt: &recent, Crashes: crashes}, true,
+			executor.CrashRecord{SlowStreak: 1, LastSlowAt: &recent, Crashes: crashes}, StateRunning,
 			"", time.Time{}, "restarting", StateCrashLoop, SeverityWarn},
 	}
 	var generic string
 	{
-		v := ClassifyCrashLoop(executor.CrashRecord{Crashes: crashes}, nil, path, now, true)
+		v := ClassifyCrashLoop(executor.CrashRecord{Crashes: crashes}, nil, path, now, StateRunning)
 		row := Row{Name: RowServer, State: StateRunning, Severity: SeverityOK, Wide: map[string]string{}}
 		applyCrashLoop(&row, v)
 		generic = daemonAlert(row, alertContext{now: now}).Cause
@@ -757,7 +766,7 @@ func TestCrashLoopBackingOffHasItsOwnWideValue(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			v := ClassifyCrashLoop(tc.rec, nil, path, now, tc.live)
+			v := ClassifyCrashLoop(tc.rec, nil, path, now, tc.server)
 			if v.Phase != tc.wantPhase {
 				t.Fatalf("phase = %q, want %q (%+v)", v.Phase, tc.wantPhase, v)
 			}
@@ -788,9 +797,13 @@ func TestCrashLoopBackingOffHasItsOwnWideValue(t *testing.T) {
 			if tc.wantPhase == "" {
 				return
 			}
-			a := daemonAlert(row, alertContext{now: now})
+			a := alertFor(row, alertContext{now: now})
 			if a == nil || a.Cause == generic {
 				t.Fatalf("%s alert reads as the generic crash loop: %+v", tc.wantPhase, a)
+			}
+			if ev := strings.Join(a.Evidence, "\n"); !strings.Contains(ev, "crash-loop-phase: "+tc.wantPhase) ||
+				strings.Contains(ev, "crash-loop-next-attempt: ") != (tc.wantPhase == PhaseBackingOff) {
+				t.Errorf("%s evidence does not carry the phase and, only when backing off, the next attempt: %q", tc.wantPhase, a.Evidence)
 			}
 			if strings.Contains(a.Cause, "keeps failing") {
 				t.Errorf("%s alert says the control plane keeps failing: %q", tc.wantPhase, a.Cause)

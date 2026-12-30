@@ -478,7 +478,7 @@ func sentence(s string) string {
 // the quoted log line, the counts and ages. The others (pod tables, verbose
 // readiness bodies) stay in the wide view.
 var evidenceKeys = []string{
-	"label", "plist", "pid", "runs", "last-exit", "log-path", "crash-loop", "leader-lost",
+	"label", "plist", "pid", "runs", "last-exit", "log-path", "crash-loop", "crash-loop-phase", "crash-loop-next-attempt", "leader-lost",
 	"credential", "credential-expires", "credential-dir",
 	"server", "tls",
 	"node", "statusAgeSeconds", "leaseAgeSeconds",
