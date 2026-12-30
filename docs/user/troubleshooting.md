@@ -640,7 +640,13 @@ because the new binary is already running and install boots each daemon out and 
 Each component's previous log is kept beside the current one as `<component>.log.1`. While failures
 are on record, `<component>.log.1` holds the log of the first failed start and is not replaced, and
 the most recent failed start is kept as `<component>.log.2` (its last 4 MiB when it is larger). The
-next start after a healthy bring-up replaces them. `k3sm uninstall` removes these kept logs.
+next start after a healthy bring-up replaces them. A start soon after a healthy run still counts as
+failing while an earlier failure is inside the crash-loop window, so `<component>.log.1` can then
+hold that healthy run's log; `<component>.log.2` still gets the latest failed start. The server keeps
+these logs only in a work dir that no one but root or the server's own user can write. A symlink, a
+hard link or a non-regular file at `<component>.log` stops that component from starting, and the
+error names the path; remove that entry and start the server again. `k3sm uninstall` removes these
+kept logs.
 
 A server that was killed outright leaves its control-plane processes running. Its next start stops
 the ones it left behind before starting its own, so they do not count toward the breaker; a process
