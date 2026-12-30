@@ -2010,6 +2010,21 @@ func (r *runtimedRuntime) allocError(pod *corev1.Pod, err error) error {
 	return fmt.Errorf("allocate pod ip for %s/%s: %w", pod.Namespace, pod.Name, err)
 }
 
+// addressError is a podIP error as it may be published. The refusal of a dnsPolicy None
+// config is the pod's own spec; exhaustion keeps its clause without the seam's text; any
+// other cause is the node's.
+func (r *runtimedRuntime) addressError(err error) error {
+	var refusal *podDNSRefusal
+	switch {
+	case errors.As(err, &refusal):
+		return err
+	case errors.Is(err, podnet.ErrPoolExhausted):
+		return &nodeError{sentence: fmt.Sprintf("pod ip pool exhausted on node %s (253 pods/node)", r.nodeName), cause: err}
+	default:
+		return &nodeError{sentence: msgAddressFailedOnNode, cause: err}
+	}
+}
+
 // releasePodNetwork tears down the pod's network allocation, log-and-continue —
 // a teardown error never blocks pod deletion. runtimed's DeletePod RPC already
 // tears the seam down on its side; this provider-side call (idempotent no-op
@@ -2259,7 +2274,9 @@ func (r *runtimedRuntime) buildBox(ctx context.Context, pod *corev1.Pod, podIP s
 	// pod's resolver (toPodBox).
 	box, err := toPodBox(pod, podIP, r.nodeIP, r.podRoot(string(pod.UID)), r.dyldShim, r.clusterRegistry, dnsCfg, r.resolverVIP, r.log)
 	if err != nil {
-		return nil, err
+		// The translation reads the pod and touches nothing of the node, so what it
+		// refuses is the pod's own spec. An error it gains that is not needs its own mark.
+		return nil, &publicError{err}
 	}
 	if err := r.authorizeHostShares(pod, box); err != nil {
 		return nil, err
@@ -2440,8 +2457,8 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 	// re-checked: an idempotent re-create must not stop a running pod whose
 	// claim has since changed, which upstream does not do either.
 	if prior := r.trackByID(id); prior == nil || prior.claimWaiting() {
-		if msg := r.unresolvedClaims(ctx, pod); msg != "" {
-			r.holdForClaims(pod, msg)
+		if msg, detail := r.unresolvedClaims(ctx, pod); msg != "" {
+			r.holdForClaims(pod, msg, detail)
 			return nil
 		}
 	}
@@ -2468,7 +2485,7 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 			// Log here (not just return) so the failure reaches server.log — VK's own
 			// create-error log does not, so a pod stuck Pending is otherwise invisible.
 			r.log.Error("CreatePod: allocate podIP", "namespace", pod.Namespace, "name", pod.Name, "err", err)
-			return fmt.Errorf("create pod %s/%s: %w", pod.Namespace, pod.Name, err)
+			return fmt.Errorf("create pod %s/%s: %w", pod.Namespace, pod.Name, r.addressError(err))
 		}
 		// The interconnect attach (k3sm.io/interconnects) runs once per pod, here
 		// at create and before translation, so the box carries its env. Under
@@ -2484,7 +2501,7 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 			r.log.Error("CreatePod: translate/buildBox", "namespace", pod.Namespace, "name", pod.Name, "err", err)
 			r.recordPodHostnameRefusal(pod, err)
 			r.recordVolumeRefusal(pod, err)
-			return fmt.Errorf("translate pod %s/%s: %w", pod.Namespace, pod.Name, err)
+			return fmt.Errorf("translate pod %s/%s: %w", pod.Namespace, pod.Name, translateError(err))
 		}
 	}
 	// Refuse a pod this node cannot honestly run BEFORE the RPC, and before any
@@ -2695,7 +2712,7 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		if old == nil || !r.runtimeHoldsPod(ctx, id) {
 			r.untrackFailedCreate(id, t)
 		}
-		return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, &createRPCError{cause: err})
+		return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, &nodeError{sentence: msgCreateFailedOnNode, cause: err})
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
 		// A CONTAINER-class image failure failed the WHOLE create, which is the vm
@@ -3131,11 +3148,14 @@ func (r *runtimedRuntime) UpdatePod(ctx context.Context, pod *corev1.Pod) error 
 	// per podID, so an update re-reads the pod's existing /32 (one authority).
 	podIP, err := r.podIP(ctx, pod)
 	if err != nil {
-		return fmt.Errorf("update pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		// Logged here, as in CreatePod: Virtual Kubelet publishes only the returned text.
+		r.log.Error("UpdatePod: allocate podIP", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+		return fmt.Errorf("update pod %s/%s: %w", pod.Namespace, pod.Name, r.addressError(err))
 	}
 	box, err := r.buildBox(ctx, pod, podIP)
 	if err != nil {
-		return fmt.Errorf("translate pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		r.log.Error("UpdatePod: translate/buildBox", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+		return fmt.Errorf("translate pod %s/%s: %w", pod.Namespace, pod.Name, translateError(err))
 	}
 	// Judged again, as the allocation and the translation can take a while. One
 	// landing after this read costs an RPC runtimed answers NotFound; the release
@@ -3145,7 +3165,8 @@ func (r *runtimedRuntime) UpdatePod(ctx context.Context, pod *corev1.Pod) error 
 	}
 	resp, err := r.rt.UpdatePod(ctx, &runtimev1.UpdatePodRequest{Pod: box})
 	if err != nil {
-		return fmt.Errorf("runtimed update pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		r.log.Error("UpdatePod: runtimed RPC", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+		return fmt.Errorf("runtimed update pod %s/%s: %w", pod.Namespace, pod.Name, &nodeError{sentence: msgUpdateFailedOnNode, cause: err})
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
 		// A refusal of an update that only APPENDED ephemeral containers is the
@@ -3345,7 +3366,7 @@ func (r *runtimedRuntime) DeletePod(ctx context.Context, pod *corev1.Pod) error 
 	// The grace is the floor, not 0: runtimed already forgot the pod, and wire 0
 	// is reserved for evictPod's immediate kill.
 	if t != nil && t.evictedStatus() != nil {
-		return r.teardownPod(ctx, pod, minimumGracePeriodSeconds, nil)
+		return r.deleteError(pod, r.teardownPod(ctx, pod, minimumGracePeriodSeconds, nil))
 	}
 	// The kubelet's killContainer records Killing for each container it stops
 	// before the preStop hook and the stop itself: one per container last
@@ -3367,7 +3388,17 @@ func (r *runtimedRuntime) DeletePod(ctx context.Context, pod *corev1.Pod) error 
 	r.stopVMProbes(pod)
 	r.transport.beginStop(id)
 	grace := r.runPreStop(ctx, pod)
-	return r.teardownPod(ctx, pod, grace, nil)
+	return r.deleteError(pod, r.teardownPod(ctx, pod, grace, nil))
+}
+
+// deleteError logs err, a failed teardown, and returns it as DeletePod may: Virtual
+// Kubelet records the text in an Event on the pod. A nil err stays nil.
+func (r *runtimedRuntime) deleteError(pod *corev1.Pod, err error) error {
+	if err == nil {
+		return nil
+	}
+	r.log.Error("DeletePod: teardown", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+	return fmt.Errorf("delete pod %s/%s: %w", pod.Namespace, pod.Name, &nodeError{sentence: msgDeleteFailedOnNode, cause: err})
 }
 
 // evictPod is the node-pressure eviction manager's termination path (the

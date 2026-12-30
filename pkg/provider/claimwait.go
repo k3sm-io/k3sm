@@ -25,6 +25,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"k3sm.io/k3sm/pkg/provisioner"
@@ -120,8 +121,10 @@ func (t *podTrack) stopClaimWait() {
 
 // unresolvedClaims returns the FailedMount message for a pod one of whose
 // claims does not resolve, or "" when every claim does (or the pod mounts none).
-func (r *runtimedRuntime) unresolvedClaims(ctx context.Context, pod *corev1.Pod) string {
-	var failed, errs []string
+// detail is the same failures with their full errors, which can name paths of this
+// node: it is for the node's log only.
+func (r *runtimedRuntime) unresolvedClaims(ctx context.Context, pod *corev1.Pod) (message, detail string) {
+	var failed, errs, details []string
 	for i := range pod.Spec.Volumes {
 		v := &pod.Spec.Volumes[i]
 		if v.PersistentVolumeClaim == nil {
@@ -129,11 +132,13 @@ func (r *runtimedRuntime) unresolvedClaims(ctx context.Context, pod *corev1.Pod)
 		}
 		if err := r.resolveClaim(ctx, pod.Namespace, v.PersistentVolumeClaim.ClaimName); err != nil {
 			failed = append(failed, v.Name)
-			errs = append(errs, fmt.Sprintf("error processing PVC %s/%s: %v", pod.Namespace, v.PersistentVolumeClaim.ClaimName, err))
+			prefix := fmt.Sprintf("error processing PVC %s/%s: ", pod.Namespace, v.PersistentVolumeClaim.ClaimName)
+			errs = append(errs, prefix+err.Error())
+			details = append(details, prefix+nodeDetail(err))
 		}
 	}
 	if len(failed) == 0 {
-		return ""
+		return "", ""
 	}
 	slices.Sort(failed)
 	// Upstream's shape: kubelet.go records "Unable to attach or mount volumes:
@@ -142,7 +147,7 @@ func (r *runtimedRuntime) unresolvedClaims(ctx context.Context, pod *corev1.Pod)
 	// the populator's per-volume errors joined with "; ". No volume of a held pod
 	// is mounted, and this node attaches nothing, so unattached is always empty.
 	return fmt.Sprintf("Unable to attach or mount volumes: unmounted volumes=%v, unattached volumes=%v, failed to process volumes=%v: %s",
-		podMountedVolumeNames(pod), []string{}, failed, strings.Join(errs, "; "))
+		podMountedVolumeNames(pod), []string{}, failed, strings.Join(errs, "; ")), strings.Join(details, "; ")
 }
 
 // podMountedVolumeNames is upstream's expected-volume set for the message: the
@@ -178,14 +183,16 @@ func podMountedVolumeNames(pod *corev1.Pod) []string {
 
 // resolveClaim checks one claim the way upstream's getPVCExtractPV and getPVSpec
 // do, with upstream's error texts, and then that the bound PV's path is the
-// directory runtimed mounts for the claim.
+// directory runtimed mounts for the claim. Its text is published: an error that
+// names a path of this node, another claim's UID or a failed request is a
+// nodeError.
 func (r *runtimedRuntime) resolveClaim(ctx context.Context, namespace, claimName string) error {
 	if r.client == nil {
 		return errors.New("failed to fetch PVC from API server: no apiserver client")
 	}
 	pvc, err := r.client.CoreV1().PersistentVolumeClaims(namespace).Get(ctx, claimName, metav1.GetOptions{})
 	if err != nil || pvc == nil {
-		return fmt.Errorf("failed to fetch PVC from API server: %v", err)
+		return claimFetchError("failed to fetch PVC from API server", err)
 	}
 	if pvc.DeletionTimestamp != nil && !slices.Contains(pvc.Finalizers, pvcProtectionFinalizer) {
 		return errors.New("PVC is being deleted")
@@ -199,13 +206,16 @@ func (r *runtimedRuntime) resolveClaim(ctx context.Context, namespace, claimName
 	name := pvc.Spec.VolumeName
 	pv, err := r.client.CoreV1().PersistentVolumes().Get(ctx, name, metav1.GetOptions{})
 	if err != nil || pv == nil {
-		return fmt.Errorf("failed to fetch PV %s from API server: %v", name, err)
+		return claimFetchError(fmt.Sprintf("failed to fetch PV %s from API server", name), err)
 	}
 	if pv.Spec.ClaimRef == nil {
 		return fmt.Errorf("found PV object %s but it has a nil pv.Spec.ClaimRef indicating it is not yet bound to the claim", name)
 	}
 	if pv.Spec.ClaimRef.UID != pvc.UID {
-		return fmt.Errorf("found PV object %s but its pv.Spec.ClaimRef.UID %s does not point to claim.UID %s", name, pv.Spec.ClaimRef.UID, pvc.UID)
+		return &nodeError{
+			sentence: fmt.Sprintf("found PV object %s but it is bound to another claim", name) + nodeLogTail,
+			cause:    fmt.Errorf("found PV object %s but its pv.Spec.ClaimRef.UID %s does not point to claim.UID %s", name, pv.Spec.ClaimRef.UID, pvc.UID),
+		}
 	}
 	// From here on the checks are k3sm's: upstream hands the PV to a volume
 	// plugin, and here the plugin is runtimed's per-claim directory.
@@ -221,20 +231,41 @@ func (r *runtimedRuntime) resolveClaim(ctx context.Context, namespace, claimName
 	}
 	want, err := provisioner.ClassForRoot(runtimeRoot(r.rootfs)).DataDir(namespace, claimName)
 	if err != nil {
-		return fmt.Errorf("PV %s: %v", name, err)
+		return &nodeError{
+			sentence: fmt.Sprintf("PV %s: this node has no directory for the claim", name) + nodeLogTail,
+			cause:    fmt.Errorf("PV %s: %w", name, err),
+		}
 	}
 	if pvPath != want {
-		return fmt.Errorf("PV %s path %s is not the directory this node mounts for the claim (%s)", name, pvPath, want)
+		return &nodeError{
+			sentence: fmt.Sprintf("PV %s does not name the directory this node mounts for the claim", name) + nodeLogTail,
+			cause:    fmt.Errorf("PV %s path %s is not the directory this node mounts for the claim (%s)", name, pvPath, want),
+		}
 	}
 	return nil
+}
+
+// claimFetchError is a failed read of a claim or its PV. A missing object is
+// said as such; any other cause can name a node file or address, so it is kept
+// for the node's log.
+func claimFetchError(what string, err error) error {
+	switch {
+	case err == nil:
+		return errors.New(what + ": no object returned")
+	case apierrors.IsNotFound(err):
+		return errors.New(what + ": not found")
+	default:
+		return &nodeError{sentence: what + nodeLogTail, cause: fmt.Errorf("%s: %w", what, err)}
+	}
 }
 
 // holdForClaims keeps a pod whose claims do not resolve from starting. A pod
 // not yet tracked gets a held track and a re-check worker; a pod already held
 // (the worker's own create found a claim unbound again) only has its spec and
 // message refreshed. Either way the FailedMount Event is recorded when the
-// message is new, or when the last one is older than claimWaitEventInterval.
-func (r *runtimedRuntime) holdForClaims(pod *corev1.Pod, message string) {
+// message is new, or when the last one is older than claimWaitEventInterval,
+// and detail, the full errors behind it, is logged with it.
+func (r *runtimedRuntime) holdForClaims(pod *corev1.Pod, message, detail string) {
 	id := string(pod.UID)
 	now := r.clk.Now()
 	r.mu.Lock()
@@ -262,7 +293,7 @@ func (r *runtimedRuntime) holdForClaims(pod *corev1.Pod, message string) {
 	t.restartMu.Unlock()
 	if record {
 		r.log.Warn("CreatePod: a claim the pod mounts does not resolve to a bound volume; the pod is held",
-			"namespace", pod.Namespace, "name", pod.Name, "message", message)
+			"namespace", pod.Namespace, "name", pod.Name, "message", message, "detail", detail)
 		r.recorder.Event(pod, corev1.EventTypeWarning, reasonFailedMount, message)
 	}
 }
@@ -291,11 +322,11 @@ func (r *runtimedRuntime) runClaimWait(ctx context.Context, t *podTrack, cw *cla
 			return
 		}
 		pod := r.trackPod(t)
-		if msg := r.unresolvedClaims(ctx, pod); msg != "" {
+		if msg, detail := r.unresolvedClaims(ctx, pod); msg != "" {
 			if ctx.Err() != nil {
 				return
 			}
-			r.holdForClaims(pod, msg)
+			r.holdForClaims(pod, msg, detail)
 			continue
 		}
 		if ctx.Err() != nil {
@@ -323,7 +354,8 @@ func (r *runtimedRuntime) heldTrack(t *podTrack) bool {
 // reportHeldCreateFailure surfaces a create the claim worker ran and that
 // failed, in the shape virtual-kubelet gives a failed CreatePod. A pod the node has
 // failed meanwhile, or is stopping to fail it, keeps that status: the failure is only
-// logged.
+// logged. err is CreatePod's, so its text may be published, and CreatePod has logged what
+// that text leaves out.
 func (r *runtimedRuntime) reportHeldCreateFailure(pod *corev1.Pod, t *podTrack, err error) {
 	r.log.Error("CreatePod: the create of a pod whose claims bound failed",
 		"namespace", pod.Namespace, "name", pod.Name, "err", err)

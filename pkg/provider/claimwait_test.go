@@ -287,7 +287,7 @@ func TestPodWithClaimBoundToUnresolvablePVWaits(t *testing.T) {
 				pv.Spec.HostPath = &corev1.HostPathVolumeSource{Path: "/srv/elsewhere"}
 				return pv
 			},
-			want: "PV pvc-uid-claim path /srv/elsewhere is not the directory this node mounts for the claim",
+			want: "PV pvc-uid-claim does not name the directory this node mounts for the claim",
 		},
 		{
 			name: "PV missing",
@@ -300,7 +300,7 @@ func TestPodWithClaimBoundToUnresolvablePVWaits(t *testing.T) {
 				pv.Spec.ClaimRef.UID = "uid-other"
 				return pv
 			},
-			want: "found PV object pvc-uid-claim but its pv.Spec.ClaimRef.UID uid-other does not point to claim.UID uid-claim",
+			want: "found PV object pvc-uid-claim but it is bound to another claim",
 		},
 	}
 	for _, tc := range cases {
@@ -389,7 +389,7 @@ func TestHeldPodMessageNamesEveryUnresolvedClaim(t *testing.T) {
 	)
 	pod.Spec.Containers[0].VolumeMounts = append(pod.Spec.Containers[0].VolumeMounts,
 		corev1.VolumeMount{Name: "cache", MountPath: "/cache"}, corev1.VolumeMount{Name: "logs", MountPath: "/logs"})
-	got := r.unresolvedClaims(context.Background(), pod)
+	got, _ := r.unresolvedClaims(context.Background(), pod)
 	wantPrefix := "Unable to attach or mount volumes: unmounted volumes=[cache data logs], unattached volumes=[], failed to process volumes=[data logs]: " +
 		"error processing PVC default/data-claim: PVC is not bound; error processing PVC default/absent: failed to fetch PVC from API server:"
 	if !strings.HasPrefix(got, wantPrefix) {

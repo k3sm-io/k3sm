@@ -51,6 +51,12 @@ pin, its date, and the tarball's sha256.
 - A Pod whose eviction failed after the runtime had already let go of it is now evicted again in the next round, instead of showing `Running` with no further attempt.
 - A repeated create of a Pod that is still being created no longer makes the node drop the Pod or report it as failed.
 - When the runtime cannot create a Pod because of an error on the node, the Pod's status and Event no longer include that error's text, which could name paths on the node. They point to the node's k3sm log, which has the full error.
+- The same now holds for the other errors a Pod's owner can read: a volume claim the node cannot
+  mount (`FailedMount`), a failed update, delete or container restart, a failed ConfigMap or Secret
+  refresh, an interconnect attach the node refuses, an exposure whose account the node refuses, a
+  termination message the node cannot read, and the Xcode toolchain warnings. The Events and
+  statuses keep their reasons, but no longer include paths, user ids or raw errors from the node. An
+  error that only describes the Pod's own spec still shows in full.
 - A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
 - The node daemon and `k3sm install` no longer follow a symlink or read a FIFO or other non-regular
   file in place of the crash-loop record, and both read at most 1 MiB of it. The daemon treats such

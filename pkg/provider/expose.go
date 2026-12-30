@@ -152,9 +152,7 @@ func (r *runtimedRuntime) authorizeExposures(box *runtimev1.PodBox) error {
 		}
 		uid, err := lookup(x.GetUser())
 		if err != nil {
-			// The same text as a missing grant: a pod author learns nothing
-			// about which accounts exist on the node.
-			return exposeRefusal(v.GetName(), fmt.Errorf("%w: volume %q: no exposure grant lets namespace %s expose to %s; the node admin adds one with `sudo k3sm expose allow --user %s --namespace %s`", hostshare.ErrNotExposed, v.GetName(), box.GetNamespace(), x.GetUser(), x.GetUser(), box.GetNamespace()))
+			return exposeRefusal(v.GetName(), noExposureGrant(box, v))
 		}
 		x.Uid = uid
 	}
@@ -167,7 +165,7 @@ func (r *runtimedRuntime) authorizeExposures(box *runtimev1.PodBox) error {
 		var err error
 		if grants, err = load(r.hostSharesFile); err != nil {
 			r.log.Error("host share file unreadable; exposing nothing", "file", r.hostSharesFile, "err", err)
-			return exposeRefusal(firstExposureVolume(box), err)
+			return exposeRefusal(firstExposureVolume(box), &loadError{err})
 		}
 	}
 	name := r.exposeAccountName
@@ -175,9 +173,29 @@ func (r *runtimedRuntime) authorizeExposures(box *runtimev1.PodBox) error {
 		name = accountNameOf
 	}
 	if _, err := hostshare.AuthorizeExposures(grants, box, r.exposeRoot, name); err != nil {
+		if !filepath.IsAbs(r.exposeRoot) {
+			// hostshare refuses such a root by quoting it, and it is the node's.
+			return exposeRefusal(firstExposureVolume(box), &loadError{err})
+		}
+		for _, v := range box.GetVolumes() {
+			// The owner names the account; its uid is what this node resolved it to.
+			if x := v.GetExpose(); x != nil && strings.Contains(err.Error(), fmt.Sprintf("uid %d", x.GetUid())) {
+				r.log.Error("exposure refused over its host account", "namespace", box.GetNamespace(), "name", box.GetName(), "err", err)
+				return exposeRefusal(v.GetName(), noExposureGrant(box, v))
+			}
+		}
 		return exposeRefusal(refusedExposureName(box, err), err)
 	}
 	return nil
+}
+
+// noExposureGrant is the refusal of v when no grant admits its account. An account the
+// node does not have, or refuses, gets the same text: a pod author learns nothing about
+// which accounts exist on the node.
+func noExposureGrant(box *runtimev1.PodBox, v *runtimev1.Volume) error {
+	account := v.GetExpose().GetUser()
+	return fmt.Errorf("%w: volume %q: no exposure grant lets namespace %s expose to %s; the node admin adds one with `sudo k3sm expose allow --user %s --namespace %s`",
+		hostshare.ErrNotExposed, v.GetName(), box.GetNamespace(), account, account, box.GetNamespace())
 }
 
 // recordExposureGrants records one Normal Event per exposure volume of box.
@@ -208,7 +226,7 @@ func (r *runtimedRuntime) recordExposureGrants(pod *corev1.Pod, box *runtimev1.P
 // msgFailedExposure is the FailedExposure-event message: the volume name and
 // the reason, or a generic reason when the node's file could not be read.
 func msgFailedExposure(volume string, err error) string {
-	why := "the node's host-share file could not be read, so it exposes nothing (see the node log)"
+	why := "the node's host-share file could not be read or its data root is not usable, so it exposes nothing (see the node log)"
 	if !isLoadError(err) {
 		why = err.Error()
 		if i := strings.Index(why, ": volume "); i >= 0 {
@@ -221,8 +239,9 @@ func msgFailedExposure(volume string, err error) string {
 	return fmt.Sprintf("Error: exposure volume %q is refused: %s.", volume, why)
 }
 
-// loadError marks an error from reading the node's file, so its text (which
-// names node paths) stays in the node log and out of the Event.
+// loadError marks an error from the node's host-share file or data root, so its text
+// (which names node paths) stays in the node log and out of the Event and the pod's
+// status (translateError).
 type loadError struct{ err error }
 
 func (e *loadError) Error() string { return e.err.Error() }

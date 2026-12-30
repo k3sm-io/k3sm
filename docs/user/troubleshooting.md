@@ -271,6 +271,12 @@ container is restarted in place with an upstream-shaped `CrashLoopBackOff` backo
   process, and the Pod waits until they can be read. Deleting the Pod does not stop the processes.
   It ends the retries and frees the Pod's address while they keep running, and a replacement Pod can
   start beside them, so stop them first.
+- A Pod's status or Event ends with "the node's k3sm log has the details"? The cause is on the node,
+  not in the Pod's spec, and its full text can name paths and user ids of the node, which the Pod's
+  owner may not be allowed to see. As the node's admin, read it on the node that runs the Pod:
+  `/var/log/k3sm/server.log`, or `/var/log/k3sm/agent.log` on a joined worker. Search the log for the
+  Pod's name or its UID. The warnings about the Xcode toolchain and its tool copies, and a refused
+  exposure, leave the node's paths and user ids out too, and the same log has them.
 - A Pod past its deadline still shows `Running`? A Pod is reported `Failed` with reason
   `DeadlineExceeded` once the node's runtime has accepted and finished the stop. Until then, either
   the stop is still running, which takes at most about a minute, or it failed or

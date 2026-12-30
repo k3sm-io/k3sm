@@ -295,8 +295,8 @@ func TestProjectedRefreshLoopCallsRuntimeAndReportsFailures(t *testing.T) {
 			t.Fatalf("two ticks with a housekeeping failure recorded %v, want exactly one event", ev)
 		}
 		if !strings.HasPrefix(ev[0], "Warning "+reasonProjectedVolumeRefreshWarning+" ") ||
-			!strings.Contains(ev[0], `"cfg"`) || !strings.Contains(ev[0], "operation not permitted") {
-			t.Fatalf("event %q: want a %s Warning naming the volume and the housekeeping error", ev[0], reasonProjectedVolumeRefreshWarning)
+			!strings.Contains(ev[0], `"cfg"`) || strings.Contains(ev[0], "operation not permitted") {
+			t.Fatalf("event %q: want a %s Warning naming the volume and not the housekeeping error", ev[0], reasonProjectedVolumeRefreshWarning)
 		}
 		w := x.warnings()
 		var generic int

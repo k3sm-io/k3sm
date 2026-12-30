@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,7 +157,8 @@ func (p *HostProcess) startPod(pod *corev1.Pod) ([]containerEvent, error) {
 	}
 	dir := filepath.Join(p.podRoot, string(pod.UID))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("pod dir: %w", err)
+		slog.Default().Error("hostprocess: create the pod's directory", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+		return nil, &nodeError{sentence: msgPodDirFailedOnNode, cause: err}
 	}
 	rec := &podRec{pod: pod.DeepCopy(), procs: map[string]*procRec{}}
 	now := metav1.Now()
@@ -175,7 +177,8 @@ func (p *HostProcess) startPod(pod *corev1.Pod) ([]containerEvent, error) {
 		logPath := filepath.Join(dir, c.Name+".log")
 		lf, err := os.Create(logPath)
 		if err != nil {
-			return events, fmt.Errorf("log file: %w", err)
+			slog.Default().Error("hostprocess: create the container's log file", "namespace", pod.Namespace, "name", pod.Name, "container", c.Name, "err", err)
+			return events, &nodeError{sentence: msgContainerLogFailedOnNode, cause: err}
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Stdout, cmd.Stderr = lf, lf
@@ -184,7 +187,9 @@ func (p *HostProcess) startPod(pod *corev1.Pod) ([]containerEvent, error) {
 		if err := cmd.Start(); err != nil {
 			_ = lf.Close()
 			events = append(events, containerLifecycleEvents(c.Name, false)...)
-			cstats = append(cstats, waitingStatus(c, "StartError", err.Error()))
+			// The error names the path the command resolved to on this node.
+			slog.Default().Error("hostprocess: start the container's process", "namespace", pod.Namespace, "name", pod.Name, "container", c.Name, "err", err)
+			cstats = append(cstats, waitingStatus(c, "StartError", msgStartFailedOnNode))
 			continue
 		}
 		events = append(events, containerLifecycleEvents(c.Name, true)...)

@@ -125,9 +125,15 @@ func (r *runtimedRuntime) warnXcodeToolchainUngranted(ctx context.Context, pod *
 // xcodebuildCopyTimeout bounds the codesign runs diagnoseXcodebuildCopy makes.
 const xcodebuildCopyTimeout = 10 * time.Second
 
-// xcodebuildCopyProblem returns "" when this node's five re-signed Xcode tool
+// xcodeCopyProblem says why the node's Xcode tool copies cannot serve a pod, twice.
+// public is for the pod's owner: it names the tool, and no path of the node and
+// nothing its manifest says. detail has both, for the node's log. The zero value is
+// no problem.
+type xcodeCopyProblem struct{ public, detail string }
+
+// xcodebuildCopyProblem returns the zero value when this node's five re-signed Xcode tool
 // copies (xcodeBuildCopies) can serve a pod granted developerDir, and otherwise
-// one sentence saying why they cannot. It is the package's seam onto three host facts (the shadow
+// why they cannot. It is the package's seam onto three host facts (the shadow
 // directory's contents, its manifest, and the live Xcode's code directory
 // hash): production keeps this value, tests replace it, exactly as
 // lookupDeveloperDir is replaced, so no unit test reads the developer's own
@@ -135,7 +141,7 @@ const xcodebuildCopyTimeout = 10 * time.Second
 //
 // A var for the same reason lookupDeveloperDir is one: the answer is a fact of
 // the host the provider runs on, and a test must be able to state it.
-var xcodebuildCopyProblem = func(ctx context.Context, shadowDir, developerDir string) string {
+var xcodebuildCopyProblem = func(ctx context.Context, shadowDir, developerDir string) xcodeCopyProblem {
 	ctx, cancel := context.WithTimeout(ctx, xcodebuildCopyTimeout)
 	defer cancel()
 	return diagnoseXcodebuildCopy(shadowDir, developerDir, xcodebuildCopyHost{
@@ -198,36 +204,42 @@ func xcodeBuildCopies() []xcodeCopy {
 // disk. Without them Apple's binaries run with their private entitlements or
 // library validation, lose the path-rebase shim and the per-pod user dirs, and
 // the build does not finish in a pod.
-func diagnoseXcodebuildCopy(shadowDir, developerDir string, h xcodebuildCopyHost) string {
+func diagnoseXcodebuildCopy(shadowDir, developerDir string, h xcodebuildCopyHost) xcodeCopyProblem {
 	if filepath.Join(developerDir, "usr", "bin", "xcodebuild") != shadowset.XcodebuildSource {
-		return fmt.Sprintf("the node's developer directory is %s, and k3sm makes its Xcode tool copies only from %s",
-			developerDir, filepath.Dir(filepath.Dir(filepath.Dir(shadowset.XcodebuildSource))))
+		return xcodeCopyProblem{
+			public: "the node's developer directory is not the one k3sm makes its Xcode tool copies from",
+			detail: fmt.Sprintf("the node's developer directory is %s, and k3sm makes its Xcode tool copies only from %s",
+				developerDir, filepath.Dir(filepath.Dir(filepath.Dir(shadowset.XcodebuildSource)))),
+		}
 	}
 	if shadowDir == "" {
-		return "the node has no shadow binary set, so there are no Xcode tool copies"
+		const none = "the node has no shadow binary set, so there are no Xcode tool copies"
+		return xcodeCopyProblem{public: none, detail: none}
 	}
+	const unreadable = "the shadow binary set's manifest could not be read"
 	b, err := h.readFile(filepath.Join(shadowDir, shadow.ManifestName))
 	if err != nil {
-		return fmt.Sprintf("the shadow binary set's manifest could not be read: %v", err)
+		return xcodeCopyProblem{public: unreadable, detail: fmt.Sprintf("%s: %v", unreadable, err)}
 	}
 	m, err := shadow.Decode(b)
 	if err != nil {
-		return err.Error()
+		return xcodeCopyProblem{public: unreadable, detail: err.Error()}
 	}
-	var problems []string
+	var public, detail []string
 	for _, c := range xcodeBuildCopies() {
-		if p := diagnoseOneCopy(shadowDir, c, m, h); p != "" {
-			problems = append(problems, p)
+		if p := diagnoseOneCopy(shadowDir, c, m, h); p != (xcodeCopyProblem{}) {
+			public, detail = append(public, p.public), append(detail, p.detail)
 		}
 	}
-	return strings.Join(problems, "; ")
+	return xcodeCopyProblem{public: strings.Join(public, "; "), detail: strings.Join(detail, "; ")}
 }
 
 // diagnoseOneCopy is diagnoseXcodebuildCopy's verdict for one copy.
-func diagnoseOneCopy(shadowDir string, c xcodeCopy, m shadow.Manifest, h xcodebuildCopyHost) string {
+func diagnoseOneCopy(shadowDir string, c xcodeCopy, m shadow.Manifest, h xcodebuildCopyHost) xcodeCopyProblem {
 	for _, s := range m.Skipped {
 		if s.Name == c.name {
-			return fmt.Sprintf("the last install skipped the %s copy: %s", c.name, s.Reason)
+			skipped := fmt.Sprintf("the last install skipped the %s copy", c.name)
+			return xcodeCopyProblem{public: skipped, detail: skipped + ": " + s.Reason}
 		}
 	}
 	for _, s := range m.Sources {
@@ -235,23 +247,32 @@ func diagnoseOneCopy(shadowDir string, c xcodeCopy, m shadow.Manifest, h xcodebu
 			continue
 		}
 		if !h.usable(filepath.Join(shadowDir, c.name)) {
-			return fmt.Sprintf("the shadow binary set %s has no usable %s copy (it is missing, or is not a root-owned file only root can write)", shadowDir, c.name)
+			const why = "(it is missing, or is not a root-owned file only root can write)"
+			return xcodeCopyProblem{
+				public: fmt.Sprintf("the shadow binary set has no usable %s copy %s", c.name, why),
+				detail: fmt.Sprintf("the shadow binary set %s has no usable %s copy %s", shadowDir, c.name, why),
+			}
 		}
 		live, err := h.cdhash(s.Path)
 		if err != nil {
-			return fmt.Sprintf("the live %s could not be read: %v", s.Path, err)
+			return xcodeCopyProblem{
+				public: fmt.Sprintf("the live %s could not be read", c.name),
+				detail: fmt.Sprintf("the live %s could not be read: %v", s.Path, err),
+			}
 		}
 		if live != s.CDHash {
-			return fmt.Sprintf("%s changed since its copy was made (an Xcode or macOS update), so the copy is stale", s.Path)
+			const stale = "changed since its copy was made (an Xcode or macOS update), so the copy is stale"
+			return xcodeCopyProblem{public: c.name + " " + stale, detail: s.Path + " " + stale}
 		}
-		return ""
+		return xcodeCopyProblem{}
 	}
 	// An Xcode that does not ship this tool has nothing to copy, and
 	// `sudo k3sm install` could not fix it: say nothing.
 	if !h.present(c.source) {
-		return ""
+		return xcodeCopyProblem{}
 	}
-	return fmt.Sprintf("the shadow binary set has no %s copy", c.name)
+	missing := fmt.Sprintf("the shadow binary set has no %s copy", c.name)
+	return xcodeCopyProblem{public: missing, detail: missing}
 }
 
 // warnXcodebuildCopyUnavailable is the build preflight: a pod whose toolchain
@@ -266,11 +287,11 @@ func (r *runtimedRuntime) warnXcodebuildCopyUnavailable(ctx context.Context, pod
 		return
 	}
 	problem := xcodebuildCopyProblem(ctx, r.shadowBinDir, dir)
-	if problem == "" {
+	if problem == (xcodeCopyProblem{}) {
 		return
 	}
 	r.log.WarnContext(ctx, "pod was granted the Xcode toolchain; the node's xcodebuild copy is unavailable",
-		"namespace", pod.Namespace, "name", pod.Name, "problem", problem)
+		"namespace", pod.Namespace, "name", pod.Name, "problem", problem.detail)
 	r.recorder.Event(pod, corev1.EventTypeWarning, reasonXcodebuildCopyUnavailable,
-		msgXcodebuildCopyUnavailable(problem))
+		msgXcodebuildCopyUnavailable(problem.public))
 }
