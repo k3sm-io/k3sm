@@ -10,6 +10,10 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Changed
+
+- The `mlx-serve` stage clears uv's catalog, mirror and config-file redirects before uv installs or lists a Python, so an inherited value cannot replace the digests built into uv. In the stage Job uv is digest-pinned; on a local run the digests follow the uv supplied.
+
 ## v0.3.1 — 2026-12-15
 
 The first published v0.3 release. v0.3.0 was tagged but never published: release signing could
