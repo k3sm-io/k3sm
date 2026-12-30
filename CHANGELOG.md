@@ -47,6 +47,9 @@ pin, its date, and the tarball's sha256.
   non-regular file. Such a file, or a hard link, at the log path stops that component from starting,
   and the error names the path. In a work dir that others can write, the previous run's log is not
   kept and the server logs a warning.
+- `k3sm install` refuses a socket in place of the crash-loop record at once instead of retrying it
+  until the join deadline. The repair commands that install prints for an operator-chosen path quote
+  the path and end the options with `--`, so a path with a space or a leading dash pastes back whole.
 
 ## v0.3.1 — 2026-12-15
 
