@@ -264,11 +264,16 @@ container is restarted in place with an upstream-shaped `CrashLoopBackOff` backo
   left alive. `kubectl describe pod` shows one Warning `FailedCreatePodSandBox` Event with the
   same text. The node's k3sm log says which processes are still running. The Pod stays
   `Pending`, keeps its address, and the node tries the create again about every 10 seconds, so it
-  starts once those processes are gone. If they do not exit, stop them yourself or delete the Pod.
+  starts once those processes are gone. If they do not exit, stop them yourself with `sudo kill`,
+  using the process ids in that log, after checking with `ps` that they are the Pod's. A restart of
+  the node's k3sm daemon also stops recorded processes, but only those it can prove belong to the
+  Pod; it leaves the rest running. Deleting the Pod does not stop them. It ends the retries and
+  frees the Pod's address, so stop the processes first.
 - A Pod past its deadline still shows `Running`? A Pod is reported `Failed` with reason
   `DeadlineExceeded` only after its stop succeeds. Either the stop is still running, or it failed or
   timed out and the node retries it at the next 10 s check. Wait for the retry, read the node's k3sm
-  log for why the stop failed, or delete the Pod. See
+  log for why the stop failed, or delete the Pod. A delete waits for a stop that is still running
+  and does not cut it short. See
   [Limitations](limitations.md#activedeadlineseconds-is-enforced-on-the-default-runtime-not-on-hostprocess).
 
 See [Limitations](limitations.md#restartpolicy-is-honored-on-the-default-runtime-not-on-the-hostprocess-opt-out)
