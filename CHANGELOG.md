@@ -17,6 +17,11 @@ pin, its date, and the tarball's sha256.
   `RankUnschedulable`, naming the rank and quoting the scheduler's message, unless another rank
   already has a reason of its own, such as crashing, failing an image pull, or downloading, which
   keeps that reason. No rank Pod is deleted or re-placed for it, and `ShardsPlaced` stays `True`.
+- A sharded MLX model on the Thunderbolt path whose image's engine fails a startup check (a patched
+  `mlx_lm.server` function that has changed) is now restarted as an ordinary failure, not reported
+  as a lost Thunderbolt link that moves the model onto the network. The rank exits 1 instead of 2;
+  exit 2 still means the rank had no Thunderbolt address. The fix takes effect with the next
+  mlx-serve image; a model running an older image still exits 2 on this path.
 
 ## v0.3.1 — 2026-12-15
 
