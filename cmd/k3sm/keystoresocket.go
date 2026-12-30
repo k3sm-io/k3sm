@@ -395,8 +395,10 @@ func keystoreSocketConfig(deps keystoreSocketDeps) (socket.SupervisorConfig, fun
 
 // storeDirRepair is the remedy a refused store directory names
 // (keystore.StoreDirRefused): the server creates a missing one, but never
-// repairs one that exists.
-const storeDirRepair = "the server never repairs an existing store directory: as root, make it the service user's at mode 0700 with no extended ACL, or remove it if it holds nothing, and the next start check creates it"
+// repairs one that exists. Every command it names takes -h, so a symlink
+// the service user planted at the store directory is changed itself, never
+// followed to a file root then changes (TestStoreDirRepairIsSymlinkSafe).
+const storeDirRepair = "the server never repairs an existing store directory: as root, make it the service user's at mode 0700 with no extended ACL (chown -h, chmod -h 700 and chmod -h -N on it, which never follow a symlink), or remove it if it holds nothing, and the next start check creates it"
 
 // storeDirRaceText is what a first pass that cannot open the store
 // directory names when it may be the race with a root put
@@ -409,22 +411,28 @@ const storeDirRaceText = "a root keys put may be creating it; retried"
 // built from what EnsureDir read without opening the directory
 // (keystore.StoreDirDenial): a parent that denies the walk names that
 // parent; a third uid's directory is to be inspected and removed, never
-// adopted, since nothing in it has been checked; a directory root or the
-// service user owns names each repair what was read calls for, and every
-// one of them when nothing read explains the denial. uid and gid are the
+// adopted, since nothing in it has been checked; one whose owner could not
+// be read (its Lstat failed) names no repair command, since it may not be
+// there; a directory root or the service user owns names each repair what
+// was read calls for, and every one of them when nothing read explains the
+// denial. uid and gid are the
 // service user's.
 func storeDirAccessRepair(d keystore.DirDenial, uid, gid uint32) string {
 	switch d.Cause {
 	case keystore.DeniedParent:
 		if d.Unreachable {
-			return fmt.Sprintf("%s cannot be reached: the data root above it denies the service user its search, and a root keys put never changes it: as root, make %s root:wheel at mode 0755, as the installer makes it", d.Path, filepath.Dir(d.Path))
+			up := filepath.Dir(d.Path)
+			return fmt.Sprintf("%s cannot be reached: the data root above it denies the service user its search, and a root keys put never changes it: as root, make %s root:wheel at mode 0755, as the installer makes it: chown -h root:wheel %s, then chmod -h 755 %s", d.Path, up, up, up)
 		}
 		return fmt.Sprintf("%s denies the service user its search or read, so the store directory cannot be reached, and a root keys put never changes it: as root, make it the service user's at mode 0700, as the installer makes it: %s", d.Path, strings.Join(dirRepairSteps(d, uid, gid), ", then "))
 	case keystore.DeniedForeign:
 		return fmt.Sprintf("the store directory is owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then remove it, and the next start check creates it", d.Owner)
 	}
+	if !d.Known {
+		return fmt.Sprintf("%s could not be examined, so it may have been removed or replaced since its open and no repair is named: the next start check retries, and creates it if it is missing; if this persists, as root, inspect it, then remove it, and the next start check creates it", d.Path)
+	}
 	why := "the service user cannot open it"
-	if d.Known && d.Owner == 0 {
+	if d.Owner == 0 {
 		why = "root owns it: a root keys put died before handing it over, or root made it"
 	}
 	return fmt.Sprintf("if this persists, it is not the race: %s; as root, %s, or remove it if it holds nothing", why, strings.Join(dirRepairSteps(d, uid, gid), ", then "))
@@ -436,21 +444,24 @@ func storeDirAccessRepair(d keystore.DirDenial, uid, gid uint32) string {
 // other step, chmod -N where an ACL is there or could not be read, then
 // chown and chmod where the owner or the mode is wrong. When nothing read
 // explains the denial (the owner, the mode and the flags are right and no
-// ACL is there), every step that can deny an open is named.
+// ACL is there), every step that can deny an open is named. Every command
+// takes -h: the service user can plant a symlink at d.Path, and a root
+// command that followed it would change whatever it points at
+// (TestStoreDirRepairIsSymlinkSafe).
 func dirRepairSteps(d keystore.DirDenial, uid, gid uint32) []string {
 	var steps []string
 	if d.Immutable {
-		steps = append(steps, fmt.Sprintf("chflags nouchg,noschg %s (it is immutable, and chown and chmod fail on it until then)", d.Path))
+		steps = append(steps, fmt.Sprintf("chflags -h nouchg,noschg %s (it is immutable, and every later step fails on it until then)", d.Path))
 	}
-	acl := fmt.Sprintf("chmod -N %s (its extended ACL can deny the open)", d.Path)
+	acl := fmt.Sprintf("chmod -h -N %s (its extended ACL can deny the open)", d.Path)
 	switch {
 	case d.ACL:
 		steps = append(steps, acl)
 	case d.ACLUnknown:
-		steps = append(steps, fmt.Sprintf("chmod -N %s (its ACL could not be read, and one can deny the open)", d.Path))
+		steps = append(steps, fmt.Sprintf("chmod -h -N %s (its ACL could not be read, and one can deny the open)", d.Path))
 	}
-	chown := fmt.Sprintf("chown %d:%d %s", uid, gid, d.Path)
-	chmod := "chmod 700 " + d.Path
+	chown := fmt.Sprintf("chown -h %d:%d %s", uid, gid, d.Path)
+	chmod := "chmod -h 700 " + d.Path
 	if !d.Known || d.Owner != uid {
 		steps = append(steps, chown)
 	}
@@ -472,8 +483,9 @@ func dirRepairSteps(d keystore.DirDenial, uid, gid uint32) []string {
 // directory is names the repair (storeDirRepair). A directory it cannot
 // open is worded as the race (storeDirRaceText) only on the first of
 // consecutive passes that run this step and are denied, and only when
-// its owner could be a racing put's; from the second such pass, or for a
-// third uid's directory, it names the repair (storeDirAccessRepair). Any
+// root owns it, as a racing put's does; from the second such pass, or for
+// any other owner or one whose owner could not be read, it names the
+// repair (storeDirAccessRepair). Any
 // pass that is not denied resets the count. Any other error stands on its
 // own text. The returned step keeps that count, so it is one supervisor's,
 // called from its one start-check loop.
@@ -773,12 +785,14 @@ func keystoreSocketPath(workDir string) string {
 // they run unconfined, under no Seatbelt profile, so the profile the check
 // reads is one no Pod runs under. They run as the server's uid, which the
 // listener refuses (socket.NewListener), and that, not the profile, keeps
-// them off the socket. Any other runtime logs nothing.
+// them off the socket. That uid owns the store files, so such a Pod can
+// read them directly: the line says the keystore gives no confidentiality
+// against a hostprocess Pod. Any other runtime logs nothing.
 func notePodProfileCheckScope(runtime string, log *slog.Logger) {
 	if runtime != runtimeHostProcess {
 		return
 	}
-	log.Info("keystore socket: the Pod-profile start check does not apply under --runtime hostprocess; hostprocess Pods run unconfined, under no Seatbelt profile, and the listener refuses them by uid", "runtime", runtime)
+	log.Info("keystore socket: the Pod-profile start check does not apply under --runtime hostprocess; hostprocess Pods run unconfined, under no Seatbelt profile, as the service uid, and the listener refuses them by uid; but that uid owns the store files, so a hostprocess Pod can read them directly, and the keystore gives no confidentiality against it", "runtime", runtime)
 }
 
 // startKeystoreSocket is the server's one entry point for the keystore's
