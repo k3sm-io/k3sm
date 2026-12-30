@@ -955,6 +955,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
 			"sudo test ! -e /var/lib/k3sm/pre-restore.d || exit 1",
 			"sudo test -f /var/lib/k3sm/keystore-floor.json || exit 1",
+			"sudo test ! -L /var/lib/k3sm/server/keystore || exit 1",
 			"sudo test -d /var/lib/k3sm/server/keystore || exit 1",
 			"sudo test -f /var/root/keystore-floor-backup/$B/keystore-floor.json || exit 1",
 			"sudo test ! -L /path/to/backup/$B/keystore || exit 1",
@@ -986,7 +987,9 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1",
 			"sudo test -f /var/lib/k3sm/keystore-floor.json || exit 1",
 			"sudo test -f /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+			"sudo test ! -L /var/lib/k3sm/pre-restore.d/keystore || exit 1",
 			"sudo test -d /var/lib/k3sm/pre-restore.d/keystore || exit 1",
+			"sudo test ! -L /var/lib/k3sm/server/keystore || exit 1",
 			"sudo test -d /var/lib/k3sm/server/keystore || exit 1",
 			"sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1",
 			"sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1",
@@ -1031,6 +1034,14 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			}
 			if firstMv < 0 {
 				t.Errorf("the %s recipe has no mv", name)
+			}
+		}
+		// test -d follows a link, so each one has a test ! -L before it.
+		for name, block := range map[string][]string{"restore": restore, "undo": undo} {
+			for i, line := range block {
+				if path, ok := strings.CutPrefix(line, "sudo test -d "); ok && (i == 0 || block[i-1] != "sudo test ! -L "+path) {
+					t.Errorf("the %s recipe's %q would accept a link", name, line)
+				}
 			}
 		}
 		mvs := 0

@@ -1627,8 +1627,9 @@ is staged. Before
 anything moves, the recipe checks that nothing runs as the service user (`! pgrep -u _k3sm`),
 that the backup's directory and its parent are owned by root with no group or other write (a
 `find -maxdepth 0 -user root ! -perm +022` that must match both), so the service user cannot swap
-the source between the checks and the copy, and, just before `ditto`, `test ! -L` on its source,
-which `ditto` would follow (`TestKeysRollbackRoundTrip`, the recipe-steps subtest). The save
+the source between the checks and the copy, and, before the first `mv`, `test ! -L` on its source,
+which `ditto` would follow, and on the live `server/keystore`, which the service user could have
+made a link (`TestKeysRollbackRoundTrip`, the recipe-steps subtest). The save
 recipe makes those directories so (`install -d -o root -g wheel -m 0755`). The recipe moves the
 live floor aside to `keystore-floor.json.pre-restore` first, before anything else moves, so the
 pending-merge guard (below) holds before `server/keystore` leaves and no `EnsureDir` can make a

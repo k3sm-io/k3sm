@@ -618,7 +618,9 @@ for group or others, and that `/path/to/backup/$B` is owned by root with mode 07
 lines then check that no earlier restore is set aside (`keystore-floor.json.pre-restore` and
 `pre-restore.d` are both missing), that what the steps move is there (the live floor and
 `server/keystore`), and that what they copy in is there (the saved floor and the backup's
-`keystore`, which must not be a link).
+`keystore`). `test -d` follows a link, so each `keystore` is also checked with `test ! -L`: a link
+at `server/keystore`, which the service user could have made, is not the live keystore, so moving it
+aside would save nothing.
 If `pgrep` prints process IDs, the server has not stopped yet: wait for it and start the steps
 again. If the second or third check fails, fix the owner or mode it names (`sudo chown root:wheel`
 on either directory, `sudo chmod go-w /path/to/backup`, `sudo chmod 0700 /path/to/backup/$B`)
@@ -632,6 +634,7 @@ test "$(sudo find /path/to/backup/$B -maxdepth 0 -user root -perm 0700 | grep -c
 sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
 sudo test ! -e /var/lib/k3sm/pre-restore.d || exit 1
 sudo test -f /var/lib/k3sm/keystore-floor.json || exit 1
+sudo test ! -L /var/lib/k3sm/server/keystore || exit 1
 sudo test -d /var/lib/k3sm/server/keystore || exit 1
 sudo test -f /var/root/keystore-floor-backup/$B/keystore-floor.json || exit 1
 sudo test ! -L /path/to/backup/$B/keystore || exit 1
@@ -817,8 +820,8 @@ above. The floors swap places: the floor you moved aside
 goes back in place, and the restored floor becomes `keystore-floor.json.pre-restore`, so the
 merge runs in reverse and keeps every deletion you made after the restore. Every `test` line
 comes first, before anything moves: nothing is at `pre-restore.d/restored` or
-`keystore-floor.json.undo`, and the source of every `mv` is there, the second floor `mv`'s
-included. Every `mv` takes `-n`, so it never replaces a file. The floors move next, as in the restore, so the
+`keystore-floor.json.undo`, and the source of every `mv` is there and, for a keystore, not a link,
+the second floor `mv`'s included. Every `mv` takes `-n`, so it never replaces a file. The floors move next, as in the restore, so the
 restored floor is `keystore-floor.json.pre-restore` before `server/keystore` leaves: the
 restored floor goes to `keystore-floor.json.undo`, the floor you moved aside into place, and
 `keystore-floor.json.undo` to `keystore-floor.json.pre-restore`. While either
@@ -841,7 +844,9 @@ sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1
 sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1
 sudo test -f /var/lib/k3sm/keystore-floor.json || exit 1
 sudo test -f /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
+sudo test ! -L /var/lib/k3sm/pre-restore.d/keystore || exit 1
 sudo test -d /var/lib/k3sm/pre-restore.d/keystore || exit 1
+sudo test ! -L /var/lib/k3sm/server/keystore || exit 1
 sudo test -d /var/lib/k3sm/server/keystore || exit 1
 sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1
 sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1
