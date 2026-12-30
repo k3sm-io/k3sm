@@ -53,6 +53,9 @@ pin, its date, and the tarball's sha256.
 - `k3sm status` and `k3sm status logs` refuse a symlink, a FIFO or other non-regular file in place of a
   daemon log, and read at most the last 64 KiB of one, so a planted log cannot make a root run print
   another file, hang, or read without limit.
+- `k3sm status`, `k3sm doctor`, `k3sm network lan` and the server's update check refuse a symlink, a
+  FIFO or other non-regular file, or an oversized file in place of the datastore file, the endpoints
+  record, the applied LAN report and the update record.
 
 ## v0.3.1 — 2026-12-15
 

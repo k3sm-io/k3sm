@@ -17,6 +17,8 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -26,6 +28,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"k3sm.io/k3sm/internal/boundedread"
+	"k3sm.io/k3sm/pkg/install"
+	"k3sm.io/k3sm/pkg/status"
 )
 
 // makeSparseOversized creates a file one byte over the status read cap as a
@@ -313,5 +317,96 @@ func TestReadTailOfAHugeLogReadsOnlyItsTail(t *testing.T) {
 	within(t, func() { lines, err = readTail(path, 2) })
 	if err != nil || len(lines) != 2 || lines[0] != "first" || lines[1] != "last" {
 		t.Fatalf("readTail = %d lines, %v; want first, last", len(lines), err)
+	}
+}
+
+// TestServiceWritableRecordReadsRefuse covers the records status and the
+// network and update commands read outside the collector's FS seam. Each planted
+// shape stands where a VALID record would be, so a reader that followed the
+// link would return it.
+func TestServiceWritableRecordReadsRefuse(t *testing.T) {
+	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
+	marshal := func(v any) []byte {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	endpoints := marshal(status.EndpointsRecord{Hosts: []string{"192.0.2.50"}, Port: 6444})
+	checked := marshal(status.UpdateRecord{CheckedAt: now})
+	applied := marshal(install.NetworkApplied{Serial: "s", LAN: install.LANOn})
+
+	readers := []struct {
+		name  string
+		path  func(root string) string
+		valid []byte
+		// got reports whether the reader returned the record.
+		got func(root string) bool
+	}{
+		{"endpoints record", func(root string) string { return status.EndpointsPath(filepath.Join(root, "status")) }, endpoints,
+			func(root string) bool { return statusEndpoints(filepath.Join(root, "status")) != nil }},
+		{"update record, next check", func(root string) string { return status.UpdatePath(filepath.Join(root, "server")) }, checked,
+			func(root string) bool { return updateCheckDue(filepath.Join(root, "server"), now, time.Hour) != 0 }},
+		{"update record, recorder", func(root string) string { return status.UpdatePath(filepath.Join(root, "server")) }, checked,
+			func(root string) bool { return !readUpdateRecord(filepath.Join(root, "server")).CheckedAt.IsZero() }},
+		{"network applied report, status", func(root string) string { return filepath.Join(root, "applied.json") }, applied,
+			func(root string) bool {
+				b, err := readNetworkApplied(filepath.Join(root, "applied.json"))
+				return err == nil && len(b) > 0
+			}},
+		{"network applied report, network lan", func(root string) string { return filepath.Join(root, "applied.json") }, applied,
+			func(root string) bool {
+				b, err := readApplied(install.NewDarwinSystem(), filepath.Join(root, "applied.json"))
+				return err == nil && len(b) > 0
+			}},
+	}
+	shapes := []struct {
+		name  string
+		plant func(t *testing.T, path string, valid []byte)
+		want  bool
+	}{
+		{"a regular file is read", func(t *testing.T, path string, valid []byte) {
+			if err := os.WriteFile(path, valid, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"a link to a valid record", func(t *testing.T, path string, valid []byte) {
+			target := filepath.Join(t.TempDir(), "elsewhere.json")
+			if err := os.WriteFile(target, valid, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"a FIFO", func(t *testing.T, path string, _ []byte) {
+			if err := unix.Mkfifo(path, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"a valid record padded past the bound", func(t *testing.T, path string, valid []byte) {
+			// Trailing JSON whitespace: only the size can refuse it.
+			if err := os.WriteFile(path, append(append([]byte{}, valid...), bytes.Repeat([]byte(" "), statusFSReadMax)...), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, r := range readers {
+		for _, s := range shapes {
+			t.Run(r.name+"/"+s.name, func(t *testing.T) {
+				root := t.TempDir()
+				path := r.path(root)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				s.plant(t, path, r.valid)
+				var got bool
+				within(t, func() { got = r.got(root) })
+				if got != s.want {
+					t.Errorf("record read = %v, want %v", got, s.want)
+				}
+			})
+		}
 	}
 }

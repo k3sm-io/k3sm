@@ -75,6 +75,19 @@ func (f *lanFakeSys) ReadFile(path string) ([]byte, error) {
 	return nil, fmt.Errorf("open %s: %w", path, fs.ErrNotExist)
 }
 
+// ReadOwnedRegularFile is ReadFile under the caller's bound; the fake holds only
+// regular files.
+func (f *lanFakeSys) ReadOwnedRegularFile(path string, limit int64) ([]byte, install.OwnedEntry, error) {
+	b, err := f.ReadFile(path)
+	if err != nil {
+		return nil, install.OwnedEntry{}, err
+	}
+	if int64(len(b)) > limit {
+		return nil, install.OwnedEntry{}, fmt.Errorf("read %s: %w", path, install.ErrFileTooLarge)
+	}
+	return b, install.OwnedEntry{Path: path, Kind: install.EntryRegular}, nil
+}
+
 func (f *lanFakeSys) put(path string, data []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

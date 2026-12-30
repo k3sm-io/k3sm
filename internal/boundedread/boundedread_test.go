@@ -300,3 +300,31 @@ func TestReadTailBounded(t *testing.T) {
 		})
 	}
 }
+
+// TestReadHeadBounded pins the header reader: at most max bytes from the start
+// of a regular file of any size, and the same refusals as ReadFileBounded.
+func TestReadHeadBounded(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(writeFile(t, dir, "target", []byte("secret")), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path, want string
+		wantErr          error
+	}{
+		{"short", writeFile(t, dir, "short", []byte("hi")), "hi", nil},
+		{"longer than the bound", writeFile(t, dir, "long", append(bytes.Repeat([]byte("x"), testMax), "tail"...)),
+			string(bytes.Repeat([]byte("x"), testMax)), nil},
+		{"missing", filepath.Join(dir, "absent"), "", fs.ErrNotExist},
+		{"symlink", link, "", ErrRefused},
+		{"FIFO", makeFIFO(t, dir, "fifo"), "", ErrRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := readWithin(t, ReadHeadBounded, tc.path, testMax)
+			if !errors.Is(err, tc.wantErr) || string(got) != tc.want {
+				t.Fatalf("ReadHeadBounded = %q, %v; want %q, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}

@@ -337,7 +337,13 @@ func statusBudgetFor(statusDir string) func() ([]byte, error) {
 // statusNetworkApplied reads the node daemon's applied report; it is in the
 // daemon's own work dir, so only root (and the service user) can read it.
 func statusNetworkApplied(role install.Role) ([]byte, error) {
-	return os.ReadFile(install.NetworkAppliedPath(install.DefaultDataRoot, role))
+	return readNetworkApplied(install.NetworkAppliedPath(install.DefaultDataRoot, role))
+}
+
+// readNetworkApplied reads the applied report at path through the bounded,
+// no-follow reader: the service user owns the directory and the reader is root.
+func readNetworkApplied(path string) ([]byte, error) {
+	return boundedread.ReadFileBounded(path, install.MaxNetworkAppliedBytes)
 }
 
 // statusInterconnect is the report's Interconnect reader over kube: one GET of
@@ -838,9 +844,11 @@ func newStatusKube(in statusKubeInputs) (status.Kube, string, error) {
 }
 
 // statusEndpoints reads the endpoints record this node published, or nil
-// (a node older than the record), from statusDir.
+// (a node older than the record), from statusDir. The service user owns that
+// directory, so it reads through osStatusFS.ReadFile: a planted link, FIFO or
+// oversized file reads as no record.
 func statusEndpoints(statusDir string) *status.EndpointsRecord {
-	return status.ReadEndpointsRecord(os.ReadFile, status.EndpointsPath(statusDir))
+	return status.ReadEndpointsRecord(osStatusFS{}.ReadFile, status.EndpointsPath(statusDir))
 }
 
 // installedStatusDir is the installed status directory, where the node

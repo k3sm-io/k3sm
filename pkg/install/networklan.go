@@ -398,6 +398,11 @@ type NetworkApplied struct {
 	At time.Time `json:"at"`
 }
 
+// MaxNetworkAppliedBytes bounds a read of a daemon's applied report, which the
+// service user can write and root reads. A real one is a few hundred bytes, plus
+// the text of a refused change.
+const MaxNetworkAppliedBytes = 64 << 10
+
 // DecodeNetworkApplied parses a daemon's applied report.
 func DecodeNetworkApplied(data []byte) (NetworkApplied, error) {
 	var a NetworkApplied

@@ -92,6 +92,25 @@ func ReadTailBounded(path string, max int64) (b []byte, truncated bool, err erro
 	return b, truncated, nil
 }
 
+// ReadHeadBounded reads at most the first max bytes of the regular file at
+// path, opened and typed exactly as ReadFileBounded opens and types it. It is
+// for a header: a file larger than max is not refused, and a shorter one
+// returns the bytes it has.
+//
+// The error classes are ReadFileBounded's, except that size is never one.
+func ReadHeadBounded(path string, max int64) ([]byte, error) {
+	f, _, err := openRegular(path, unix.O_NOFOLLOW)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, max))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return b, nil
+}
+
 func read(path string, max int64, extra int) ([]byte, error) {
 	f, size, err := openRegular(path, extra)
 	if err != nil {

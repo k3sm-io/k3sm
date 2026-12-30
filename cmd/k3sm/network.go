@@ -463,7 +463,7 @@ func waitNetworkApplied(ctx context.Context, env networkEnv, role install.Role, 
 	path := install.NetworkAppliedPath(env.DataRoot, role)
 	deadline := time.Now().Add(env.Wait)
 	for {
-		if data, err := env.Sys.ReadFile(path); err == nil {
+		if data, err := readApplied(env.Sys, path); err == nil {
 			if a, err := install.DecodeNetworkApplied(data); err == nil && a.Serial == serial {
 				return a, true, nil
 			}
@@ -477,6 +477,15 @@ func waitNetworkApplied(ctx context.Context, env networkEnv, role install.Role, 
 		case <-time.After(env.Poll):
 		}
 	}
+}
+
+// readApplied reads the node daemon's applied report at path. The report lives
+// in the service user's work dir and this command may run as root, so a link or
+// a non-regular file there is refused, never followed or blocked on, and the
+// size is bounded.
+func readApplied(sys install.System, path string) ([]byte, error) {
+	data, _, err := sys.ReadOwnedRegularFile(path, install.MaxNetworkAppliedBytes)
+	return data, err
 }
 
 // networkLANStatus is `k3sm network lan status`: the recorded setting (and
@@ -507,7 +516,7 @@ func networkLANStatus(ctx context.Context, env networkEnv) int {
 	}
 	fmt.Fprintf(env.Stdout, "Covers: %s\n", strings.Join(install.LANCovers(role), ", "))
 	fmt.Fprintf(env.Stdout, "Always on: %s\n", strings.Join(install.LANAlwaysOn(role), ", "))
-	fmt.Fprintln(env.Stdout, appliedLine(env.Sys.ReadFile(install.NetworkAppliedPath(env.DataRoot, role))))
+	fmt.Fprintln(env.Stdout, appliedLine(readApplied(env.Sys, install.NetworkAppliedPath(env.DataRoot, role))))
 	for _, line := range lanExposureFor(ctx, env, role).lines() {
 		fmt.Fprintln(env.Stdout, line)
 	}
