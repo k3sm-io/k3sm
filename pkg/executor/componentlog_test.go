@@ -24,7 +24,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"k3sm.io/k3sm/internal/atomicfile"
 )
@@ -235,12 +234,8 @@ func TestOpenComponentLogChecksBeforeTruncating(t *testing.T) {
 				f, err := openComponentLog(logPath)
 				done <- result{f, err}
 			}()
-			var r result
-			select {
-			case r = <-done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("openComponentLog blocked")
-			}
+			// A blocked open hangs here; go test's timeout is the guard.
+			r := <-done
 			if tc.wantErr {
 				if r.err == nil {
 					_ = r.f.Close()

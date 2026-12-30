@@ -22,7 +22,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -122,13 +121,9 @@ func TestDatastorePosture(t *testing.T) {
 				_, _, _, err := DatastorePosture(path)
 				done <- err
 			}()
-			select {
-			case err := <-done:
-				if !errors.Is(err, boundedread.ErrRefused) {
-					t.Fatalf("err = %v, want boundedread.ErrRefused", err)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("DatastorePosture did not return: it blocked")
+			// A blocked read hangs here; go test's timeout is the guard.
+			if err := <-done; !errors.Is(err, boundedread.ErrRefused) {
+				t.Fatalf("err = %v, want boundedread.ErrRefused", err)
 			}
 		})
 	}

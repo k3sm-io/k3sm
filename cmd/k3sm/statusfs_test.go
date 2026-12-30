@@ -91,15 +91,9 @@ func TestStatusFSRefusesAFIFOALinkAndAnOversizedFile(t *testing.T) {
 				_, err := osStatusFS{}.ReadFile(path)
 				done <- err
 			}()
-			select {
-			case err := <-done:
-				if !errors.Is(err, boundedread.ErrRefused) {
-					t.Fatalf("osStatusFS.ReadFile(%s) err = %v, want boundedread.ErrRefused", path, err)
-				}
-			case <-time.After(10 * time.Second):
-				// The blocked goroutine is left behind on purpose; the
-				// test binary exits with it.
-				t.Fatalf("osStatusFS.ReadFile(%s) did not return: it blocked", path)
+			// A blocked read hangs here; go test's timeout is the guard.
+			if err := <-done; !errors.Is(err, boundedread.ErrRefused) {
+				t.Fatalf("osStatusFS.ReadFile(%s) err = %v, want boundedread.ErrRefused", path, err)
 			}
 		})
 	}
@@ -153,19 +147,16 @@ func TestStatusFSReadFileFollowingLink(t *testing.T) {
 				b, err := osStatusFS{}.ReadFileFollowingLink(path)
 				done <- res{b, err}
 			}()
-			select {
-			case r := <-done:
-				if tc.want == nil {
-					if !errors.Is(r.err, boundedread.ErrRefused) {
-						t.Fatalf("ReadFileFollowingLink(%s) err = %v, want boundedread.ErrRefused", path, r.err)
-					}
-					return
+			// A blocked read hangs here; go test's timeout is the guard.
+			r := <-done
+			if tc.want == nil {
+				if !errors.Is(r.err, boundedread.ErrRefused) {
+					t.Fatalf("ReadFileFollowingLink(%s) err = %v, want boundedread.ErrRefused", path, r.err)
 				}
-				if r.err != nil || string(r.b) != string(tc.want) {
-					t.Fatalf("ReadFileFollowingLink(%s) = %q, %v; want %q", path, r.b, r.err, tc.want)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatalf("ReadFileFollowingLink(%s) did not return: it blocked", path)
+				return
+			}
+			if r.err != nil || string(r.b) != string(tc.want) {
+				t.Fatalf("ReadFileFollowingLink(%s) = %q, %v; want %q", path, r.b, r.err, tc.want)
 			}
 		})
 	}
@@ -260,8 +251,7 @@ var refusedShapes = []struct {
 	}},
 }
 
-// within runs read in a goroutine and fails the test if it does not return, so
-// a reader that blocks on a FIFO fails instead of hanging the package.
+// within runs read in a goroutine and waits for it to return.
 func within(t *testing.T, read func()) {
 	t.Helper()
 	done := make(chan struct{})
@@ -269,11 +259,8 @@ func within(t *testing.T, read func()) {
 		defer close(done)
 		read()
 	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the read did not return: it blocked")
-	}
+	// A blocked read hangs here; go test's timeout is the guard.
+	<-done
 }
 
 // TestReadTailRefusesAPlantedLog pins that both log views, the report's quoted

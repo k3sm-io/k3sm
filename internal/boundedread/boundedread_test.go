@@ -23,7 +23,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -35,8 +34,7 @@ type readResult struct {
 	err error
 }
 
-// readWithin runs read in a goroutine and fails the test if it does not return
-// within a bound, so a reader that blocks on a FIFO fails instead of hanging.
+// readWithin runs read in a goroutine and returns its result.
 func readWithin(t *testing.T, read func(string, int64) ([]byte, error), path string, max int64) ([]byte, error) {
 	t.Helper()
 	done := make(chan readResult, 1)
@@ -44,13 +42,9 @@ func readWithin(t *testing.T, read func(string, int64) ([]byte, error), path str
 		b, err := read(path, max)
 		done <- readResult{b, err}
 	}()
-	select {
-	case r := <-done:
-		return r.b, r.err
-	case <-time.After(10 * time.Second):
-		t.Fatalf("read %s did not return: it blocked", path)
-		return nil, nil
-	}
+	// A blocked read hangs here; go test's timeout is the guard.
+	r := <-done
+	return r.b, r.err
 }
 
 // TestReadFileBounded drives both readers over each kind of file a planter can

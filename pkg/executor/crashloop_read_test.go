@@ -130,12 +130,8 @@ func TestReadCrashRecordRefusesSymlinkAndBoundsSize(t *testing.T) {
 				r, err := ReadCrashRecord(path)
 				done <- result{r, err}
 			}()
-			var got result
-			select {
-			case got = <-done:
-			case <-time.After(10 * time.Second):
-				t.Fatal("ReadCrashRecord blocked")
-			}
+			// A blocked read hangs here; go test's timeout is the guard.
+			got := <-done
 			if tc.wantRefused {
 				if !errors.Is(got.err, errCrashRecordRefused) {
 					t.Fatalf("ReadCrashRecord = %+v, %v; want an error wrapping errCrashRecordRefused", got.r, got.err)

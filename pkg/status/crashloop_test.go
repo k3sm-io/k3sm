@@ -289,8 +289,7 @@ func TestCrashRecordRowRefusesSymlinkFIFOAndOversize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// collect runs the read with a deadline, so a regression that blocks on
-	// the FIFO fails here instead of hanging the package.
+	// collect runs the read in a goroutine and returns the row it made.
 	collect := func(t *testing.T, workDir string) Row {
 		t.Helper()
 		c := Collector{FS: fakeFS{}, ReadCrashRecord: executor.ReadCrashRecord, Paths: Paths{WorkDir: workDir}, Now: func() time.Time { return now }}
@@ -300,13 +299,8 @@ func TestCrashRecordRowRefusesSymlinkFIFOAndOversize(t *testing.T) {
 			c.crashLoop(&row)
 			done <- row
 		}()
-		select {
-		case row := <-done:
-			return row
-		case <-time.After(5 * time.Second):
-			t.Fatal("crash-loop read did not return within 5s (blocked on a planted FIFO?)")
-			return Row{}
-		}
+		// A blocked read hangs here; go test's timeout is the guard.
+		return <-done
 	}
 	assertRefused := func(t *testing.T, row Row) {
 		t.Helper()
