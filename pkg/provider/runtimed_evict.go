@@ -166,9 +166,11 @@ func deleteStopGrace(pod *corev1.Pod) int64 {
 }
 
 // awaitNodeStop waits until no node-side stop of t (an active deadline's or an
-// eviction's) is in flight, for a delete of pod. The runtime forgets a pod as a stop of
-// it begins and answers a second DeletePod at once, so a teardown that did not wait would
-// release the pod's address and logs, and its object, with its processes still running.
+// eviction's) is in flight, for a delete of pod. The runtime makes a second DeletePod of a
+// pod wait for the teardown already running and return its result, but it does not apply the
+// second one's grace. Waiting here first lets the delete's shorter grace end the stop
+// (cutNodeStop), and lets the delete see how the stop ended, which decides the teardown the
+// pod needs. Nothing the pod holds (its address, logs and object) is released before then.
 //
 // It waits as a delete already waits for a create it overlaps (stopClaimWait) and for its
 // own runtime stop. A stop still running when the delete's own grace is over
@@ -278,7 +280,8 @@ func (t *podTrack) stopFenced() bool {
 	return t.evicted != nil || t.stopping
 }
 
-// finishStopping is the second stage, after the stop succeeded: it records st,
+// finishStopping is the second stage, after the stop succeeded (the runtime accepted and
+// finished it, which is not proof that no process is left; failPastDeadline): it records st,
 // which carries its own reason, as t's terminal mark and ends the stopping
 // mark, in one critical section so no tick sees the track neither stopping nor
 // terminal. It returns false, recording nothing, if t was meanwhile made
@@ -410,6 +413,10 @@ func (r *runtimedRuntime) evictionCandidates(ctx context.Context) []evictionCand
 	// no stats, first.
 	probeFailed := map[types.UID]bool{}
 	for _, tr := range all {
+		// The kubelet's eviction can shorten a stop in flight; this one skips the pod.
+		// An eviction's own stop is an immediate kill, and a deadline's has its grace
+		// cut at deadlineStopBound, a minute at most, when the runtime kills what is
+		// left; the pod is then terminal, or a candidate again. The runtime would not apply a second stop's grace either.
 		if tr.t.rejected || tr.t.stopFenced() || trackDeleting(tr.t) {
 			continue
 		}

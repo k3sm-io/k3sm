@@ -2664,10 +2664,11 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 	}
 	if err != nil && isParkableCreateRefusal(err) {
 		// The runtime refused to build beside processes an earlier run of the pod
-		// left alive. Returning the error would leave this track installed, so VK's
-		// retry takes the update path and never creates again, and a
-		// restartPolicy Never pod goes Failed for a condition that clears once
-		// those processes exit. So the pod is parked: kept tracked with its address
+		// left alive. Returning the error would drop this track, as the next branch
+		// does for any other RPC error (untrackFailedCreate), and Virtual Kubelet would
+		// create the pod again; but it would first write the pod ProviderFailed, which
+		// for a restartPolicy Never pod is phase Failed, for a condition that clears
+		// once those processes exit. So the pod is parked: kept tracked with its address
 		// reserved, reported ContainerCreating, and re-created once per resync.
 		r.log.Warn("CreatePod: runtimed refused to create beside an earlier run's live processes; the pod is kept and retried",
 			"namespace", pod.Namespace, "name", pod.Name, "pod", string(pod.UID), "err", err)
@@ -3321,9 +3322,10 @@ func (r *runtimedRuntime) DeletePod(ctx context.Context, pod *corev1.Pod) error 
 	if err := r.awaitNodeStop(ctx, pod, t); err != nil {
 		return fmt.Errorf("delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
 	}
-	// An evicted pod's processes are already gone (evictPod stopped them), so
-	// there is nothing for a preStop hook to run in: finish the teardown it left
-	// for this call (the /32, the log tree, the track, the apiserver object).
+	// The runtime has already finished stopping an evicted pod (evictPod) or one past
+	// its deadline (failPastDeadline), so there is nothing for a preStop hook to
+	// run in: finish the teardown it left for this call (the /32, the log tree, the
+	// track, the apiserver object).
 	// The grace is the floor, not 0: runtimed already forgot the pod, and wire 0
 	// is reserved for evictPod's immediate kill.
 	if t != nil && t.evictedStatus() != nil {
@@ -3519,9 +3521,11 @@ func (t *podTrack) quiesce() {
 // pod's claim worker. An update stops at its next check, and a create at its fence,
 // since owing the delete is what they read.
 //
-// Success from the RPC proves the containers gone only when no node-side stop of the pod
-// is in flight: the runtime forgets a pod as a stop begins and answers the next one at
-// once. DeletePod waits such a stop out first (awaitNodeStop) and the orphan reaper skips
+// Success from the RPC means the runtime accepted the stop and finished it. It is not proof
+// that nothing is left: a vm helper it could not stop, or a process that survived its
+// sweep, is logged and still ends in success. A node-side stop of the pod is waited for
+// apart from the RPC, so that its outcome is recorded before anything is released.
+// DeletePod waits such a stop out first (awaitNodeStop) and the orphan reaper skips
 // the pod until it is over; an eviction, an immediate kill, can still begin after that, so
 // it is waited for here, and a wait that gives up is a failed
 // stop: nothing is released, and the caller retries.

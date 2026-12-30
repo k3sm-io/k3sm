@@ -520,6 +520,68 @@ func TestGraceDurationDoesNotWrap(t *testing.T) {
 	}
 }
 
+// TestDeadlineStopGraceIsCapped: a deadline stop sends the runtime the pod's own grace, but
+// never more than 30 s, and its context ends deadlineStopSlack later. A delete's grace and
+// an eviction's immediate kill are not touched by that cap. Fails when a pod chooses how
+// long it runs past its deadline, or when the cap reaches another stop.
+func TestDeadlineStopGraceIsCapped(t *testing.T) {
+	ctx := context.Background()
+	deadlineStop := func(t *testing.T, x *stopOverlap) {
+		x.passDeadline(t)
+		waitDeadlineStops(x.r)
+	}
+	ordinaryDelete := func(t *testing.T, x *stopOverlap) {
+		if err := x.r.DeletePod(ctx, x.pod); err != nil {
+			t.Fatalf("DeletePod: %v", err)
+		}
+	}
+	eviction := func(t *testing.T, x *stopOverlap) {
+		if err := x.r.evictPod(ctx, x.pod, evictionNotice{signal: signalCompressor, message: "evicted for the test"}); err != nil {
+			t.Fatalf("evictPod: %v", err)
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		podGrace *int64
+		stop     func(*testing.T, *stopOverlap)
+		want     int64
+	}{
+		{"a deadline stop with a larger pod grace uses the cap", ptr(int64(3600)), deadlineStop, 30},
+		{"a deadline stop with the largest grace the API accepts uses the cap", ptr(int64(math.MaxInt64)), deadlineStop, 30},
+		{"a deadline stop one second over the cap uses the cap", ptr(int64(31)), deadlineStop, 30},
+		{"a deadline stop with a smaller pod grace uses the pod's", ptr(int64(7)), deadlineStop, 7},
+		{"a deadline stop with grace 0 uses the floor", ptr(int64(0)), deadlineStop, 2},
+		{"a deadline stop with no pod grace uses the default", nil, deadlineStop, 30},
+		{"an ordinary delete is not capped", ptr(int64(3600)), ordinaryDelete, 3600},
+		{"an eviction is not capped", ptr(int64(3600)), eviction, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := pullPod("stop-grace-cap")
+			pod.Spec.TerminationGracePeriodSeconds = tc.podGrace
+			x := newStopOverlap(t, pod)
+			x.f.release() // no stop is held
+			x.create(t)
+
+			tc.stop(t, x)
+
+			x.f.mu.Lock()
+			graces := append([]int64(nil), x.f.graces...)
+			x.f.mu.Unlock()
+			if len(graces) != 1 || graces[0] != tc.want {
+				t.Errorf("runtime stop graces = %v, want [%d]", graces, tc.want)
+			}
+		})
+	}
+
+	t.Run("the stop's bound follows the cap", func(t *testing.T) {
+		pod := pullPod("stop-bound-cap")
+		pod.Spec.TerminationGracePeriodSeconds = ptr(int64(3600))
+		if got, want := deadlineStopBound(pod), 30*time.Second+deadlineStopSlack; got != want {
+			t.Errorf("deadlineStopBound = %v, want %v", got, want)
+		}
+	})
+}
+
 // TestDeleteCutsADeadlineStopToItsOwnGrace: a delete with a shorter grace than the deadline
 // stop in flight, or of a pod the apiserver no longer holds, ends that stop when its own
 // grace is over, and one with the pod's grace leaves it alone. Fails when the delete waits

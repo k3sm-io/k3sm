@@ -44,16 +44,35 @@ const (
 	msgDeadlineExceeded    = "Pod was active on the node longer than the specified deadline"
 )
 
-// deadlineStopSlack is added to a pod's effective termination grace to bound
-// one deadline stop: it covers the runtime's own post-kill steps (reaping the
+// maxDeadlineStopGraceSeconds caps the grace of an active-deadline stop, and of no
+// other stop. The kubelet has no such cap: a pod past its deadline gets its own
+// terminationGracePeriodSeconds (calculateEffectiveGracePeriod,
+// pkg/kubelet/pod_workers.go, v1.36.2). k3sm differs because the runtime ends the
+// pod's memory sampler, its only memory limit on the host, as the stop begins, and
+// eviction skips a pod being stopped: uncapped, a pod that ignores SIGTERM would
+// choose how long it runs with neither. 30 s is the Kubernetes default grace, so a
+// pod that sets none is not cut.
+const maxDeadlineStopGraceSeconds int64 = 30
+
+// deadlineStopSlack is added to a deadline stop's grace to bound the stop
+// (deadlineStopBound): it covers the runtime's own post-kill steps (reaping the
 // processes, tearing down the pod's mounts and network) after the grace ends.
 // A variable, not a constant, so a test can shorten it.
 var deadlineStopSlack = 30 * time.Second
 
 // deadlineStopGrace is the grace a deadline stop sends to the runtime: the
-// pod's own effective termination grace, floored.
+// pod's own effective termination grace, floored, and capped at
+// maxDeadlineStopGraceSeconds.
 func deadlineStopGrace(pod *corev1.Pod) int64 {
-	return floorGrace(graceSeconds(pod))
+	return min(floorGrace(graceSeconds(pod)), maxDeadlineStopGraceSeconds)
+}
+
+// deadlineStopBound is how long one deadline stop of pod may run before its context
+// ends: deadlineStopGrace plus deadlineStopSlack, so a minute at most. It is the bound
+// that holds for a vm pod, whose helper counts the grace it was booted with and not the
+// one the stop sends.
+func deadlineStopBound(pod *corev1.Pod) time.Duration {
+	return graceDuration(deadlineStopGrace(pod)) + deadlineStopSlack
 }
 
 // activeDeadlineExceeded reports whether a pod with the given
@@ -114,8 +133,8 @@ func (r *runtimedRuntime) enforceActiveDeadlines(ctx context.Context) {
 
 // startDeadlineStop takes t's stopping mark on the tick, so a later tick sees
 // the mark and starts no second stop, then runs the stop itself in one
-// goroutine per pod: the runtime stop can take the pod's whole termination
-// grace, and several pods expiring together must not hold the tick's status
+// goroutine per pod: the runtime stop can take the whole deadlineStopGrace, and
+// several pods expiring together must not hold the tick's status
 // publication behind each other. The stopping mark is not a status: readers go
 // on reporting the live pod until the stop succeeds and failPastDeadline
 // records Failed, so a stop that fails never shows Failed and then Running.
@@ -125,7 +144,7 @@ func (r *runtimedRuntime) enforceActiveDeadlines(ctx context.Context) {
 // own *podTrack and takes no provider lock across the RPC. Lifetime: the
 // goroutine's context keeps ctx's values but is cancelled by the provider's
 // lifetime (r.lifetime, closed by shutdown), not by the tick, and is bounded by
-// the stop's grace plus deadlineStopSlack (real time: lifetimeContext has no
+// deadlineStopBound (real time: lifetimeContext has no
 // clock), so a runtime stop that hangs cannot hold the stopping mark, and with
 // it the pod's fence, for the daemon's life. A delete of the pod can end it sooner
 // (cutNodeStop). A timed-out stop is a failed stop
@@ -161,7 +180,7 @@ func (r *runtimedRuntime) startDeadlineStop(ctx context.Context, tracked *corev1
 		return
 	}
 	lifeCtx, cancelLife := r.lifetimeContext(ctx)
-	bound := graceDuration(deadlineStopGrace(tracked)) + deadlineStopSlack
+	bound := deadlineStopBound(tracked)
 	stopCtx, cancel := context.WithTimeout(lifeCtx, bound)
 	t.setStopCancel(cancel)
 	go func() {
@@ -305,7 +324,12 @@ func (r *runtimedRuntime) persistDeadlineStatusOnce(ctx context.Context, pod *co
 // its park record cleared, and a create of it still in flight is deleted when it
 // lands after st is recorded (commitParkedCreate).
 //
-// The stop is the pod's own grace, floored, with no preStop hook, through
+// A stop that succeeded is one the runtime accepted and finished, not proof that
+// nothing of the pod is left: the runtime logs a vm helper it could not stop, or a
+// process that survived its sweep, and answers success all the same. In that rare case
+// the pod reads Failed with a guest or a process still running.
+//
+// The stop's grace is deadlineStopGrace, with no preStop hook, through
 // runtimed's DeletePod by pod id (wire 0 stays evictPod's alone). This runs off
 // the tick.
 func (r *runtimedRuntime) failPastDeadline(ctx context.Context, tracked *corev1.Pod, t *podTrack, st *corev1.PodStatus) error {

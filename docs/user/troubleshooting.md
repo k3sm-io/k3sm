@@ -272,7 +272,8 @@ container is restarted in place with an upstream-shaped `CrashLoopBackOff` backo
   It ends the retries and frees the Pod's address while they keep running, and a replacement Pod can
   start beside them, so stop them first.
 - A Pod past its deadline still shows `Running`? A Pod is reported `Failed` with reason
-  `DeadlineExceeded` only after its stop succeeds. Either the stop is still running, or it failed or
+  `DeadlineExceeded` once the node's runtime has accepted and finished the stop. Until then, either
+  the stop is still running, which takes at most about a minute, or it failed or
   timed out and the node retries it at the next 10 s check. Wait for the retry, read the node's k3sm
   log for why the stop failed, or delete the Pod. A delete waits for a stop that is still running,
   for no longer than the delete's own grace period, and then kills what is left. So
@@ -280,6 +281,13 @@ container is restarted in place with an upstream-shaped `CrashLoopBackOff` backo
   period counts: a shorter or forced delete sent while one is already waiting has no effect until
   that one returns. See
   [Limitations](limitations.md#activedeadlineseconds-is-enforced-on-the-default-runtime-not-on-hostprocess).
+- A Pod reads `Failed` with reason `DeadlineExceeded` or `Evicted`, but something of it still runs? In
+  rare cases a process, or a `vm` Pod's host helper and its guest, outlives a stop the runtime has
+  finished. The node's k3sm log usually has a warning that names the Pod by its UID, which
+  `kubectl get pod <name> -o jsonpath='{.metadata.uid}'` prints. Not every warning gives a process id,
+  so also look for the Pod's command with `ps`. Check that a process is the Pod's before you stop it
+  with `sudo kill`, and stop it before you delete the Pod: the delete does not stop it, and it frees
+  the Pod's address.
 
 See [Limitations](limitations.md#restartpolicy-is-honored-on-the-default-runtime-not-on-the-hostprocess-opt-out)
 for the precise scope.
