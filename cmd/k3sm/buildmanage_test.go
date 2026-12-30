@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"k3sm.io/k3sm/internal/testenv"
 	"k3sm.io/k3sm/pkg/builder"
 	"k3sm.io/k3sm/pkg/buildledger"
 )
@@ -36,11 +37,7 @@ import (
 // (darwin's sun_path is 104 bytes, and t.TempDir() can be longer).
 func shortLedger(t *testing.T) *buildledger.Ledger {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "bl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := testenv.SocketDir(t, "builds/aaaaaaaaaaaa.sock")
 	return buildledger.New(filepath.Join(dir, "builds"))
 }
 

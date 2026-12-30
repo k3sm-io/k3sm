@@ -21,13 +21,14 @@ package install
 import (
 	"encoding/json"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"k3sm.io/darwin-net/pkg/netd/wire"
+
+	"k3sm.io/k3sm/internal/testenv"
 )
 
 // listenUnix binds a unix socket under the test's own dir and hands it to fn on
@@ -35,7 +36,7 @@ import (
 // fn whatever it is waiting on.
 func listenUnix(t *testing.T, fn func(net.Listener)) string {
 	t.Helper()
-	path := filepath.Join(shortTempDir(t), "s")
+	path := filepath.Join(testenv.SocketDir(t, "s"), "s")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("bind %s: %v", path, err)
@@ -174,21 +175,8 @@ func TestProbeNetdRequiresAnAnswer(t *testing.T) {
 	})
 
 	t.Run("nothing bound is not serving", func(t *testing.T) {
-		if err := sys.ProbeNetd(filepath.Join(shortTempDir(t), "absent")); err == nil {
+		if err := sys.ProbeNetd(filepath.Join(testenv.SocketDir(t, "absent"), "absent")); err == nil {
 			t.Fatal("ProbeNetd must fail when there is no socket at all")
 		}
 	})
-}
-
-// shortTempDir is t.TempDir() with a path a unix socket can actually live at: a
-// sockaddr_un holds about 104 bytes, and the per-subtest directory name Go
-// derives from a test name spends most of that before the socket is named.
-func shortTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "k3sm-probe")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
 }
