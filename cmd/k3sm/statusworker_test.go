@@ -765,7 +765,7 @@ func TestStatusOnAWorkerRendersNoControlPlaneRows(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root reads every file regardless of mode")
 		}
-		// The probe is os.Stat + os.Open (DatastorePosture), not an FS seam, so
+		// The probe opens the path itself (DatastorePosture), not an FS seam, so
 		// "was it opened" is asserted the only way that is honest here: the
 		// same Mac with the database made UNREADABLE must produce a
 		// byte-identical row. A row that read the file could not: it would fall

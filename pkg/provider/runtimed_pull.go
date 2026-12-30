@@ -1113,9 +1113,9 @@ func (r *runtimedRuntime) parkCreate(pod *corev1.Pod, t *podTrack, reason runtim
 
 // parkBlockedCreate records a create the runtime refused beside live processes of
 // an earlier run (parkableCreateRefusals). The pod keeps its track and its
-// address, reports ContainerCreating with the runtime's text, records one Warning
+// address, reports ContainerCreating with msgCreateBlocked, records one Warning
 // Event here, and is re-created quietly once per resync until the processes have
-// exited or the pod is deleted.
+// exited or the pod is deleted. The runtime's own text goes to the node log only.
 func (r *runtimedRuntime) parkBlockedCreate(pod *corev1.Pod, t *podTrack, cause error) {
 	r.park(pod, t, &createFailure{kind: createBlocked, message: cause.Error()})
 }

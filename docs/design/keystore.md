@@ -1582,11 +1582,13 @@ under the store lock (`userWriteAllowed`) and refuses with it, changing no entry
 nothing but its one refused audit line, as every user refusal is audited; the refusal's text
 says so (`TestMergePendingRefusalSaysWhatItWrote`). The guard fails closed: a store with no data
 root, where `MergePending` is nil because no floor is configured, is refused by it as an
-invalid configuration rather than let through (`TestUserWriteGuardFailsClosed`). The reads
-the socket serves, `list` and exec-read (both through `auditedRead`), ask the same guard under
-the shared lock before the scope is opened and are refused with `errMergePending`, audited as
-refused, so the gate does not rest on the start step and the recipe's `k3sm stop` alone
-(`TestUserReadsRefusedWhileMergePending`)
+invalid configuration rather than let through (`TestUserWriteGuardFailsClosed`). Every user
+read asks the same guard at its one choke point (`readScopeHeld`), under the shared lock before
+the scope is opened, and is refused with `errMergePending`: the reads the socket serves, `list`
+and exec-read (both through `auditedRead`), audited as refused, and the unaudited readers,
+`Current` and `Delivery`, too, so the gate does not rest on the start step and the recipe's
+`k3sm stop` alone (`TestUserReadsRefusedWhileMergePending`,
+`TestUserScopeCurrentAndDeliveryRefusedWhileMergePending`)
 (`TestUserScopeOffWhileMergePending`, `TestUserScopeDeliverRefusedWhileMergePending`,
 `TestKeystoreListenerOffWhileMergePending`). The guard's limit: it holds from the moment the
 marker exists, not before. The root verbs ask it through the data-root descriptor `keystore-lock`
@@ -1625,8 +1627,9 @@ is staged. Before
 anything moves, the recipe checks that nothing runs as the service user (`! pgrep -u _k3sm`),
 that the backup's directory and its parent are owned by root with no group or other write (a
 `find -maxdepth 0 -user root ! -perm +022` that must match both), so the service user cannot swap
-the source between the checks and the copy, and, just before `ditto`, `test ! -L` on its source,
-which `ditto` would follow (`TestKeysRollbackRoundTrip`, the recipe-steps subtest). The save
+the source between the checks and the copy, and, before the first `mv`, `test ! -L` on its source,
+which `ditto` would follow, and on the live `server/keystore`, which the service user could have
+made a link (`TestKeysRollbackRoundTrip`, the recipe-steps subtest). The save
 recipe makes those directories so (`install -d -o root -g wheel -m 0755`). The recipe moves the
 live floor aside to `keystore-floor.json.pre-restore` first, before anything else moves, so the
 pending-merge guard (below) holds before `server/keystore` leaves and no `EnsureDir` can make a
@@ -2090,8 +2093,10 @@ depend on how either regex engine reads anything else. Inside that shape, it pro
 linked generator renders carries the deny with every fold of every letter; it does not test
 that Seatbelt enforces it, which only a sandboxed run can. Under `--runtime hostprocess` the check still runs but reads a profile
 no Pod runs under: hostprocess Pods run unconfined, as the server's uid, which the listener
-refuses, so the server's start log says the check does not apply there
-(`notePodProfileCheckScope`, `TestPodProfileCheckScopeLoggedForHostProcess`).
+refuses, so the server's start log says the check does not apply there. That uid owns the store
+files, so a hostprocess Pod can read them directly, and the same line says the keystore gives no
+confidentiality against it (`notePodProfileCheckScope`,
+`TestPodProfileCheckScopeLoggedForHostProcess`).
 A profile that does not, as from a k3sm built against a runtimed older than the deny or a data
 root the posture does not name, keeps the user scope off for the life of the process with `this
 build's Pod profile does not deny the keystore socket`; the server logs one warning naming
@@ -4433,9 +4438,10 @@ directory is root's"). A worker node runs no listener.
   is judged as every open of the store judges it (a directory, the service user's, granting
   nothing to group or others), and as carrying no extended ACL, read on the opened directory's
   descriptor with the check `pre-restore.d` gets (`judgeDirACL`), and one that fails is never repaired: the listener stays off as
-  `the store directory is missing or refused`, with the open's refusal and its repair (as root,
-  make it the service user's at 0700 with no extended ACL, or remove it if it holds nothing), on
-  every pass. So a
+  `the store directory is missing or refused`, with the open's refusal and its remedy, on
+  every pass: for a directory, as root and with the node stopped, make it the service user's at
+  0700 with no extended ACL, or remove it if it holds nothing; for anything else there, only
+  remove it. So a
   fresh install's user scope comes up without a root `keys put`. Only the installed server
   creates it: the step runs after the effective-uid check, and a worker builds no listener. A
   root `put` racing the step is safe: whichever `mkdir` lands first makes the directory and the
@@ -4457,16 +4463,47 @@ directory is root's"). A worker node runs no listener.
   - **A third uid's directory** (neither root nor the service user) is never the race, and
     nothing in it has been checked: `as root, inspect it, then remove it`. No adopt path is
     offered.
-  - **Root's or the service user's** is worded as the race only on the first of consecutive
-    passes denied: a root-owned one before its handover cannot be opened, but neither can one
-    a root put left root's when it died before the handover, an operator's `sudo mkdir -m 700`,
-    or one carrying a deny ACE, and those never clear. From the second consecutive denied pass
-    it names `if this persists, it is not the race`, why (root owns it, or the service user
-    cannot open it), and the steps: `chflags nouchg,noschg` when an immutable flag is set (it
-    denies no open, but `chown` and `chmod` fail on it until then), `chmod -N` when an extended
-    ACL is there or cannot be read, `chown <uid>:<gid>` when the owner is wrong, `chmod 700`
-    when the owner lacks a mode bit, or, when nothing read explains the denial, `chmod -N`,
-    `chown` and `chmod 700` all; `or remove it if it holds nothing`.
+  - **Root's or the service user's**: only one an `Lstat` read as root's (the floor owner's) is
+    worded as the race, and only on the first of consecutive passes denied: a root-owned one
+    before its handover cannot be opened, but neither can one a root put left root's when it
+    died before the handover or an operator's `sudo mkdir -m 700`, and those never clear. A
+    service-owned one that denies the open is never the race: a root put hands the directory
+    over at 0700, which the service user can open, so it is a deny ACE, a mode or a flag from
+    the first pass. One whose `Lstat` failed (removed or replaced since the open; its owner is
+    unknown) is never the race either, and names no `chown` or `chmod` of a path that may not
+    be there: it says it could not be examined and the next start check retries
+    (`TestStoreDirUnknownOwnerIsNotTheRace`). Only EACCES is a denial: an EPERM, which
+    `fs.ErrPermission` also matches and no mode, owner or ACL repair clears, stands on its own
+    text, and an EACCES from the open of the directory the server's `mkdir` has just made is
+    that directory's, never blamed on the parent the `mkdir` searched and wrote. From the second
+    consecutive denied pass of a root-owned one, and from the first of a service-owned one, it
+    names `if this persists, it is not the race`, why (root owns it, or the service user
+    cannot open it), and the steps: `chflags -h nouchg,noschg` when an immutable flag is set (it
+    denies no open, but `chown` and `chmod` fail on it until then), `chmod -h -N` when an
+    extended ACL is there or cannot be read, `chown -h <uid>:<gid>` when the owner is wrong,
+    `chmod -h 700` when the owner lacks a mode bit, or, when nothing read explains the denial,
+    `chmod -h -N`, `chown -h` and `chmod -h 700` all; `or remove it if it holds nothing`.
+  The service user can write `server/`, so it chooses what is at the store directory's name when
+  root acts on it. Two rules follow, for these remedies and for a refusal's:
+  - **Anything but a directory is only removed**: the remedy is `sudo rm` of that one path, with
+    the server stopped, and names no change of owner, mode, ACL or flags. A hard link there is the
+    file it names, so `-h` would not keep root's `chown` from handing that file, `keystore-floor.json`
+    say, to the service user (`TestStoreDirRemedyForNonDirectory`, `TestStoreDirNotDir`).
+  - **A directory is changed only behind checks**, in one `&&` line: `sudo k3sm stop`, no process of
+    the service user left (`! pgrep -u <uid>`), so nothing can replace the name after it is checked,
+    `test -d` and `test ! -L`, then the changes, each with `-h` (valid for `chown`, `chmod` and
+    `chflags` on macOS), so a symlink is changed itself and never followed
+    (`TestStoreDirRepairIsSymlinkSafe`). The store's own ACL refusal names no command
+    (`TestStoreDirACLRefusalNamesNoCommand`).
+
+  The check is for any process of the service user, not only k3sm's, since any of them can write
+  `server/`, and `k3sm stop` does not end them all: launchd keeps a domain for the user and restarts
+  the agents in it. So `sudo k3sm start` is a second command of its own, never the end of the `&&`
+  line, and the remedy says that the stop is the whole node's, that the start brings the node back at
+  any point, and how to end what the check finds (`launchctl bootout user/<uid>`, then `pkill -u
+  <uid>`, the order `uninstall --purge` uses) before running the first line again. Every path in a
+  command is quoted for the shell (`TestStoreDirRemedyCommands`).
+
   The server's step keeps the count; a pass that runs the step and is not denied
   resets it. A refusal of an existing directory on what it is (not a directory, its owner, its
   mode, an extended ACL: `keystore.StoreDirRefused`) names its repair on every pass

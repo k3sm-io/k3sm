@@ -786,6 +786,47 @@ func recipeLines(doc string) map[int]string {
 	return out
 }
 
+// recipeBlocks returns each fenced block of doc, its lines trimmed.
+func recipeBlocks(doc string) [][]string {
+	var (
+		out   [][]string
+		block []string
+	)
+	fenced := false
+	for _, line := range strings.Split(doc, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			if fenced {
+				out = append(out, block)
+				block = nil
+			}
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			block = append(block, strings.TrimSpace(line))
+		}
+	}
+	return out
+}
+
+// blockWith returns the one block of blocks holding the line want.
+func blockWith(t *testing.T, blocks [][]string, want string) []string {
+	t.Helper()
+	var found [][]string
+	for _, b := range blocks {
+		for _, line := range b {
+			if strings.HasPrefix(line, want) {
+				found = append(found, b)
+				break
+			}
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d recipe blocks hold %q, want 1", len(found), want)
+	}
+	return found[0]
+}
+
 // recursiveChange reports whether line runs chown, chgrp, chmod or chflags
 // with a short-option cluster holding -R.
 func recursiveChange(line string) bool {
@@ -910,36 +951,62 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			"! pgrep -u _k3sm || exit 1",
 			`test "$(sudo find /path/to/backup -maxdepth 0 -user root \! -perm +022 | grep -c .)" -eq 1 || exit 1`,
 			`test "$(sudo find /path/to/backup/$B -maxdepth 0 -user root -perm 0700 | grep -c .)" -eq 1 || exit 1`,
+			// Every precondition before the first mv.
 			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+			"sudo test ! -e /var/lib/k3sm/pre-restore.d || exit 1",
+			"sudo test -f /var/lib/k3sm/keystore-floor.json || exit 1",
+			"sudo test ! -L /var/lib/k3sm/server/keystore || exit 1",
+			"sudo test -d /var/lib/k3sm/server/keystore || exit 1",
+			"sudo test -f /var/root/keystore-floor-backup/$B/keystore-floor.json || exit 1",
+			"sudo test ! -L /path/to/backup/$B/keystore || exit 1",
+			"sudo test -d /path/to/backup/$B/keystore || exit 1",
 			"sudo mv /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
 			"sudo mkdir -m 0700 /var/lib/k3sm/pre-restore.d || exit 1",
 			"sudo mv /var/lib/k3sm/server/keystore /var/lib/k3sm/pre-restore.d/keystore || exit 1",
-			"sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1",
-			"sudo test ! -L /path/to/backup/$B/keystore || exit 1",
 			"sudo ditto /path/to/backup/$B/keystore /var/lib/k3sm/pre-restore.d/restored || exit 1",
 			"sudo install -o root -g wheel -m 0644 /var/root/keystore-floor-backup/$B/keystore-floor.json /var/lib/k3sm/keystore-floor.json || exit 1",
 			"sudo k3sm keys floor merge",
 			"sudo k3sm keys rm system/<name> --yes",
 			"sudo k3sm start",
+			// The moved-aside copies go only once no merge or undo is
+			// unfinished.
+			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1",
+			"sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1",
+			"sudo rm -rf /var/lib/k3sm/pre-restore.d",
+			"sudo rm /var/lib/k3sm/keystore-floor.json.merged-*",
 			// The undo: the floors moved back, then the reverse merge, the
 			// restored floor as the input, so a deletion made after the
 			// restore survives the undo.
-			"sudo k3sm stop",
+			"sudo k3sm stop || exit 1",
 			"! pgrep -u _k3sm || exit 1",
 			// Every precondition before any mv; then the floors, renamed
 			// so a pending name (.undo or .pre-restore) is there at every
 			// step; then the trees.
 			"sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1",
 			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1",
-			"sudo mv /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1",
-			"sudo mv /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1",
-			"sudo mv /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
-			"sudo mv /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/pre-restore.d/restored || exit 1",
-			"sudo mv /var/lib/k3sm/server/keystore /var/lib/k3sm/pre-restore.d/keystore || exit 1",
+			"sudo test -f /var/lib/k3sm/keystore-floor.json || exit 1",
+			"sudo test -f /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+			"sudo test ! -L /var/lib/k3sm/pre-restore.d/keystore || exit 1",
+			"sudo test -d /var/lib/k3sm/pre-restore.d/keystore || exit 1",
+			"sudo test ! -L /var/lib/k3sm/server/keystore || exit 1",
+			"sudo test -d /var/lib/k3sm/server/keystore || exit 1",
+			"sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1",
+			"sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1",
+			"sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+			"sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/pre-restore.d/restored || exit 1",
+			"sudo mv -n /var/lib/k3sm/server/keystore /var/lib/k3sm/pre-restore.d/keystore || exit 1",
+			// The dry run, then what to do with its report, then the merge.
 			"sudo k3sm keys floor merge --undo --dry-run",
+			"Read the `--dry-run` report before you run the merge",
+			"unless you run the merge with `--keep system/<name>` for it",
 			"sudo k3sm keys floor merge --undo",
-			"sudo rm -rf /var/lib/k3sm/pre-restore.d",
 			"sudo k3sm start",
+			"sudo k3sm keys list",
+			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+			"sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1",
+			"sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1",
+			"sudo rm -rf /var/lib/k3sm/pre-restore.d",
 		}
 		at := 0
 		for _, step := range steps {
@@ -948,6 +1015,141 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 				t.Fatalf("docs/user/keys.md does not say %q after the step before it", step)
 			}
 			at += i + len(step)
+		}
+		// In the restore and the undo blocks, every check comes before the
+		// first mv, so a failed check stops the steps with nothing moved,
+		// and every mv of the undo takes -n, so it never replaces a file.
+		blocks := recipeBlocks(string(raw))
+		restore := blockWith(t, blocks, "sudo ditto /path/to/backup/$B/keystore /var/lib/k3sm/pre-restore.d/restored")
+		undo := blockWith(t, blocks, "sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1")
+		for name, block := range map[string][]string{"restore": restore, "undo": undo} {
+			firstMv := -1
+			for i, line := range block {
+				if !strings.HasSuffix(line, " || exit 1") {
+					t.Errorf("the %s recipe goes on after %q fails", name, line)
+				}
+				if strings.HasPrefix(line, "sudo mv ") && firstMv < 0 {
+					firstMv = i
+				}
+				if strings.HasPrefix(line, "sudo test ") && firstMv >= 0 {
+					t.Errorf("the %s recipe checks %q after its first mv, %q", name, line, block[firstMv])
+				}
+			}
+			if firstMv < 0 {
+				t.Errorf("the %s recipe has no mv", name)
+			}
+		}
+		// test -d follows a link, so each one has a test ! -L before it.
+		for name, block := range map[string][]string{"restore": restore, "undo": undo} {
+			for i, line := range block {
+				if path, ok := strings.CutPrefix(line, "sudo test -d "); ok && (i == 0 || block[i-1] != "sudo test ! -L "+path) {
+					t.Errorf("the %s recipe's %q would accept a link", name, line)
+				}
+			}
+		}
+		mvs := 0
+		for _, line := range undo {
+			if strings.HasPrefix(line, "sudo mv ") {
+				mvs++
+				if !strings.HasPrefix(line, "sudo mv -n ") {
+					t.Errorf("the undo recipe's %q does not take -n", line)
+				}
+			}
+		}
+		if mvs != 5 {
+			t.Errorf("the undo recipe has %d mv lines, want 5", mvs)
+		}
+		// The reverse merge deletes the files of each entry the restore
+		// retired, and its dry run exits 0 when it would, so no exit code
+		// stops a pasted block between the two: each is alone in its block,
+		// and the text between says to read the report and name --keep.
+		dryRun, merge := "sudo k3sm keys floor merge --undo --dry-run", "sudo k3sm keys floor merge --undo"
+		var undoMerges [][]string
+		for _, block := range blocks {
+			if slices.ContainsFunc(block, func(line string) bool { return strings.Contains(line, merge) }) {
+				undoMerges = append(undoMerges, block)
+			}
+		}
+		if len(undoMerges) != 2 || !slices.Equal(undoMerges[0], []string{dryRun}) || !slices.Equal(undoMerges[1], []string{merge}) {
+			t.Errorf("the blocks that run the undo's merge are %q, want the dry run alone, then the merge alone", undoMerges)
+		}
+		_, after, _ := strings.Cut(string(raw), "\n"+dryRun+"\n```\n")
+		between, _, ok := strings.Cut(after, "\n```\n"+merge+"\n```\n")
+		if !ok {
+			t.Error("docs/user/keys.md does not run the undo's merge in a block after the dry run's")
+		}
+		between = strings.Join(strings.Fields(between), " ")
+		for _, want := range []string{
+			"Read the `--dry-run` report before you run the merge",
+			"it exits 0 even when the merge would delete entries",
+			"unless you run the merge with `--keep system/<name>` for it",
+		} {
+			if !strings.Contains(between, want) {
+				t.Errorf("between the undo's dry run and its merge, docs/user/keys.md does not say %q", want)
+			}
+		}
+		// The ways back, line by line. Each starts with the check that nothing
+		// runs as the service user, and each mv only runs once nothing, a
+		// link included, is at its destination: mv moves into a directory
+		// there, or the one a link names, with -n too. The restore's removes a
+		// partial copy before the rmdir, so a ditto that failed part way does
+		// not keep the floor from going back, and the text says to run it.
+		// Before either rm it refuses a server/keystore beside a staged copy,
+		// which only a merge or an undo leaves. An undo with every move done
+		// looks like a stopped restore, so the text rules that out.
+		if !strings.Contains(doc, "Use them only for a restore that stopped before its merge, never for an undo") {
+			t.Error("docs/user/keys.md does not say the restore's way back is not for an undo")
+		}
+		if !strings.Contains(doc, "Run both even if `install` or `ditto` failed or never ran") {
+			t.Error("docs/user/keys.md does not say to remove a partial copy")
+		}
+		for name, back := range map[string]struct {
+			holds string
+			want  []string
+		}{
+			"restore": {"sudo rmdir /var/lib/k3sm/pre-restore.d", []string{
+				`! pgrep -u _k3sm || exit 1`,
+				`sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1`,
+				`{ sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore; } || { sudo test ! -e /var/lib/k3sm/pre-restore.d/restored && sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore; } || exit 1`,
+				`sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1`,
+				`sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1`,
+				`sudo rmdir /var/lib/k3sm/pre-restore.d || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm/keystore-floor.json && sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1`,
+			}},
+			"undo": {"sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore && ", []string{
+				`! pgrep -u _k3sm || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore && sudo test ! -L /var/lib/k3sm/pre-restore.d/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/restored /var/lib/k3sm/pre-restore.d/keystore || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo && sudo test ! -L /var/lib/k3sm/keystore-floor.json.undo && sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json.undo || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore && sudo test ! -L /var/lib/k3sm/keystore-floor.json.pre-restore && sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm/keystore-floor.json && sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json || exit 1`,
+			}},
+		} {
+			if got := blockWith(t, blocks, back.holds); !slices.Equal(got, back.want) {
+				t.Errorf("the %s's way back is %q, want %q", name, got, back.want)
+			}
+		}
+		// pre-restore.d holds the only copy of a keystore until the merge
+		// is done, so each block that deletes it first checks that none is
+		// pending, and holds nothing else before the rm.
+		deletes := 0
+		for _, block := range blocks {
+			at := slices.Index(block, "sudo rm -rf /var/lib/k3sm/pre-restore.d")
+			if at < 0 {
+				continue
+			}
+			deletes++
+			if want := []string{
+				"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
+				"sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1",
+				"sudo test ! -e /var/lib/k3sm/pre-restore.d/restored || exit 1",
+			}; !slices.Equal(block[:at], want) {
+				t.Errorf("before the rm -rf of pre-restore.d: %q, want %q", block[:at], want)
+			}
+		}
+		if deletes != 2 {
+			t.Errorf("%d recipe blocks delete pre-restore.d, want 2, the restore's and the undo's", deletes)
 		}
 	})
 	// A recursive ownership, mode or flag change run as root over a tree the
