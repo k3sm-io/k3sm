@@ -19,18 +19,24 @@ package provider
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/record"
 	testclock "k8s.io/utils/clock/testing"
+
+	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
 func TestActiveDeadlineExceeded(t *testing.T) {
@@ -142,6 +148,8 @@ func TestPodPastActiveDeadlineFailsDeadlineExceeded(t *testing.T) {
 
 			clk.Step(c.step)
 			r.resync(ctx)
+			waitDeadlineStops(r)
+			waitDeadlineStops(r)
 			if c.update != nil {
 				if st := tr.evictedStatus(); st != nil {
 					t.Fatalf("failed before the update: %s/%s", st.Phase, st.Reason)
@@ -152,6 +160,9 @@ func TestPodPastActiveDeadlineFailsDeadlineExceeded(t *testing.T) {
 				// expected: the tracked spec is replaced before the call.
 				_ = r.UpdatePod(ctx, updated)
 				r.resync(ctx)
+				waitDeadlineStops(r)
+				waitDeadlineStops(r)
+				waitDeadlineStops(r)
 			}
 
 			st, err := r.GetPodStatus(ctx, pod.Namespace, pod.Name)
@@ -201,6 +212,8 @@ func TestPodPastActiveDeadlineFailsDeadlineExceeded(t *testing.T) {
 			// Later resyncs, and a long wait past any pull back-off, do nothing more.
 			clk.Step(maxPullBackoffForTest)
 			r.resync(ctx)
+			waitDeadlineStops(r)
+			waitDeadlineStops(r)
 			waitNoAttempt(t, tr)
 			if n := e.deleteCount(); n != 1 {
 				t.Errorf("runtime DeletePod calls after a later resync = %d, want 1", n)
@@ -248,6 +261,11 @@ func TestActiveDeadlinePersistRetried(t *testing.T) {
 	if _, err := cs.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("apiserver create: %v", err)
 	}
+	// The stop runs off the tick on the provider's lifetime, not the tick's
+	// context, so the first write is made the only attempt.
+	saved := persistEvictedBackoff
+	persistEvictedBackoff = wait.Backoff{Steps: 1}
+	t.Cleanup(func() { persistEvictedBackoff = saved })
 	// The status write fails for the first resync's whole attempt window: the
 	// failure ends that resync's context, so its backoff stops at once.
 	var failing atomic.Bool
@@ -277,6 +295,7 @@ func TestActiveDeadlinePersistRetried(t *testing.T) {
 
 	clk.Step(time.Duration(deadline)*time.Second + 10*time.Minute)
 	r.resync(firstCtx)
+	waitDeadlineStops(r)
 	if st := tr.evictedStatus(); st == nil || st.Reason != reasonDeadlineExceeded {
 		t.Fatalf("track status = %v, want Failed/%s", st, reasonDeadlineExceeded)
 	}
@@ -294,6 +313,7 @@ func TestActiveDeadlinePersistRetried(t *testing.T) {
 	failing.Store(false)
 	clk.Step(10 * time.Second)
 	r.resync(ctx)
+	waitDeadlineStops(r)
 	live, err = cs.CoreV1().Pods(pod.Namespace).Get(ctx, pod.Name, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("apiserver get: %v", err)
@@ -307,6 +327,7 @@ func TestActiveDeadlinePersistRetried(t *testing.T) {
 	n := writes.Load()
 	clk.Step(10 * time.Second)
 	r.resync(ctx)
+	waitDeadlineStops(r)
 	if got := writes.Load(); got != n {
 		t.Errorf("status writes after the debt was paid = %d, want %d", got, n)
 	}
@@ -315,6 +336,63 @@ func TestActiveDeadlinePersistRetried(t *testing.T) {
 	}
 	if got := countEvents(recordedEvents(rec.Events), "Warning "+reasonDeadlineExceeded); got != 1 {
 		t.Errorf("Warning DeadlineExceeded events = %d, want 1", got)
+	}
+}
+
+// TestActiveDeadlinePersistRetriedOncePerTick pins the tick's retry: with the
+// apiserver down, a resync with two owed pods makes exactly one status write
+// attempt per pod, with no back-off, so the owed pods cannot stall the tick.
+func TestActiveDeadlinePersistRetriedOncePerTick(t *testing.T) {
+	ctx := context.Background()
+	r, _, _, _ := newBlockedCreateProvider(t)
+	r.clk = testclock.NewFakeClock(time.Now())
+	cs := fake.NewClientset()
+	r.client = cs
+	// A back-off on the tick would show as more than one attempt per pod.
+	saved := persistEvictedBackoff
+	persistEvictedBackoff = wait.Backoff{Steps: 4, Duration: time.Millisecond}
+	t.Cleanup(func() { persistEvictedBackoff = saved })
+	var mu sync.Mutex
+	writes := map[string]int{}
+	cs.PrependReactor("update", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.GetSubresource() != "status" {
+			return false, nil, nil
+		}
+		ua, ok := a.(k8stesting.UpdateAction)
+		if !ok {
+			return true, nil, errors.New("unexpected action")
+		}
+		mu.Lock()
+		writes[ua.GetObject().(*corev1.Pod).Name]++
+		mu.Unlock()
+		return true, nil, errors.New("apiserver unavailable")
+	})
+	names := []string{"deadline-owed-a", "deadline-owed-b"}
+	for _, name := range names {
+		pod := pullPod(name)
+		if _, err := cs.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("apiserver create: %v", err)
+		}
+		if err := r.CreatePod(ctx, pod); err != nil {
+			t.Fatalf("CreatePod: %v", err)
+		}
+		tr := r.trackByID(string(pod.UID))
+		if tr == nil {
+			t.Fatalf("pod %s not tracked after CreatePod", name)
+		}
+		st := failedPodStatus(pod.Status, reasonDeadlineExceeded, msgDeadlineExceeded, metav1.NewTime(r.clk.Now()))
+		tr.restartMu.Lock()
+		tr.unpersisted = st
+		tr.restartMu.Unlock()
+	}
+	r.enforceActiveDeadlines(ctx)
+	waitDeadlineStops(r)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, name := range names {
+		if got := writes[name]; got != 1 {
+			t.Errorf("status write attempts for %s on one tick = %d, want 1", name, got)
+		}
 	}
 }
 
@@ -343,6 +421,7 @@ func TestActiveDeadlineCountsFromTheEarlierStart(t *testing.T) {
 		t.Fatal("pod not tracked after CreatePod")
 	}
 	r.resync(ctx)
+	waitDeadlineStops(r)
 	if st := tr.evictedStatus(); st == nil || st.Reason != reasonDeadlineExceeded {
 		t.Fatalf("track status = %v, want Failed/%s on the first resync", st, reasonDeadlineExceeded)
 	}
@@ -373,6 +452,7 @@ func TestActiveDeadlineFencesALateParkedCreate(t *testing.T) {
 	r.mu.Unlock()
 
 	r.resync(ctx)
+	waitDeadlineStops(r)
 	if st := tr.evictedStatus(); st == nil || st.Reason != reasonDeadlineExceeded {
 		t.Fatalf("track status = %v, want Failed/%s", st, reasonDeadlineExceeded)
 	}
@@ -395,5 +475,368 @@ func TestActiveDeadlineFencesALateParkedCreate(t *testing.T) {
 	}
 	if st.Phase != corev1.PodFailed || st.Reason != reasonDeadlineExceeded {
 		t.Errorf("status after the late create = %s/%s, want Failed/%s", st.Phase, st.Reason, reasonDeadlineExceeded)
+	}
+}
+
+// waitBounded polls cond until it holds, failing the test after 30 s.
+func waitBounded(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// waitDeadlineStops waits for every active-deadline stop a resync started off
+// the tick to finish.
+func waitDeadlineStops(r *runtimedRuntime) { r.deadlineStops.Wait() }
+
+// heldStopRuntime holds the runtime stop of one pod id open until hold is
+// closed, signalling entered when that stop arrives.
+type heldStopRuntime struct {
+	*fakeRuntimeServer
+	holdID  string
+	hold    chan struct{}
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (h *heldStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
+	if req.GetPodId() == h.holdID {
+		h.once.Do(func() { close(h.entered) })
+		<-h.hold
+	}
+	return h.fakeRuntimeServer.DeletePod(ctx, req)
+}
+
+// TestResyncNotBlockedByDeadlineStop pins the deadline stop off the tick: a
+// stop held open in the runtime does not hold the resync, the held pod already
+// reads Failed/DeadlineExceeded, a second due pod is stopped meanwhile, an
+// unrelated pod's status is still published, each failed pod gets one Event, and
+// shutdown waits for the stop still in flight.
+func TestResyncNotBlockedByDeadlineStop(t *testing.T) {
+	ctx := context.Background()
+	deadline := int64(60)
+	a, b, c := pullPod("deadline-a"), pullPod("deadline-b"), pullPod("deadline-c")
+	a.Spec.ActiveDeadlineSeconds = &deadline
+	b.Spec.ActiveDeadlineSeconds = &deadline
+	f := newFakeRuntimeServer()
+	h := &heldStopRuntime{fakeRuntimeServer: f, holdID: string(a.UID), hold: make(chan struct{}), entered: make(chan struct{})}
+	rec := record.NewFakeRecorder(64)
+	r := newRuntimedWith(h, RuntimedConfig{
+		NodeName: "n",
+		NodeIP:   testNodeIP,
+		Root:     t.TempDir(), PodLogsDir: t.TempDir(),
+		Recorder: rec,
+		Network:  NewPodNetAdapter(newFakeIPAM(t, "100.64.0.0/24"), testNodeIP, nil),
+	}, nil, nil)
+	clk := testclock.NewFakeClock(time.Now())
+	r.clk = clk
+	var released atomic.Bool
+	releaseA := func() {
+		if released.CompareAndSwap(false, true) {
+			close(h.hold)
+		}
+	}
+	// Cleanups run last-in first-out: the held stop is released before the
+	// provider is shut down, so a failed assertion does not leak the stop.
+	t.Cleanup(r.shutdown)
+	t.Cleanup(releaseA)
+	var pubMu sync.Mutex
+	published := map[string]*corev1.Pod{}
+	r.notify = func(p *corev1.Pod) {
+		pubMu.Lock()
+		published[p.Name] = p
+		pubMu.Unlock()
+	}
+	for _, p := range []*corev1.Pod{a, b, c} {
+		if err := r.CreatePod(ctx, p); err != nil {
+			t.Fatalf("CreatePod %s: %v", p.Name, err)
+		}
+	}
+	_ = recordedEvents(rec.Events)
+
+	// Drop the creates' own publications, so the unrelated pod's check below
+	// reads only what the resync published.
+	pubMu.Lock()
+	clear(published)
+	pubMu.Unlock()
+	clk.Step(20 * time.Minute)
+	done := make(chan struct{})
+	go func() {
+		r.resync(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("resync is held by a pod's deadline stop")
+	}
+	select {
+	case <-h.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("pod A's stop never reached the runtime")
+	}
+	st, err := r.GetPodStatus(ctx, a.Namespace, a.Name)
+	if err != nil {
+		t.Fatalf("GetPodStatus A: %v", err)
+	}
+	if st.Phase != corev1.PodFailed || st.Reason != reasonDeadlineExceeded {
+		t.Fatalf("A status = %s/%s while its stop is held, want Failed/%s", st.Phase, st.Reason, reasonDeadlineExceeded)
+	}
+	waitBounded(t, "pod B's stop while A's is held", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, id := range f.deleteIDs {
+			if id == string(b.UID) {
+				return true
+			}
+		}
+		return false
+	})
+	pubMu.Lock()
+	pc := published[c.Name]
+	pubMu.Unlock()
+	if pc == nil || pc.Status.Phase == corev1.PodFailed {
+		t.Fatalf("the unrelated pod's status was not published by the resync: %v", pc)
+	}
+
+	shut := make(chan struct{})
+	go func() {
+		r.shutdown()
+		close(shut)
+	}()
+	// Wait until shutdown has ended the lifetime, so the window below measures
+	// its wait on the stop, not a shutdown that has not started yet.
+	waitBounded(t, "shutdown to close the provider's lifetime", func() bool {
+		select {
+		case <-r.lifetime:
+			return true
+		default:
+			return false
+		}
+	})
+	select {
+	case <-shut:
+		t.Fatal("shutdown returned with a deadline stop in flight")
+	case <-time.After(250 * time.Millisecond):
+	}
+	releaseA()
+	select {
+	case <-shut:
+	case <-time.After(30 * time.Second):
+		t.Fatal("shutdown did not return after the stop finished")
+	}
+	events := recordedEvents(rec.Events)
+	if n := countEvents(events, "Warning "+reasonDeadlineExceeded); n != 2 {
+		t.Errorf("Warning DeadlineExceeded events = %d (%v), want one per failed pod", n, events)
+	}
+	for _, p := range []*corev1.Pod{a, b} {
+		if st := r.trackByID(string(p.UID)).evictedStatus(); st == nil || st.Reason != reasonDeadlineExceeded {
+			t.Errorf("%s track status = %v, want Failed/%s", p.Name, st, reasonDeadlineExceeded)
+		}
+	}
+}
+
+// TestActiveDeadlineStopDropsStatusOfADeletedPod pins a deadline stop that
+// returns after the pod's DeletePod began: the pod is the delete's now, so the
+// stop records no owed status, writes none and publishes none.
+func TestActiveDeadlineStopDropsStatusOfADeletedPod(t *testing.T) {
+	ctx := context.Background()
+	deadline := int64(60)
+	pod := pullPod("deadline-deleted")
+	pod.Spec.ActiveDeadlineSeconds = &deadline
+	f := newFakeRuntimeServer()
+	h := &heldStopRuntime{fakeRuntimeServer: f, holdID: string(pod.UID), hold: make(chan struct{}), entered: make(chan struct{})}
+	r := newRuntimedWith(h, RuntimedConfig{
+		NodeName: "n",
+		NodeIP:   testNodeIP,
+		Root:     t.TempDir(), PodLogsDir: t.TempDir(),
+		Recorder: record.NewFakeRecorder(64),
+		Network:  NewPodNetAdapter(newFakeIPAM(t, "100.64.0.0/24"), testNodeIP, nil),
+	}, nil, nil)
+	clk := testclock.NewFakeClock(time.Now())
+	r.clk = clk
+	cs := fake.NewClientset()
+	r.client = cs
+	if _, err := cs.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("apiserver create: %v", err)
+	}
+	var writes atomic.Int32
+	cs.PrependReactor("update", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		writes.Add(1)
+		return false, nil, nil
+	})
+	var released atomic.Bool
+	release := func() {
+		if released.CompareAndSwap(false, true) {
+			close(h.hold)
+		}
+	}
+	t.Cleanup(r.shutdown)
+	t.Cleanup(release)
+	var deleted atomic.Bool
+	var late atomic.Int32
+	r.notify = func(p *corev1.Pod) {
+		if p.Name == pod.Name && deleted.Load() {
+			late.Add(1)
+		}
+	}
+	if err := r.CreatePod(ctx, pod); err != nil {
+		t.Fatalf("CreatePod: %v", err)
+	}
+	tr := r.trackByID(string(pod.UID))
+	if tr == nil {
+		t.Fatal("pod not tracked after CreatePod")
+	}
+
+	clk.Step(20 * time.Minute)
+	r.resync(ctx)
+	select {
+	case <-h.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the deadline stop never reached the runtime")
+	}
+	writes.Store(0)
+	delDone := make(chan error, 1)
+	go func() { delDone <- r.DeletePod(ctx, pod) }()
+	waitBounded(t, "DeletePod to mark the track deleting", func() bool {
+		d, _ := tr.deleteProgress()
+		return d
+	})
+	deleted.Store(true)
+	release()
+	select {
+	case err := <-delDone:
+		if err != nil {
+			t.Fatalf("DeletePod: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("DeletePod did not return after the stop was released")
+	}
+	waitDeadlineStops(r)
+	if n := late.Load(); n != 0 {
+		t.Errorf("status callbacks for the deleted pod after its DeletePod = %d, want 0", n)
+	}
+	if n := writes.Load(); n != 0 {
+		t.Errorf("status writes for the deleted pod = %d, want 0", n)
+	}
+	if st := tr.unpersistedStatus(); st != nil {
+		t.Errorf("the deleted pod still owes a status: %v", st)
+	}
+}
+
+// finishedRuntime reports every pod the fake runtime holds as finished on its
+// own: phase phase, its one container c0 terminated with exit.
+type finishedRuntime struct {
+	*fakeRuntimeServer
+	phase runtimev1.PodPhase
+	exit  int32
+}
+
+func (f *finishedRuntime) GetPodStatus(ctx context.Context, req *runtimev1.GetPodStatusRequest) (*runtimev1.GetPodStatusResponse, error) {
+	resp, err := f.fakeRuntimeServer.GetPodStatus(ctx, req)
+	if err != nil || resp.GetStatus() == nil {
+		return resp, err
+	}
+	reason := "Completed"
+	if f.exit != 0 {
+		reason = "Error"
+	}
+	resp.Status.Phase = f.phase
+	resp.Status.ContainerStatuses = []*runtimev1.ContainerStatus{{
+		Name: "c0", Image: "web",
+		State: &runtimev1.ContainerState{Terminated: &runtimev1.ContainerStateTerminated{
+			ExitCode:   f.exit,
+			Reason:     reason,
+			StartedAt:  timestamppb.New(f.started),
+			FinishedAt: timestamppb.New(f.started.Add(time.Second)),
+		}},
+	}}
+	return resp, nil
+}
+
+// TestActiveDeadlineLeavesAFinishedPodAlone pins the kubelet's terminal-phase
+// guard: a restartPolicy Never pod that finished on its own inside its deadline
+// is not active, so the deadline passing later neither stops it nor replaces its
+// own Succeeded or Failed status with DeadlineExceeded.
+func TestActiveDeadlineLeavesAFinishedPodAlone(t *testing.T) {
+	cases := []struct {
+		name  string
+		phase runtimev1.PodPhase
+		exit  int32
+		want  corev1.PodPhase
+	}{
+		{"a pod that succeeded", runtimev1.PodPhase_POD_PHASE_SUCCEEDED, 0, corev1.PodSucceeded},
+		{"a pod that failed on its own", runtimev1.PodPhase_POD_PHASE_FAILED, 1, corev1.PodFailed},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			pod := crashPod("deadline-finished", corev1.RestartPolicyNever)
+			deadline := int64(10)
+			pod.Spec.ActiveDeadlineSeconds = &deadline
+			id := string(pod.UID)
+			f := &finishedRuntime{fakeRuntimeServer: newFakeRuntimeServer(), phase: c.phase, exit: c.exit}
+			rec := record.NewFakeRecorder(64)
+			r := newRuntimedWith(f, RuntimedConfig{
+				NodeName: "n",
+				NodeIP:   testNodeIP,
+				Root:     t.TempDir(), PodLogsDir: t.TempDir(),
+				Recorder: rec,
+			}, nil, nil)
+			clk := testclock.NewFakeClock(time.Now())
+			r.clk = clk
+			cs := fake.NewClientset()
+			r.client = cs
+			if _, err := cs.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+				t.Fatalf("apiserver create: %v", err)
+			}
+			var writes atomic.Int32
+			cs.PrependReactor("update", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+				if a.GetSubresource() == "status" {
+					writes.Add(1)
+				}
+				return false, nil, nil
+			})
+			if err := r.CreatePod(ctx, pod); err != nil {
+				t.Fatalf("CreatePod: %v", err)
+			}
+			tr := r.trackByID(id)
+			if tr == nil {
+				t.Fatal("pod not tracked after CreatePod")
+			}
+			_ = recordedEvents(rec.Events)
+
+			// Past the 10 s deadline by minutes: the track's start is the wall
+			// clock when CreatePod ran, which on a loaded host trails the fake
+			// clock's start.
+			clk.Step(20 * time.Minute)
+			r.resync(ctx)
+			waitDeadlineStops(r)
+
+			if n := f.deleteCount(); n != 0 {
+				t.Errorf("runtime DeletePod calls = %d, want 0: a finished pod is not stopped", n)
+			}
+			if n := countEvents(recordedEvents(rec.Events), reasonDeadlineExceeded); n != 0 {
+				t.Errorf("DeadlineExceeded events = %d, want 0", n)
+			}
+			if n := writes.Load(); n != 0 {
+				t.Errorf("apiserver status writes = %d, want 0", n)
+			}
+			if st := tr.evictedStatus(); st != nil {
+				t.Errorf("track marked terminal %s/%s, want no mark", st.Phase, st.Reason)
+			}
+			st, err := r.GetPodStatus(ctx, pod.Namespace, pod.Name)
+			if err != nil {
+				t.Fatalf("GetPodStatus: %v", err)
+			}
+			if st.Phase != c.want || st.Reason == reasonDeadlineExceeded {
+				t.Errorf("status = %s/%s, want %s, not %s", st.Phase, st.Reason, c.want, reasonDeadlineExceeded)
+			}
+		})
 	}
 }

@@ -95,22 +95,84 @@ func (r *runtimedRuntime) enforceActiveDeadlines(ctx context.Context) {
 		if d.t.rejected || d.t.evictedStatus() != nil || trackDeleting(d.t) {
 			continue
 		}
-		err := r.failPastDeadline(ctx, d.pod, d.t)
+		r.startDeadlineStop(ctx, d.pod, d.t)
+	}
+}
+
+// startDeadlineStop takes t's terminal mark on the tick, so this tick's status
+// read already publishes Failed and a later tick sees the mark and starts no
+// second stop, then runs the stop itself in one goroutine per pod: the runtime
+// stop can take the pod's whole termination grace, and several pods expiring
+// together must not hold the tick's status publication behind each other.
+//
+// Locking: the mark and its rollback are t.restartMu's (markTerminal,
+// unmarkEvicted); the goroutine holds only its own *podTrack and takes no
+// provider lock across the RPC. Lifetime: the goroutine's context keeps ctx's
+// values but is cancelled by the provider's lifetime (r.lifetime, closed by
+// shutdown), not by the tick; it is counted in r.deadlineStops, added under r.mu
+// only while the lifetime is open, and shutdown waits for it. A provider already
+// shut down starts no stop and takes no mark.
+func (r *runtimedRuntime) startDeadlineStop(ctx context.Context, tracked *corev1.Pod, t *podTrack) {
+	r.mu.Lock()
+	select {
+	case <-r.lifetime:
+		r.mu.Unlock()
+		return
+	default:
+	}
+	r.deadlineStops.Add(1)
+	r.mu.Unlock()
+	prior := r.podWithStatus(ctx, tracked, t)
+	// A pod that reached a terminal phase on its own (a restartPolicy Never pod
+	// that Succeeded, or Failed, inside its deadline) is not active, so the
+	// kubelet's deadline leaves it alone, as the eviction ranking does
+	// (evictionCandidates). The check sits here, not in enforceActiveDeadlines'
+	// collection loop, because the phase needs podWithStatus's runtime
+	// GetPodStatus, which must not run under r.mu.
+	switch prior.Status.Phase {
+	case corev1.PodSucceeded, corev1.PodFailed:
+		r.deadlineStops.Done()
+		return
+	}
+	st := failedPodStatus(prior.Status, reasonDeadlineExceeded, msgDeadlineExceeded, metav1.NewTime(r.clk.Now()))
+	if !t.markTerminal(st) {
+		r.deadlineStops.Done()
+		return
+	}
+	go func() {
+		defer r.deadlineStops.Done()
+		stopCtx, cancel := r.lifetimeContext(ctx)
+		defer cancel()
+		err := r.failPastDeadline(stopCtx, tracked, t, st)
 		// A stop that keeps failing is retried every resync: the first failure
 		// of a pod logs at Warn, the repeats at Debug, until a stop succeeds.
-		d.t.restartMu.Lock()
-		repeat := d.t.deadlineStopFailed
-		d.t.deadlineStopFailed = err != nil
-		d.t.restartMu.Unlock()
+		t.restartMu.Lock()
+		repeat := t.deadlineStopFailed
+		t.deadlineStopFailed = err != nil
+		t.restartMu.Unlock()
 		if err != nil {
 			log := r.log.Warn
 			if repeat {
 				log = r.log.Debug
 			}
 			log("active deadline: could not stop the pod; retrying on the next resync",
-				"pod", podKey(d.pod.Namespace, d.pod.Name), "uid", string(d.pod.UID), "err", err)
+				"pod", podKey(tracked.Namespace, tracked.Name), "uid", string(tracked.UID), "err", err)
 		}
-	}
+	}()
+}
+
+// lifetimeContext returns a context carrying parent's values that is cancelled
+// when the provider's lifetime ends (r.lifetime), or by the returned cancel.
+func (r *runtimedRuntime) lifetimeContext(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	go func() {
+		select {
+		case <-r.lifetime:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 // deadlineStart is the start the active deadline counts from: the earlier of the
@@ -143,12 +205,21 @@ func (t *podTrack) unpersistedStatus() *corev1.PodStatus {
 // (UID-checked, persistEvictedStatus) and clears the debt once the write lands,
 // the pod was replaced under its name, or the pod is gone. A failure keeps the
 // debt for the next resync; only the first attempt logs above Debug.
+//
+// The first write, from the stop's goroutine, takes persistEvictedStatus's full
+// back-off. A retry from the resync tick is one attempt with no back-off: the
+// next resync is the retry, and several owed pods against an apiserver that is
+// down must not stall the tick behind each other's back-off.
 func (r *runtimedRuntime) persistDeadlineStatus(ctx context.Context, pod *corev1.Pod, t *podTrack, first bool) {
 	st := t.unpersistedStatus()
 	if st == nil {
 		return
 	}
-	if err := r.persistEvictedStatus(ctx, pod, st); err != nil && !apierrors.IsNotFound(err) {
+	write := r.persistDeadlineStatusOnce
+	if first {
+		write = r.persistEvictedStatus
+	}
+	if err := write(ctx, pod, st); err != nil && !apierrors.IsNotFound(err) {
 		log := r.log.Debug
 		if first {
 			log = r.log.Error
@@ -164,23 +235,45 @@ func (r *runtimedRuntime) persistDeadlineStatus(ctx context.Context, pod *corev1
 	t.restartMu.Unlock()
 }
 
+// deadlineStatusWriteTimeout bounds one per-tick deadline status write so a hung apiserver call cannot stall the resync tick.
+const deadlineStatusWriteTimeout = 5 * time.Second
+
+// persistDeadlineStatusOnce is one attempt of persistEvictedStatus's write, with
+// no back-off: UID-checked, and a nil client is a no-op.
+func (r *runtimedRuntime) persistDeadlineStatusOnce(ctx context.Context, pod *corev1.Pod, st *corev1.PodStatus) error {
+	if r.client == nil {
+		return nil
+	}
+	// A timeout is an ordinary failed attempt: the debt stays and the next tick retries.
+	ctx, cancel := context.WithTimeout(ctx, deadlineStatusWriteTimeout)
+	defer cancel()
+	live, err := r.client.CoreV1().Pods(pod.Namespace).Get(ctx, pod.Name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get pod %s/%s: %w", pod.Namespace, pod.Name, err)
+	}
+	if live.UID != pod.UID {
+		r.log.Warn("active deadline: the apiserver pod was replaced; not writing the failed status",
+			"pod", podKey(pod.Namespace, pod.Name), "uid", string(pod.UID), "live_uid", string(live.UID))
+		return nil
+	}
+	live.Status = *st.DeepCopy()
+	_, err = r.client.CoreV1().Pods(pod.Namespace).UpdateStatus(ctx, live, metav1.UpdateOptions{})
+	return err
+}
+
 // failPastDeadline stops a pod past its active deadline in evictPod's shape and
 // records it Failed, reason DeadlineExceeded, with no DisruptionTarget condition.
-// The terminal mark is set before the stop and rolled back if the stop fails;
+// The terminal mark is set before the stop (by the caller) and rolled back if the stop fails;
 // the pod's address, logs and track stay for the DeletePod that follows, as on an
 // eviction. A parked pod has no runtime pod, so the runtime's not-found answers
 // the stop; its pull schedules are cancelled and its park record cleared, and a
 // create of it still in flight is deleted when it lands (commitParkedCreate).
 //
 // The stop is the pod's own grace, floored, with no preStop hook, through
-// runtimed's DeletePod by pod id (wire 0 stays evictPod's alone).
-func (r *runtimedRuntime) failPastDeadline(ctx context.Context, tracked *corev1.Pod, t *podTrack) error {
+// runtimed's DeletePod by pod id (wire 0 stays evictPod's alone). The caller has
+// taken the terminal mark st (startDeadlineStop); this runs off the tick.
+func (r *runtimedRuntime) failPastDeadline(ctx context.Context, tracked *corev1.Pod, t *podTrack, st *corev1.PodStatus) error {
 	id := string(tracked.UID)
-	prior := r.podWithStatus(ctx, tracked, t)
-	st := failedPodStatus(prior.Status, reasonDeadlineExceeded, msgDeadlineExceeded, metav1.NewTime(r.clk.Now()))
-	if !t.markTerminal(st) {
-		return nil
-	}
 	t.quiesceForEviction()
 	intent := r.recordStopIntent(tracked, "")
 	_, err := r.rt.DeletePod(ctx, &runtimev1.DeletePodRequest{PodId: id, GracePeriodSeconds: floorGrace(graceSeconds(tracked))})
@@ -201,7 +294,14 @@ func (r *runtimedRuntime) failPastDeadline(ctx context.Context, tracked *corev1.
 		"pod", podKey(tracked.Namespace, tracked.Name), "uid", id,
 		"active_deadline_seconds", *tracked.Spec.ActiveDeadlineSeconds)
 	r.recorder.Event(tracked, corev1.EventTypeWarning, reasonDeadlineExceeded, msgDeadlineExceeded)
+	// A pod deleted while its stop ran is the DeletePod's now: it owes the
+	// apiserver no Failed status, and a callback would republish a pod the
+	// kubelet already let go of.
 	t.restartMu.Lock()
+	if t.deleting {
+		t.restartMu.Unlock()
+		return nil
+	}
 	t.unpersisted = st
 	t.restartMu.Unlock()
 	r.persistDeadlineStatus(ctx, tracked, t, true)
