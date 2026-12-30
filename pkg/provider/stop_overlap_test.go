@@ -264,11 +264,11 @@ func assertStopBound(t *testing.T, end time.Time, bound time.Duration, since tim
 	}
 }
 
-// TestCompensatingDeleteGrace: the delete of a guest whose create landed behind a deadline
-// stop is the only stop that reaches it, so it has that stop's capped grace and its bound.
-// Behind a delete or an eviction it has the pod's own grace and no bound. Fails when a pod
-// chooses how long it runs past its deadline because its create was slow, or when the cap
-// reaches another stop.
+// TestCompensatingDeleteGrace: the delete of a guest whose create landed behind a node-side
+// stop, a deadline's or an eviction's, is the only stop that reaches it, so it has a capped
+// grace and a bound. Behind a delete it has the pod's own grace and no bound. Fails when a
+// pod chooses how long it runs past its deadline because its create was slow, or when the
+// cap reaches a delete.
 func TestCompensatingDeleteGrace(t *testing.T) {
 	ctx := context.Background()
 	deadlineStop := func(t *testing.T, x *stopOverlap) {
@@ -295,7 +295,7 @@ func TestCompensatingDeleteGrace(t *testing.T) {
 		{"behind a deadline stop, a larger pod grace is capped", 3600, deadlineStop, 30, 30*time.Second + deadlineStopSlack},
 		{"behind a deadline stop, a smaller pod grace is kept", 7, deadlineStop, 7, 7*time.Second + deadlineStopSlack},
 		{"behind an ordinary delete", 3600, ordinaryDelete, 3600, 0},
-		{"behind an eviction", 3600, eviction, 3600, 0},
+		{"behind an eviction", 3600, eviction, 30, 30*time.Second + deadlineStopSlack},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pod := pullPod("late-create-grace")
@@ -901,11 +901,11 @@ func TestLateCreateLogsWhatItLandedBehind(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name    string
-		arrange func(*podTrack)
+		arrange func(*podTrack) // nil: the delete is on a replacement of the track
 		want    string
 	}{
 		{"a delete", (*podTrack).markDeleting, causePodDeleted},
-		{"a delete on another track", func(*podTrack) {}, causePodDeleted},
+		{"a delete on another track", nil, causePodDeleted},
 		{"a deadline stop in flight", stopped((*podTrack).markStopping, false), causeDeadlineStop},
 		{"a deadline stop that succeeded", stopped((*podTrack).markStopping, true), causeDeadlineStop},
 		{"an eviction in flight", stopped((*podTrack).markEvictionStopping, false), causeEvictionStop},
@@ -917,9 +917,18 @@ func TestLateCreateLogsWhatItLandedBehind(t *testing.T) {
 			logs := &lockedLog{}
 			x.r.log = slog.New(slog.NewTextHandler(logs, nil))
 			tr := &podTrack{pod: x.pod}
-			tc.arrange(tr)
+			id := string(x.pod.UID)
+			if tc.arrange != nil {
+				tc.arrange(tr)
+			} else {
+				live := &podTrack{pod: x.pod}
+				live.markDeleting()
+				x.r.mu.Lock()
+				x.r.track[id] = live
+				x.r.mu.Unlock()
+			}
 
-			x.r.compensateLateCreate(x.pod, tr.lateCreateCause())
+			x.r.compensateLateCreate(x.pod, x.r.createBehindDelete(id, tr))
 			waitRestart(t, "the compensating delete", func() bool { return x.f.deleteCount() == 1 })
 			line := logs.line("create landed behind")
 			if !strings.Contains(line, `cause="`+tc.want+`"`) {

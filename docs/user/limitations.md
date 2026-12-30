@@ -1021,7 +1021,7 @@ process that exits stays exited until a `Deployment`/`Job` controller replaces t
 
 ### `activeDeadlineSeconds` Is Enforced on the Default Runtime, Not on `hostprocess`
 
-A Pod that runs past its `activeDeadlineSeconds` is marked `Failed` with reason `DeadlineExceeded`. The check runs every 10 s, so this can happen up to about 10 s after the deadline. The Pod's IP address stays reserved until you delete the Pod. Its containers get the Pod's `terminationGracePeriodSeconds` to stop, but never less than 2 s and, on a native Pod, never more than 30 s. A `vm` Pod is the exception: its guest counts the Pod's own grace period, so with one longer than 30 s its containers can run for up to about 60 s. Upstream Kubernetes has no such maximum. k3sm sets one because a native Pod's memory limit is not enforced while the stop runs, and the Pod cannot be evicted then. The maximum applies only to this stop: a Pod you delete before its deadline still gets its full grace period. `preStop` hooks do not run.
+A Pod that runs past its `activeDeadlineSeconds` is marked `Failed` with reason `DeadlineExceeded`. The check runs every 10 s, so this can happen up to about 10 s after the deadline. The Pod's IP address stays reserved until you delete the Pod. Its containers get the Pod's `terminationGracePeriodSeconds` to stop, but never less than 2 s and, on a native Pod, never more than 30 s. A `vm` Pod is the exception: its guest counts the Pod's own grace period, so with one longer than 30 s its containers can run for up to about 60 s. Upstream Kubernetes has no such maximum. k3sm sets one because a native Pod's memory limit is not enforced while the stop runs, and the Pod cannot be evicted then. The maximum applies to this stop and to a Pod evicted while it was still being created ([Memory Pressure and Eviction](#memory-pressure-and-eviction)): a Pod you delete before its deadline still gets its full grace period. `preStop` hooks do not run.
 
 The Pod is marked `Failed` once the node's runtime has accepted and finished the stop request. In rare cases a process, or a `vm` Pod's guest, can outlive that. [Stuck or Crash-Looping Pods](troubleshooting.md#stuck-or-crash-looping-pods) says how to find it. While the stop runs, and after a stop that failed or timed out until the retry, the Pod keeps showing its last live status, `Running`. Each stop attempt is bounded by the time its containers get to stop plus 30 s, so by 60 s at most, when the runtime kills what is left, and a failed or timed-out attempt is retried at the next 10 s check. A `vm` Pod's guest counts the Pod's own grace period, so one longer than 30 s can keep the guest running up to that 60 s bound, where it is cut off. With `--runtime hostprocess` the deadline is not enforced and the Pod keeps running, so delete it yourself or use the default runtime.
 
@@ -1148,7 +1148,10 @@ always agree.
   the status, with its phase, reason and condition, is reported once the node's runtime has accepted
   and finished the kill. In rare cases a process, or a `vm` Pod's guest, can outlive that.
   [Stuck or Crash-Looping Pods](troubleshooting.md#stuck-or-crash-looping-pods) says how to find it.
-  Its containers are killed at once, with no `preStop` hook, and exit 137. The Pod object stays until
+  Its containers are killed at once, with no `preStop` hook, and exit 137. The exception is a Pod
+  evicted while it was still being created: containers that start after the eviction are stopped as
+  soon as the create finishes, with the Pod's `terminationGracePeriodSeconds` but never more than
+  30 s on a native Pod, or about 60 s for a `vm` Pod's guest. The Pod object stays until
   it is deleted, so its controller replaces it as it would on a kubelet, and this node never starts
   it again.
 - **Two differences from the kubelet.** Eviction sends SIGKILL at once, with no SIGTERM grace

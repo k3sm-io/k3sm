@@ -174,9 +174,19 @@ func (s *FileStore) checkRoot(root *os.Root, named fs.FileInfo) error {
 		return errors.New("changed while it was opened")
 	}
 	if err := s.checkOwned(opened, dirMode); err != nil {
-		return &dirRefusal{err: err}
+		refused := &dirRefusal{err: err}
+		if st, ok := opened.Sys().(*syscall.Stat_t); ok && st != nil {
+			refused.owner, refused.foreign = st.Uid, s.foreignOwner(st.Uid)
+		}
+		return refused
 	}
 	return nil
+}
+
+// foreignOwner reports whether uid is neither the floor owner's (root in
+// production) nor the service user's: the owner of nothing k3sm made.
+func (s *FileStore) foreignOwner(uid uint32) bool {
+	return int64(uid) != int64(s.floorUID) && uid != s.uid
 }
 
 // mkdirOwned creates the directory at path at dirMode, handed to the service
@@ -732,6 +742,19 @@ func StoreDirNotDir(err error) bool {
 	return StoreDirRefused(err) && errors.As(err, &refused) && refused.notDir
 }
 
+// StoreDirForeign reports whether err is a refusal (StoreDirRefused) of a
+// directory whose owner is neither root (the floor owner) nor the service
+// user, and that owner. Nothing in such a directory has been checked, so it
+// is to be inspected and moved aside, never handed to the service user, as one
+// the server cannot open is (DeniedForeign).
+func StoreDirForeign(err error) (uint32, bool) {
+	var refused *dirRefusal
+	if !StoreDirRefused(err) || !errors.As(err, &refused) || !refused.foreign {
+		return 0, false
+	}
+	return refused.owner, true
+}
+
 // StoreDirDenied reports whether err, from EnsureDir or CheckDir, is a store
 // directory the caller cannot open (EACCES). One such pass may be the race with a
 // root put (StoreDirRace); the same error pass after pass is a directory
@@ -761,6 +784,10 @@ type dirRefusal struct {
 	err error
 	// notDir is set when what is there is not a directory (StoreDirNotDir).
 	notDir bool
+	// foreign is set when the directory's owner, owner, is neither the
+	// floor owner nor the service user (StoreDirForeign).
+	foreign bool
+	owner   uint32
 }
 
 func (e *dirRefusal) Error() string { return e.err.Error() }

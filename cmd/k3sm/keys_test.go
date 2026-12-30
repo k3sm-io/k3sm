@@ -991,6 +991,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			"sudo test -d /var/lib/k3sm/pre-restore.d/keystore || exit 1",
 			"sudo test ! -L /var/lib/k3sm/server/keystore || exit 1",
 			"sudo test -d /var/lib/k3sm/server/keystore || exit 1",
+			"sudo mkdir -p /var/lib/k3sm/pre-restore.d/undo || exit 1",
 			"sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1",
 			"sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1",
 			"sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
@@ -1095,8 +1096,9 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		// partial copy before the rmdir, so a ditto that failed part way does
 		// not keep the floor from going back, and the text says to run it.
 		// Before either rm it refuses a server/keystore beside a staged copy,
-		// which only a merge or an undo leaves. An undo with every move done
-		// looks like a stopped restore, so the text rules that out.
+		// which only a merge or an undo leaves, and any undo by its mark: with
+		// every move done, one looks like a stopped restore otherwise
+		// (TestRestoreWayBackRefusesAFinishedUndo runs them).
 		if !strings.Contains(doc, "Use them only for a restore that stopped before its merge, never for an undo") {
 			t.Error("docs/user/keys.md does not say the restore's way back is not for an undo")
 		}
@@ -1110,6 +1112,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 			"restore": {"sudo rmdir /var/lib/k3sm/pre-restore.d", []string{
 				`! pgrep -u _k3sm || exit 1`,
 				`sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/pre-restore.d/undo || exit 1`,
 				`{ sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore; } || { sudo test ! -e /var/lib/k3sm/pre-restore.d/restored && sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore; } || exit 1`,
 				`sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1`,
 				`sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1`,

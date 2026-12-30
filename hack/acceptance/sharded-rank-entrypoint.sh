@@ -14,7 +14,7 @@
 #   status.exit     main() raising SystemExit(4) makes the process exit 4
 #   status.clean    main() returning None makes the process exit 0
 #   runshape        with --served-model-name, the changed run is refused at
-#                   start (exit 2, naming ENGINE_RUN_SHA256), and main() never runs
+#                   start (exit 1, naming ENGINE_RUN_SHA256), and main() never runs
 # Then py_compile over the module and the module's own selftest driver, which
 # needs no staged tree for its entrypoint rung.
 #
@@ -144,7 +144,7 @@ rank() {
 rank return 3 "status.return  an engine main() returning 3 exits 3"
 rank exit 4 "status.exit  an engine main() raising SystemExit(4) exits 4"
 rank clean 0 "status.clean  an engine main() returning None exits 0"
-rank return 2 "runshape  a changed run is refused at start" --served-model-name org/m
+rank return 1 "runshape  a changed run is refused at start" --served-model-name org/m
 if grep -q "ENGINE_RUN_SHA256" "$WORK/err" && grep -q "re-derive" "$WORK/err"; then
 	echo "ok runshape.message  the refusal names ENGINE_RUN_SHA256 and the re-derive step"
 else

@@ -96,6 +96,12 @@ func rootFileFlagRepair(err error, dataRoot, name string) string {
 	if !errors.As(err, &f) || dataRoot == "" {
 		return ""
 	}
-	p := filepath.Join(dataRoot, name)
-	return "sudo chflags 0 '" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+	return "sudo chflags 0 " + shellQuote(filepath.Join(dataRoot, name))
+}
+
+// shellQuote is p as one word for a POSIX shell: single-quoted, each single
+// quote in it closed, escaped and reopened, so a repair command a refusal
+// names acts on that one path.
+func shellQuote(p string) string {
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }
