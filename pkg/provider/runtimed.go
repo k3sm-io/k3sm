@@ -2274,8 +2274,10 @@ func (r *runtimedRuntime) buildBox(ctx context.Context, pod *corev1.Pod, podIP s
 	// pod's resolver (toPodBox).
 	box, err := toPodBox(pod, podIP, r.nodeIP, r.podRoot(string(pod.UID)), r.dyldShim, r.clusterRegistry, dnsCfg, r.resolverVIP, r.log)
 	if err != nil {
-		// The translation reads the pod and touches nothing of the node, so what it
-		// refuses is the pod's own spec. An error it gains that is not needs its own mark.
+		// This marks every toPodBox error as the owner's to read. toPodBox may return only
+		// a refusal of the pod's own spec: its annotations, RuntimeClass, hostname, DNS
+		// config and volumes. A new error there must be the owner's own spec text too, and
+		// never wrap an OS error (TestToPodBoxErrorsAreTheOwnersSpec).
 		return nil, &publicError{err}
 	}
 	if err := r.authorizeHostShares(pod, box); err != nil {

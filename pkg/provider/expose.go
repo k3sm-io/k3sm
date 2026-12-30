@@ -32,6 +32,7 @@ import (
 	runtimev1 "k3sm.io/apis/runtime/v1"
 	"k3sm.io/k3sm/internal/hostacl"
 	"k3sm.io/runtimed/pkg/hostshare"
+	"k3sm.io/runtimed/pkg/image"
 )
 
 // ExposeDriver is the CSI driver name k3sm reserves for an exposure volume:
@@ -55,9 +56,13 @@ const (
 	// the CreatePod RPC.
 	reasonFailedExposure = "FailedExposure"
 	// reasonExposureGranted is recorded once at create for each admitted
-	// exposure volume, naming the account, the access and the host path.
+	// exposure volume, naming the account, the access and, under the default
+	// data root, the host path.
 	reasonExposureGranted = "ExposureGranted"
 )
+
+// maxLoggedLookupError bounds, in bytes, the account-lookup error the node logs.
+const maxLoggedLookupError = 256
 
 // exposeUserName is a plain account name, the form hostshare accepts in a
 // grant.
@@ -152,6 +157,10 @@ func (r *runtimedRuntime) authorizeExposures(box *runtimev1.PodBox) error {
 		}
 		uid, err := lookup(x.GetUser())
 		if err != nil {
+			// The refusal reads as a missing grant, so only this line tells an
+			// unknown account from a directory service that failed.
+			r.log.Warn("exposure refused: its host account could not be resolved", "namespace", box.GetNamespace(), "name", box.GetName(),
+				"volume", v.GetName(), "account", x.GetUser(), "err", truncateText(err.Error(), maxLoggedLookupError))
 			return exposeRefusal(v.GetName(), noExposureGrant(box, v))
 		}
 		x.Uid = uid
@@ -199,7 +208,10 @@ func noExposureGrant(box *runtimev1.PodBox, v *runtimev1.Volume) error {
 }
 
 // recordExposureGrants records one Normal Event per exposure volume of box.
-// buildBox has already admitted every one of them.
+// buildBox has already admitted every one of them. The pod's owner reads the
+// Event, so it leaves out the account's uid, and it names the directory only
+// under the default data root, which is public; any other root is the node
+// admin's choice. The node's log has the whole grant.
 func (r *runtimedRuntime) recordExposureGrants(pod *corev1.Pod, box *runtimev1.PodBox) {
 	if r.recorder == nil || !boxHasExposure(box) {
 		return
@@ -218,8 +230,14 @@ func (r *runtimedRuntime) recordExposureGrants(pod *corev1.Pod, box *runtimev1.P
 		if x.GetReadWrite() {
 			access = "read-write"
 		}
+		r.log.Info("exposure granted", "namespace", pod.Namespace, "name", pod.Name, "volume", v.GetName(),
+			"account", x.GetUser(), "uid", x.GetUid(), "access", access, "dir", dir)
+		where := "a directory the node administrator granted"
+		if r.exposeRoot == image.DefaultRoot {
+			where = dir
+		}
 		r.recorder.Eventf(pod, corev1.EventTypeNormal, reasonExposureGranted,
-			"volume %q: exposed to host account %s (uid %d), %s, at %s", v.GetName(), x.GetUser(), x.GetUid(), access, dir)
+			"volume %q: exposed to host account %s, %s, at %s", v.GetName(), x.GetUser(), access, where)
 	}
 }
 

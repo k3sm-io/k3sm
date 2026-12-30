@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,9 +36,11 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/record"
 
+	netv1 "k3sm.io/apis/net/v1"
 	netv1alpha1 "k3sm.io/apis/net/v1alpha1"
 	runtimev1 "k3sm.io/apis/runtime/v1"
 	"k3sm.io/k3sm/pkg/provider/podlogs"
+	"k3sm.io/k3sm/pkg/runtimeclass"
 	"k3sm.io/runtimed/pkg/hostshare"
 	"k3sm.io/runtimed/pkg/mount"
 )
@@ -439,6 +442,67 @@ func TestOwnSpecErrorsStayPublished(t *testing.T) {
 			err := r.CreatePod(context.Background(), pod)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("CreatePod = %v, want an error that contains %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestToPodBoxErrorsAreTheOwnersSpec: buildBox publishes every toPodBox error as it is, so
+// none may come from the node. Each row is a spec shape toPodBox refuses; it fails when the
+// refusal wraps an *os.PathError or a syscall.Errno.
+func TestToPodBoxErrorsAreTheOwnersSpec(t *testing.T) {
+	t.Parallel()
+	annotated := func(key, value string) *corev1.Pod {
+		pod := pullPod("spec")
+		pod.Annotations = map[string]string{key: value}
+		return pod
+	}
+	onVM := func(pod *corev1.Pod) *corev1.Pod {
+		pod.Spec.RuntimeClassName = ptrTo(runtimeclass.Name)
+		return pod
+	}
+	mounting := func(src corev1.VolumeSource) *corev1.Pod {
+		return volumePod("spec", corev1.Volume{Name: "v0", VolumeSource: src}, true)
+	}
+	unknownClass := pullPod("spec")
+	unknownClass.Spec.RuntimeClassName = ptrTo("no-such-class")
+	badHostname := onVM(pullPod("spec"))
+	badHostname.Spec.HostnameOverride = ptrTo("Bad_Host")
+	noNameserver := pullPod("spec")
+	noNameserver.Spec.DNSPolicy = corev1.DNSNone
+
+	for _, tc := range []struct {
+		name string
+		pod  *corev1.Pod
+	}{
+		{"rlimit that is no number", annotated(rlimitAnnotationPrefix+"nofile", "banana")},
+		{"rlimit soft above hard", annotated(rlimitAnnotationPrefix+"nofile", "4096:1024")},
+		{"rlimit out of range", annotated(rlimitAnnotationPrefix+"fsize", "9223372036854775808")},
+		{"malformed image platform", annotated(runtimev1.AnnotationImagePlatform, "linux")},
+		{"unknown RuntimeClass", unknownClass},
+		{"invalid vm hostname", badHostname},
+		{"dnsPolicy None without a config", noNameserver},
+		{"unmodeled volume", mounting(corev1.VolumeSource{NFS: &corev1.NFSVolumeSource{Server: "nfs.example", Path: "/export"}})},
+		{"volume with no source", mounting(corev1.VolumeSource{})},
+		{"hostPath on a vm pod", onVM(mounting(corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/srv/code"}}))},
+		{"image volume off the cluster registry", mounting(corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: "ghcr.io/acme/qwen3:v1"}})},
+		{"image volume that does not parse", mounting(corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: testClusterRegistry + "/Models/UPPER:v1"}})},
+		{"exposure without a user", exposePod("default", "spec", exposeVolume("v0", func(c *corev1.CSIVolumeSource) { delete(c.VolumeAttributes, "user") }), true)},
+		{"exposure with a bad access", exposePod("default", "spec", exposeVolume("v0", func(c *corev1.CSIVolumeSource) { c.VolumeAttributes["access"] = "write" }), true)},
+		{"exposure on a vm pod", onVM(exposePod("default", "spec", exposeVolume("v0", nil), true))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := toPodBox(tc.pod, "10.42.0.5", "192.168.1.10", t.TempDir(), "", testClusterRegistry, netv1.DNSConfig{}, "", nil)
+			if err == nil {
+				t.Fatal("toPodBox = nil error, want the spec refused")
+			}
+			var (
+				pathErr *os.PathError
+				errno   syscall.Errno
+			)
+			if errors.As(err, &pathErr) || errors.As(err, &errno) {
+				t.Errorf("toPodBox = %v, which wraps an OS error and would be published", err)
 			}
 		})
 	}
