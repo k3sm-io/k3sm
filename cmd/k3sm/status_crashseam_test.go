@@ -16,16 +16,43 @@ limitations under the License.
 
 package main
 
-import "testing"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"k3sm.io/k3sm/internal/boundedread"
+	"k3sm.io/k3sm/pkg/executor"
+	"k3sm.io/k3sm/pkg/status"
+)
 
 // TestStatusCollectorsWireTheCrashRecordReader pins that every production
-// status collector sets the crash record seam: a nil seam silently skips the
-// crash-loop read, so a constructor that forgot it would lose detection.
+// status collector reads the crash record through the bounded, no-follow reader:
+// a nil seam silently skips the crash-loop read, and a reader that followed the
+// planted link would return the valid record behind it.
 func TestStatusCollectorsWireTheCrashRecordReader(t *testing.T) {
-	if newStatusCollector().ReadCrashRecord == nil {
-		t.Error("newStatusCollector: ReadCrashRecord is nil")
+	target := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := executor.WriteCrashRecord(target, executor.CrashRecord{}); err != nil {
+		t.Fatal(err)
 	}
-	if newDaemonsCollector().ReadCrashRecord == nil {
-		t.Error("newDaemonsCollector: ReadCrashRecord is nil")
+	link := executor.CrashLoopPath(t.TempDir())
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]status.Collector{
+		"newStatusCollector":  newStatusCollector(),
+		"newDaemonsCollector": newDaemonsCollector(),
+	} {
+		if c.ReadCrashRecord == nil {
+			t.Errorf("%s: ReadCrashRecord is nil", name)
+			continue
+		}
+		if _, err := c.ReadCrashRecord(target); err != nil {
+			t.Errorf("%s: reading a real record: %v", name, err)
+		}
+		if _, err := c.ReadCrashRecord(link); !errors.Is(err, boundedread.ErrRefused) {
+			t.Errorf("%s: reading a linked record: %v, want boundedread.ErrRefused", name, err)
+		}
 	}
 }
