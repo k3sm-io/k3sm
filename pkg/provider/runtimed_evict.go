@@ -125,7 +125,7 @@ func (r *runtimedRuntime) awaitNodeStop(ctx context.Context, pod *corev1.Pod, t 
 	r.mu.Lock()
 	grace := max(graceSeconds(t.pod), graceSeconds(pod))
 	r.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(floorGrace(grace))*time.Second+deadlineStopSlack)
+	ctx, cancel := context.WithTimeout(ctx, graceDuration(floorGrace(grace))+deadlineStopSlack)
 	defer cancel()
 	for {
 		t.restartMu.Lock()

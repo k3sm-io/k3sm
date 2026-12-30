@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -446,4 +447,32 @@ func TestOrphanReaperSkipsAPodTheNodeIsStopping(t *testing.T) {
 	waitDeadlineStops(x.r)
 	x.r.reapOrphan(context.Background(), x.pod, tr)
 	x.assertHolds(t, false, "after the next tick's reap")
+}
+
+// TestGraceDurationDoesNotWrap: a grace too long for a time.Duration is clamped, with room
+// for the slack a stop's bound adds, and every shorter one is exact.
+func TestGraceDurationDoesNotWrap(t *testing.T) {
+	const firstToWrap = int64(math.MaxInt64/time.Second) + 1
+	clamped := time.Duration(maxGraceSeconds) * time.Second
+	for _, tc := range []struct {
+		name    string
+		seconds int64
+		want    time.Duration
+	}{
+		{"the default", defaultGraceSeconds, 30 * time.Second},
+		{"the longest exact grace", maxGraceSeconds, clamped},
+		{"one second longer", maxGraceSeconds + 1, clamped},
+		{"the first grace that would wrap", firstToWrap, clamped},
+		{"the largest the API accepts", math.MaxInt64, clamped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := graceDuration(tc.seconds)
+			if got != tc.want {
+				t.Errorf("graceDuration(%d) = %v, want %v", tc.seconds, got, tc.want)
+			}
+			if got+deadlineStopSlack < got {
+				t.Errorf("graceDuration(%d) plus the slack wraps", tc.seconds)
+			}
+		})
+	}
 }

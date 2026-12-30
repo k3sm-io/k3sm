@@ -163,7 +163,7 @@ func (r *runtimedRuntime) startDeadlineStop(ctx context.Context, tracked *corev1
 		defer r.deadlineStops.Done()
 		lifeCtx, cancelLife := r.lifetimeContext(ctx)
 		defer cancelLife()
-		bound := time.Duration(deadlineStopGrace(tracked))*time.Second + deadlineStopSlack
+		bound := graceDuration(deadlineStopGrace(tracked)) + deadlineStopSlack
 		stopCtx, cancel := context.WithTimeout(lifeCtx, bound)
 		defer cancel()
 		err := r.failPastDeadline(stopCtx, tracked, t, st)

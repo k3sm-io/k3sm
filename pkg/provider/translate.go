@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -973,6 +974,17 @@ func floorGrace(g int64) int64 {
 		return minimumGracePeriodSeconds
 	}
 	return g
+}
+
+// maxGraceSeconds is the longest grace graceDuration converts. It stays an hour under the
+// largest time.Duration, about 292 years, so a caller can add its own slack.
+const maxGraceSeconds = int64((math.MaxInt64 - time.Hour) / time.Second)
+
+// graceDuration is a grace in seconds as a time.Duration, clamped to maxGraceSeconds. The
+// apiserver bounds terminationGracePeriodSeconds only by its int64, and a larger value
+// would wrap to a negative duration, a bound already passed.
+func graceDuration(seconds int64) time.Duration {
+	return time.Duration(min(seconds, maxGraceSeconds)) * time.Second
 }
 
 // toRuntimeContainers maps corev1 containers to runtime containers (argv =
