@@ -651,19 +651,22 @@ the server keeps its user scope off. The way back is to undo, from the last, eac
 ran. Each line below undoes one step, in reverse order: start at the line for the last step
 that succeeded, and skip the lines for the steps that never ran. The two checks come first.
 The `rm -f` removes the floor `install` put in place, the `rm -rf` the copy `ditto` made, and
-the `mv -n` lines put back what moved without replacing anything:
+the `mv -n` lines put back what moved. Each first checks that nothing, a link included, is where it
+moves to: `mv` would move the copy into a directory there, or into the one a link names, and `-n`
+does not stop that. The `pgrep` line checks that nothing runs as the service user, which could put
+something there between the check and the move:
 
 ```
+! pgrep -u _k3sm || exit 1
 sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
-sudo test ! -e /var/lib/k3sm/server/keystore || exit 1
 sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1
 sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1
-sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1
+sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1
 sudo rmdir /var/lib/k3sm/pre-restore.d || exit 1
-sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1
+sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm/keystore-floor.json && sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1
 ```
 
-If the line that failed is the `mv` of `server/keystore`, skip the second check too, since
+If the line that failed is the `mv` of `server/keystore`, skip the line that moves it back, since
 `server/keystore` is still in place.
 
 Before you start the server, carry over every deletion recorded since the backup. The floor you
@@ -882,18 +885,21 @@ sudo rm -rf /var/lib/k3sm/pre-restore.d
 
 If an `mv` line fails, the keystore stays mid-restore at every step, as above, so it changes
 nothing until you finish or go back. The way back is the same moves in reverse, each with
-`-n`. Start at the line that undoes the last `mv` that succeeded, and run every line after it:
+`-n` and, as in the restore's way back, only where nothing is at the name it moves to. Run the
+`pgrep` line first, whatever failed. Then start at the line that undoes the last `mv` that
+succeeded, and run every line after it:
 
 ```
-sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1
-sudo mv -n /var/lib/k3sm/pre-restore.d/restored /var/lib/k3sm/pre-restore.d/keystore || exit 1
-sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json.undo || exit 1
-sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
-sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json || exit 1
+! pgrep -u _k3sm || exit 1
+sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1
+sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore && sudo test ! -L /var/lib/k3sm/pre-restore.d/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/restored /var/lib/k3sm/pre-restore.d/keystore || exit 1
+sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo && sudo test ! -L /var/lib/k3sm/keystore-floor.json.undo && sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json.undo || exit 1
+sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore && sudo test ! -L /var/lib/k3sm/keystore-floor.json.pre-restore && sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1
+sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm/keystore-floor.json && sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json || exit 1
 ```
 
-If you used `keystore-floor.json.merged-<time>` in the second floor `mv`, use it in the fourth
-line here as well.
+If you used `keystore-floor.json.merged-<time>` in the second floor `mv`, use it here too, in place
+of `keystore-floor.json.pre-restore` everywhere in the line that moves `keystore-floor.json`.
 
 Read the `--dry-run` report before you run the merge. A `buried live` line names an entry that
 the restored floor records as deleted, and says which kind it is. `retired by the restore` is a

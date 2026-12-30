@@ -1056,6 +1056,36 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		if mvs != 5 {
 			t.Errorf("the undo recipe has %d mv lines, want 5", mvs)
 		}
+		// The ways back, line by line. Each starts with the check that nothing
+		// runs as the service user, and each mv only runs once nothing, a
+		// link included, is at its destination: mv moves into a directory
+		// there, or the one a link names, with -n too.
+		for name, back := range map[string]struct {
+			holds string
+			want  []string
+		}{
+			"restore": {"sudo rmdir /var/lib/k3sm/pre-restore.d", []string{
+				`! pgrep -u _k3sm || exit 1`,
+				`sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1`,
+				`sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1`,
+				`sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1`,
+				`sudo rmdir /var/lib/k3sm/pre-restore.d || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm/keystore-floor.json && sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json || exit 1`,
+			}},
+			"undo": {"sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore && ", []string{
+				`! pgrep -u _k3sm || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore && sudo test ! -L /var/lib/k3sm/pre-restore.d/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/restored /var/lib/k3sm/pre-restore.d/keystore || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo && sudo test ! -L /var/lib/k3sm/keystore-floor.json.undo && sudo mv -n /var/lib/k3sm/keystore-floor.json.pre-restore /var/lib/k3sm/keystore-floor.json.undo || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore && sudo test ! -L /var/lib/k3sm/keystore-floor.json.pre-restore && sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1`,
+				`sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm/keystore-floor.json && sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json || exit 1`,
+			}},
+		} {
+			if got := blockWith(t, blocks, back.holds); !slices.Equal(got, back.want) {
+				t.Errorf("the %s's way back is %q, want %q", name, got, back.want)
+			}
+		}
 		// pre-restore.d holds the only copy of a keystore until the merge
 		// is done, so each block that deletes it first checks that none is
 		// pending, and holds nothing else before the rm.
