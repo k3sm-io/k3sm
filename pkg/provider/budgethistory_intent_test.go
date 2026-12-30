@@ -194,7 +194,7 @@ func TestStopPathsRecordIntents(t *testing.T) {
 			_ = r.stopContainerReason(ctx, string(pod.UID), "c0", reasonFailedPostStartHook)
 		}},
 		{"compensating delete", "", func(r *runtimedRuntime, pod *corev1.Pod) {
-			r.runCompensatingDelete(pod, string(pod.UID))
+			r.runCompensatingDelete(pod, string(pod.UID), causePodDeleted)
 		}},
 		{"pod delete", "", func(r *runtimedRuntime, pod *corev1.Pod) {
 			if err := r.DeletePod(ctx, pod); err != nil {

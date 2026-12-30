@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -30,6 +31,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -463,6 +466,13 @@ type evictionHarness struct {
 func newEvictionHarness(t *testing.T) *evictionHarness {
 	t.Helper()
 	r, f, _ := newRestartFake(t)
+	return newEvictionHarnessOn(t, r, f)
+}
+
+// newEvictionHarnessOn wires the harness onto r, whose runtime is f or a
+// wrapper of f.
+func newEvictionHarnessOn(t *testing.T, r *runtimedRuntime, f *fakeRuntimeServer) *evictionHarness {
+	t.Helper()
 	f.strict = t
 	h := &evictionHarness{t: t, r: r, f: f, cs: fake.NewClientset(), rec: record.NewFakeRecorder(200), sm: &staticMonitor{s: compressorAt(10)}}
 	h.now = time.Unix(100000, 0)
@@ -929,4 +939,414 @@ func TestEvictionKillsVictimAndSetsEvictedReason(t *testing.T) {
 			t.Errorf("DeletePod ids = %v, want only the tracked pod", got)
 		}
 	})
+}
+
+// TestEvictionStopFailureNeverPublishesFailedThenRunning pins the eviction's
+// two-stage mark: a victim reads Failed/Evicted only once its runtime stop has
+// succeeded. While a stop that will fail is held inside the runtime, no status
+// surface says Failed, the pod is no eviction candidate and nothing is counted;
+// once it fails the pod reads as it did before, and the next cycle's stop, which
+// succeeds, publishes Failed/Evicted and is counted once. No reader ever sees
+// Failed and then Running.
+func TestEvictionStopFailureNeverPublishesFailedThenRunning(t *testing.T) {
+	ctx := context.Background()
+	r, f, _ := newRestartFake(t)
+	hs := newFirstStopHeldRuntime(f)
+	r.rt = hs
+	h := newEvictionHarnessOn(t, r, f)
+	h.add(evPod("hog", nil, "", ""), "2Gi")
+	h.f.pushDeleteErr(status.Error(codes.Unavailable, "runtime unavailable"))
+	t.Cleanup(hs.release)
+
+	// reads is every phase a reader saw, in order; read appends the direct
+	// reads and the watch callback's publications since the last call (those
+	// of the create itself are skipped).
+	var reads []string
+	h.cbMu.Lock()
+	seenCB := len(h.cbPods)
+	h.cbMu.Unlock()
+	read := func(where string) {
+		t.Helper()
+		st, err := h.r.GetPodStatus(ctx, "default", "hog")
+		if err != nil {
+			t.Fatalf("%s: GetPodStatus: %v", where, err)
+		}
+		reads = append(reads, where+" GetPodStatus "+string(st.Phase)+"/"+st.Reason)
+		pods, err := h.r.GetPods(ctx)
+		if err != nil || len(pods) != 1 {
+			t.Fatalf("%s: GetPods = %d pods, %v", where, len(pods), err)
+		}
+		reads = append(reads, where+" GetPods "+string(pods[0].Status.Phase)+"/"+pods[0].Status.Reason)
+		h.cbMu.Lock()
+		for _, p := range h.cbPods[seenCB:] {
+			if p.Name == "hog" {
+				reads = append(reads, where+" watch "+string(p.Status.Phase)+"/"+p.Status.Reason)
+			}
+		}
+		seenCB = len(h.cbPods)
+		h.cbMu.Unlock()
+	}
+	failedRead := func(r string) bool { return strings.Contains(r, " "+string(corev1.PodFailed)+"/") }
+
+	cycled := make(chan struct{})
+	go func() {
+		defer close(cycled)
+		h.step(compressorAt(85))
+	}()
+	// Wait for the eviction stop to reach the runtime; go test's timeout is the guard.
+	<-hs.entered
+	read("while the failing stop is held")
+	for _, c := range h.r.evictionCandidates(ctx) {
+		if c.pod.Name == "hog" {
+			t.Error("a pod whose eviction stop is in flight is an eviction candidate")
+		}
+	}
+	if n := evictionsTotal(h.m, signalCompressor); n != 0 {
+		t.Errorf("evictions_total while the stop is in flight = %d, want 0", n)
+	}
+	hs.release()
+	// The cycle returns once its stop has; go test's timeout is the guard.
+	<-cycled
+	read("after the stop failed")
+	if n := evictionsTotal(h.m, signalCompressor); n != 0 || len(h.m.evictedAt) != 0 {
+		t.Errorf("a failed eviction was counted: evictions_total=%d cascade entries=%d", n, len(h.m.evictedAt))
+	}
+	if live, _ := h.cs.CoreV1().Pods("default").Get(ctx, "hog", metav1.GetOptions{}); live.Status.Phase == corev1.PodFailed {
+		t.Error("a failed eviction was persisted to the apiserver")
+	}
+	for _, r := range reads {
+		if failedRead(r) {
+			t.Errorf("read Failed before any stop succeeded: %q (all reads: %q)", r, reads)
+		}
+	}
+
+	// The next cycle retries; the stop succeeds and the eviction is published.
+	h.step(compressorAt(85))
+	if got := h.deleteIDs(); !slices.Equal(got, []string{"uid-hog", "uid-hog"}) {
+		t.Fatalf("retry: DeletePod ids = %v, want the failed stop then the retry", got)
+	}
+	read("after the retry")
+	if n := evictionsTotal(h.m, signalCompressor); n != 1 || len(h.m.evictedAt) != 1 {
+		t.Errorf("after the successful retry: evictions_total=%d cascade entries=%d, want 1/1", n, len(h.m.evictedAt))
+	}
+	st, err := h.r.GetPodStatus(ctx, "default", "hog")
+	if err != nil {
+		t.Fatalf("GetPodStatus after the retry: %v", err)
+	}
+	assertEvictedTuple(t, "GetPodStatus after the retry", *st, "The node was low on resource: memory.")
+	failed := false
+	for _, r := range reads {
+		if failedRead(r) {
+			failed = true
+		} else if failed {
+			t.Errorf("read %q after an earlier Failed read: a kubelet never moves Failed back (all reads: %q)", r, reads)
+		}
+	}
+	if !failed {
+		t.Errorf("no reader ever saw the eviction after the retry succeeded: %q", reads)
+	}
+}
+
+// TestFailedEvictionStopOfAForgottenPodKeepsTheLiveStatus pins the eviction's
+// side of the stop's live-status snapshot: runtimed forgets a pod as its
+// DeletePod begins, so a victim whose eviction stop then fails reads NotFound
+// from the runtime. After the failure every surface (GetPodStatus, GetPods)
+// still reads the pod's last live status, Running with no container Waiting,
+// never the synthesized creating status, and nothing reads Failed.
+func TestFailedEvictionStopOfAForgottenPodKeepsTheLiveStatus(t *testing.T) {
+	ctx := context.Background()
+	r, f, _ := newRestartFake(t)
+	hs := newFirstStopHeldRuntime(f)
+	r.rt = hs
+	h := newEvictionHarnessOn(t, r, f)
+	h.add(evPod("hog", nil, "", ""), "2Gi")
+	h.f.pushDeleteErr(status.Error(codes.Unavailable, "runtime unavailable"))
+	t.Cleanup(hs.release)
+
+	st, err := h.r.GetPodStatus(ctx, "default", "hog")
+	if err != nil {
+		t.Fatalf("GetPodStatus before the eviction: %v", err)
+	}
+	assertRunningNotWaiting(t, "GetPodStatus before the eviction", *st)
+
+	cycled := make(chan struct{})
+	go func() {
+		defer close(cycled)
+		h.step(compressorAt(85))
+	}()
+	// Wait for the eviction stop to reach the runtime; go test's timeout is the guard.
+	<-hs.entered
+	// The runtime forgets the pod while its stop is in flight; the stop then
+	// fails.
+	h.f.mu.Lock()
+	delete(h.f.created, "uid-hog")
+	h.f.mu.Unlock()
+	hs.release()
+	// The cycle returns once its stop has; go test's timeout is the guard.
+	<-cycled
+	tr := h.r.trackByID("uid-hog")
+	if tr == nil {
+		t.Fatal("pod not tracked after the failed eviction")
+	}
+	if tr.isStopping() {
+		t.Fatal("the pod is still stopping after its eviction stop failed: the fence was not released")
+	}
+	if n := evictionsTotal(h.m, signalCompressor); n != 0 {
+		t.Errorf("a failed eviction was counted: evictions_total=%d", n)
+	}
+
+	// Two reads of each surface: a read the runtime answers NotFound must not
+	// drop the snapshot for the next one.
+	for i := range 2 {
+		st, err := h.r.GetPodStatus(ctx, "default", "hog")
+		if err != nil {
+			t.Fatalf("GetPodStatus %d after the failed stop: %v", i, err)
+		}
+		assertRunningNotWaiting(t, "GetPodStatus after the failed eviction stop", *st)
+		pods, err := h.r.GetPods(ctx)
+		if err != nil || len(pods) != 1 {
+			t.Fatalf("GetPods %d after the failed stop = %d pods, %v", i, len(pods), err)
+		}
+		assertRunningNotWaiting(t, "GetPods after the failed eviction stop", pods[0].Status)
+	}
+}
+
+// heldReadAndStopRuntime is a heldReadRuntime whose stops go to stop, which holds the
+// first of them.
+type heldReadAndStopRuntime struct {
+	*heldReadRuntime
+	stop *firstStopHeldRuntime
+}
+
+func (h *heldReadAndStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
+	return h.stop.DeletePod(ctx, req)
+}
+
+// TestReadIssuedBeforeAFailedEvictionStopKeepsTheLiveStatus pins the stop
+// epoch on the eviction's side: a runtime read issued before an eviction stop
+// began, which the runtime answers with the pod still known but which completes
+// only after the stop failed (and the runtime forgot the pod), does not drop the
+// failed stop's live status, so the next read, which the runtime answers
+// NotFound, still reports the pod Running and not as being created.
+func TestReadIssuedBeforeAFailedEvictionStopKeepsTheLiveStatus(t *testing.T) {
+	readers := []struct {
+		name string
+		read func(ctx context.Context, r *runtimedRuntime) (corev1.PodStatus, error)
+	}{
+		{"GetPodStatus", func(ctx context.Context, r *runtimedRuntime) (corev1.PodStatus, error) {
+			st, err := r.GetPodStatus(ctx, "default", "hog")
+			if err != nil {
+				return corev1.PodStatus{}, err
+			}
+			return *st, nil
+		}},
+		{"GetPods", func(ctx context.Context, r *runtimedRuntime) (corev1.PodStatus, error) {
+			pods, err := r.GetPods(ctx)
+			if err != nil {
+				return corev1.PodStatus{}, err
+			}
+			for _, p := range pods {
+				if p.Name == "hog" {
+					return p.Status, nil
+				}
+			}
+			return corev1.PodStatus{}, fmt.Errorf("pod hog not listed")
+		}},
+	}
+	for _, reader := range readers {
+		t.Run(reader.name, func(t *testing.T) {
+			ctx := context.Background()
+			r, f, _ := newRestartFake(t)
+			hr := &heldReadRuntime{
+				forgettingStopRuntime: &forgettingStopRuntime{fakeRuntimeServer: f},
+				entered:               make(chan struct{}),
+				release:               make(chan struct{}),
+			}
+			hs := newFirstStopHeldRuntime(f)
+			r.rt = &heldReadAndStopRuntime{heldReadRuntime: hr, stop: hs}
+			h := newEvictionHarnessOn(t, r, f)
+			h.add(evPod("hog", nil, "", ""), "2Gi")
+			f.pushDeleteErr(status.Error(codes.Unavailable, "runtime unavailable"))
+			t.Cleanup(hs.release)
+			release := sync.OnceFunc(func() { close(hr.release) })
+			t.Cleanup(release)
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := reader.read(context.WithValue(ctx, heldReadKey{}, true), h.r)
+				done <- err
+			}()
+			// Wait for the held read to reach the runtime; go test's timeout is the guard.
+			<-hr.entered
+
+			// The eviction stop begins; the runtime forgets the pod while the stop
+			// is in flight, then the stop fails.
+			cycled := make(chan struct{})
+			go func() {
+				defer close(cycled)
+				h.step(compressorAt(85))
+			}()
+			// Wait for the eviction stop to reach the runtime; go test's timeout is the guard.
+			<-hs.entered
+			f.mu.Lock()
+			delete(f.created, "uid-hog")
+			f.mu.Unlock()
+			hs.release()
+			// The cycle returns once its stop has; go test's timeout is the guard.
+			<-cycled
+			tr := h.r.trackByID("uid-hog")
+			if tr == nil {
+				t.Fatal("pod not tracked after the failed eviction")
+			}
+			if tr.isStopping() {
+				t.Fatal("the pod is still stopping after its eviction stop failed")
+			}
+
+			release()
+			// The released read returns; go test's timeout is the guard.
+			if err := <-done; err != nil {
+				t.Fatalf("the held %s: %v", reader.name, err)
+			}
+			st, err := reader.read(ctx, h.r)
+			if err != nil {
+				t.Fatalf("%s after the late read: %v", reader.name, err)
+			}
+			assertRunningNotWaiting(t, reader.name+" after the late read", st)
+			// Diagnostic only: names the internal cause when the public read above fails.
+			if tr.stoppingStatus() == nil {
+				t.Errorf("the %s issued before the stop dropped the failed stop's live status", reader.name)
+			}
+		})
+	}
+}
+
+// stopRacingTarget is the real provider as the manager's target, with a hook
+// run between the candidate listing and the eviction: the window in which
+// another node-side stop (an active deadline's) can take the pod's stopping
+// mark first.
+type stopRacingTarget struct {
+	r        *runtimedRuntime
+	onListed func()
+}
+
+func (s *stopRacingTarget) evictionCandidates(ctx context.Context) []evictionCandidate {
+	cands := s.r.evictionCandidates(ctx)
+	s.onListed()
+	return cands
+}
+
+func (s *stopRacingTarget) evictPod(ctx context.Context, pod *corev1.Pod, n evictionNotice) error {
+	return s.r.evictPod(ctx, pod, n)
+}
+
+// TestEvictionThatLosesToAnotherStopIsNotCounted pins that an eviction refused
+// because the pod is already stopping (another stop took the mark after the
+// candidates were listed) is nothing evicted this cycle: evictPod reports
+// errEvictionNotIssued, and the manager counts nothing, opens no cascade entry,
+// does not wait for pressure relief, and sends no DeletePod of its own.
+func TestEvictionThatLosesToAnotherStopIsNotCounted(t *testing.T) {
+	ctx := context.Background()
+	h := newEvictionHarness(t)
+	pod := evPod("hog", nil, "", "")
+	h.add(pod, "2Gi")
+	tr := h.r.trackByID(string(pod.UID))
+	if tr == nil {
+		t.Fatal("setup: the pod is not tracked")
+	}
+	h.m.target = &stopRacingTarget{r: h.r, onListed: func() {
+		if !tr.markStopping(nil) {
+			t.Error("setup: the competing stop could not take the stopping mark")
+		}
+	}}
+	baseline := h.m.hasBaseline
+
+	h.step(compressorAt(85))
+
+	if got := h.deleteIDs(); len(got) != 0 {
+		t.Errorf("DeletePod ids = %v, want none from the eviction (the competing stop owns the kill)", got)
+	}
+	if n := evictionsTotal(h.m, signalCompressor); n != 0 {
+		t.Errorf("evictions_total = %d, want 0: no kill was issued by the eviction", n)
+	}
+	if n := len(h.m.evictedAt); n != 0 {
+		t.Errorf("cascade window entries = %d, want 0", n)
+	}
+	if h.m.awaiting {
+		t.Error("the manager is awaiting pressure relief after an eviction it did not issue")
+	}
+	if h.m.hasBaseline != baseline {
+		t.Errorf("hasBaseline = %v, want it unchanged (%v)", h.m.hasBaseline, baseline)
+	}
+	if n := countPrefix(h.events(), "Warning "+reasonEvicted); n != 0 {
+		t.Errorf("Evicted Events = %d, want 0", n)
+	}
+	if !tr.isStopping() || tr.evictedStatus() != nil {
+		t.Errorf("the competing stop's mark was disturbed: stopping=%v evicted=%v", tr.isStopping(), tr.evictedStatus() != nil)
+	}
+	if err := h.r.evictPod(ctx, pod, evictionNotice{signal: signalCompressor, message: "x"}); !errors.Is(err, errEvictionNotIssued) {
+		t.Errorf("evictPod on a stopping pod = %v, want errEvictionNotIssued", err)
+	}
+}
+
+// TestEvictionSkipsACandidateItCannotStop pins that a candidate whose eviction
+// is refused because another stop already owns it does not end the cycle: the
+// manager moves on to the next-ranked candidate in the same cycle, evicts it,
+// and counts that one eviction only.
+func TestEvictionSkipsACandidateItCannotStop(t *testing.T) {
+	h := newEvictionHarness(t)
+	hog := evPod("hog", nil, "", "")
+	next := evPod("next", nil, "", "")
+	h.add(hog, "2Gi")
+	h.add(next, "1Gi")
+	tr := h.r.trackByID(string(hog.UID))
+	if tr == nil {
+		t.Fatal("setup: the hog is not tracked")
+	}
+	h.m.target = &stopRacingTarget{r: h.r, onListed: func() {
+		if !tr.markStopping(nil) {
+			t.Error("setup: the competing stop could not take the stopping mark")
+		}
+	}}
+
+	h.step(compressorAt(85))
+
+	if got := h.deleteIDs(); !slices.Equal(got, []string{string(next.UID)}) {
+		t.Errorf("DeletePod ids = %v, want only the next-ranked pod %q", got, next.UID)
+	}
+	if n := evictionsTotal(h.m, signalCompressor); n != 1 {
+		t.Errorf("evictions_total = %d, want 1: only the issued eviction counts", n)
+	}
+	if n := len(h.m.evictedAt); n != 1 {
+		t.Errorf("cascade window entries = %d, want 1", n)
+	}
+	if !h.m.awaiting {
+		t.Error("the manager is not awaiting pressure relief after the eviction it issued")
+	}
+	if n := countPrefix(h.events(), "Warning "+reasonEvicted); n != 1 {
+		t.Errorf("Evicted Events = %d, want 1", n)
+	}
+	if !tr.isStopping() || tr.evictedStatus() != nil {
+		t.Errorf("the competing stop's mark was disturbed: stopping=%v evicted=%v", tr.isStopping(), tr.evictedStatus() != nil)
+	}
+}
+
+// TestEvictionCandidatesExcludeARejectedTrack pins that a track rejected at
+// admission is never an eviction candidate, even if its evicted status were
+// absent: beginStopLocked refuses every rejected track, so listing one would
+// rank a pod the manager can never stop.
+func TestEvictionCandidatesExcludeARejectedTrack(t *testing.T) {
+	h := newEvictionHarness(t)
+	pod := evPod("refused", nil, "", "")
+	h.add(pod, "2Gi")
+	tr := h.r.trackByID(string(pod.UID))
+	if tr == nil {
+		t.Fatal("setup: the pod is not tracked")
+	}
+	tr.restartMu.Lock()
+	tr.rejected = true
+	tr.restartMu.Unlock()
+
+	if c := h.r.evictionCandidates(context.Background()); len(c) != 0 {
+		t.Errorf("candidates = %v, want none: a rejected track cannot be stopped", names(c))
+	}
 }
