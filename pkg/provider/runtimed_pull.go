@@ -975,7 +975,9 @@ const (
 // processes an earlier run left alive, which clears once they exit. It is closed
 // on purpose, as isContainerClassFailure is: a wrong yes hides a failed pod
 // behind a Pending that retries forever. runtimed.ErrPodCreateInFlight is not
-// here: it is a waiter whose own context ended, not a refusal.
+// here: runtimed refuses a second create while the first is in flight, which
+// says nothing about processes left alive. CreatePod returns it as an error and
+// Virtual Kubelet's retry asks again.
 var parkableCreateRefusals = []error{
 	runtimed.ErrVMHelperUnadoptable,
 	runtimed.ErrPodGroupStillAlive,
