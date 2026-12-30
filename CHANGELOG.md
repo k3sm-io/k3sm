@@ -10,6 +10,10 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Fixed
+
+- A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
+
 ## v0.3.1 — 2026-12-15
 
 The first published v0.3 release. v0.3.0 was tagged but never published: release signing could
