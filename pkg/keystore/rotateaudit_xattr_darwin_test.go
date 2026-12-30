@@ -270,24 +270,116 @@ func TestJudgeArchivesDirRepairNamesItsPath(t *testing.T) {
 	}
 }
 
-// The merge's refusal of a pre-restore.d with an extended ACL names the
-// repair with its absolute path as one shell word, and with -h.
-func TestStagingACLRepairNamesItsPath(t *testing.T) {
-	s, _ := newTestStore(t)
-	if err := os.Mkdir(stagePath(s), 0o700); err != nil {
-		t.Fatal(err)
+// The merge's refusal of a pre-restore.d with an extended ACL or a wider
+// mode names the repair with its absolute path as one shell word, and with
+// -h.
+func TestStagingRepairNamesItsPath(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		spoil      func(t *testing.T, dir string)
+		cmd, after string
+	}{
+		{"an extended ACL", addACL, "(sudo chmod -h -N ", " removes it)"},
+		{"a wider mode", func(t *testing.T, dir string) {
+			if err := os.Chmod(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "(sudo chmod -h 0700 ", " sets that)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestStore(t)
+			if err := os.Mkdir(stagePath(s), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			tt.spoil(t, stagePath(s))
+			fdir, _, err := s.lockFloor(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fdir.unlock()
+			st, err := s.openStaging(fdir)
+			if err == nil {
+				st.close()
+			}
+			if want := tt.cmd + shellQuote(filepath.Join(s.dataRoot, preRestoreDirName)) + tt.after; !errors.Is(err, errFloorUntrusted) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("a pre-restore.d with %s: %v, want a refusal naming %q", tt.name, err, want)
+			}
+		})
 	}
-	addACL(t, stagePath(s))
-	fdir, _, err := s.lockFloor(t.Context())
-	if err != nil {
-		t.Fatal(err)
+}
+
+// Every refusal of keystore-staging/, or of what is in it, names its removal
+// with the directory's absolute path as one shell word, from both verbs.
+func TestMaintenanceStagingRepairNamesItsPath(t *testing.T) {
+	if got, want := (&FileStore{dataRoot: "/Volumes/it's k3sm"}).stagingRepair(),
+		`; as root, remove it, which the rerun makes afresh (sudo chflags -R 0 '/Volumes/it'\''s k3sm/keystore-staging' && sudo rm -rf '/Volumes/it'\''s k3sm/keystore-staging'), then rerun`; got != want {
+		t.Errorf("the repair is %q, want %q", got, want)
 	}
-	defer fdir.unlock()
-	st, err := s.openStaging(fdir)
-	if err == nil {
-		st.close()
+	flag := func(t *testing.T, p string) {
+		t.Helper()
+		if err := unix.Chflags(p, unix.UF_NODUMP); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if want := "(sudo chmod -h -N " + shellQuote(filepath.Join(s.dataRoot, preRestoreDirName)) + " removes it)"; !errors.Is(err, errFloorUntrusted) || !strings.Contains(err.Error(), want) {
-		t.Fatalf("a pre-restore.d with an ACL: %v, want a refusal naming %q", err, want)
+	mkdir := func(t *testing.T, p string, mode os.FileMode) {
+		t.Helper()
+		if err := os.Mkdir(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		name  string
+		plant func(t *testing.T, dir string)
+	}{
+		{"a symlink at its name", func(t *testing.T, dir string) {
+			if err := os.Symlink(t.TempDir(), dir); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a wider mode", func(t *testing.T, dir string) { mkdir(t, dir, 0o755) }},
+		{"a file flag", func(t *testing.T, dir string) {
+			mkdir(t, dir, stagingDirMode)
+			flag(t, dir)
+		}},
+		{"an extended ACL", func(t *testing.T, dir string) {
+			mkdir(t, dir, stagingDirMode)
+			addACL(t, dir)
+		}},
+		{"a directory too deep in it", func(t *testing.T, dir string) {
+			mkdir(t, dir, stagingDirMode)
+			for range maxStagingDepth + 1 {
+				dir = filepath.Join(dir, "d")
+				mkdir(t, dir, 0o700)
+			}
+		}},
+		{"a flagged file with two links in it", func(t *testing.T, dir string) {
+			mkdir(t, dir, stagingDirMode)
+			p := filepath.Join(dir, "f")
+			if err := os.WriteFile(p, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(p, p+".alias"); err != nil {
+				t.Fatal(err)
+			}
+			flag(t, p)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, v := range maintVerbs {
+				t.Run(v.name, func(t *testing.T) {
+					s, _, _ := fileLogScope(t)
+					dir := filepath.Join(s.dataRoot, stagingDirName)
+					tt.plant(t, dir)
+					err := v.run(s, &inoRecorder{})
+					want := "(sudo chflags -R 0 " + shellQuote(dir) + " && sudo rm -rf " + shellQuote(dir) + "), then rerun"
+					if !errors.Is(err, errLogUntrusted) || strings.Count(err.Error(), want) != 1 {
+						t.Fatalf("%v, want a refusal naming %q once", err, want)
+					}
+				})
+			}
+		})
 	}
 }

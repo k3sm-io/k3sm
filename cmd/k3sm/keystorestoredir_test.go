@@ -290,7 +290,7 @@ func TestStoreDirRaceTextIsTransient(t *testing.T) {
 
 // TestStoreDirForeignOwnerIsInspected: a store directory the server and
 // doctor can open, but whose owner is neither root nor the service user, is
-// to be inspected and removed, never handed to the service user, whatever
+// to be inspected and moved aside, never handed to the service user, whatever
 // its mode; one of root's still names the repair. Neither step changes it.
 func TestStoreDirForeignOwnerIsInspected(t *testing.T) {
 	me := os.Getuid()
@@ -324,19 +324,24 @@ func TestStoreDirForeignOwnerIsInspected(t *testing.T) {
 					t.Fatalf("%s accepts it", who)
 				}
 				text := err.Error()
+				from, to := install.ShellQuote(storeCfg.Dir), install.ShellQuote(storeCfg.Dir+".aside")
 				if !tt.foreign {
 					if !strings.Contains(text, storeDirRepair) || !repairCommand.MatchString(text) {
 						t.Errorf("%s: %s; want the repair", who, text)
 					}
 					continue
 				}
+				if strings.Contains(text, "remove it") || strings.Contains(text, "sudo rm") {
+					t.Errorf("%s says to delete a directory that may be the only copy: %s", who, text)
+				}
 				if repairCommand.MatchString(text) || strings.Contains(text, storeDirRepair) {
 					t.Errorf("%s hands a directory nothing has checked to the service user: %s", who, text)
 				}
 				for _, want := range []string{
-					fmt.Sprintf("owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then remove it", me),
+					fmt.Sprintf("owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then move it aside", me),
 					fmt.Sprintf("`sudo k3sm stop && ! pgrep -u %d`", me+1),
-					"inspect " + install.ShellQuote(storeCfg.Dir) + " and remove it",
+					"inspect " + from + ", then move it aside, which deletes nothing",
+					fmt.Sprintf("`sudo k3sm stop && ! pgrep -u %d && sudo test ! -e %s && sudo test ! -L %s && sudo mv -n %s %s`", me+1, to, to, from, to),
 					"`sudo k3sm start`",
 				} {
 					if !strings.Contains(text, want) {
@@ -347,6 +352,9 @@ func TestStoreDirForeignOwnerIsInspected(t *testing.T) {
 			fi, err := os.Lstat(storeCfg.Dir)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if _, err := os.Lstat(storeCfg.Dir + ".aside"); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a step made the name the remedy moves to: %v", err)
 			}
 			if fi.Mode().Perm() != tt.mode {
 				t.Errorf("the directory is now mode %04o, want it left at %04o", fi.Mode().Perm(), tt.mode)

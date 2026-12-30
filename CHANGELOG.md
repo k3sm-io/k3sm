@@ -29,10 +29,12 @@ pin, its date, and the tarball's sha256.
   refuses while that mark is there. Before, it would have deleted the only copy of the keystore the
   undo was bringing back.
 - A store directory (`server/keystore`) owned by a user that is neither root nor the service user is
-  now to be inspected and removed, in the server's log and in `k3sm doctor`. The message no longer
-  suggests handing it to the service user. It also names how to stop and restart the node for that.
-- The repairs that `k3sm keys floor merge` and `k3sm keys audit --rotate` print for a wrong owner,
-  mode, flag or ACL name the full path, quoted, so they work from any directory.
+  now to be inspected and moved aside, never deleted, in the server's log and in `k3sm doctor`. The
+  message no longer suggests handing it to the service user. It names the command that moves it to
+  `keystore.aside` beside it, and how to stop and restart the node for that.
+- The repair commands that `k3sm keys floor merge`, `k3sm keys audit --rotate` and
+  `k3sm keys floor --rebuild` print for the wrong mode, flag or ACL of `pre-restore.d`, the audit
+  archives or `keystore-staging` name the full path, quoted, so they work from any directory.
 - A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
 - The node daemon and `k3sm install` no longer follow a symlink or read a FIFO or other non-regular
   file in place of the crash-loop record, and both read at most 1 MiB of it. The daemon treats such

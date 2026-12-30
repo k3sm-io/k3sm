@@ -4445,7 +4445,7 @@ directory is root's"). A worker node runs no listener.
   `the store directory is missing or refused`, with the open's refusal and its remedy, on
   every pass: for a directory, as root and with the node stopped, make it the service user's at
   0700 with no extended ACL, or remove it if it holds nothing; for a directory whose owner is
-  neither root nor the service user, inspect it and remove it; for anything else there, only
+  neither root nor the service user, inspect it and move it aside; for anything else there, only
   remove it. So a
   fresh install's user scope comes up without a root `keys put`. Only the installed server
   creates it: the step runs after the effective-uid check, and a worker builds no listener. A
@@ -4466,8 +4466,11 @@ directory is root's"). A worker node runs no listener.
     installer makes it, with the steps what was read of `server/` calls for. A `server/` that
     cannot itself be `Lstat`'d names the data root above it (root:wheel, 0755).
   - **A third uid's directory** (neither root nor the service user) is never the race, and
-    nothing in it has been checked: `as root, inspect it, then remove it`, with the command that
-    stops the node and checks for processes, but none for the removal. No adopt path is offered.
+    nothing in it has been checked: `as root, inspect it, then move it aside`, with the command that
+    stops the node and checks for processes, then, after the look, the one that checks again and
+    renames it to `keystore.aside` beside it, only if nothing, a link included, has that name. It is
+    never deleted, since it can be the only copy of the keystore, left by a service user that had
+    another uid. No adopt path is offered.
     One the server, or a doctor run as root, can open is refused on its owner and gets the same
     remedy (`keystore.StoreDirForeign`, `TestStoreDirForeignOwnerIsInspected`).
   - **Root's or the service user's**: only one an `Lstat` read as root's (the floor owner's) is

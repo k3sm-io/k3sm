@@ -745,7 +745,7 @@ func StoreDirNotDir(err error) bool {
 // StoreDirForeign reports whether err is a refusal (StoreDirRefused) of a
 // directory whose owner is neither root (the floor owner) nor the service
 // user, and that owner. Nothing in such a directory has been checked, so it
-// is to be inspected and removed, never handed to the service user, as one
+// is to be inspected and moved aside, never handed to the service user, as one
 // the server cannot open is (DeniedForeign).
 func StoreDirForeign(err error) (uint32, bool) {
 	var refused *dirRefusal

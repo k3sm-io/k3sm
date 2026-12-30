@@ -228,16 +228,18 @@ func TestStoreDirRemedyCommands(t *testing.T) {
 		dir     string
 		quoted  string
 		parentQ string // dir's parent, quoted
+		asideQ  string // the name beside dir, quoted
 	}{
-		{"a plain path", "/var/lib/k3sm/server/keystore", `'/var/lib/k3sm/server/keystore'`, `'/var/lib/k3sm/server'`},
-		{"a path with a space", "/Volumes/k3sm data/server/keystore", `'/Volumes/k3sm data/server/keystore'`, `'/Volumes/k3sm data/server'`},
-		{"a path with a single quote", "/Volumes/it's/server/keystore", `'/Volumes/it'\''s/server/keystore'`, `'/Volumes/it'\''s/server'`},
+		{"a plain path", "/var/lib/k3sm/server/keystore", `'/var/lib/k3sm/server/keystore'`, `'/var/lib/k3sm/server'`, `'/var/lib/k3sm/server/keystore.aside'`},
+		{"a path with a space", "/Volumes/k3sm data/server/keystore", `'/Volumes/k3sm data/server/keystore'`, `'/Volumes/k3sm data/server'`, `'/Volumes/k3sm data/server/keystore.aside'`},
+		{"a path with a single quote", "/Volumes/it's/server/keystore", `'/Volumes/it'\''s/server/keystore'`, `'/Volumes/it'\''s/server'`, `'/Volumes/it'\''s/server/keystore.aside'`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := keystore.Config{Dir: tt.dir, UID: uid, GID: gid}
 			checked := func(q string) string { return guard + "sudo test -d " + q + " && sudo test ! -L " + q + " && " }
 			rmdir := guard + "sudo rmdir " + tt.quoted
 			inspect := strings.TrimSuffix(guard, " && ")
+			aside := guard + "sudo test ! -e " + tt.asideQ + " && sudo test ! -L " + tt.asideQ + " && sudo mv -n " + tt.quoted + " " + tt.asideQ
 			all := "sudo chmod -h -N " + tt.quoted + " && sudo chown -h 270:270 " + tt.quoted + " && sudo chmod -h 700 " + tt.quoted
 			for _, r := range []struct {
 				name string
@@ -267,16 +269,16 @@ func TestStoreDirRemedyCommands(t *testing.T) {
 					[]string{checked(tt.parentQ) + "sudo chown -h root:wheel " + tt.parentQ + " && sudo chmod -h 755 " + tt.parentQ},
 				},
 				// Only the operator can judge these two, so the stop and the
-				// check are the only commands before the recovery's.
+				// check stand alone, before the move aside, and nothing deletes.
 				{
 					"a third uid's directory",
 					storeDirAccessRepair(keystore.DirDenial{Cause: keystore.DeniedForeign, Path: tt.dir, Known: true, Owner: 501}, uid, gid),
-					[]string{inspect},
+					[]string{inspect, aside},
 				},
 				{
 					"an unknown owner",
 					storeDirAccessRepair(keystore.DirDenial{Cause: keystore.DeniedOwn, Path: tt.dir}, uid, gid),
-					[]string{inspect},
+					[]string{inspect, aside},
 				},
 			} {
 				// The commands are what stands between backquotes.

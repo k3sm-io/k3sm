@@ -987,12 +987,16 @@ one line that stops the node, checks for processes of the service user by its nu
 then makes the repair. Step (2) is `sudo k3sm start`. If step (1) prints process IDs, it repaired
 nothing: end them as above, then run step (1) again. Run step (2) in every case, or the node stays
 stopped. If the directory belongs to a user that is neither root nor the service user, or its owner
-could not be read, the message names no command that changes or removes it: step (1) stops the node
-and checks, then you look at what is there and remove it yourself. Never hand such a directory to
-the service user, since nothing in it has been checked. A path in a command is in single quotes. If
-the path itself holds a single quote, take the command from `sudo k3sm doctor` when it names one: the
-server's log writes each backslash as two, so in a command copied from the log turn each `\\` back
-into `\` before you run it.
+could not be read, step (1) has two commands. The first stops the node and checks. Then you look at
+what is there. The second checks again and moves it aside, to `keystore.aside` beside it, and moves
+nothing if that name is taken. Do not delete it: if the service user once had another user ID, it
+can be your only live keystore. Never hand such a directory to the service user, since nothing in it
+has been checked. A path in a command is in single quotes. If the path itself holds a quote, a
+backslash or a control character, take the command from `sudo k3sm doctor` when it names one. The
+server's log puts the message in double quotes and escapes what is in it: a backslash is written
+`\\`, a double quote `\"`, and a control or other unprintable character as a code such as `\n`, `\t` or
+`\x1b`. In a command copied from the log, read from left to right and turn each `\\` back into `\` and
+each `\"` back into `"`, once each, before you run it. Do not run one that holds any other code.
 
 ### Restoring an older keystore
 

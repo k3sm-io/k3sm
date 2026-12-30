@@ -74,7 +74,7 @@ func TestACLRepairLeavesASymlinksTarget(t *testing.T) {
 // root put hands over at 0700, which the service user can open) and names
 // chmod -h -N from the first pass; a parent that denies the walk is
 // never the race and names the parent; a third uid's directory is never the
-// race and is to be inspected and removed, never chowned.
+// race and is to be inspected and moved aside, never chowned.
 func TestStoreDirDenialNamesItsCause(t *testing.T) {
 	t.Run("a deny ACE names chmod -N", func(t *testing.T) {
 		f, _ := installedWiringFixture(t, false)
@@ -133,7 +133,7 @@ func TestStoreDirDenialNamesItsCause(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(storeCfg.Dir, 0o700) })
 		step := serverStoreDir(keystore.New(storeCfg), storeCfg)
-		want := fmt.Sprintf("owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then remove it", os.Getuid())
+		want := fmt.Sprintf("owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then move it aside", os.Getuid())
 		for pass := 1; pass <= 2; pass++ {
 			err := step(t.Context())
 			if err == nil || strings.Contains(err.Error(), storeDirRaceText) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "chown") || strings.Contains(err.Error(), "chmod") {
