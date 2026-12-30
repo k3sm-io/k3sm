@@ -26,9 +26,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ErrRefused marks a file ReadFileBounded or ReadFileBoundedFollow would not
-// read: a symlink (ReadFileBounded only), a FIFO, device, socket, directory or
-// other non-regular file, or a file over the caller's bound. It is deliberately
+// ErrRefused marks a file this package would not read: a symlink (except
+// through ReadFileBoundedFollow), a FIFO, device, directory or other
+// non-regular file, or a whole-file read over the caller's bound. It is deliberately
 // neither fs.ErrNotExist nor fs.ErrPermission, so a caller that falls back on
 // either of those does not mistake a planted file for an absent or
 // root-only one.
@@ -65,24 +65,64 @@ func ReadFileBoundedFollow(path string, max int64) ([]byte, error) {
 	return read(path, max, 0)
 }
 
+// ReadTailBounded reads at most the last max bytes of the regular file at path,
+// opened and typed exactly as ReadFileBounded opens and types it. It is for a
+// log: a file larger than max is not refused, its tail is read, and truncated
+// reports that bytes before the returned ones were skipped, so the first line
+// may be partial. The read never returns more than max bytes, however fast the
+// file grows while it is read.
+//
+// The error classes are ReadFileBounded's, except that size is never one.
+func ReadTailBounded(path string, max int64) (b []byte, truncated bool, err error) {
+	f, size, err := openRegular(path, unix.O_NOFOLLOW)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	if size > max {
+		if _, err := f.Seek(size-max, io.SeekStart); err != nil {
+			return nil, false, fmt.Errorf("seek %s: %w", path, err)
+		}
+		truncated = true
+	}
+	b, err = io.ReadAll(io.LimitReader(f, max))
+	if err != nil {
+		return nil, false, fmt.Errorf("read %s: %w", path, err)
+	}
+	return b, truncated, nil
+}
+
 func read(path string, max int64, extra int) ([]byte, error) {
+	f, size, err := openRegular(path, extra)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return readOpened(f, path, size, max)
+}
+
+// openRegular opens path read-only and non-blocking, with extra open flags, and
+// returns the descriptor and its fstat size once fstat on that descriptor says
+// it is a regular file. The caller closes it.
+func openRegular(path string, extra int) (*os.File, int64, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC|extra, 0)
 	if err != nil {
 		if extra&unix.O_NOFOLLOW != 0 && errors.Is(err, unix.ELOOP) {
-			return nil, fmt.Errorf("%s is a symlink: %w", path, ErrRefused)
+			return nil, 0, fmt.Errorf("%s is a symlink: %w", path, ErrRefused)
 		}
-		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+		return nil, 0, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	f := os.NewFile(uintptr(fd), path)
-	defer func() { _ = f.Close() }()
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		return nil, fmt.Errorf("stat %s: %w", path, err)
+		_ = f.Close()
+		return nil, 0, fmt.Errorf("stat %s: %w", path, err)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
-		return nil, fmt.Errorf("%s is not a regular file (mode %#o): %w", path, st.Mode&unix.S_IFMT, ErrRefused)
+		_ = f.Close()
+		return nil, 0, fmt.Errorf("%s is not a regular file (mode %#o): %w", path, st.Mode&unix.S_IFMT, ErrRefused)
 	}
-	return readOpened(f, path, st.Size, max)
+	return f, st.Size, nil
 }
 
 // readOpened applies the size bound to an opened regular file whose fstat size

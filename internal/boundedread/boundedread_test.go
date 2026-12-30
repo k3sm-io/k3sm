@@ -234,3 +234,69 @@ func TestReadOpenedReadsAFileExactlyAtTheBound(t *testing.T) {
 		t.Fatalf("got %d bytes, err %v; want %d bytes", len(got), err, len(want))
 	}
 }
+
+// TestReadTailBounded pins the log reader: at most max bytes from the end of a
+// regular file, and the same refusals as ReadFileBounded, without blocking.
+func TestReadTailBounded(t *testing.T) {
+	cases := []struct {
+		name          string
+		make          func(t *testing.T, dir string) string
+		want          string
+		wantTruncated bool
+		wantErr       error
+	}{
+		{name: "under the bound", want: "hello",
+			make: func(t *testing.T, dir string) string { return writeFile(t, dir, "f", []byte("hello")) }},
+		{name: "exactly the bound", want: string(bytes.Repeat([]byte("x"), testMax)),
+			make: func(t *testing.T, dir string) string {
+				return writeFile(t, dir, "f", bytes.Repeat([]byte("x"), testMax))
+			}},
+		{name: "a huge file yields only its tail", wantTruncated: true,
+			want: string(append(make([]byte, testMax-3), "end"...)),
+			make: func(t *testing.T, dir string) string {
+				p := writeFile(t, dir, "f", nil)
+				f, err := os.OpenFile(p, os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = f.Close() }()
+				// Sparse, so no bytes but the last three need exist.
+				if _, err := f.WriteAt([]byte("end"), 8<<30); err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}},
+		{name: "missing", wantErr: fs.ErrNotExist,
+			make: func(_ *testing.T, dir string) string { return filepath.Join(dir, "absent") }},
+		{name: "symlink", wantErr: ErrRefused,
+			make: func(t *testing.T, dir string) string {
+				p := filepath.Join(dir, "link")
+				if err := os.Symlink(writeFile(t, dir, "target", []byte("secret")), p); err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}},
+		{name: "FIFO", wantErr: ErrRefused,
+			make: func(t *testing.T, dir string) string { return makeFIFO(t, dir, "fifo") }},
+		{name: "an endless device", wantErr: ErrRefused,
+			make: func(*testing.T, string) string { return "/dev/zero" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var truncated bool
+			got, err := readWithin(t, func(p string, max int64) (b []byte, err error) {
+				b, truncated, err = ReadTailBounded(p, max)
+				return b, err
+			}, tc.make(t, t.TempDir()), testMax)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) || got != nil {
+					t.Fatalf("ReadTailBounded = %d bytes, %v; want no bytes and %v", len(got), err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || string(got) != tc.want || truncated != tc.wantTruncated {
+				t.Fatalf("ReadTailBounded = %q, truncated %v, %v; want %q, %v", got, truncated, err, tc.want, tc.wantTruncated)
+			}
+		})
+	}
+}

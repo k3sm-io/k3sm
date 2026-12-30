@@ -648,37 +648,22 @@ func (osStatusFS) ReadFileFollowingLink(path string) ([]byte, error) {
 }
 
 // readTail returns the last n lines of path without reading the whole file: it
-// seeks to the last logTailBudget bytes and drops the first (necessarily
-// partial) line when it did seek.
+// reads the last logTailBudget bytes and drops the first (necessarily partial)
+// line when there were more. The log directory belongs to the service user, so
+// the read goes through boundedread.ReadTailBounded: a symlink, a FIFO or other
+// non-regular file planted at a log path is refused (boundedread.ErrRefused).
 //
 // Every error, permission included, is the caller's to interpret: `k3sm status
 // logs` turns EACCES into a sudo hint and a non-zero exit, while the report
 // seam above turns it into a row.
 func readTail(path string, n int) ([]string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	offset := int64(0)
-	if info.Size() > logTailBudget {
-		offset = info.Size() - logTailBudget
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return nil, err
-		}
-	}
-	data, err := io.ReadAll(f)
+	data, truncated, err := boundedread.ReadTailBounded(path, logTailBudget)
 	if err != nil {
 		return nil, err
 	}
 	all := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if offset > 0 && len(all) > 0 {
-		all = all[1:] // the first line was cut mid-way by the seek
+	if truncated && len(all) > 0 {
+		all = all[1:] // the first line was cut mid-way by the bound
 	}
 	if len(all) > n {
 		all = all[len(all)-n:]

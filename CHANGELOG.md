@@ -50,6 +50,9 @@ pin, its date, and the tarball's sha256.
 - `k3sm install` refuses a socket in place of the crash-loop record at once instead of retrying it
   until the join deadline. The repair commands that install prints for an operator-chosen path quote
   the path and end the options with `--`, so a path with a space or a leading dash pastes back whole.
+- `k3sm status` and `k3sm status logs` refuse a symlink, a FIFO or other non-regular file in place of a
+  daemon log, and read at most the last 64 KiB of one, so a planted log cannot make a root run print
+  another file, hang, or read without limit.
 
 ## v0.3.1 — 2026-12-15
 

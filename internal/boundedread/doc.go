@@ -14,8 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package boundedread reads a whole file that someone other than the reader may
-// have planted: a file in a tree the service user can write, read by a process
+// Package boundedread reads a file, or a bounded part of one, that someone other
+// than the reader may have planted: a file in a tree the service user can write, read by a process
 // that may run as root (`k3sm status`, the daemon's own crash-loop record). It
 // opens without blocking, types and sizes the file on the one descriptor it
 // reads, and refuses anything that is not a regular file within a byte bound,

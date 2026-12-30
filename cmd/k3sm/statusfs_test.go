@@ -227,3 +227,91 @@ func TestStatusCollectorFSFollowsTheAdminKubeconfigLink(t *testing.T) {
 		}
 	}
 }
+
+// refusedShapes plants each non-regular file a service user could leave at a
+// path status reads: a link to a file the reader must not disclose, a FIFO
+// whose open or read would block, and a link to an endless device.
+var refusedShapes = []struct {
+	name  string
+	plant func(t *testing.T, path string)
+}{
+	{"a link", func(t *testing.T, path string) {
+		target := filepath.Join(t.TempDir(), "target")
+		if err := os.WriteFile(target, []byte("{}\nsecret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}},
+	{"a FIFO", func(t *testing.T, path string) {
+		if err := unix.Mkfifo(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}},
+	{"a link to an endless device", func(t *testing.T, path string) {
+		if err := os.Symlink("/dev/zero", path); err != nil {
+			t.Fatal(err)
+		}
+	}},
+}
+
+// within runs read in a goroutine and fails the test if it does not return, so
+// a reader that blocks on a FIFO fails instead of hanging the package.
+func within(t *testing.T, read func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		read()
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the read did not return: it blocked")
+	}
+}
+
+// TestReadTailRefusesAPlantedLog pins that both log views, the report's quoted
+// line and `k3sm status logs`, refuse a non-regular file at a log path: the log
+// directory belongs to the service user and the reader may be root.
+func TestReadTailRefusesAPlantedLog(t *testing.T) {
+	for _, shape := range refusedShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "server.log")
+			shape.plant(t, path)
+			for name, read := range map[string]func(string, int) ([]string, error){
+				"readTail":            readTail,
+				"osStatusFS.ReadTail": osStatusFS{}.ReadTail,
+			} {
+				var lines []string
+				var err error
+				within(t, func() { lines, err = read(path, 5) })
+				if !errors.Is(err, boundedread.ErrRefused) || lines != nil {
+					t.Errorf("%s = %q, %v; want no lines and boundedread.ErrRefused", name, lines, err)
+				}
+			}
+		})
+	}
+}
+
+// TestReadTailOfAHugeLogReadsOnlyItsTail: a sparse multi-gigabyte log costs one
+// logTailBudget read.
+func TestReadTailOfAHugeLogReadsOnlyItsTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.log")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("\nfirst\nlast\n"), 8<<30); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	within(t, func() { lines, err = readTail(path, 2) })
+	if err != nil || len(lines) != 2 || lines[0] != "first" || lines[1] != "last" {
+		t.Fatalf("readTail = %d lines, %v; want first, last", len(lines), err)
+	}
+}
