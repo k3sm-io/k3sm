@@ -272,8 +272,11 @@ container is restarted in place with an upstream-shaped `CrashLoopBackOff` backo
 - A Pod past its deadline still shows `Running`? A Pod is reported `Failed` with reason
   `DeadlineExceeded` only after its stop succeeds. Either the stop is still running, or it failed or
   timed out and the node retries it at the next 10 s check. Wait for the retry, read the node's k3sm
-  log for why the stop failed, or delete the Pod. A delete waits for a stop that is still running
-  and does not cut it short. See
+  log for why the stop failed, or delete the Pod. A delete waits for a stop that is still running,
+  for no longer than the delete's own grace period, and then kills what is left. So
+  `kubectl delete pod <name> --grace-period=5` ends a long stop early. Only the first delete's grace
+  period counts: a shorter or forced delete sent while one is already waiting has no effect until
+  that one returns. See
   [Limitations](limitations.md#activedeadlineseconds-is-enforced-on-the-default-runtime-not-on-hostprocess).
 
 See [Limitations](limitations.md#restartpolicy-is-honored-on-the-default-runtime-not-on-the-hostprocess-opt-out)

@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/clock"
 
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
@@ -98,6 +99,7 @@ func (t *podTrack) beginStopLocked(live *corev1.PodStatus) bool {
 // (awaitNodeStop). The caller holds t.restartMu.
 func (t *podTrack) endStopLocked() {
 	t.stopping = false
+	t.stopCancel = nil
 	t.stopExits = nil
 	if t.stopDone != nil {
 		close(t.stopDone)
@@ -105,28 +107,68 @@ func (t *podTrack) endStopLocked() {
 	}
 }
 
+// setStopCancel records what ends the grace of the deadline stop in flight.
+func (t *podTrack) setStopCancel(cancel context.CancelFunc) {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	if t.stopping {
+		t.stopCancel = cancel
+	}
+}
+
+// cutNodeStop ends the grace of t's deadline stop in flight and reports whether there was
+// one to end. runtimed waits out a stop's grace under the caller's context: when that ends
+// it kills what is left with SIGKILL, finishes the teardown and answers success as usual.
+func (t *podTrack) cutNodeStop() bool {
+	t.restartMu.Lock()
+	cancel := t.stopCancel
+	t.restartMu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
+}
+
+// deleteStopGrace is how long, in seconds, a delete of pod lets a node-side stop already in
+// flight run on: the delete's own grace, floored. Virtual Kubelet passes the provider's own
+// copy of a pod, with no deletion stamp, when the apiserver no longer holds it (a delete
+// with --force): there is no grace left to honor, so it is the floor.
+func deleteStopGrace(pod *corev1.Pod) int64 {
+	if pod.DeletionTimestamp == nil && pod.DeletionGracePeriodSeconds == nil {
+		return minimumGracePeriodSeconds
+	}
+	return floorGrace(graceSeconds(pod))
+}
+
 // awaitNodeStop waits until no node-side stop of t (an active deadline's or an
-// eviction's) is in flight, for a teardown of pod. The runtime forgets a pod as a stop of
+// eviction's) is in flight, for a delete of pod. The runtime forgets a pod as a stop of
 // it begins and answers a second DeletePod at once, so a teardown that did not wait would
 // release the pod's address and logs, and its object, with its processes still running.
 //
 // It waits as a delete already waits for a create it overlaps (stopClaimWait) and for its
-// own runtime stop. The wait ends with ctx, or after the longer of the pod's own grace and
-// the delete's plus deadlineStopSlack, which is the bound of the deadline stop itself (real
-// time, as there). It then returns an error with nothing released, and Virtual Kubelet
-// retries. An error at once would be simpler, but Virtual Kubelet gives
-// a delete up after a fixed number of retries, which a long grace outlasts.
+// own runtime stop. A stop still running when the delete's own grace is over
+// (deleteStopGrace) is cut short, as the kubelet shortens a termination in progress: the
+// pod's grace is honored in full only while no shorter delete asks otherwise. The wait ends
+// with ctx, or deadlineStopSlack after that cut. It then returns an error with nothing
+// released, and Virtual Kubelet retries. An error at once would be simpler, but Virtual
+// Kubelet gives a delete up after a fixed number of retries, which a long grace outlasts.
+//
+// Only the grace of the delete that waits counts. Virtual Kubelet runs one sync of a pod at
+// a time, so a shorter delete sent meanwhile reaches the provider after this one returns.
 //
 // The caller has marked t deleting (quiesce), so no deadline stop begins behind the wait.
 func (r *runtimedRuntime) awaitNodeStop(ctx context.Context, pod *corev1.Pod, t *podTrack) error {
 	if t == nil {
 		return nil
 	}
-	r.mu.Lock()
-	grace := max(graceSeconds(t.pod), graceSeconds(pod))
-	r.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, graceDuration(floorGrace(grace))+deadlineStopSlack)
-	defer cancel()
+	var timer clock.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	cut := false
 	for {
 		t.restartMu.Lock()
 		done := t.stopDone
@@ -134,8 +176,21 @@ func (r *runtimedRuntime) awaitNodeStop(ctx context.Context, pod *corev1.Pod, t 
 		if done == nil {
 			return nil
 		}
+		if timer == nil {
+			timer = r.clk.NewTimer(graceDuration(deleteStopGrace(pod)))
+		}
 		select {
 		case <-done:
+		case <-timer.C():
+			if cut {
+				return fmt.Errorf("wait for the node's own stop of the pod to end: %w", context.DeadlineExceeded)
+			}
+			cut = true
+			if t.cutNodeStop() {
+				r.log.Info("DeletePod: the delete's grace ended before the pod's deadline stop did; killing what is left",
+					"namespace", pod.Namespace, "name", pod.Name, "uid", string(pod.UID))
+			}
+			timer = r.clk.NewTimer(deadlineStopSlack)
 		case <-ctx.Done():
 			return fmt.Errorf("wait for the node's own stop of the pod to end: %w", ctx.Err())
 		}

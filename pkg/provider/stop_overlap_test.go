@@ -50,13 +50,24 @@ type firstStopHeldRuntime struct {
 	entered chan struct{}
 	hold    chan struct{}
 	release func()
+	// cut, when set, makes the held stop end with its context too, as runtimed's grace
+	// does, and answer success all the same. It is closed when that happens.
+	cut chan struct{}
 }
 
 func (f *firstStopHeldRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
 	resp, err := f.fakeRuntimeServer.DeletePod(ctx, req)
 	if f.first.CompareAndSwap(false, true) {
 		close(f.entered)
-		<-f.hold
+		var ended <-chan struct{}
+		if f.cut != nil {
+			ended = ctx.Done()
+		}
+		select {
+		case <-f.hold:
+		case <-ended:
+			close(f.cut)
+		}
 	}
 	return resp, err
 }
@@ -473,6 +484,72 @@ func TestGraceDurationDoesNotWrap(t *testing.T) {
 			if got+deadlineStopSlack < got {
 				t.Errorf("graceDuration(%d) plus the slack wraps", tc.seconds)
 			}
+		})
+	}
+}
+
+// TestDeleteCutsADeadlineStopToItsOwnGrace: a delete with a shorter grace than the deadline
+// stop in flight, or of a pod the apiserver no longer holds, ends that stop when its own
+// grace is over, and one with the pod's grace leaves it alone. Fails when the delete waits
+// out the pod's grace, or cuts a stop the delete leaves time for.
+func TestDeleteCutsADeadlineStopToItsOwnGrace(t *testing.T) {
+	const wraps = int64(math.MaxInt64/time.Second) + 1
+	seconds := func(s int64) *int64 { return &s }
+	for _, tc := range []struct {
+		name     string
+		podGrace int64
+		// deleteGrace is the grace the apiserver stamped on the delete; nil is a pod it
+		// no longer holds.
+		deleteGrace *int64
+		cutAfter    time.Duration // 0: the stop is not cut
+	}{
+		{"a shorter grace", 3600, seconds(5), 5 * time.Second},
+		{"a grace under the floor", 3600, seconds(1), 2 * time.Second},
+		{"a forced delete", 3600, nil, 2 * time.Second},
+		{"the pod's own grace", 3600, seconds(3600), 0},
+		{"a grace too long for a duration", wraps, seconds(wraps), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := pullPod("delete-cuts-stop")
+			pod.Spec.TerminationGracePeriodSeconds = &tc.podGrace
+			x := newStopOverlap(t, pod)
+			x.f.cut = make(chan struct{})
+			tr := x.create(t)
+			x.passDeadline(t)
+
+			deleted := x.pod.DeepCopy()
+			if tc.deleteGrace != nil {
+				now := metav1.NewTime(x.clk.Now())
+				deleted.DeletionTimestamp, deleted.DeletionGracePeriodSeconds = &now, tc.deleteGrace
+			}
+			done := make(chan error, 1)
+			go func() { done <- x.r.DeletePod(context.Background(), deleted) }()
+			awaitDeleting(t, tr)
+			waitBounded(t, "the delete to wait on the clock", x.clk.HasWaiters)
+
+			before := tc.cutAfter - time.Second
+			if tc.cutAfter == 0 {
+				before = time.Minute
+			}
+			x.clk.Step(before)
+			select {
+			case <-x.f.cut:
+				t.Fatalf("the stop was cut within %v of the delete", before)
+			case <-time.After(100 * time.Millisecond):
+			}
+			x.assertHolds(t, true, "while the stop is in flight")
+
+			if tc.cutAfter == 0 {
+				x.f.release()
+			} else {
+				x.clk.Step(time.Second)
+				awaitClosed(t, x.f.cut, "the delete to cut the stop")
+			}
+			if err := awaitErr(t, done, "the delete"); err != nil {
+				t.Fatalf("DeletePod: %v", err)
+			}
+			waitDeadlineStops(x.r)
+			x.assertHolds(t, false, "after the delete")
 		})
 	}
 }

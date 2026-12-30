@@ -515,6 +515,10 @@ type podTrack struct {
 	// is nil while none is in flight: what a teardown of the pod waits on
 	// (awaitNodeStop). Guarded by restartMu; the channel is closed under it.
 	stopDone chan struct{}
+	// stopCancel ends the grace of the deadline stop in flight, and is nil for an
+	// eviction's, which has none (cutNodeStop). Set and cleared with stopping, under
+	// restartMu.
+	stopCancel context.CancelFunc
 	// stoppingLive is the pod's last live status, read just before stopping was
 	// set. The runtime forgets the pod as its DeletePod begins, so while the
 	// stop is in flight a NotFound (or a failed read) reports this instead of a

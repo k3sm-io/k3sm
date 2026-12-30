@@ -127,7 +127,8 @@ func (r *runtimedRuntime) enforceActiveDeadlines(ctx context.Context) {
 // lifetime (r.lifetime, closed by shutdown), not by the tick, and is bounded by
 // the stop's grace plus deadlineStopSlack (real time: lifetimeContext has no
 // clock), so a runtime stop that hangs cannot hold the stopping mark, and with
-// it the pod's fence, for the daemon's life; a timed-out stop is a failed stop
+// it the pod's fence, for the daemon's life. A delete of the pod can end it sooner
+// (cutNodeStop). A timed-out stop is a failed stop
 // and the next tick retries it. It is counted in
 // r.deadlineStops, added under r.mu only while the lifetime is open, and
 // shutdown waits for it. A provider already shut down starts no stop and takes
@@ -159,12 +160,13 @@ func (r *runtimedRuntime) startDeadlineStop(ctx context.Context, tracked *corev1
 		r.deadlineStops.Done()
 		return
 	}
+	lifeCtx, cancelLife := r.lifetimeContext(ctx)
+	bound := graceDuration(deadlineStopGrace(tracked)) + deadlineStopSlack
+	stopCtx, cancel := context.WithTimeout(lifeCtx, bound)
+	t.setStopCancel(cancel)
 	go func() {
 		defer r.deadlineStops.Done()
-		lifeCtx, cancelLife := r.lifetimeContext(ctx)
 		defer cancelLife()
-		bound := graceDuration(deadlineStopGrace(tracked)) + deadlineStopSlack
-		stopCtx, cancel := context.WithTimeout(lifeCtx, bound)
 		defer cancel()
 		err := r.failPastDeadline(stopCtx, tracked, t, st)
 		timedOut := err != nil && errors.Is(stopCtx.Err(), context.DeadlineExceeded)
