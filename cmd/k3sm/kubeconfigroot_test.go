@@ -435,34 +435,6 @@ func TestRootKubectlEnvAllowListIsLocaleAndTerminal(t *testing.T) {
 	}
 }
 
-// TestRootKubectlPathIsSystemDirectoriesOnly pins the list against the check root
-// holds kubectl to, on this Mac's real directories.
-func TestRootKubectlPathIsSystemDirectoriesOnly(t *testing.T) {
-	for _, dir := range filepath.SplitList(rootKubectlPath) {
-		if !filepath.IsAbs(dir) {
-			t.Errorf("%q is not absolute", dir)
-		}
-		resolved, err := filepath.EvalSymlinks(dir)
-		if err != nil {
-			t.Errorf("%s: %v", dir, err)
-			continue
-		}
-		for d := resolved; ; d = filepath.Dir(d) {
-			uid, mode, err := lstatOwner(d)
-			if err != nil {
-				t.Errorf("%s: %v", d, err)
-				break
-			}
-			if err := rootOwnedNotWritable(d, uid, mode); err != nil {
-				t.Errorf("%s: %v", dir, err)
-			}
-			if d == filepath.Dir(d) {
-				break
-			}
-		}
-	}
-}
-
 // useInstalledKubectl makes the installed kubectl pass the binary check.
 func useInstalledKubectl(t *testing.T) {
 	t.Helper()

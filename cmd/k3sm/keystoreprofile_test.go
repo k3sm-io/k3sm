@@ -25,6 +25,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"k3sm.io/k3sm/internal/testenv"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/keystore/socket"
 	"k3sm.io/k3sm/pkg/provider/podlogs"
@@ -50,6 +51,9 @@ func TestServerPodProfileDeniesKeystoreSocket(t *testing.T) {
 		{"a pod root apart from the data root", "/Volumes/k3sm-data/server", "/opt/k3sm-pods", "/Volumes/k3sm-data/keystore-sock/keys.sock"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.workDir == install.DefaultDataRoot+"/server" {
+				testenv.SkipIfLstatDenied(t, tt.workDir)
+			}
 			opts := serverOptions{workDir: tt.workDir, podRoot: tt.podRoot, logs: containerLogOptions{dir: podlogs.DefaultPodLogsDir}}
 			if opts.podRoot == "" {
 				opts.podRoot = keystoreLayout(opts.workDir).DataRoot

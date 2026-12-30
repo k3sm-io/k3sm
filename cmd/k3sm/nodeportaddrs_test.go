@@ -20,6 +20,7 @@ import (
 	"errors"
 	"flag"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -100,7 +101,10 @@ func TestNodePortAddressesFlag(t *testing.T) {
 		if err := checkNodePortAddresses(&spec, "none"); !errors.Is(err, install.ErrNodePortAddressesWithoutDatapath) {
 			t.Errorf("server/agent entry check = %v, want ErrNodePortAddressesWithoutDatapath", err)
 		}
-		err := runAgent([]string{"--server", "192.0.2.10", "--network", "none", "--nodeport-addresses", "local"})
+		// A work dir of the test's own: the agent resolves it before this check,
+		// and the default one is this Mac's.
+		workDir := filepath.Join(t.TempDir(), "agent")
+		err := runAgent([]string{"--server", "192.0.2.10", "--work-dir", workDir, "--network", "none", "--nodeport-addresses", "local"})
 		if !errors.Is(err, install.ErrNodePortAddressesWithoutDatapath) {
 			t.Errorf("k3sm agent = %v, want ErrNodePortAddressesWithoutDatapath", err)
 		}
