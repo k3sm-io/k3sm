@@ -62,7 +62,8 @@
 # Usage: hack/images/mlx-serve/selftest.sh
 #   --staged makes rung 9a (the served-name alias and the engine source on the
 #   pinned mlx-lm) fail instead of skipping when the staged tree or its mlx_lm
-#   is missing.
+#   is missing, or when its mlx_lm or vllm_mlx is not the version
+#   requirements.lock pins.
 #   --strict-self-test runs only the checks on that strictness and on rung 9a's
 #   pin source (hermetic, a few seconds): it re-runs this script's 9a verdict
 #   against an empty stage and a fixture stage and checks the verdicts.
@@ -229,10 +230,43 @@ class LRUPromptCache:
 PY
 }
 
+# stage_stale SITE LOCK prints one line per engine package whose staged version
+# (the dist-info directory name under SITE) differs from the version LOCK pins,
+# and returns 1 when any does. It runs no interpreter and uses no network; a
+# package with no dist-info or no pin is not compared.
+stage_stale() {
+	local site="$1" lock="$2" stale=0 mod pkg d staged pinned
+	for mod in mlx_lm vllm_mlx; do
+		pkg="${mod//_/-}"
+		staged=""
+		for d in "$site/$mod"-*.dist-info; do
+			[ -d "$d" ] || continue
+			staged="${d##*/"$mod"-}"; staged="${staged%.dist-info}"
+			break
+		done
+		pinned="$(sed -n "s/^$pkg==\([^ ;\\]*\).*/\1/p" "$lock" | head -1)"
+		[ -n "$staged" ] && [ -n "$pinned" ] || continue
+		if [ "$staged" != "$pinned" ]; then
+			echo "staged $mod $staged is not the pinned $pkg $pinned (rebuild with hack/images/mlx-serve/build.sh)"
+			stale=1
+		fi
+	done
+	return "$stale"
+}
+
 # rung_9a is rung 9a (described where it is called); it needs the driver
 # write_engine_source writes.
 rung_9a() {
-	if [ -x "$STAGED/bin/python3.12" ] && [ -d "$STAGED/lib/python3.12/site-packages/mlx_lm" ]; then
+	local stale
+	if [ -x "$STAGED/bin/python3.12" ] && [ -d "$STAGED/lib/python3.12/site-packages/mlx_lm" ] &&
+		! stale="$(stage_stale "$STAGED/lib/python3.12/site-packages" "$LOCK")"; then
+		stale="$(echo "$stale" | paste -sd ';' - | sed 's/;/; /g')"
+		if [ "$STAGED_REQUIRED" = 1 ]; then
+			ladder no "9a.stale  --staged, but the $stale"
+		else
+			ladder skip "9a.stale  $stale"
+		fi
+	elif [ -x "$STAGED/bin/python3.12" ] && [ -d "$STAGED/lib/python3.12/site-packages/mlx_lm" ]; then
 		ALIAS_CHECKS=0
 		src_out="$(cd "$WORK" && PYTHONDONTWRITEBYTECODE=1 "$STAGED/bin/python3.12" -I -B "$WORK/engine-source.py" "$HERE" "$STAGED/lib/python3.12/site-packages" 2>"$WORK/engine-real.err")"
 		while read -r verdict name; do
@@ -2791,6 +2825,34 @@ done
 # failure, not a skip.
 rung_9a
 
+# ---- 10.stale — rung 9a's staged-version check, against fake stages -----------
+SF="$WORK/stale-fake"
+mkdir -p "$SF/match/mlx_lm-0.32.2.dist-info" "$SF/match/vllm_mlx-0.5.0.dist-info" "$SF/old/mlx_lm-0.31.3.dist-info"
+if stage_stale "$SF/match" "$LOCK" > /dev/null; then
+	ladder ok "10.stale.match  a stage at the pinned versions proceeds"
+else
+	ladder no "10.stale.match  a stage at the pinned versions proceeds"
+fi
+SF_MSG="$(stage_stale "$SF/old" "$LOCK")"
+SF_SKIP="$(printf '%s\n' "$SF_MSG" | grep -c 'staged mlx_lm 0.31.3 is not the pinned mlx-lm .*build.sh')"
+if [ -n "$SF_MSG" ] && [ "$SF_SKIP" = 1 ] && ! stage_stale "$SF/old" "$LOCK" > /dev/null; then
+	ladder ok "10.stale.skip  a stale stage is reported with both versions and the rebuild command"
+else
+	ladder no "10.stale.skip  a stale stage is reported with both versions and the rebuild command (got: $SF_MSG)"
+fi
+mkdir -p "$SF/old/bin" "$SF/old/lib/python3.12/site-packages"
+: > "$SF/old/bin/python3.12"; chmod +x "$SF/old/bin/python3.12"
+mv "$SF/old/mlx_lm-0.31.3.dist-info" "$SF/old/lib/python3.12/site-packages/"
+mkdir -p "$SF/old/lib/python3.12/site-packages/mlx_lm"
+SF_LOOSE="$(STAGED="$SF/old" STAGED_REQUIRED=0 rung_9a)"
+SF_STRICT="$(STAGED="$SF/old" STAGED_REQUIRED=1 rung_9a)"
+if printf '%s\n' "$SF_LOOSE" | grep -q '^SKIP  9a\.stale  staged mlx_lm 0\.31\.3 is not the pinned mlx-lm ' &&
+	printf '%s\n' "$SF_STRICT" | grep -q '^FAIL  9a\.stale  --staged, but the staged mlx_lm 0\.31\.3 is not the pinned mlx-lm '; then
+	ladder ok "10.stale.rung  mismatch skips 9a without --staged and fails it with --staged"
+else
+	ladder no "10.stale.rung  mismatch skips 9a without --staged and fails it with --staged (got: $SF_LOOSE / $SF_STRICT)"
+fi
+
 # ---- 10 — the stage Job (stage-job.sh render) --------------------------------
 # A golden check of what the cluster is asked to run. The uv pin is repeated
 # here, independently of stage-job.sh, so an edited pin goes red until it is
@@ -2951,6 +3013,66 @@ if [ "$rc" -eq 0 ] && [ "$runs" -eq 1 ]; then
 	ladder ok "10.stall.idle  no download in progress, no growth: uv is left alone"
 else
 	ladder no "10.stall.idle  no download in progress, no growth: uv is left alone (exit $rc, $runs runs)"
+fi
+# The stage must not inherit uv's catalog or mirror variables: they replace the
+# digests embedded in the pinned uv. stage_tree calls clear_uv_redirects first
+# (it cannot run hermetically: it copies trees and runs the staged python), so
+# that function runs as build.sh defines it, then a fake uv records its env.
+UVENV="$STALLD/uvenv"; rm -f "$UVENV"
+printf '#!/bin/bash\n: >> "%s"\nenv | grep "^UV_" >> "%s"\nexit 0\n' "$UVENV" "$UVENV" > "$STALLD/uvenv-uv"
+chmod +x "$STALLD/uvenv-uv"
+(
+	sed -n '/^clear_uv_redirects() {$/,/^}$/p' "$BUILD" > "$STALLD/clear.sh"
+	export UV_PYTHON_DOWNLOADS_JSON_URL=file:///junk UV_PYTHON_INSTALL_MIRROR=file:///junk UV_ASTRAL_MIRROR_URL=file:///junk UV_CONFIG_FILE=/junk/uv.toml
+	# shellcheck disable=SC1091 # generated from build.sh just above
+	. "$STALLD/clear.sh"
+	clear_uv_redirects
+	"$STALLD/uvenv-uv" python install x
+) > /dev/null 2>&1
+if [ -s "$STALLD/clear.sh" ] && grep -q 'clear_uv_redirects$' <(sed -n '/^stage_tree() {$/,/^}$/p' "$BUILD" | tr -d '\t' | sed '/^"\$UV"/,$d') &&
+	[ -f "$UVENV" ] && ! grep -qE 'UV_(PYTHON_DOWNLOADS_JSON_URL|PYTHON_INSTALL_MIRROR|ASTRAL_MIRROR_URL|CONFIG_FILE)=' "$UVENV" &&
+	grep -qx 'UV_NO_CONFIG=1' "$UVENV"; then
+	ladder ok "10.uvredirect  uv's catalog and mirror variables are cleared before the stage's first uv call"
+else
+	ladder no "10.uvredirect  uv's catalog and mirror variables are cleared before the stage's first uv call"
+fi
+# assert_interpreter_pin dies when uv maps the pinned interpreter to a URL other
+# than PY_URL, and when uv lists nothing; it passes on a match. The function runs
+# as build.sh defines it, against a fake uv that prints a canned listing, and the
+# "pinned interpreter" that parses the listing is the host python3.
+PINB="$STALLD/pin"; mkdir -p "$PINB/dist/k"
+printf '#!/bin/bash\nexec python3 "$@"\n' > "$PINB/dist/k/py"; chmod +x "$PINB/dist/k/py"
+cat > "$PINB/uv" <<'FAKE'
+#!/bin/bash
+case "$FAKE_LIST" in
+	fail) exit 9 ;;
+	*) printf '%s' "$FAKE_LIST" ;;
+esac
+FAKE
+chmod +x "$PINB/uv"
+pin_case() {
+	# pin_case <listing>: prints the exit status; the output lands in $PINB/out.
+	local rc=0
+	(
+		{ sed -n '/^die() /p' "$BUILD"; sed -n '/^assert_interpreter_pin() {$/,/^}$/p' "$BUILD"; } > "$PINB/fns.sh"
+		printf 'UV=%q UV_PYTHON_INSTALL_DIR=%q PY_KEY=k PY_BIN=py UV_MIN=0 PY_URL=%q\n' "$PINB/uv" "$PINB/dist" https://example.invalid/pinned.tar.gz >> "$PINB/fns.sh"
+		# shellcheck disable=SC1091 # generated from build.sh just above
+		. "$PINB/fns.sh"
+		export FAKE_LIST="$1"
+		assert_interpreter_pin
+	) > "$PINB/out" 2>&1 || rc=$?
+	echo "$rc"
+}
+rc_mis="$(pin_case '[{"key":"k","url":"https://example.invalid/other.tar.gz"}]')"
+out_mis="$(cat "$PINB/out")"
+rc_empty="$(pin_case '[]')"
+rc_fail="$(pin_case fail)"
+rc_ok="$(pin_case '[{"key":"j","url":"x"},{"key":"k","url":"https://example.invalid/pinned.tar.gz"}]')"
+if [ -s "$PINB/fns.sh" ] && [ "$rc_mis" -eq 2 ] && grep -q 'uv maps k to' <<< "$out_mis" && grep -q 'other.tar.gz' <<< "$out_mis" &&
+	[ "$rc_empty" -eq 2 ] && [ "$rc_fail" -eq 2 ] && [ "$rc_ok" -eq 0 ]; then
+	ladder ok "10.uvpin.interp  the interpreter pin dies on a URL mismatch and on an empty or failing listing, and passes on a match"
+else
+	ladder no "10.uvpin.interp  the interpreter pin dies on a URL mismatch and on an empty or failing listing, and passes on a match (mismatch $rc_mis, empty $rc_empty, failing $rc_fail, match $rc_ok)"
 fi
 # shellcheck disable=SC2016 # the literal line in build.sh
 if grep -qF '"$UV" pip install --python "$STAGE/$PY_BIN" --require-hashes -r "$HERE/requirements.lock" &' "$BUILD"; then
@@ -3233,7 +3355,7 @@ Not covered here — this needs a Mac with uv, a k3sm binary and the network:
   * the stage Job on a cluster (egress, the pod sandbox, the volume), fetch
     over a real kubectl exec, and the host packaging the copy with --from-stage;
   * staging the tree (uv python install + uv pip install --require-hashes),
-    and with it the interpreter-URL pin assertion;
+    and with it the interpreter-URL pin assertion against uv's real listing;
   * `k3sm build --no-record --format oci` over the real 1.3 GB context, as an
     ordinary user, its digest, and
     building the same context twice to compare digests;

@@ -18,6 +18,10 @@ pin, its date, and the tarball's sha256.
   lists both keys in its evidence. `crash-loop` still reads `restarting`. After `k3sm stop` nothing is
   waiting to start, so neither key is there and the row no longer says it is backing off. See [the status JSON](docs/user/status-json.md#daemon-row-states).
 
+### Changed
+
+- The `mlx-serve` stage clears uv's catalog, mirror and config-file redirects before uv installs or lists a Python, so an inherited value cannot replace the digests built into uv. In the stage Job uv is digest-pinned; on a local run the digests follow the uv supplied.
+
 ### Fixed
 
 - A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
