@@ -33,6 +33,12 @@ import (
 	"k3sm.io/k3sm/pkg/mlx"
 )
 
+// shardEngineCheckExit is k3sm-shard refusing to serve because an engine hook
+// it patches has moved. The operator has no branch for it: it is the generic
+// gang fault, never shardRefusedExit, since the rank already held its
+// interconnect address.
+const shardEngineCheckExit = 1
+
 // TestShardExitStatusesMatchTheScript pins that the exit statuses the
 // operator reads are the ones k3sm_shard.py exits with.
 func TestShardExitStatusesMatchTheScript(t *testing.T) {
