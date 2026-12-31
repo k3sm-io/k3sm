@@ -18,6 +18,7 @@ package updatectl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -234,18 +235,55 @@ func TestPlanNamesEveryRefusingNode(t *testing.T) {
 	})
 }
 
+// refusedTarget is a target only an older controller would have planned.
+const refusedTarget = "v0.2.0-full.57"
+
+// createPlanned creates the singleton with a plan already in its status: w1, w2
+// and the server in the given phases, on their way to version.
+func (r *rig) createPlanned(version string, w1, w2, server updatesv1alpha1.UpdateNodePhase) {
+	r.t.Helper()
+	u := &updatesv1alpha1.Update{
+		TypeMeta:   metav1.TypeMeta{APIVersion: updatesv1alpha1.SchemeGroupVersion.String(), Kind: "Update"},
+		ObjectMeta: metav1.ObjectMeta{Name: updatesv1alpha1.UpdateName, Generation: 1},
+		Spec:       updatesv1alpha1.UpdateSpec{Version: version, AllowDowngrade: true},
+		Status: updatesv1alpha1.UpdateStatus{Nodes: []updatesv1alpha1.UpdateNodeStatus{
+			{Name: "w1", From: "v0.1.0", To: version, Phase: w1},
+			{Name: "w2", From: "v0.1.0", To: version, Phase: w2},
+			{Name: serverName, From: "v0.1.0", To: version, Phase: server},
+		}},
+	}
+	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(u)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := r.dyn.Resource(updateResource).Create(context.Background(), &unstructured.Unstructured{Object: obj}, metav1.CreateOptions{}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// handedOverAnnotations is what a node handed refusedTarget carries, with the
+// phase it reported, none when phase is empty.
+func handedOverAnnotations(phase updatesv1alpha1.UpdateNodePhase) map[string]string {
+	ann := map[string]string{
+		CordonedAnnotation:                      "true",
+		HandedOverAnnotation:                    "2026-10-16T11:59:00Z",
+		updatesv1alpha1.AnnotationUpdateVersion: refusedTarget,
+		update.AnnotationUpdatePayload:          "{}",
+		update.AnnotationUpdatePayloadSig:       "sig",
+		update.AnnotationUpdateSigner:           "signer",
+	}
+	if phase != "" {
+		ann[updatesv1alpha1.AnnotationUpdatePhase] = string(phase)
+	}
+	return ann
+}
+
 // TestResumedRollRefusesTheTarget: a roll that is already planned, by an older
 // controller or by a status written by hand, does not carry a target that is not
 // canonical past the check. Nothing is handed over or resolved, whatever the spec
 // allows, and w2, where the roll stood, is either released or held and named.
 func TestResumedRollRefusesTheTarget(t *testing.T) {
-	const bad = "v0.2.0-full.57"
-	handedOver := map[string]string{
-		CordonedAnnotation:                      "true",
-		HandedOverAnnotation:                    "2026-10-16T11:59:00Z",
-		updatesv1alpha1.AnnotationUpdateVersion: bad,
-		update.AnnotationUpdatePayload:          "{}",
-	}
+	handedOver := handedOverAnnotations("")
 	for _, tc := range []struct {
 		name     string
 		phase    updatesv1alpha1.UpdateNodePhase // w2's entry
@@ -277,23 +315,7 @@ func TestResumedRollRefusesTheTarget(t *testing.T) {
 				w2.Annotations[k] = v
 			}
 			r := newRig(t, node(serverName, oldKubelet, true), w2, node("w1", oldKubelet, false))
-			u := &updatesv1alpha1.Update{
-				TypeMeta:   metav1.TypeMeta{APIVersion: updatesv1alpha1.SchemeGroupVersion.String(), Kind: "Update"},
-				ObjectMeta: metav1.ObjectMeta{Name: updatesv1alpha1.UpdateName, Generation: 1},
-				Spec:       updatesv1alpha1.UpdateSpec{Version: bad, AllowDowngrade: true},
-				Status: updatesv1alpha1.UpdateStatus{Nodes: []updatesv1alpha1.UpdateNodeStatus{
-					{Name: "w1", From: "v0.1.0", To: bad, Phase: updatesv1alpha1.UpdateNodePhaseSkipped},
-					{Name: "w2", From: "v0.1.0", To: bad, Phase: tc.phase},
-					{Name: serverName, From: "v0.1.0", To: bad, Phase: updatesv1alpha1.UpdateNodePhasePending},
-				}},
-			}
-			obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(u)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := r.dyn.Resource(updateResource).Create(context.Background(), &unstructured.Unstructured{Object: obj}, metav1.CreateOptions{}); err != nil {
-				t.Fatal(err)
-			}
+			r.createPlanned(refusedTarget, updatesv1alpha1.UpdateNodePhaseSkipped, tc.phase, updatesv1alpha1.UpdateNodePhasePending)
 			keys := r.updateKeys("w2")
 			c := r.controller()
 			// The second pass finds the Update finished and must change nothing.
@@ -303,7 +325,7 @@ func TestResumedRollRefusesTheTarget(t *testing.T) {
 				}
 			}
 
-			u = r.update(updatesv1alpha1.UpdateName)
+			u := r.update(updatesv1alpha1.UpdateName)
 			if !finished(u) || !endedAs(u, ReasonFailed) || !meta.IsStatusConditionTrue(u.Status.Conditions, ConditionFailed) {
 				t.Fatalf("phase %q, conditions %+v; want Failed", u.Status.Phase, u.Status.Conditions)
 			}
@@ -329,7 +351,7 @@ func TestResumedRollRefusesTheTarget(t *testing.T) {
 				t.Errorf("w2 carries %v, want %v", got, keys)
 			}
 			msg := meta.FindStatusCondition(u.Status.Conditions, ConditionFailed).Message
-			if !strings.Contains(msg, `"`+bad+`" is not a release tag`) {
+			if !strings.Contains(msg, `"`+refusedTarget+`" is not a release tag`) {
 				t.Errorf("refusal %q does not name the target", msg)
 			}
 			if named := strings.Contains(msg, "w2") && strings.Contains(msg, "k3sm update abort"); named != tc.held {
@@ -341,4 +363,136 @@ func TestResumedRollRefusesTheTarget(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRefusedRollOnTheTarget: the server restarts into the target in the middle of
+// its own entry, and its new controller refuses that target. The install is over,
+// so the refusal says the server already runs it, never that it may still install
+// it, and lets the server go once it reports Done and is Ready.
+func TestRefusedRollOnTheTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		reported updatesv1alpha1.UpdateNodePhase
+		ready    bool
+		released bool
+	}{
+		{name: "Done and Ready", reported: updatesv1alpha1.UpdateNodePhaseDone, ready: true, released: true},
+		{name: "Done and not Ready", reported: updatesv1alpha1.UpdateNodePhaseDone},
+		{name: "Ready and not Done yet", reported: updatesv1alpha1.UpdateNodePhaseRestarting, ready: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, refusedServer(tc.reported, tc.ready), node("w1", oldKubelet, false), node("w2", oldKubelet, false))
+			r.createPlanned(refusedTarget, updatesv1alpha1.UpdateNodePhaseSkipped, updatesv1alpha1.UpdateNodePhaseSkipped, updatesv1alpha1.UpdateNodePhaseRestarting)
+			keys := r.updateKeys(serverName)
+			c := r.controller()
+			for range 2 {
+				r.pass(c)
+			}
+
+			u := r.update(updatesv1alpha1.UpdateName)
+			if !endedAs(u, ReasonFailed) {
+				t.Fatalf("conditions %+v, want the roll Failed", u.Status.Conditions)
+			}
+			want, wantKeys := updatesv1alpha1.UpdateNodePhaseFailed, keys
+			var wantLog []string
+			if tc.released {
+				want, wantLog = updatesv1alpha1.UpdateNodePhaseDone, []string{"uncordon " + serverName}
+				wantKeys = recordKeys()
+			}
+			e := u.Status.Nodes[2]
+			if e.Phase != want || e.FinishedAt == nil || !strings.HasPrefix(e.Message, "already runs "+refusedTarget) {
+				t.Errorf("server entry %+v, want %s and already on the target", e, want)
+			}
+			if got := r.log(); !slices.Equal(got, wantLog) {
+				t.Errorf("node actions %v, want %v", got, wantLog)
+			}
+			if got := r.node(serverName).Spec.Unschedulable; got == tc.released {
+				t.Errorf("server unschedulable = %v, want %v", got, !tc.released)
+			}
+			if got := r.updateKeys(serverName); !slices.Equal(got, wantKeys) {
+				t.Errorf("server carries %v, want %v", got, wantKeys)
+			}
+			msg := meta.FindStatusCondition(u.Status.Conditions, ConditionFailed).Message
+			if !strings.Contains(msg, "already runs "+refusedTarget) || !strings.Contains(msg, serverName) || strings.Contains(msg, "may still install") {
+				t.Errorf("refusal %q does not say that the server already runs the target", msg)
+			}
+			if got := strings.Contains(msg, "k3sm update abort"); got == tc.released {
+				t.Errorf("refusal %q offers the abort = %v, want %v", msg, got, !tc.released)
+			}
+		})
+	}
+}
+
+// TestRefusedRollReleasesAfterItsStatus pins the crash window of a refusal: the
+// status is written before a cordon is lifted, so a controller that stops in
+// between leaves a finished Update and a cordoned node, and the next one lifts it.
+func TestRefusedRollReleasesAfterItsStatus(t *testing.T) {
+	cordoned := node("w2", oldKubelet, false)
+	cordoned.Spec.Unschedulable = true
+	cordoned.Annotations = map[string]string{CordonedAnnotation: "true"}
+	for _, tc := range []struct {
+		name       string
+		server, w2 *corev1.Node
+		phases     [2]updatesv1alpha1.UpdateNodePhase // w2's entry, then the server's
+		subject    string
+		want       updatesv1alpha1.UpdateNodePhase
+		wantKeys   []string
+	}{
+		{name: "cordoned, not handed over", server: node(serverName, oldKubelet, true), w2: cordoned,
+			phases:  [2]updatesv1alpha1.UpdateNodePhase{updatesv1alpha1.UpdateNodePhaseCordoning, updatesv1alpha1.UpdateNodePhasePending},
+			subject: "w2", want: updatesv1alpha1.UpdateNodePhaseCancelled},
+		{name: "a server on the target", server: refusedServer(updatesv1alpha1.UpdateNodePhaseDone, true), w2: node("w2", oldKubelet, false),
+			phases:  [2]updatesv1alpha1.UpdateNodePhase{updatesv1alpha1.UpdateNodePhaseSkipped, updatesv1alpha1.UpdateNodePhaseRestarting},
+			subject: serverName, want: updatesv1alpha1.UpdateNodePhaseDone, wantKeys: recordKeys()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, tc.server, tc.w2, node("w1", oldKubelet, false))
+			r.createPlanned(refusedTarget, updatesv1alpha1.UpdateNodePhaseSkipped, tc.phases[0], tc.phases[1])
+			lost := true
+			r.cs.PrependReactor("patch", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+				if lost {
+					lost = false
+					return true, nil, errors.New("the controller stopped here")
+				}
+				return false, nil, nil
+			})
+
+			if _, err := r.controller().reconcile(context.Background()); err == nil {
+				t.Fatal("reconcile did not reach the node patch")
+			}
+			u := r.update(updatesv1alpha1.UpdateName)
+			if !endedAs(u, ReasonFailed) || phases(u)[tc.subject] != tc.want {
+				t.Fatalf("node phases %v, conditions %+v; want the refusal written before the patch", phases(u), u.Status.Conditions)
+			}
+			if !r.node(tc.subject).Spec.Unschedulable {
+				t.Fatalf("%s was uncordoned through a failed patch", tc.subject)
+			}
+
+			r.pass(r.controller())
+			if r.node(tc.subject).Spec.Unschedulable {
+				t.Errorf("%s is still cordoned after the next controller's pass", tc.subject)
+			}
+			if got := r.updateKeys(tc.subject); !slices.Equal(got, tc.wantKeys) {
+				t.Errorf("%s carries %v, want %v", tc.subject, got, tc.wantKeys)
+			}
+		})
+	}
+}
+
+// refusedServer is a server handed refusedTarget that already runs it.
+func refusedServer(reported updatesv1alpha1.UpdateNodePhase, ready bool) *corev1.Node {
+	n := node(serverName, "v1.34.1+k3sm.0.2.0-full.57", true)
+	n.Spec.Unschedulable = true
+	n.Annotations = handedOverAnnotations(reported)
+	if !ready {
+		n.Status.Conditions[0].Status = corev1.ConditionFalse
+	}
+	return n
+}
+
+// recordKeys is the record a finished Update leaves on a node it moved, sorted.
+func recordKeys() []string {
+	keys := []string{updatesv1alpha1.AnnotationUpdateVersion, update.AnnotationUpdatePayload, updatesv1alpha1.AnnotationUpdatePhase}
+	slices.Sort(keys)
+	return keys
 }

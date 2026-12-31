@@ -424,16 +424,28 @@ func (c *Controller) plan(u *updatesv1alpha1.Update, nodes []corev1.Node) error 
 //   - A node not started stays Pending.
 //   - A node cordoned but not handed over is Cancelled, and releaseOrphans lifts
 //     the controller's cordon once this status is written.
-//   - A node handed over may be installing already, and that cannot be taken back.
-//     It is Failed, which keeps its cordon and annotations for the operator until
-//     `k3sm update abort`, and the Failed condition names it and says so.
+//   - A node handed over that runs the target, reports Done and is Ready has
+//     nothing left to do. It is Done, and releaseOrphans lifts the controller's
+//     cordon once this status is written.
+//   - Any other node handed over may be installing already, and that cannot be
+//     taken back. It is Failed, which keeps its cordon and annotations for the
+//     operator until `k3sm update abort`, and the Failed condition names it and
+//     says whether it already runs the target or may still install it.
 //
 // The node's own annotations decide whether it was handed over as well as its
 // entry, because an entry is only as new as the last status write.
 func (c *Controller) refuseTarget(u *updatesv1alpha1.Update, nodes map[string]*corev1.Node, now time.Time) {
 	tag := u.Spec.Version
 	at := metav1.NewTime(now)
-	var held []string
+	// released and heldOn already run the target; held may still install it.
+	var released, heldOn, held []string
+	hold := func(name string, on bool) {
+		if on {
+			heldOn = append(heldOn, name)
+		} else {
+			held = append(held, name)
+		}
+	}
 	for i := range u.Status.Nodes {
 		e := &u.Status.Nodes[i]
 		n := nodes[e.Name]
@@ -442,18 +454,25 @@ func (c *Controller) refuseTarget(u *updatesv1alpha1.Update, nodes map[string]*c
 			_, marked := n.Annotations[HandedOverAnnotation]
 			handed = handed || marked
 		}
+		on := n != nil && onTarget(n, tag)
 		from := e.Phase
 		var msg string
 		switch {
 		case from == updatesv1alpha1.UpdateNodePhaseDone, from == updatesv1alpha1.UpdateNodePhaseSkipped, from == updatesv1alpha1.UpdateNodePhaseCancelled:
 			continue
 		case from == updatesv1alpha1.UpdateNodePhaseFailed:
-			held = append(held, e.Name)
+			hold(e.Name, on)
 			continue
 		case handed && n == nil:
 			e.Phase, msg = updatesv1alpha1.UpdateNodePhaseFailed, "the node was deleted during its update"
+		case handed && on && reportsDone(n) && nodeReady(n):
+			released = append(released, e.Name)
+			e.Phase, e.To, msg = updatesv1alpha1.UpdateNodePhaseDone, tag, "already runs "+tag
+		case handed && on:
+			hold(e.Name, on)
+			e.Phase, msg = updatesv1alpha1.UpdateNodePhaseFailed, "already runs "+tag+", but was not both Done and Ready when the target was refused; held until `k3sm update abort`"
 		case handed:
-			held = append(held, e.Name)
+			hold(e.Name, on)
 			e.Phase, msg = updatesv1alpha1.UpdateNodePhaseFailed, "handed over before the target was refused, and may still install it; held until `k3sm update abort`"
 		case from == "", from == updatesv1alpha1.UpdateNodePhasePending:
 			continue
@@ -465,11 +484,25 @@ func (c *Controller) refuseTarget(u *updatesv1alpha1.Update, nodes map[string]*c
 		c.transition(u, e, from, n)
 	}
 	msg := fmt.Sprintf("spec.version %.128q is not a release tag (vX.Y.Z, or vX.Y.Z-rc.N with N from 1); no setting allows another target", tag)
+	if len(released) > 0 {
+		msg += "; already runs " + tag + ", released: " + joinCapped(released, ", ")
+	}
+	if len(heldOn) > 0 {
+		msg += "; already runs " + tag + ", held cordoned: " + joinCapped(heldOn, ", ")
+	}
 	if len(held) > 0 {
-		msg += "; held with their cordon, and may still install it: " + joinCapped(held, ", ") +
-			"; check what they run, then `k3sm update abort` releases them"
+		msg += "; held cordoned, may still install it: " + joinCapped(held, ", ")
+	}
+	if len(heldOn)+len(held) > 0 {
+		msg += "; check the held nodes, then `k3sm update abort` releases them"
 	}
 	c.fail(u, msg)
+}
+
+// reportsDone reports whether the node-side reported the release installed.
+func reportsDone(n *corev1.Node) bool {
+	p, _ := parsePhase(n.Annotations[updatesv1alpha1.AnnotationUpdatePhase])
+	return p == updatesv1alpha1.UpdateNodePhaseDone
 }
 
 // order is workers-then-server: every node that is not a server by name, then

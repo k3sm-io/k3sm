@@ -36,7 +36,8 @@ limitations under the License.
 //
 // The target is checked again on every pass, so a roll that was planned before
 // the rule and resumes under it ends Failed. A node cordoned but not handed over
-// is then released. A node already handed over may be installing, so it is held
+// is then released, and so is one that already runs the target, reports Done and
+// is Ready. Any other node already handed over may be installing, so it is held
 // with its cordon like any failed node, and the Failed condition names it and
 // points at `k3sm update abort`.
 //
