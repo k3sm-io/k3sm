@@ -66,8 +66,8 @@
 #   --self-test   hermetic test of the refusals and the promote check, with
 #                 every signing, notary, keychain and GitHub tool replaced by a
 #                 fake on PATH (no credentials, no keychain). The index cases
-#                 build the real decoder from an empty module cache, so they
-#                 need the network for the module proxy.
+#                 run the real decoder with the caller's go settings and module
+#                 cache, so they need the network only when that cache is cold.
 #   --self-test-index  the release index cases of --self-test alone
 #   --self-test-flags  the development-flag cases of --self-test alone, sign.sh's
 #                 included
@@ -981,20 +981,21 @@ check_index_name() {
 # this needs the network, and go names every download on stderr, so stderr is printed
 # only when the decoder fails and never mixes with the fields. -modcacherw keeps the
 # cache removable.
-# INDEX_DECODER_ENV: empty, a private directory per call, removed after it. The index
-# self-tests name one of their own, so their many calls download and build once.
-INDEX_DECODER_ENV=""
+# INDEX_DECODER_ENV: scrubbed, set here whatever the caller exports. Only the self-tests
+# set it to caller, for fixture documents: the decoder then runs with the caller's go
+# settings and module cache, so those cases pass where nothing can be downloaded afresh.
+# dev_flag_cases holds the value below to the scrubbed environment.
+INDEX_DECODER_ENV=scrubbed
 index_fields() (
 	args=(final "$1")
 	[ "$(index_decoder "$2")" = final ] || args=(candidate "$2" "$1")
-	work="$INDEX_DECODER_ENV"
-	if [ -z "$work" ]; then
-		work="$(mktemp -d -t k3sm-index-env)" || exit 1
-		trap 'rm -rf "$work"' EXIT
-	fi
-	mkdir -p "$work" && cd "$REPO_ROOT" || exit 1
+	work="$(mktemp -d -t k3sm-index-env)" || exit 1
+	trap 'rm -rf "$work"' EXIT
+	cd "$REPO_ROOT" || exit 1
+	run=(release_scrubbed "$work")
+	[ "$INDEX_DECODER_ENV" != caller ] || run=(env)
 	rc=0
-	release_scrubbed "$work" go run -modcacherw ./hack/release/indexcheck "${args[@]}" 2>"$work/stderr" || rc=$?
+	"${run[@]}" go run -modcacherw ./hack/release/indexcheck "${args[@]}" 2>"$work/stderr" || rc=$?
 	[ "$rc" -eq 0 ] || cat "$work/stderr" >&2
 	exit "$rc"
 )
@@ -1788,7 +1789,7 @@ self_test_index() {
 	printf 'notes\n' >"$T/notes.md"
 	local G2="$T/repo2" ref2=refs/heads/fixture head2 W n=0
 	head2="$(selftest_phase_repo "$G2")"
-	INDEX_DECODER_ENV="$T/decoder-env"
+	INDEX_DECODER_ENV=caller
 	index_cases
 	index_era_cases
 	unset -f ok bad
@@ -1823,8 +1824,9 @@ on_pty() {
 # fixtures (lib/devflags.sh), read back by a fixture go command.
 dev_flag_cases() {
 	local dtag="k3sm_""flag_publish_selftest" canary="${DEVFLAG_CANARY_PREFIX}publish_selftest:v1" F="$T/flags" kind want d
+	local gobin="$F/bin"
 	echo "development flags"
-	devflag_fixture_go "$F/bin/go"
+	devflag_fixture_go "$gobin/go"
 	printf 'notes\n' >"$F/notes.md"
 	local sign_check
 	# shellcheck disable=SC2016 # expanded by the shell that runs it
@@ -1846,7 +1848,7 @@ dev_flag_cases() {
 		(PATH="$FPATH" package_assets "$d" "$tag" "$d.assets") >/dev/null 2>&1
 		: >"$log"; rm -f "$T/uploaded"
 		rc=0
-		out="$( (PATH="$F/bin:$FPATH" FAKE_GH_UPLOADED="$T/uploaded" FAKE_GH_CREATE_OK=1 FAKE_GH_EDIT_OK=1 \
+		out="$( (PATH="$gobin:$FPATH" FAKE_GH_UPLOADED="$T/uploaded" FAKE_GH_CREATE_OK=1 FAKE_GH_EDIT_OK=1 \
 			upload "$tag" "$repo" "$F/notes.md" "$d.assets" "$d" "$(sha256_of "$d.assets/$(asset_base "$tag").tar.gz")") 2>&1)" || rc=$?
 		if [ "$kind" = clean ]; then
 			if [ "$rc" -eq 0 ] && grep -q '^gh release edit .* --draft=false' "$log"; then ok "control: publish uploads a clean tarball"; else
@@ -1861,7 +1863,7 @@ dev_flag_cases() {
 		# sign.sh's check itself, its own lines run alone: nothing that asks for the
 		# operator and nothing that signs is in them, so this runs everywhere.
 		rc=0
-		out="$(PATH="$F/bin:$FPATH" bash -c "$sign_check" "$sign" "$d" 2>&1)" || rc=$?
+		out="$(PATH="$gobin:$FPATH" bash -c "$sign_check" "$sign" "$d" 2>&1)" || rc=$?
 		if [ "$kind" = clean ]; then
 			if [ "$rc" -eq 0 ] && [ "$out" = CHECK-PASSED ]; then ok "control: sign.sh's check passes a clean tree"; else
 				bad "sign.sh's check, clean tree (rc=$rc)"; printf '%s\n' "$out" | sed 's/^/       /'
@@ -1875,7 +1877,7 @@ dev_flag_cases() {
 		# The whole script goes past its own refusal here, so attended only.
 		if [ "$attended" != 1 ]; then skip_attended "sign.sh over a $kind tree"; continue; fi
 		: >"$log"
-		rc=0; out="$(on_pty "$TEAM" env PATH="$F/bin:$FPATH" bash "$sign" --identity "$ID" --team-id "$TEAM" "$d")" || rc=$?
+		rc=0; out="$(on_pty "$TEAM" env PATH="$gobin:$FPATH" bash "$sign" --identity "$ID" --team-id "$TEAM" "$d")" || rc=$?
 		if [ "$kind" = clean ]; then
 			if grep -q '^codesign --force --sign' "$log" && ! grep -q "REFUSE" <<<"$out"; then ok "control: sign.sh takes a clean tree to codesign"; else
 				bad "sign.sh, clean tree (rc=$rc)"; printf '%s\n' "$out" | sed 's/^/       /'
@@ -1889,8 +1891,11 @@ dev_flag_cases() {
 	: >"$log"
 
 	# The index decoder's build. A fake go records its environment, reports a download
-	# on stderr as a cold module cache does, and prints one field.
-	local genv="$F/decoder.env" names
+	# on stderr as a cold module cache does, and prints one field. INDEX_DECODER_ENV is
+	# the script's own top-level line, exported as caller first, so these cases fail if a
+	# release could run the decoder outside the scrub.
+	local genv="$F/decoder.env" names mode
+	mode="$(grep '^INDEX_DECODER_ENV=' "$HERE/publish.sh")" || mode=""
 	mkdir -p "$F/decoder" "$F/caller-tmp"
 	{
 		printf '#!/usr/bin/env bash\nlog=%q\n' "$genv"
@@ -1905,10 +1910,10 @@ dev_flag_cases() {
 	chmod 0755 "$F/decoder/go"
 	decode() {
 		# shellcheck disable=SC2016 # expanded by the inner shell
-		env "PATH=$F/decoder:$PATH" "TMPDIR=$F/caller-tmp" "GOFLAGS=-tags=$dtag" GOWORK=/caller/go.work GOTOOLCHAIN=go1.0.0 \
+		env "PATH=$F/decoder:$PATH" "TMPDIR=$F/caller-tmp" "GOFLAGS=-tags=$dtag" GOWORK=/caller/go.work GOTOOLCHAIN=go1.0.0 INDEX_DECODER_ENV=caller \
 			GOCACHE=/caller/cache GOMODCACHE=/caller/mod CC=/caller/cc CGO_CFLAGS=-DCALLER \
 			bash -c 'set -euo pipefail; HERE="$1"; REPO_ROOT="$2"; . "$HERE/lib/devflags.sh"; eval "$3"; shift 3; index_fields "$@"' _ \
-			"$HERE" "$REPO_ROOT" "$(declare -f is_rc index_decoder index_fields); INDEX_DECODER_ENV=''" "$@"
+			"$HERE" "$REPO_ROOT" "$(declare -f is_rc index_decoder index_fields)"$'\n'"$mode" "$@"
 	}
 	rc=0; out="$(decode "$F/index.json" v0.3.0 2>&1)" || rc=$?
 	if [ "$rc" -eq 0 ] && [ "$out" = "argv=run -modcacherw ./hack/release/indexcheck final $F/index.json" ]; then
@@ -2294,6 +2299,7 @@ self_test() {
 	local G2="$T/repo2" ref2=refs/heads/fixture head2
 	head2="$(selftest_phase_repo "$G2")"
 	local W n=0 k img mnt
+	INDEX_DECODER_ENV=caller
 
 	fresh
 	if [ -z "$(seal_problems "$W/tree.seal")" ] && [ "$(seal_value "$W/tree.seal" tag)" = "$tag" ] &&
@@ -2598,7 +2604,6 @@ self_test() {
 	fi
 	: >"$log"
 
-	INDEX_DECODER_ENV="$T/decoder-env"
 	index_cases
 	index_era_cases
 
