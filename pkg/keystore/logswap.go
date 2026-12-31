@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -231,7 +232,11 @@ func (s *FileStore) beginMaintenance(ctx context.Context, verb, logName string, 
 	}
 	if err := cleanStaging(m.sfd, attrs); err != nil {
 		m.end()
-		return nil, fmt.Errorf("%w: clean %s: %w", refusal, stagingDirName, err)
+		err = fmt.Errorf("%w: clean %s: %w", refusal, stagingDirName, err)
+		if errors.Is(err, errStagingStuck) {
+			err = fmt.Errorf("%w%s", err, s.stagingRepair())
+		}
+		return nil, err
 	}
 	if m.lfd, err = s.openLogsDir(m.dfd); err != nil {
 		m.end()
@@ -346,6 +351,15 @@ func (m *maintenance) writeMarker() error {
 	return nil
 }
 
+// stagingRepair is the end of a refusal of keystore-staging/: remove it as
+// root, by its absolute path, so root may run it from any directory. The
+// flags go first, since rm fails on a flagged file. The change may be
+// recursive: only root can make the directory, in the root-owned data root,
+// and a verb makes it root's at 0700.
+func (s *FileStore) stagingRepair() string {
+	return logRepair("remove it, which the rerun makes afresh", filepath.Join(s.dataRoot, stagingDirName), "chflags -R 0", "rm -rf")
+}
+
 // openStagingDir creates the staging directory in the data root, root's
 // 0700, or keeps the one a crashed run left, and opens it
 // O_DIRECTORY|O_NOFOLLOW and judges it on its descriptor: a directory of
@@ -357,7 +371,7 @@ func (m *maintenance) openStagingDir() (int, error) {
 	}
 	fd, err := unix.Openat(m.dfd, stagingDirName, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return -1, fmt.Errorf("%w: %s: %w; remove keystore-staging/ in the data root as root (sudo chflags -R 0 and sudo rm -rf), then rerun the verb, which makes it afresh", errLogUntrusted, stagingDirName, err)
+		return -1, fmt.Errorf("%w: %s: %w%s", errLogUntrusted, stagingDirName, err, m.s.stagingRepair())
 	}
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
@@ -366,15 +380,15 @@ func (m *maintenance) openStagingDir() (int, error) {
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR || int64(st.Uid) != int64(m.s.floorUID) || st.Mode&0o7777 != stagingDirMode {
 		_ = unix.Close(fd) // read-only
-		return -1, fmt.Errorf("%w: %s is not a directory of the data root's owner at mode 0700; remove keystore-staging/ in the data root as root (sudo chflags -R 0 and sudo rm -rf), then rerun the verb, which makes it afresh", errLogUntrusted, stagingDirName)
+		return -1, fmt.Errorf("%w: %s is not a directory of the data root's owner at mode 0700%s", errLogUntrusted, stagingDirName, m.s.stagingRepair())
 	}
 	if err := judgeFlagsACL(fd, fdFlags); err != nil {
 		_ = unix.Close(fd) // read-only
-		return -1, fmt.Errorf("%s: %w; remove keystore-staging/ in the data root as root (sudo chflags -R 0 and sudo rm -rf), then rerun the verb, which makes it afresh", stagingDirName, err)
+		return -1, fmt.Errorf("%s: %w%s", stagingDirName, err, m.s.stagingRepair())
 	}
 	if fl, _ := fdFlags(fd); fl != 0 {
 		_ = unix.Close(fd) // read-only
-		return -1, fmt.Errorf("%w: %s carries a file flag; remove keystore-staging/ in the data root as root (sudo chflags -R 0 and sudo rm -rf), then rerun the verb, which makes it afresh", errLogUntrusted, stagingDirName)
+		return -1, fmt.Errorf("%w: %s carries a file flag%s", errLogUntrusted, stagingDirName, m.s.stagingRepair())
 	}
 	return fd, nil
 }
@@ -669,9 +683,20 @@ func cleanStaging(sfd int, attrs FileAttrWriter) error {
 	return cleanDir(sfd, attrs, 0)
 }
 
+// errStagingStuck is cleanStaging's refusal of what no maintenance verb
+// leaves in the staging directory. Its caller knows where the directory is,
+// and names the repair (stagingRepair). It matches errLogUntrusted.
+var errStagingStuck = fmt.Errorf("%w: keystore-staging/ holds what the keystore never puts there", errLogUntrusted)
+
 // CleanStagingDir is cleanStaging for install, on its descriptor of
-// keystore-staging/.
-func CleanStagingDir(sfd int, attrs FileAttrWriter) error { return cleanStaging(sfd, attrs) }
+// keystore-staging/. With no path to name, it names no command.
+func CleanStagingDir(sfd int, attrs FileAttrWriter) error {
+	err := cleanStaging(sfd, attrs)
+	if errors.Is(err, errStagingStuck) {
+		return fmt.Errorf("%w; as root, clear the file flags in keystore-staging/ in the data root and remove it, then run the install again", err)
+	}
+	return err
+}
 
 // cleanDir removes every entry of the directory open at dfd.
 func cleanDir(dfd int, attrs FileAttrWriter, depth int) error {
@@ -713,7 +738,7 @@ func removeEntry(pfd int, name string, attrs FileAttrWriter, depth int) error {
 	switch st.Mode & unix.S_IFMT {
 	case unix.S_IFDIR:
 		if depth >= maxStagingDepth {
-			return fmt.Errorf("%w: %s is nested deeper than a maintenance verb builds; remove keystore-staging/ in the data root as root (sudo chflags -R 0 and sudo rm -rf), then rerun the verb, which makes it afresh", errLogUntrusted, quoteName(name))
+			return fmt.Errorf("%w: %s is nested deeper than a maintenance verb builds", errStagingStuck, quoteName(name))
 		}
 		fd, err := unix.Openat(pfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		if err != nil {
@@ -731,7 +756,7 @@ func removeEntry(pfd int, name string, attrs FileAttrWriter, depth int) error {
 	case unix.S_IFREG:
 		if statFlags(&st) != 0 {
 			if st.Nlink != 1 {
-				return fmt.Errorf("%w: %s carries a file flag and has more than one link; remove keystore-staging/ in the data root as root (sudo chflags -R 0 and sudo rm -rf), then rerun the verb, which makes it afresh", errLogUntrusted, quoteName(name))
+				return fmt.Errorf("%w: %s carries a file flag and has more than one link", errStagingStuck, quoteName(name))
 			}
 			fd, err := unix.Openat(pfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 			if err != nil {

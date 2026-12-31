@@ -976,8 +976,9 @@ const (
 // on purpose, as isContainerClassFailure is: a wrong yes hides a failed pod
 // behind a Pending that retries forever. runtimed.ErrPodCreateInFlight is not
 // here: runtimed refuses a second create while the first is in flight, which
-// says nothing about processes left alive. CreatePod returns it as an error and
-// Virtual Kubelet's retry asks again.
+// says nothing about processes left alive. A first CreatePod returns it as an
+// error and Virtual Kubelet's retry asks again; a re-create leaves the pod to the
+// create in flight (restoreReplacedTrack).
 var parkableCreateRefusals = []error{
 	runtimed.ErrVMHelperUnadoptable,
 	runtimed.ErrPodGroupStillAlive,
@@ -1536,9 +1537,10 @@ func (r *runtimedRuntime) retryParkedCreate(ctx context.Context, pod *corev1.Pod
 		t.updateParked(resp.GetFailureReason(), e.GetMessage())
 		return resp.GetFailureReason(), e.GetMessage(), nil
 	}
-	switch r.commitParkedCreate(t, string(pod.UID)) {
+	reason, cause := r.commitParkedCreate(t, string(pod.UID))
+	switch reason {
 	case commitDeleted:
-		r.compensateLateCreate(pod, t.lateCreateCause())
+		r.compensateLateCreate(pod, cause)
 		// NOT_FOUND ends the schedule (pullClassNone), which is the truth: there
 		// is no pod left to retry a create for.
 		return runtimev1.FailureReason_FAILURE_REASON_NOT_FOUND, "", nil
@@ -1618,7 +1620,10 @@ const (
 // A refusal owed of a re-create beside this retry is withdrawn when the delete has not
 // begun, as in createBehindDelete: the track that was refused would otherwise read as
 // a successor here, and the guest would lose its /32 to the refusal's release.
-func (r *runtimedRuntime) commitParkedCreate(t *podTrack, podID string) commitReason {
+//
+// With commitDeleted it also returns what the create landed behind (lateCreateCause), from
+// the same read as the decision: a stop that fails right after it cannot change the cause.
+func (r *runtimedRuntime) commitParkedCreate(t *podTrack, podID string) (reason commitReason, cause string) {
 	r.mu.Lock()
 	if !trackDeleting(t) {
 		r.withdrawRefusalLocked(podID, t)
@@ -1627,25 +1632,24 @@ func (r *runtimedRuntime) commitParkedCreate(t *podTrack, podID string) commitRe
 	r.mu.Unlock()
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
+	cause = t.lateCreateCauseLocked()
 	switch {
-	case t.deleting:
-		return commitDeleted
-	case t.evicted != nil || t.stopping:
-		// The pod went terminal, or its deadline stop began, while this create
-		// was in flight (its active deadline passed): the guest has no owner
-		// behind the Failed status and is deleted like a create behind a delete.
+	case cause != "":
+		// The pod is being deleted, or it went terminal, or a node-side stop of it
+		// began, while this create was in flight. Behind such a stop the guest has no
+		// owner behind the Failed status and is deleted like a create behind a delete.
 		// The track, and the address, stay for the pod's DeletePod.
-		return commitDeleted
+		return commitDeleted, cause
 	case live == t:
 		t.parked = nil
-		return commitAdopted
+		return commitAdopted, ""
 	case live != nil:
-		return commitSuperseded
+		return commitSuperseded, ""
 	default:
 		// No track at all and this one was never marked: the id was deleted after
 		// a successor had taken it over, so the successor's delete carried the
 		// deleting flag and this track never saw it. Nothing owns the guest.
-		return commitDeleted
+		return commitDeleted, causePodDeleted
 	}
 }
 
@@ -1681,7 +1685,7 @@ func (r *runtimedRuntime) commitParkedCreate(t *podTrack, podID string) commitRe
 // allocator cannot hand the address to a new pod beside a live guest.
 //
 // cause is what the create landed behind (lateCreateCause). It is logged, and it decides
-// the delete's grace and bound (compensatingStop). A create that joins a running loop
+// the delete's grace and bound (lateCreateStop). A create that joins a running loop
 // keeps that loop's cause.
 func (r *runtimedRuntime) compensateLateCreate(pod *corev1.Pod, cause string) {
 	podID := string(pod.UID)
@@ -1755,21 +1759,15 @@ func (r *runtimedRuntime) runCompensatingDelete(pod *corev1.Pod, podID, cause st
 	}
 }
 
-// compensatingStop is one attempt of a compensating delete.
-//
-// Behind a deadline stop it is that stop as far as the pod's processes are concerned: the
-// deadline's own reached the runtime before the create had registered anything. So it has
-// the same capped grace (deadlineStopGrace) and the same bound (deadlineStopBound), which
-// each attempt gets anew. Behind anything else it sends the pod's own grace, floored, as an
-// ordinary delete resolves it, with no bound. Wire 0 is the apis contract's immediate kill,
-// which only evictPod sends.
+// compensatingStop is one attempt of a compensating delete, with the grace and the bound
+// lateCreateStop gives cause. Each attempt gets the bound anew.
 func (r *runtimedRuntime) compensatingStop(pod *corev1.Pod, podID, cause string) error {
-	ctx, grace := context.Background(), floorGrace(graceSeconds(pod))
-	if cause == causeDeadlineStop {
+	ctx := context.Background()
+	grace, bound := lateCreateStop(pod, cause)
+	if bound > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, deadlineStopBound(pod))
+		ctx, cancel = context.WithTimeout(ctx, bound)
 		defer cancel()
-		grace = deadlineStopGrace(pod)
 	}
 	_, err := r.rt.DeletePod(ctx, &runtimev1.DeletePodRequest{PodId: podID, GracePeriodSeconds: grace})
 	return err

@@ -400,12 +400,17 @@ const storeDirRepair = "the server never repairs an existing store directory"
 
 // storeDirRefusedRepair is the remedy for err, a refusal of what is at the
 // store directory's path (keystore.StoreDirRefused). Anything but a
-// directory is only to be removed (storeDirRemoveOnly). A directory is to be
-// made the service user's at mode 0700 with no extended ACL, by steps that
+// directory is only to be removed (storeDirRemoveOnly). A directory of an
+// owner that is neither root nor the service user is to be inspected and
+// moved aside, never adopted (storeDirForeignRepair). Any other directory is
+// to be made the service user's at mode 0700 with no extended ACL, by steps that
 // check it first (guardedRepair), or removed if it holds nothing.
 func storeDirRefusedRepair(err error, cfg keystore.Config) string {
 	if keystore.StoreDirNotDir(err) {
 		return storeDirRemoveOnly(cfg.Dir, cfg.UID)
+	}
+	if owner, ok := keystore.StoreDirForeign(err); ok {
+		return storeDirForeignRepair(cfg.Dir, owner, cfg.UID)
 	}
 	dir := install.ShellQuote(cfg.Dir)
 	steps := []string{
@@ -425,6 +430,31 @@ func storeDirRefusedRepair(err error, cfg keystore.Config) string {
 // the name away and leaves the file, and removes no directory.
 func storeDirRemoveOnly(path string, uid uint32) string {
 	return fmt.Sprintf("%s is not a directory, so remove it and change nothing on it (a hard link there is another file, which root would change), and the next start check creates the directory: %s", path, numberedRemedy(uid, stoppedStep(uid, "rm "+install.ShellQuote(path))))
+}
+
+// storeDirForeignRepair is the remedy for a store directory at path whose
+// owner is neither root nor the service user uid, whether or not the server
+// can open it: nothing in it has been checked, so it is never handed to the
+// service user. It may be the only copy of the keystore, left by a service
+// user that had another uid, so it is moved aside and never deleted.
+func storeDirForeignRepair(path string, owner, uid uint32) string {
+	return fmt.Sprintf("the store directory is owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then move it aside, with the server stopped, and the next start check creates a new one: %s", owner, inspectRemedy(uid, path))
+}
+
+// storeDirAsideSuffix ends the name, beside the store directory's own, that
+// inspectRemedy moves what is there to.
+const storeDirAsideSuffix = ".aside"
+
+// inspectRemedy is numberedRemedy for what is at path when only the operator
+// can judge it: stop and check, look at it, then move it to a name beside it
+// that nothing, a link included, has yet. mv would move it into a directory
+// there, or the one a link names, with -n too. The look can take a while, so
+// the move is a stoppedStep of its own, which checks again. Nothing is
+// deleted.
+func inspectRemedy(uid uint32, path string) string {
+	from, to := install.ShellQuote(path), install.ShellQuote(path+storeDirAsideSuffix)
+	return numberedRemedy(uid, fmt.Sprintf("`sudo k3sm stop && ! pgrep -u %d` and, if it prints no process ID, inspect %s, then move it aside, which deletes nothing, with %s (if %s is already there, it moves nothing: use another name beside it)",
+		uid, from, stoppedStep(uid, fmt.Sprintf("test ! -e %s && sudo test ! -L %s && sudo mv -n %s %s", to, to, from, to)), to))
 }
 
 // numberedRemedy is a remedy's commands: first, one or more stoppedStep
@@ -473,18 +503,18 @@ func guardedRepair(path string, uid uint32, steps []string) string {
 // (keystore.StoreDirRace): nothing to repair yet, the next pass retries.
 const storeDirRaceText = "a root keys put may be creating it; retried"
 
-// storeDirAccessRepair is what a store directory the server cannot open
-// names when it is not, or no longer may be, the race with a root put
-// (keystore.StoreDirDenied and not, or no longer, StoreDirRace). It is
-// built from what EnsureDir read without opening the directory
-// (keystore.StoreDirDenial): a parent that denies the walk names that
-// parent; a third uid's directory is to be inspected and removed, never
-// adopted, since nothing in it has been checked; one whose owner could not
-// be read (its Lstat failed) names no repair command, since it may not be
-// there; anything but a directory is only to be removed, or, on the way to
-// the store directory, inspected; a directory root or the service user owns
-// names each repair what was read calls for, and every one of them when
-// nothing read explains the denial. Every repair is guarded
+// storeDirAccessRepair is what a store directory the server cannot open names
+// when it is not, or no longer may be, the race with a root put
+// (keystore.StoreDirDenied and not, or no longer, StoreDirRace). It is built
+// from what EnsureDir read without opening the directory
+// (keystore.StoreDirDenial): a parent that denies the walk names that parent;
+// a third uid's directory is to be inspected and moved aside, never adopted,
+// since nothing in it has been checked; one whose owner could not be read
+// (its Lstat failed) names the same, and no change of its owner or mode,
+// since it may not be there; anything but a directory is only to be removed,
+// or, on the way to the store directory, inspected; a directory root or the
+// service user owns names each repair what was read calls for, and every one
+// of them when nothing read explains the denial. Every repair is guarded
 // (guardedRepair). uid and gid are the service user's.
 func storeDirAccessRepair(d keystore.DirDenial, uid, gid uint32) string {
 	switch {
@@ -500,9 +530,9 @@ func storeDirAccessRepair(d keystore.DirDenial, uid, gid uint32) string {
 	case d.Cause == keystore.DeniedParent:
 		return fmt.Sprintf("%s denies the service user its search or read, so the store directory cannot be reached, and a root keys put never changes it: as root, make it the service user's at mode 0700, as the installer makes it: %s", d.Path, numberedRemedy(uid, dirRepair(d, uid, gid)))
 	case d.Cause == keystore.DeniedForeign:
-		return fmt.Sprintf("the store directory is owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then remove it, with the server stopped, and the next start check creates it", d.Owner)
+		return storeDirForeignRepair(d.Path, d.Owner, uid)
 	case !d.Known:
-		return fmt.Sprintf("%s could not be examined, so it may have been removed or replaced since its open and no repair is named: the next start check retries, and creates it if it is missing; if this persists, as root, inspect it, then remove it, with the server stopped, and the next start check creates it", d.Path)
+		return fmt.Sprintf("%s could not be examined, so it may have been removed or replaced since its open and no repair is named: the next start check retries, and creates it if it is missing; if this persists, as root, inspect it, then move it aside, with the server stopped, and the next start check creates a new one: %s", d.Path, inspectRemedy(uid, d.Path))
 	}
 	why := "the service user cannot open it"
 	if d.Owner == 0 {
