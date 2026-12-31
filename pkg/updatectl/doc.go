@@ -26,6 +26,21 @@ limitations under the License.
 //
 // # The roll
 //
+// Before anything is recorded, the request is checked, and a refusal fails the
+// Update with no node touched. The target must be a release or a cut release
+// candidate (vX.Y.Z, or vX.Y.Z-rc.N with N from 1), whatever the spec allows. A
+// node that runs a newer release, or a build that cannot be compared with the
+// target (a development build, for example), refuses the roll, unless
+// Spec.AllowDowngrade is set, which turns the check off for every node. The
+// refusal names each such node, up to a cap, and counts the rest.
+//
+// The target is checked again on every pass, so a roll that was planned before
+// the rule and resumes under it ends Failed. A node cordoned but not handed over
+// is then released, and so is one that already runs the target, reports Done and
+// is Ready. Any other node already handed over may be installing, so it is held
+// with its cordon like any failed node, and the Failed condition names it and
+// points at `k3sm update abort`.
+//
 // The first reconcile of the singleton records the plan in status.nodes: every
 // node that is not a server, sorted by name, then every other server, then the
 // server this controller runs on, last. Each entry records the release the node
