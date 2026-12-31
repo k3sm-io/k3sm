@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -136,12 +137,9 @@ func TestKeystoreStoreDirRefusedNotRepaired(t *testing.T) {
 				t.Fatalf("the refused directory is now mode %04o uid %d; want it left at %04o uid %d", fi.Mode().Perm(), fi.Sys().(*syscall.Stat_t).Uid, tt.mode, me)
 			}
 			// Doctor judges it the same, read-only.
-			store := keystore.New(func() keystore.Config {
-				c := f.deps.layout(f.deps.workDir)
-				c.UID, c.GID = svc, uint32(os.Getgid())
-				return c
-			}())
-			if err := doctorStoreDir(store)(t.Context()); err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), storeDirRepair) {
+			c := f.deps.layout(f.deps.workDir)
+			c.UID, c.GID = svc, uint32(os.Getgid())
+			if err := doctorStoreDir(keystore.New(c), c)(t.Context()); err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), storeDirRepair) {
 				t.Fatalf("doctor's step = %v, want the same refusal and repair", err)
 			}
 		})
@@ -176,7 +174,7 @@ func TestDoctorStoreDirRow(t *testing.T) {
 	store := keystore.New(storeCfg)
 	row := func() checkResult {
 		e := healthyDoctorEnv()
-		e.keystoreUserScope = userScopeChecks(func(p *socket.Preconditions) { p.StoreDir = doctorStoreDir(store) })
+		e.keystoreUserScope = userScopeChecks(func(p *socket.Preconditions) { p.StoreDir = doctorStoreDir(store, storeCfg) })
 		return probeKeystoreUserScope(e)
 	}
 	r := row()
@@ -190,7 +188,7 @@ func TestDoctorStoreDirRow(t *testing.T) {
 	if _, err := os.Lstat(storeCfg.Dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("doctor's step created the store directory: %v", err)
 	}
-	if err := serverStoreDir(store, storeCfg.UID, storeCfg.GID)(t.Context()); err != nil {
+	if err := serverStoreDir(store, storeCfg)(t.Context()); err != nil {
 		t.Fatalf("the server's step: %v", err)
 	}
 	if r := row(); r.status != statusPass {
@@ -203,21 +201,26 @@ func TestDoctorStoreDirRow(t *testing.T) {
 
 // TestStoreDirRaceTextIsTransient: the server's store-directory step words
 // a directory it cannot open, as one a root put has made and not yet
-// handed over, as the one-pass race it may be (retried, no repair) on the
-// first consecutive denied pass only; from the second it names the repair
-// what it reads of the directory calls for (here the chmod), and a pass that clears resets the count. The "as root,
-// make it ... or remove it" repair is for a refusal on what the directory
-// is.
+// handed over (root's, the floor owner's, and not the service user's), as
+// the one-pass race it may be (retried, no repair) on the first
+// consecutive denied pass only; from the second it names the repair, and a
+// pass that is not denied resets the count. The storeDirRepair remedy is for
+// a refusal on what the directory is. A service-owned directory that denies
+// the open is never the race: a root put hands it over at 0700, which the
+// service user can open.
 func TestStoreDirRaceTextIsTransient(t *testing.T) {
 	f, _ := installedWiringFixture(t, false)
 	storeCfg := f.deps.layout(f.deps.workDir)
-	storeCfg.UID, storeCfg.GID = uint32(os.Getuid()), uint32(os.Getgid())
+	// The directory is the test user's, the floor owner here (root in
+	// production), and the service uid is another: a root put's directory.
+	storeCfg.FloorUID, storeCfg.FloorGID = os.Getuid(), os.Getgid()
+	storeCfg.UID, storeCfg.GID = uint32(os.Getuid())+1, uint32(os.Getgid())
 	store := keystore.New(storeCfg)
 	if err := os.Mkdir(storeCfg.Dir, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(storeCfg.Dir, 0o700) })
-	step := serverStoreDir(store, storeCfg.UID, storeCfg.GID)
+	step := serverStoreDir(store, storeCfg)
 	access := "if this persists, it is not the race"
 	race := func(pass string) {
 		t.Helper()
@@ -239,33 +242,175 @@ func TestStoreDirRaceTextIsTransient(t *testing.T) {
 	}
 	persists("the second consecutive pass")
 	persists("the third consecutive pass")
-	// The directory is the service user's at mode 0: the repair is the
-	// chmod, not a chown it does not need.
-	if err := step(t.Context()); err == nil || !strings.Contains(err.Error(), "chmod 700 "+storeCfg.Dir) || strings.Contains(err.Error(), "chown") || !strings.Contains(err.Error(), "or remove it if it holds nothing") {
-		t.Fatalf("a mode-0 directory of the service user's: %v, want chmod 700 and no chown", err)
-	}
 	if err := os.Chmod(storeCfg.Dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := step(t.Context()); err != nil {
-		t.Fatalf("a pass that clears: %v", err)
+	// Opened now, and refused on its owner: a pass that is not denied.
+	if err := step(t.Context()); err == nil || !strings.Contains(err.Error(), storeDirRepair) || strings.Contains(err.Error(), storeDirRaceText) {
+		t.Fatalf("a root-owned 0700 directory: %v, want the repair and not the race text", err)
 	}
 	if err := os.Chmod(storeCfg.Dir, 0); err != nil {
 		t.Fatal(err)
 	}
-	race("the first denied pass after one that cleared")
-	persists("the second denied pass after one that cleared")
-	if err := os.Chmod(storeCfg.Dir, 0o755); err != nil {
-		t.Fatal(err)
+	race("the first denied pass after one that was not denied")
+	persists("the second denied pass after one that was not denied")
+
+	t.Run("a service-owned directory is never the race", func(t *testing.T) {
+		f, _ := installedWiringFixture(t, false)
+		storeCfg := f.deps.layout(f.deps.workDir)
+		storeCfg.UID, storeCfg.GID = uint32(os.Getuid()), uint32(os.Getgid())
+		if err := os.Mkdir(storeCfg.Dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(storeCfg.Dir, 0o700) })
+		step := serverStoreDir(keystore.New(storeCfg), storeCfg)
+		// The directory is the service user's at mode 0: the repair is the
+		// chmod, not a chown it does not need, from the first pass.
+		for pass := 1; pass <= 2; pass++ {
+			err := step(t.Context())
+			if err == nil || strings.Contains(err.Error(), storeDirRaceText) || !strings.Contains(err.Error(), access) || !strings.Contains(err.Error(), "chmod -h 700 "+install.ShellQuote(storeCfg.Dir)) || strings.Contains(err.Error(), "chown") {
+				t.Fatalf("pass %d: %v, want chmod -h 700, no chown, and not the race", pass, err)
+			}
+		}
+		if err := os.Chmod(storeCfg.Dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := step(t.Context()); err != nil {
+			t.Fatalf("a pass that clears: %v", err)
+		}
+		if err := os.Chmod(storeCfg.Dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		err := step(t.Context())
+		if err == nil || !strings.Contains(err.Error(), storeDirRepair) || strings.Contains(err.Error(), storeDirRaceText) {
+			t.Fatalf("a wider mode: %v, want the repair and not the race text", err)
+		}
+	})
+}
+
+// TestStoreDirForeignOwnerIsInspected: a store directory the server and
+// doctor can open, but whose owner is neither root nor the service user, is
+// to be inspected and moved aside, never handed to the service user, whatever
+// its mode; one of root's still names the repair. Neither step changes it.
+func TestStoreDirForeignOwnerIsInspected(t *testing.T) {
+	me := os.Getuid()
+	for _, tt := range []struct {
+		name     string
+		floorUID int // root's uid to the store
+		mode     os.FileMode
+		foreign  bool
+	}{
+		{"a third uid's", me + 2, 0o700, true},
+		{"a third uid's of a wider mode", me + 2, 0o755, true},
+		{"root's", me, 0o700, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, _ := installedWiringFixture(t, false)
+			storeCfg := f.deps.layout(f.deps.workDir)
+			storeCfg.FloorUID = tt.floorUID
+			storeCfg.UID, storeCfg.GID = uint32(me)+1, uint32(os.Getgid())
+			if err := os.Mkdir(storeCfg.Dir, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(storeCfg.Dir, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			store := keystore.New(storeCfg)
+			for who, err := range map[string]error{
+				"the server": serverStoreDir(store, storeCfg)(t.Context()),
+				"doctor":     doctorStoreDir(store, storeCfg)(t.Context()),
+			} {
+				if err == nil {
+					t.Fatalf("%s accepts it", who)
+				}
+				text := err.Error()
+				from, to := install.ShellQuote(storeCfg.Dir), install.ShellQuote(storeCfg.Dir+".aside")
+				if !tt.foreign {
+					if !strings.Contains(text, storeDirRepair) || !repairCommand.MatchString(text) {
+						t.Errorf("%s: %s; want the repair", who, text)
+					}
+					continue
+				}
+				if strings.Contains(text, "remove it") || strings.Contains(text, "sudo rm") {
+					t.Errorf("%s says to delete a directory that may be the only copy: %s", who, text)
+				}
+				if repairCommand.MatchString(text) || strings.Contains(text, storeDirRepair) {
+					t.Errorf("%s hands a directory nothing has checked to the service user: %s", who, text)
+				}
+				for _, want := range []string{
+					fmt.Sprintf("owned by uid %d, neither root nor the service user, so nothing in it has been checked: as root, inspect it, then move it aside", me),
+					fmt.Sprintf("`sudo k3sm stop && ! pgrep -u %d`", me+1),
+					"inspect " + from + ", then move it aside, which deletes nothing",
+					fmt.Sprintf("`sudo k3sm stop && ! pgrep -u %d && sudo test ! -e %s && sudo test ! -L %s && sudo mv -n %s %s`", me+1, to, to, from, to),
+					"`sudo k3sm start`",
+				} {
+					if !strings.Contains(text, want) {
+						t.Errorf("%s: %s; want %q", who, text, want)
+					}
+				}
+			}
+			fi, err := os.Lstat(storeCfg.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(storeCfg.Dir + ".aside"); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a step made the name the remedy moves to: %v", err)
+			}
+			if fi.Mode().Perm() != tt.mode {
+				t.Errorf("the directory is now mode %04o, want it left at %04o", fi.Mode().Perm(), tt.mode)
+			}
+		})
 	}
-	err := step(t.Context())
-	if err == nil || !strings.Contains(err.Error(), storeDirRepair) || strings.Contains(err.Error(), storeDirRaceText) {
-		t.Fatalf("a wider mode: %v, want the repair and not the race text", err)
+}
+
+// TestDoctorStoreDirDenied: a store directory doctor cannot open (EACCES)
+// names a doctor run as root, whoever owns it, and no repair: doctor run as
+// a login user is always denied the service user's 0700 directory, which is
+// not wrong.
+func TestDoctorStoreDirDenied(t *testing.T) {
+	me := os.Getuid()
+	for _, tt := range []struct {
+		name          string
+		uid, floorUID int // the service user's uid and root's, to the store
+	}{
+		{"the service user's", me, me + 1},
+		{"root's", me + 1, me},
+		{"a third uid's", me + 1, me + 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, _ := installedWiringFixture(t, false)
+			storeCfg := f.deps.layout(f.deps.workDir)
+			storeCfg.FloorUID = tt.floorUID
+			storeCfg.UID, storeCfg.GID = uint32(tt.uid), uint32(os.Getgid())
+			if err := os.Mkdir(storeCfg.Dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(storeCfg.Dir, 0o700) })
+			err := doctorStoreDir(keystore.New(storeCfg), storeCfg)(t.Context())
+			if !errors.Is(err, syscall.EACCES) || !strings.Contains(err.Error(), "sudo k3sm doctor: the store directory is the service user's") {
+				t.Fatalf("doctor's step = %v, want the denial naming sudo k3sm doctor", err)
+			}
+			for _, not := range []string{storeDirRepair, storeDirRaceText, "k3sm stop", "the server creates the store directory"} {
+				if strings.Contains(err.Error(), not) {
+					t.Errorf("doctor's step says %q of a directory it could not read: %v", not, err)
+				}
+			}
+			if repairCommand.MatchString(err.Error()) {
+				t.Errorf("doctor's step names a repair of a directory it could not read: %v", err)
+			}
+		})
 	}
-	if err := os.Chmod(storeCfg.Dir, 0); err != nil {
-		t.Fatal(err)
+}
+
+// TestStoreDirUnknownOwnerRemedy: a denied store directory whose owner
+// could not be read (its Lstat failed, Known unset) names no chown, chmod
+// or chflags of a path that may not be there, and is never the race text.
+func TestStoreDirUnknownOwnerRemedy(t *testing.T) {
+	d := keystore.DirDenial{Cause: keystore.DeniedOwn, Path: "/var/lib/k3sm/server/keystore"}
+	text := storeDirAccessRepair(d, 270, 270)
+	if repairCommand.MatchString(text) || strings.Contains(text, storeDirRaceText) || !strings.Contains(text, "could not be examined") {
+		t.Fatalf("an unknown owner's remedy %q, want no repair command and not the race", text)
 	}
-	race("the first denied pass after a refusal, which is not denied")
 }
 
 // TestKeystoreListenerOffWhileMergePending: with a restore staged (the

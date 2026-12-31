@@ -965,8 +965,14 @@ func TestRefusedRestartCauseIsSanitizedAndBounded(t *testing.T) {
 		}
 	})
 
-	t.Run("a non-refusal error is sanitized too", func(t *testing.T) {
-		if got := restartFailureCause("c0", errors.New("start\nfailed")); got != "startfailed" {
+	t.Run("a refused start is sanitized too", func(t *testing.T) {
+		if got := restartFailureCause("c0", &publicError{errors.New("start\nrefused")}); got != "startrefused" {
+			t.Errorf("cause = %q", got)
+		}
+	})
+
+	t.Run("an error that is no refusal keeps its text for the log", func(t *testing.T) {
+		if got := restartFailureCause("c0", errors.New("start failed")); got != msgRestartFailedOnNode {
 			t.Errorf("cause = %q", got)
 		}
 	})

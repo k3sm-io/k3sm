@@ -10,6 +10,108 @@ pin, its date, and the tarball's sha256.
 
 ## Unreleased
 
+### Added
+
+- `sudo k3sm image unpin <reference> --platform <os/arch>` drops one image pin that an older release
+  recorded on a node, and keeps the others. Before, no command could remove a pin, so
+  `k3sm image prune` kept that image. It deletes no image content itself. A pin recorded with an OS
+  version cannot be selected by `--platform` yet. See [the images guide](docs/user/images.md#releasing-an-old-pin-k3sm-image-unpin).
+- `k3sm status` tells a control plane that is waiting between slow start attempts on a loaded Mac from
+  one that keeps failing: the server row's `wide` gains `crash-loop-phase` (`backing-off` or
+  `attempting`) and `crash-loop-next-attempt`, and the alert names the next attempt and
+  lists both keys in its evidence. `crash-loop` still reads `restarting`. After `k3sm stop` nothing is
+  waiting to start, so neither key is there and the row no longer says it is backing off. See [the status JSON](docs/user/status-json.md#daemon-row-states).
+
+### Changed
+
+- The `mlx-serve` stage clears uv's catalog, mirror and config-file redirects before uv installs or lists a Python, so an inherited value cannot replace the digests built into uv. In the stage Job uv is digest-pinned; on a local run the digests follow the uv supplied.
+
+### Fixed
+
+- The restore steps in [the keys guide](docs/user/keys.md) can no longer be undone with the wrong
+  commands: the undo steps now mark an undo as started, and the way back from a stopped restore
+  refuses while that mark is there. Before, it would have deleted the only copy of the keystore the
+  undo was bringing back. The way back also refuses unless the floor in place is the one saved with
+  the backup, so it stops for an undo started from an older copy of the guide, which left no mark,
+  unless the keystore held no live system entry. Each block of these steps that moves or removes
+  anything is now one `( ... )` group, so a check that fails ends all of it, in a root shell too, and
+  leaves the shell open.
+- A store directory (`server/keystore`) owned by a user that is neither root nor the service user is
+  now to be inspected and moved aside, never deleted, in the server's log and in `k3sm doctor`. The
+  message no longer suggests handing it to the service user. It names the command that moves it to
+  `keystore.aside` beside it, and how to stop and restart the node for that.
+- The repair commands that `k3sm keys floor merge`, `k3sm keys audit --rotate` and
+  `k3sm keys floor --rebuild` print for the wrong mode, flag or ACL of `pre-restore.d`, the audit
+  archives or `keystore-staging` name the full path, quoted, so they work from any directory. So
+  does the one `sudo k3sm install` prints when `keystore-staging` holds what it cannot remove.
+- A sharded `MLXModel` whose rank Pod the scheduler cannot place no longer reads as a plain `Pending`
+  with nothing to say why. After 30 seconds its `Ready` condition carries the reason
+  `RankUnschedulable`, naming the rank and quoting the scheduler's message, unless another rank
+  already has a reason of its own, such as crashing, failing an image pull, or downloading, which
+  keeps that reason. No rank Pod is deleted or re-placed for it, and `ShardsPlaced` stays `True`.
+- A sharded MLX model on the Thunderbolt path whose image's engine fails a startup check (a patched
+  `mlx_lm.server` function that has changed) is now restarted as an ordinary failure, not reported
+  as a lost Thunderbolt link that moves the model onto the network. The rank exits 1 instead of 2;
+  exit 2 still means the rank had no Thunderbolt address. The fix takes effect with the next
+  mlx-serve image; a model running an older image still exits 2 on this path.
+- A Pod that outlives its `activeDeadlineSeconds` is now stopped and reported `Failed` with reason `DeadlineExceeded` up to about 10 s late, except under `--runtime hostprocess`, which does not enforce it. Its containers get the Pod's `terminationGracePeriodSeconds` to stop, up to 30 s, except that a `vm` Pod's guest counts the Pod's own grace period and can run for up to about 60 s. The Pod is reported `Failed` once the runtime has accepted and finished the stop; until then, and after a stop that failed or timed out, it keeps showing `Running`, and a failed or timed-out stop is retried at the next check.
+- A Pod evicted under memory pressure is now reported `Failed` with reason `Evicted` once the runtime has accepted and finished the kill, not before. A failed kill leaves the status unchanged and does not count toward the eviction halt, and a Pod already being stopped by something else is skipped for the next candidate in the same round.
+- A Pod evicted under memory pressure while it was still being created no longer runs on for its whole `terminationGracePeriodSeconds` once the create finishes. Its containers get at most 30 s to stop, or about 60 s for a `vm` Pod's guest. A Pod you delete still gets its full grace period.
+- A Pod whose eviction failed after the runtime had already let go of it is now evicted again in the next round, instead of showing `Running` with no further attempt.
+- A repeated create of a Pod that is still being created no longer makes the node drop the Pod or report it as failed.
+- When the runtime cannot create a Pod because of an error on the node, the Pod's status and Event no longer include that error's text, which could name paths on the node. They point to the node's k3sm log, which has the full error.
+- More of the node daemon's own errors are now a fixed sentence in the Pod's status and Events, with
+  the full error in the node's k3sm log: a volume claim it cannot mount (`FailedMount`), a Pod it
+  cannot translate, an address it cannot allocate, a host-share or exposure file it cannot read, a
+  failed update, delete or container restart, a failed ConfigMap or Secret refresh, a refused
+  interconnect attach, a termination message it cannot read, the Xcode toolchain warnings, and start
+  errors under `--runtime hostprocess`. Reasons are unchanged, and an error in the Pod's own spec
+  still shows in full. Messages the container runtime writes are not part of this change.
+- The `ExposureGranted` Event no longer names the account's uid, and names the host directory only
+  when it is under the default `/var/lib/k3sm`. The node's k3sm log has the whole grant.
+- A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
+- The node daemon and `k3sm install` no longer follow a symlink or read a FIFO or other non-regular
+  file in place of the crash-loop record, and both read at most 1 MiB of it. The daemon treats such
+  a record as unreadable, the same as a corrupt one. `k3sm install` fails instead of reporting a
+  parked daemon as healthy, and it fails the same way on a record it cannot read for any other
+  reason, such as a permission or I/O error; only a missing record counts as no record. The error
+  names the path, says the new binary is already running, and says that re-running install after
+  you fix or remove the record is safe.
+- `k3sm status` no longer follows a symlink or reads a FIFO or other non-regular file, or a file
+  over 1 MiB, in place of the crash-loop record. The server row then reads `unknown` with a warning
+  instead of `running`, as it does when the read fails with an I/O error. Status shows text
+  from the crash-loop record, the stop marker and the applied LAN report as data: control
+  characters, invisible format characters such as bidirectional text controls and zero-width
+  characters, and the line and paragraph separators are stripped from all human output. A repair
+  command in the crash-loop record is shown in the remedy only when k3sm itself wrote it, and
+  otherwise the general remedy is shown. JSON output is unchanged.
+- `k3sm install` and `k3sm start` show text from the crash-loop record as data. An unknown component
+  or origin reads `unknown`, control and invisible format characters are stripped, and an agent's
+  recorded failure detail is cut at 512 characters.
+- `k3sm status top` strips control and invisible format characters from the text it gets from the
+  cluster: the cluster error, the metrics condition, and node, namespace and pod names.
+- `k3sm status` refuses a symlink, a FIFO or other non-regular file, or a file over 16 MiB where it
+  reads a whole file on this Mac, so a planted file cannot hang it or make it read without limit. The
+  admin kubeconfig may still be a symlink.
+- `k3sm status` reports a bring-up attempt in progress only while the server is running. A server
+  stopped in the middle of a slow bring-up streak no longer reads as mid-attempt.
+- A control-plane component's log is no longer written, kept or rotated through a symlink or a
+  non-regular file. Such a file, or a hard link, at the log path stops that component from starting,
+  and the error names the path. In a work dir that others can write, the previous run's log is not
+  kept and the server logs a warning.
+- `k3sm install` refuses a socket in place of the crash-loop record at once instead of retrying it
+  until the join deadline. The repair commands that install prints for an operator-chosen path quote
+  the path and end the options with `--`, so a path with a space or a leading dash pastes back whole.
+- `k3sm status` and `k3sm status logs` refuse a symlink, a FIFO or other non-regular file in place of a
+  daemon log, and read at most the last 64 KiB of one, so a planted log cannot make a root run print
+  another file, hang, or read without limit.
+- `k3sm status`, `k3sm doctor`, `k3sm network lan` and the server's update check refuse a symlink, a
+  FIFO or other non-regular file, or an oversized file in place of the datastore file, the endpoints
+  record, the applied LAN report and the update record.
+- `k3sm status logs` and the `k3sm network lan` commands strip control and invisible format characters
+  from the log lines and the applied LAN report they print. In a log line a tab is shown as four
+  spaces.
+
 ## v0.3.1 — 2026-12-15
 
 The first published v0.3 release. v0.3.0 was tagged but never published: release signing could

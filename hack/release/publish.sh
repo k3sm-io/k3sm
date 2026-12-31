@@ -32,7 +32,8 @@
 #
 #   --version     the release tag, which must already exist on the repo and be
 #                 canonical by pkg/version/testdata/release-tags.txt (vMAJOR.MINOR.PATCH
-#                 or ...-rc.N, no leading zeros); this script never creates one
+#                 or ...-rc.N, no leading zeros), with N from 1 (zero-candidate);
+#                 this script never creates one
 #   --stage-dir   where stage.sh assembles the tree (must not exist yet, and
 #                 must sit outside the k3sm worktree, which has to stay clean);
 #                 the upload assets are written beside it, in <stage-dir>.assets.
@@ -59,7 +60,8 @@
 #   --plan        print what a release of this tag would publish, key=value, and
 #                 stop: the flag it is promoted with, whether it may carry a stable
 #                 index, and the aliases. Refuses a non-canonical tag
-#                 (non-canonical-tag). It reads only its argument and runs no tool,
+#                 (non-canonical-tag) and an rc.0 candidate (zero-candidate). It
+#                 reads only its argument and runs no tool,
 #                 so a pre-tag check can ask, and it answers before the refusal below.
 #   --self-test   hermetic test of the refusals and the promote check, with
 #                 every signing, notary, keychain and GitHub tool replaced by a
@@ -248,6 +250,9 @@ valid_version() { [[ "$1" =~ ^v(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}(-rc
 require_canonical_version() {
 	valid_version "$1" ||
 		refuse non-canonical-tag "'$1' is not canonical by pkg/version/testdata/release-tags.txt: vMAJOR.MINOR.PATCH[-rc.N], no leading zeros; nothing was uploaded."
+	# Readers take rc.0; only this writer refuses to publish it.
+	[[ "$1" != *-rc.0 ]] ||
+		refuse zero-candidate "'$1': candidates are numbered from 1, because a zero candidate would sort below every later development build of the same version; nothing was uploaded."
 }
 is_rc() { [[ "$1" =~ -rc\.[0-9]+$ ]]; }
 # latest_flag <tag>: how a release is promoted. A release candidate must never become
@@ -295,6 +300,17 @@ tag_binding_problems() {
 	[ "$want" = "$head" ] || { echo "    $ref is $want but HEAD is $head"; return 1; }
 }
 
+# list_diff <want> <got>: print the lines only <want> holds (<) and only <got>
+# holds (>). Plain files under $TMPDIR, because some sandboxes refuse /dev/fd.
+list_diff() {
+	local d
+	d="$(mktemp -d "${TMPDIR:-/tmp}/publish-diff.XXXXXX")" || { echo "    cannot make a directory to compare in"; return 1; }
+	printf '%s\n' "$1" >"$d/want"
+	printf '%s\n' "$2" >"$d/got"
+	diff "$d/want" "$d/got" | sed -n 's/^\([<>]\)/      \1/p' || true
+	rm -rf "$d"
+}
+
 # tree_manifest_problems <dir> <manifest> [extra-allowed...]: zero when the
 # regular files under <dir> are exactly the manifest's paths (plus the manifest
 # itself, .DS_Store, and any extra-allowed top-level names) with the manifest's
@@ -312,7 +328,7 @@ tree_manifest_problems() {
 	for extra in "$@"; do got="$(printf '%s\n' "$got" | grep -vxF "$extra" || true)"; done
 	if [ "$want" != "$got" ]; then
 		echo "    the file set of $dir differs from the manifest:"
-		diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | sed -n 's/^\([<>]\)/      \1/p'
+		list_diff "$want" "$got"
 		problems=1
 	fi
 	# `|| [ -n "$line" ]` keeps a last line that has no trailing newline.
@@ -366,7 +382,7 @@ tarball_flag_problems() {
 # holding the same files. Extraction alone cannot see a duplicate member, a
 # directory-only member, or a missing LICENSE or NOTICE; the listing can.
 tarball_member_problems() {
-	local tarball="$1" manifest="$2" listing files dirs want extra_dirs
+	local tarball="$1" manifest="$2" listing files dirs want parents extra_dirs
 	listing="$(tar -tzf "$tarball" 2>/dev/null)" || { echo "    cannot list $tarball"; return 1; }
 	listing="$(printf '%s\n' "$listing" | sed 's|^\./||' | sed '/^$/d')"
 	files="$(printf '%s\n' "$listing" | grep -v '/$' | LC_ALL=C sort || true)"
@@ -377,11 +393,12 @@ tarball_member_problems() {
 	} | LC_ALL=C sort)"
 	if [ "$files" != "$want" ]; then
 		echo "    the members of $(basename "$tarball") are not exactly the manifest's files plus PAYLOAD-SHA256, LICENSE and NOTICE:"
-		diff <(printf '%s\n' "$want") <(printf '%s\n' "$files") | sed -n 's/^\([<>]\)/      \1/p'
+		list_diff "$want" "$files"
 		return 1
 	fi
 	# Every directory member must be a parent of a wanted file.
-	extra_dirs="$(LC_ALL=C comm -23 <(printf '%s\n' "$dirs" | sed '/^$/d') <(printf '%s\n' "$want" | awk -F/ '{ p = ""; for (i = 1; i < NF; i++) { p = (p == "" ? $i : p "/" $i); print p } }' | LC_ALL=C sort -u))"
+	parents="$(printf '%s\n' "$want" | awk -F/ '{ p = ""; for (i = 1; i < NF; i++) { p = (p == "" ? $i : p "/" $i); print p } }' | LC_ALL=C sort -u)"
+	extra_dirs="$(printf '%s\n' "$dirs" | sed '/^$/d' | LC_ALL=C grep -vxF -e "$parents" || true)"
 	if [ -n "$extra_dirs" ]; then
 		echo "    $(basename "$tarball") holds directory members no listed file needs:"
 		printf '%s\n' "$extra_dirs" | sed 's/^/      > /'
@@ -438,7 +455,7 @@ package_assets() {
 	[ -f "$REPO_ROOT/LICENSE" ] && [ -f "$REPO_ROOT/NOTICE" ] || die "LICENSE or NOTICE is missing from $REPO_ROOT"
 	mkdir "$out" || die "$out already exists; remove it or choose another --stage-dir"
 	files=()
-	while IFS= read -r f; do files+=("$f"); done < <(cd "$tree" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./||' | LC_ALL=C sort)
+	while IFS= read -r f; do [ -z "$f" ] || files+=("$f"); done <<<"$(cd "$tree" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./||' | LC_ALL=C sort)"
 	COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$out/$base.tar.gz" \
 		-C "$tree" "${files[@]}" -C "$REPO_ROOT" LICENSE NOTICE || die "could not write the tarball"
 	cp "$tree.PAYLOAD-SHA256" "$out/$base.PAYLOAD-SHA256"
@@ -501,7 +518,7 @@ verify_draft() {
 	got="$(jq -r '.assets[].name' <<<"$json" | LC_ALL=C sort)"
 	if [ "$want" != "$got" ]; then
 		echo "    asset names differ from the local set:"
-		diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | sed -n 's/^\([<>]\)/      \1/p'
+		list_diff "$want" "$got"
 		problems=1
 	fi
 	tmp="$(mktemp -d)"
@@ -604,7 +621,7 @@ upload() {
 		printf '%s\n' "$problems" >&2
 		refuse dev-flag "the tarball carries a development flag, or cannot be checked for one; nothing was uploaded."
 	fi
-	while IFS= read -r n; do names+=("$(asset_path "$dir" "$tag" "$n")"); done < <(expected_assets "$tag" "$dir")
+	while IFS= read -r n; do [ -z "$n" ] || names+=("$(asset_path "$dir" "$tag" "$n")"); done <<<"$(expected_assets "$tag" "$dir")"
 	[ "${#names[@]}" -eq "$count" ] || die "expected $count assets in $dir, the checksums file names ${#names[@]}"
 	pre=()
 	is_rc "$tag" && pre=(--prerelease)
@@ -684,7 +701,7 @@ checksums_problems() {
 	got="$(cat "$dir/$sums")"
 	if [ "$want" != "$got" ]; then
 		echo "    $sums does not hold exactly the expected lines:"
-		diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | sed -n 's/^\([<>]\)/      \1/p'
+		list_diff "$want" "$got"
 		return 1
 	fi
 	allowed=(-e "$base.tar.gz" -e "$base.PAYLOAD-SHA256" -e "$sums")
@@ -1009,7 +1026,7 @@ release_index_problems() {
 		"payload_manifest_sha256=$(sha256_of "$manifest")")"
 	if [ "$want" != "$got" ]; then
 		echo "    the index does not name this release (< this release, > the index):"
-		diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | sed -n 's/^\([<>]\)/      \1/p'
+		list_diff "$want" "$got"
 		rc=1
 	else
 		echo "    the index sets the minimum supported tag $floor"
@@ -1428,7 +1445,7 @@ candidate_draft_assets() {
 		(cd "$A3/$INDEX_DIR_NAME" && shasum -a 256 "$INDEX_ALIAS_NAME") >>"$A3/$(checksums_name "$t")"
 	fi
 	: >"$log"; rm -f "$T/uploaded"
-	while IFS= read -r n2; do asset_path "$A3" "$t" "$n2"; echo; done < <(expected_assets "$t" "$A3") >"$T/uploaded"
+	while IFS= read -r n2; do asset_path "$A3" "$t" "$n2"; echo; done <<<"$(expected_assets "$t" "$A3")" >"$T/uploaded"
 }
 
 # candidate_after_checks <mutator>: run a candidate's checks in $W, run the
@@ -2195,7 +2212,7 @@ self_test() {
 		local d="$1" t="$2" n f=()
 		while IFS= read -r n; do
 			f+=("{\"name\":\"$n\",\"state\":\"uploaded\",\"size\":$(stat -f %z "$(asset_path "$d" "$t" "$n")"),\"digest\":\"sha256:$(shasum -a 256 "$(asset_path "$d" "$t" "$n")" | cut -d' ' -f1)\"}")
-		done < <(expected_assets "$t" "$d")
+		done <<<"$(expected_assets "$t" "$d")"
 		local IFS=,
 		jq -c "${3:-.}" <<<"{\"isDraft\":true,\"assets\":[${f[*]}]}"
 	}
@@ -2675,6 +2692,11 @@ EOF
 	# automation guard still in front of the parser itself.
 	rc=0; out="$( (require_canonical_version v0.3.0-rc.01) 2>&1)" || rc=$?
 	expect_refusal "--version rc.01 refuses as non-canonical" non-canonical-tag "$out" "$rc"
+	rc=0; out="$( (require_canonical_version v0.3.0-rc.0) 2>&1)" || rc=$?
+	if grep -q "candidates are numbered from 1" <<<"$out"; then ok "the rc.0 refusal says candidates are numbered from 1"; else bad "rc.0 message: $out"; fi
+	expect_refusal "--version rc.0 refuses" zero-candidate "$out" "$rc"
+	rc=0; out="$( (require_canonical_version v0.3.0-rc.1) 2>&1)" || rc=$?
+	if [ "$rc" -eq 0 ]; then ok "--version rc.1 is accepted"; else bad "rc.1 (rc=$rc: $out)"; fi
 	rc=0; out="$( (require_canonical_version "$rctag") 2>&1)" || rc=$?
 	if [ "$rc" -eq 0 ]; then ok "the self-test's own candidate tag is canonical"; else bad "canonical rc tag (rc=$rc: $out)"; fi
 	# The plan answers from the functions the upload runs; promote_case and the index

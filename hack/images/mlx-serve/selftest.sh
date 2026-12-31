@@ -62,7 +62,8 @@
 # Usage: hack/images/mlx-serve/selftest.sh
 #   --staged makes rung 9a (the served-name alias and the engine source on the
 #   pinned mlx-lm) fail instead of skipping when the staged tree or its mlx_lm
-#   is missing.
+#   is missing, or when its mlx_lm or vllm_mlx is not the version
+#   requirements.lock pins.
 #   --strict-self-test runs only the checks on that strictness and on rung 9a's
 #   pin source (hermetic, a few seconds): it re-runs this script's 9a verdict
 #   against an empty stage and a fixture stage and checks the verdicts.
@@ -72,18 +73,22 @@
 #   --case serve.model.routes runs only that case: k3sm_serve's refusal of the
 #   embedding and audio model routes, on fakes and, when a staged tree is present,
 #   on the real engine.
-#   --self-test is the default run, named: every check above, hermetic.
-#   Any other argument is refused with exit 2.
+#   --self-test is the default run, named: every check above, hermetic. --check
+#   is the same run under the name gate fields use.
+#   Any other argument is refused with a usage line and exit 2.
 # Exit: 0 all checks pass, 1 otherwise, 2 on a usage error.
 set -uo pipefail
 
 STAGED_REQUIRED=0
 STRICT_SELF_TEST=0
 CASE=""
+usage() {
+	echo "usage: selftest.sh [--self-test|--check] [--staged] [--strict-self-test] [--case serve.image.remote|serve.model.routes]" >&2
+}
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--staged) STAGED_REQUIRED=1 ;;
-		--self-test) ;;
+		--self-test|--check) ;;
 		--strict-self-test)
 			if [ -n "${K3SM_MLX_SELFTEST_ONLY:-}" ]; then
 				echo "selftest: --strict-self-test inside its own child run (recursion refused)" >&2
@@ -98,7 +103,8 @@ while [ $# -gt 0 ]; do
 			CASE="$2"
 			shift ;;
 		*)
-			echo "selftest: unknown argument '$1' (only --self-test, --staged, --strict-self-test and --case)" >&2
+			echo "selftest: unknown argument '$1' (only --self-test, --check, --staged, --strict-self-test and --case)" >&2
+			usage
 			exit 2 ;;
 	esac
 	shift
@@ -229,10 +235,43 @@ class LRUPromptCache:
 PY
 }
 
+# stage_stale SITE LOCK prints one line per engine package whose staged version
+# (the dist-info directory name under SITE) differs from the version LOCK pins,
+# and returns 1 when any does. It runs no interpreter and uses no network; a
+# package with no dist-info or no pin is not compared.
+stage_stale() {
+	local site="$1" lock="$2" stale=0 mod pkg d staged pinned
+	for mod in mlx_lm vllm_mlx; do
+		pkg="${mod//_/-}"
+		staged=""
+		for d in "$site/$mod"-*.dist-info; do
+			[ -d "$d" ] || continue
+			staged="${d##*/"$mod"-}"; staged="${staged%.dist-info}"
+			break
+		done
+		pinned="$(sed -n "s/^$pkg==\([^ ;\\]*\).*/\1/p" "$lock" | head -1)"
+		[ -n "$staged" ] && [ -n "$pinned" ] || continue
+		if [ "$staged" != "$pinned" ]; then
+			echo "staged $mod $staged is not the pinned $pkg $pinned (rebuild with hack/images/mlx-serve/build.sh)"
+			stale=1
+		fi
+	done
+	return "$stale"
+}
+
 # rung_9a is rung 9a (described where it is called); it needs the driver
 # write_engine_source writes.
 rung_9a() {
-	if [ -x "$STAGED/bin/python3.12" ] && [ -d "$STAGED/lib/python3.12/site-packages/mlx_lm" ]; then
+	local stale
+	if [ -x "$STAGED/bin/python3.12" ] && [ -d "$STAGED/lib/python3.12/site-packages/mlx_lm" ] &&
+		! stale="$(stage_stale "$STAGED/lib/python3.12/site-packages" "$LOCK")"; then
+		stale="$(echo "$stale" | paste -sd ';' - | sed 's/;/; /g')"
+		if [ "$STAGED_REQUIRED" = 1 ]; then
+			ladder no "9a.stale  --staged, but the $stale"
+		else
+			ladder skip "9a.stale  $stale"
+		fi
+	elif [ -x "$STAGED/bin/python3.12" ] && [ -d "$STAGED/lib/python3.12/site-packages/mlx_lm" ]; then
 		ALIAS_CHECKS=0
 		src_out="$(cd "$WORK" && PYTHONDONTWRITEBYTECODE=1 "$STAGED/bin/python3.12" -I -B "$WORK/engine-source.py" "$HERE" "$STAGED/lib/python3.12/site-packages" 2>"$WORK/engine-real.err")"
 		while read -r verdict name; do
@@ -1293,27 +1332,36 @@ fi
 # stage, --staged fails and exits 1 and no flag skips and exits 0; against a
 # fixture stage, 9a reports pin.real and fails runshape (the fixture is not the
 # pinned body); an unknown argument and a nested --strict-self-test exit 2.
+# strict_leg <label> <want-exit> <stage> <args>... -- <want-line-regex>...
+# re-runs this script's 9a verdict with <args> against <stage> and checks the
+# exit and the lines; the argument parse is the full run's.
+strict_leg() {
+	local label="$1" want="$2" stage="$3"; shift 3
+	local args=() lines=() out rc miss=""
+	while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
+	[ $# -gt 0 ] && shift
+	lines=("$@")
+	out="$(K3SM_MLX_SELFTEST_ONLY=9a K3SM_MLX_STAGE="$stage" bash "$HERE/selftest.sh" ${args[@]+"${args[@]}"} 2>&1)"
+	rc=$?
+	for l in ${lines[@]+"${lines[@]}"}; do
+		grep -qE -- "$l" <<< "$out" || miss="$miss '$l'"
+	done
+	if [ "$rc" = "$want" ] && [ -z "$miss" ]; then
+		ladder ok "$label"
+	else
+		ladder no "$label (exit $rc, want $want; missing:${miss:- none})"
+		printf '%s\n' "$out" | tail -5
+	fi
+}
+mkdir -p "$WORK/strict-empty"
+# args_legs: --check is accepted, and an unknown flag gets a usage line and exit 2
+args_legs() {
+	strict_leg "$1.check  --check is accepted and runs as no argument does (exit 0 on an empty stage)" \
+		0 "$WORK/strict-empty" --check -- '^SKIP  9a\.real  no staged tree'
+	strict_leg "$1.bogus  an unknown flag (--bogus) is refused with a usage line and exit 2" \
+		2 "$WORK/strict-empty" --bogus -- "unknown argument '--bogus'" '^usage: selftest\.sh '
+}
 if [ "$STRICT_SELF_TEST" = 1 ]; then
-	# strict_leg <label> <want-exit> <stage> <args>... -- <want-line-regex>...
-	strict_leg() {
-		local label="$1" want="$2" stage="$3"; shift 3
-		local args=() lines=() out rc miss=""
-		while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
-		[ $# -gt 0 ] && shift
-		lines=("$@")
-		out="$(K3SM_MLX_SELFTEST_ONLY=9a K3SM_MLX_STAGE="$stage" bash "$HERE/selftest.sh" ${args[@]+"${args[@]}"} 2>&1)"
-		rc=$?
-		for l in ${lines[@]+"${lines[@]}"}; do
-			grep -qE -- "$l" <<< "$out" || miss="$miss '$l'"
-		done
-		if [ "$rc" = "$want" ] && [ -z "$miss" ]; then
-			ladder ok "$label"
-		else
-			ladder no "$label (exit $rc, want $want; missing:${miss:- none})"
-			printf '%s\n' "$out" | tail -5
-		fi
-	}
-	mkdir -p "$WORK/strict-empty"
 	SFIX="$WORK/strict-stage"
 	mkdir -p "$SFIX/bin" "$SFIX/lib/python3.12/site-packages"
 	make_engine_fixture "$SFIX/lib/python3.12/site-packages"
@@ -1336,6 +1384,7 @@ if [ "$STRICT_SELF_TEST" = 1 ]; then
 		2 "$WORK/strict-empty" --case serve.nothing -- "unknown case 'serve.nothing'"
 	strict_leg "strict.recursion  --strict-self-test inside its own child run is refused with exit 2" \
 		2 "$WORK/strict-empty" --strict-self-test -- 'recursion refused'
+	args_legs strict.args
 	echo "----------------------------------------"
 	echo "mlx-serve strict self-test: $PASS passed, $FAIL failed, $SKIP skipped"
 	[ "$FAIL" -eq 0 ] || exit 1
@@ -1362,6 +1411,8 @@ if command -v shellcheck >/dev/null 2>&1; then
 else
 	ladder skip "0.shellcheck  not installed on this host"
 fi
+
+args_legs 0.args
 
 # ---- 1 — the lockfile is exactly pinned, with hashes ------------------------
 # Counted here independently of build.sh, so a broken checker cannot pass itself.
@@ -1796,6 +1847,23 @@ for label, e, want in (("tb.mismatch  refuses an own entry that is not K3SM_INTE
         os.environ.clear()
         os.environ.update(saved)
     check(label, refused and rc == want and want in (ks.MISPLACED_STATUS, ks.REFUSED_STATUS))
+# An engine check failing inside serve() after a good plan exits
+# ENGINE_CHECK_STATUS, never REFUSED_STATUS: the operator reads 2 as a lost link.
+e = env(K3SM_MLX_HOSTS=tb_hosts, K3SM_INTERCONNECT_IP="169.254.0.10")
+def engine_moved(*a, **k):
+    raise ks.ShardError("an engine hook has moved")
+saved, saved_serve = dict(os.environ), ks.serve
+os.environ.clear()
+os.environ.update(e)
+ks.serve = engine_moved
+try:
+    rc = ks.main(["--model", "/m"])
+finally:
+    ks.serve = saved_serve
+    os.environ.clear()
+    os.environ.update(saved)
+check("tb.enginecheck  a ShardError from serve() after the plan exits ENGINE_CHECK_STATUS, not 2",
+      rc == ks.ENGINE_CHECK_STATUS and rc != ks.REFUSED_STATUS)
 
 # refusals: no pod data volume, a rank list that disagrees with the world size
 for label, e in (("nodatavolume  refuses to write anywhere but the pod data volume", env(TMPDIR=None)),
@@ -2052,6 +2120,17 @@ with open(os.path.join(fakepkg, "mlx_lm", "server.py"), "w") as f:
         "    mode = os.environ['FAKE_ENGINE_MODE']\n"
         "    if mode == 'fail':\n"
         "        return 3\n"
+        # like the real mlx_lm.server: no SIGTERM handler, so the signal's
+        # default action ends the process; the pid goes in the ready file. The
+        # alarm only ends an engine this driver lost, so none is left behind.
+        "    if mode == 'bare':\n"
+        "        ready = os.environ['FAKE_ENGINE_READY']\n"
+        "        with open(ready + '.tmp', 'w') as r:\n"
+        "            r.write(str(os.getpid()))\n"
+        "        os.rename(ready + '.tmp', ready)\n"
+        "        signal.alarm(120)\n"
+        "        signal.pause()\n"
+        "        return 0\n"
         "    signal.signal(signal.SIGTERM, _stop)\n"
         "    open(os.environ['FAKE_ENGINE_READY'], 'w').close()\n"
         "    try:\n"
@@ -2067,28 +2146,73 @@ with open(os.path.join(fakepkg, "mlx_lm", "server.py"), "w") as f:
         "from typing import Any, Dict, List\n"
         "from urllib.request import urlopen\n"
         + "".join(inspect.getsource(fn) for fn in (_image_url, _image_parts, _inline_image_urls)))
-def rank_proc(mode):
+def rank_proc(mode, wrap=()):
     e = env(MLX_WORLD_SIZE="1", MLX_RANK="0", K3SM_MLX_RANKS=names[0], K3SM_POD_IP="10.42.0.5")
     e.update(PYTHONPATH=os.pathsep.join([here, fakepkg]), PYTHONDONTWRITEBYTECODE="1", FAKE_ENGINE_MODE=mode,
              FAKE_ENGINE_READY=os.path.join(work, "engine-ready"), FAKE_ENGINE_GOT=os.path.join(work, "engine-got"),
              PATH=os.environ.get("PATH", ""))
-    return subprocess.Popen([sys.executable, "-m", "k3sm_shard", "--model", "/snap"], env=e,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), e
+    for f in (e["FAKE_ENGINE_READY"], e["FAKE_ENGINE_GOT"]):
+        if os.path.exists(f):
+            os.remove(f)
+    # the rank's stderr goes to a file, shown when a check on the rank fails
+    errf = open(os.path.join(work, f"rank-{mode}.err"), "w+")
+    p = subprocess.Popen(list(wrap) + [sys.executable, "-m", "k3sm_shard", "--model", "/snap"], env=e,
+                         stdout=subprocess.PIPE if wrap else subprocess.DEVNULL, stderr=errf, text=True)
+    p.errf = errf
+    return p, e
+def wait_rank(p):
+    try:
+        return p.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        return "timeout"
+def check_rank(name, cond, p):
+    check(name, cond)
+    p.errf.seek(0)
+    err = p.errf.read()
+    p.errf.close()
+    if not cond:
+        # "|" lines are shown under the failed check, not counted as verdicts
+        print("| rank stderr (" + name.split()[0] + "):", flush=True)
+        for line in (err or "(empty)").splitlines()[-20:]:
+            print("| " + line, flush=True)
+def wait_ready(p, e):
+    deadline = time.monotonic() + 30
+    while not os.path.exists(e["FAKE_ENGINE_READY"]) and p.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.05)
 p, _ = rank_proc("fail")
-check("exit.status  an engine main() returning 3 makes the rank exit 3", p.wait(timeout=30) == 3)
+check_rank("exit.status  an engine main() returning 3 makes the rank exit 3", wait_rank(p) == 3, p)
 p, e = rank_proc("term")
-deadline = time.monotonic() + 30
-while not os.path.exists(e["FAKE_ENGINE_READY"]) and p.poll() is None and time.monotonic() < deadline:
-    time.sleep(0.05)
+wait_ready(p, e)
 p.send_signal(signal.SIGTERM)
-try:
-    rc = p.wait(timeout=30)
-except subprocess.TimeoutExpired:
-    p.kill()
-    rc = p.wait()
+rc = wait_rank(p)
 got = open(e["FAKE_ENGINE_GOT"]).read() if os.path.exists(e["FAKE_ENGINE_GOT"]) else ""
-check("exit.sigterm  SIGTERM to the rank reaches the engine, and its shutdown status is the rank's",
-      got == str(int(signal.SIGTERM)) and rc == 128 + signal.SIGTERM)
+check_rank("exit.sigterm  SIGTERM to the rank reaches the engine, and its shutdown status is the rank's",
+           got == str(int(signal.SIGTERM)) and rc == 128 + signal.SIGTERM, p)
+# an engine with no SIGTERM handler (mlx_lm.server installs none): the rank
+# dies by the signal, and the shell that started it, as a pod's runtime does,
+# reports 128+15
+p, e = rank_proc("bare")
+wait_ready(p, e)
+p.send_signal(signal.SIGTERM)
+rc = wait_rank(p)
+check_rank("exit.sigterm.bare  with no engine handler, SIGTERM kills the rank by the signal", rc == -signal.SIGTERM, p)
+p, e = rank_proc("bare", wrap=("sh", "-c", '"$@"; echo "status $?"', "sh"))
+wait_ready(p, e)
+pid = open(e["FAKE_ENGINE_READY"]).read() if os.path.exists(e["FAKE_ENGINE_READY"]) else ""
+if pid.isdigit():
+    os.kill(int(pid), signal.SIGTERM)
+rc = wait_rank(p)
+out = p.stdout.read() if rc != "timeout" else ""
+p.stdout.close()
+check_rank("exit.sigterm.status  with no engine handler, the rank's parent reports 128+15 for it",
+           pid.isdigit() and rc == 0 and out.strip() == f"status {128 + signal.SIGTERM}", p)
+
+# exit_status: None is 0, an int is itself, a bool or any other value is 1
+check("exit.status.unit  exit_status maps None to 0, 7 to 7, and True, False, '3', 3.0 and object() to 1",
+      ks.exit_status(None) == 0 and ks.exit_status(7) == 7
+      and all(ks.exit_status(v) == 1 for v in (True, False, "3", 3.0, object())))
 
 # the liveness probe against a local server
 class H(http.server.BaseHTTPRequestHandler):
@@ -2115,11 +2239,16 @@ check("probe.starting  a server not listening yet exits 0 (starting, not hung)",
       ks.probe({"K3SM_MLX_SERVE_PORT": closed}, timeout=5) == 0)
 PY
 SHARD_CHECKS=0
-# stdout carries the verdicts; stderr (the probe's own diagnostics) is kept
-# aside and shown only if the driver did not report every check.
+# stdout carries the verdicts, and a failed rank check's "|" lines (the rank's
+# stderr); the driver's own stderr (the probe's diagnostics) is kept aside and
+# shown only if the driver did not report every check.
 shard_out="$(PYTHONDONTWRITEBYTECODE=1 python3 "$WORK/shard-driver.py" "$HERE" "$WORK/shard" 2>"$WORK/shard-driver.err")"
 while read -r verdict name; do
 	[ -n "$verdict" ] || continue
+	if [ "$verdict" = "|" ]; then
+		echo "      | $name"
+		continue
+	fi
 	SHARD_CHECKS=$((SHARD_CHECKS + 1))
 	case "$verdict" in
 		ok) ladder ok "7.$name" ;;
@@ -2128,10 +2257,10 @@ while read -r verdict name; do
 	esac
 done <<< "$shard_out"
 # A driver that crashed before its checks would otherwise pass vacuously.
-if [ "$SHARD_CHECKS" -ge 46 ]; then
+if [ "$SHARD_CHECKS" -ge 50 ]; then
 	ladder ok "7.count  all $SHARD_CHECKS entrypoint checks reported"
 else
-	ladder no "7.count  only $SHARD_CHECKS of 46 entrypoint checks reported (the driver crashed?)"
+	ladder no "7.count  only $SHARD_CHECKS of 50 entrypoint checks reported (the driver crashed?)"
 	head -20 "$WORK/shard-driver.err"
 fi
 
@@ -2791,6 +2920,34 @@ done
 # failure, not a skip.
 rung_9a
 
+# ---- 10.stale — rung 9a's staged-version check, against fake stages -----------
+SF="$WORK/stale-fake"
+mkdir -p "$SF/match/mlx_lm-0.32.2.dist-info" "$SF/match/vllm_mlx-0.5.0.dist-info" "$SF/old/mlx_lm-0.31.3.dist-info"
+if stage_stale "$SF/match" "$LOCK" > /dev/null; then
+	ladder ok "10.stale.match  a stage at the pinned versions proceeds"
+else
+	ladder no "10.stale.match  a stage at the pinned versions proceeds"
+fi
+SF_MSG="$(stage_stale "$SF/old" "$LOCK")"
+SF_SKIP="$(printf '%s\n' "$SF_MSG" | grep -c 'staged mlx_lm 0.31.3 is not the pinned mlx-lm .*build.sh')"
+if [ -n "$SF_MSG" ] && [ "$SF_SKIP" = 1 ] && ! stage_stale "$SF/old" "$LOCK" > /dev/null; then
+	ladder ok "10.stale.skip  a stale stage is reported with both versions and the rebuild command"
+else
+	ladder no "10.stale.skip  a stale stage is reported with both versions and the rebuild command (got: $SF_MSG)"
+fi
+mkdir -p "$SF/old/bin" "$SF/old/lib/python3.12/site-packages"
+: > "$SF/old/bin/python3.12"; chmod +x "$SF/old/bin/python3.12"
+mv "$SF/old/mlx_lm-0.31.3.dist-info" "$SF/old/lib/python3.12/site-packages/"
+mkdir -p "$SF/old/lib/python3.12/site-packages/mlx_lm"
+SF_LOOSE="$(STAGED="$SF/old" STAGED_REQUIRED=0 rung_9a)"
+SF_STRICT="$(STAGED="$SF/old" STAGED_REQUIRED=1 rung_9a)"
+if printf '%s\n' "$SF_LOOSE" | grep -q '^SKIP  9a\.stale  staged mlx_lm 0\.31\.3 is not the pinned mlx-lm ' &&
+	printf '%s\n' "$SF_STRICT" | grep -q '^FAIL  9a\.stale  --staged, but the staged mlx_lm 0\.31\.3 is not the pinned mlx-lm '; then
+	ladder ok "10.stale.rung  mismatch skips 9a without --staged and fails it with --staged"
+else
+	ladder no "10.stale.rung  mismatch skips 9a without --staged and fails it with --staged (got: $SF_LOOSE / $SF_STRICT)"
+fi
+
 # ---- 10 — the stage Job (stage-job.sh render) --------------------------------
 # A golden check of what the cluster is asked to run. The uv pin is repeated
 # here, independently of stage-job.sh, so an edited pin goes red until it is
@@ -2951,6 +3108,66 @@ if [ "$rc" -eq 0 ] && [ "$runs" -eq 1 ]; then
 	ladder ok "10.stall.idle  no download in progress, no growth: uv is left alone"
 else
 	ladder no "10.stall.idle  no download in progress, no growth: uv is left alone (exit $rc, $runs runs)"
+fi
+# The stage must not inherit uv's catalog or mirror variables: they replace the
+# digests embedded in the pinned uv. stage_tree calls clear_uv_redirects first
+# (it cannot run hermetically: it copies trees and runs the staged python), so
+# that function runs as build.sh defines it, then a fake uv records its env.
+UVENV="$STALLD/uvenv"; rm -f "$UVENV"
+printf '#!/bin/bash\n: >> "%s"\nenv | grep "^UV_" >> "%s"\nexit 0\n' "$UVENV" "$UVENV" > "$STALLD/uvenv-uv"
+chmod +x "$STALLD/uvenv-uv"
+(
+	sed -n '/^clear_uv_redirects() {$/,/^}$/p' "$BUILD" > "$STALLD/clear.sh"
+	export UV_PYTHON_DOWNLOADS_JSON_URL=file:///junk UV_PYTHON_INSTALL_MIRROR=file:///junk UV_ASTRAL_MIRROR_URL=file:///junk UV_CONFIG_FILE=/junk/uv.toml
+	# shellcheck disable=SC1091 # generated from build.sh just above
+	. "$STALLD/clear.sh"
+	clear_uv_redirects
+	"$STALLD/uvenv-uv" python install x
+) > /dev/null 2>&1
+if [ -s "$STALLD/clear.sh" ] && grep -q 'clear_uv_redirects$' <(sed -n '/^stage_tree() {$/,/^}$/p' "$BUILD" | tr -d '\t' | sed '/^"\$UV"/,$d') &&
+	[ -f "$UVENV" ] && ! grep -qE 'UV_(PYTHON_DOWNLOADS_JSON_URL|PYTHON_INSTALL_MIRROR|ASTRAL_MIRROR_URL|CONFIG_FILE)=' "$UVENV" &&
+	grep -qx 'UV_NO_CONFIG=1' "$UVENV"; then
+	ladder ok "10.uvredirect  uv's catalog and mirror variables are cleared before the stage's first uv call"
+else
+	ladder no "10.uvredirect  uv's catalog and mirror variables are cleared before the stage's first uv call"
+fi
+# assert_interpreter_pin dies when uv maps the pinned interpreter to a URL other
+# than PY_URL, and when uv lists nothing; it passes on a match. The function runs
+# as build.sh defines it, against a fake uv that prints a canned listing, and the
+# "pinned interpreter" that parses the listing is the host python3.
+PINB="$STALLD/pin"; mkdir -p "$PINB/dist/k"
+printf '#!/bin/bash\nexec python3 "$@"\n' > "$PINB/dist/k/py"; chmod +x "$PINB/dist/k/py"
+cat > "$PINB/uv" <<'FAKE'
+#!/bin/bash
+case "$FAKE_LIST" in
+	fail) exit 9 ;;
+	*) printf '%s' "$FAKE_LIST" ;;
+esac
+FAKE
+chmod +x "$PINB/uv"
+pin_case() {
+	# pin_case <listing>: prints the exit status; the output lands in $PINB/out.
+	local rc=0
+	(
+		{ sed -n '/^die() /p' "$BUILD"; sed -n '/^assert_interpreter_pin() {$/,/^}$/p' "$BUILD"; } > "$PINB/fns.sh"
+		printf 'UV=%q UV_PYTHON_INSTALL_DIR=%q PY_KEY=k PY_BIN=py UV_MIN=0 PY_URL=%q\n' "$PINB/uv" "$PINB/dist" https://example.invalid/pinned.tar.gz >> "$PINB/fns.sh"
+		# shellcheck disable=SC1091 # generated from build.sh just above
+		. "$PINB/fns.sh"
+		export FAKE_LIST="$1"
+		assert_interpreter_pin
+	) > "$PINB/out" 2>&1 || rc=$?
+	echo "$rc"
+}
+rc_mis="$(pin_case '[{"key":"k","url":"https://example.invalid/other.tar.gz"}]')"
+out_mis="$(cat "$PINB/out")"
+rc_empty="$(pin_case '[]')"
+rc_fail="$(pin_case fail)"
+rc_ok="$(pin_case '[{"key":"j","url":"x"},{"key":"k","url":"https://example.invalid/pinned.tar.gz"}]')"
+if [ -s "$PINB/fns.sh" ] && [ "$rc_mis" -eq 2 ] && grep -q 'uv maps k to' <<< "$out_mis" && grep -q 'other.tar.gz' <<< "$out_mis" &&
+	[ "$rc_empty" -eq 2 ] && [ "$rc_fail" -eq 2 ] && [ "$rc_ok" -eq 0 ]; then
+	ladder ok "10.uvpin.interp  the interpreter pin dies on a URL mismatch and on an empty or failing listing, and passes on a match"
+else
+	ladder no "10.uvpin.interp  the interpreter pin dies on a URL mismatch and on an empty or failing listing, and passes on a match (mismatch $rc_mis, empty $rc_empty, failing $rc_fail, match $rc_ok)"
 fi
 # shellcheck disable=SC2016 # the literal line in build.sh
 if grep -qF '"$UV" pip install --python "$STAGE/$PY_BIN" --require-hashes -r "$HERE/requirements.lock" &' "$BUILD"; then
@@ -3233,7 +3450,7 @@ Not covered here — this needs a Mac with uv, a k3sm binary and the network:
   * the stage Job on a cluster (egress, the pod sandbox, the volume), fetch
     over a real kubectl exec, and the host packaging the copy with --from-stage;
   * staging the tree (uv python install + uv pip install --require-hashes),
-    and with it the interpreter-URL pin assertion;
+    and with it the interpreter-URL pin assertion against uv's real listing;
   * `k3sm build --no-record --format oci` over the real 1.3 GB context, as an
     ordinary user, its digest, and
     building the same context twice to compare digests;

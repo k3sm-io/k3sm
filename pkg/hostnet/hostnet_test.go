@@ -24,6 +24,8 @@ import (
 	"testing"
 
 	"k3sm.io/darwin-net/pkg/netd"
+
+	"k3sm.io/k3sm/internal/testenv"
 )
 
 // TestResolveModeBackends proves the `--network` backend selection: auto
@@ -132,7 +134,8 @@ func TestModeOptionsSelection(t *testing.T) {
 // TestProbeReachable proves a reachable helper socket passes the startup probe:
 // a real unix listener on a temp socket connects successfully.
 func TestProbeReachable(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "netd.sock")
+	const name = "netd.sock"
+	sock := filepath.Join(testenv.SocketDir(t, name), name)
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("listen unix: %v", err)

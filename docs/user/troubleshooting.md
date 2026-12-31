@@ -258,9 +258,46 @@ container is restarted in place with an upstream-shaped `CrashLoopBackOff` backo
   replacement boots a guest that supports it. The node keeps retrying under the backoff until then.
 - Stuck rather than exiting? Check the Pod was **adapted** to the native image model, because a raw
   Linux image cannot run as a Darwin process (see [Images](images.md)).
+- Stuck in `ContainerCreating` with the message "waiting for processes from the pod's previous
+  run to exit before the pod is created; the node's k3sm log has the details"? The node will not
+  start a Pod beside processes, or a `vm` Pod's host helper, that an earlier run of the same Pod
+  left alive. `kubectl describe pod` shows one Warning `FailedCreatePodSandBox` Event with the
+  same text. The node's k3sm log says which processes are still running. The Pod stays
+  `Pending`, keeps its address, and the node tries the create again about every 10 seconds, so it
+  starts once those processes are gone. If they do not exit, stop them yourself with `sudo kill`.
+  In that log, `pgid` is a process group, whose processes `pgrep -lg <pgid>` lists; `survivors`, and
+  `pid` for a `vm` Pod, are process ids. Check with `ps` that each process is the Pod's before you
+  stop it. If the log says instead that the process-group records cannot be read, it names no
+  process, and the Pod waits until they can be read. Deleting the Pod does not stop the processes.
+  It ends the retries and frees the Pod's address while they keep running, and a replacement Pod can
+  start beside them, so stop them first.
+- A Pod's status or Event ends with "the node's k3sm log has the details"? The cause is on the node,
+  not in the Pod's spec, and its full text can name paths and user ids of the node, which the Pod's
+  owner may not be allowed to see. As the node's admin, read it on the node that runs the Pod:
+  `/var/log/k3sm/server.log`, or `/var/log/k3sm/agent.log` on a joined worker. Search the log for the
+  Pod's name or its UID. The warnings about the Xcode toolchain and its tool copies, and a refused
+  exposure, leave the node's paths and user ids out too, and the same log has them.
+- A Pod past its deadline still shows `Running`? A Pod is reported `Failed` with reason
+  `DeadlineExceeded` once the node's runtime has accepted and finished the stop. Until then, either
+  the stop is still running, which takes at most about a minute, or it failed or
+  timed out and the node retries it at the next 10 s check. Wait for the retry, read the node's k3sm
+  log for why the stop failed, or delete the Pod. A delete waits for a stop that is still running,
+  for no longer than the delete's own grace period, and then kills what is left. So
+  `kubectl delete pod <name> --grace-period=5` ends a long stop early. Only the first delete's grace
+  period counts: a shorter or forced delete sent while one is already waiting has no effect until
+  that one returns. See
+  [Limitations](limitations.md#activedeadlineseconds-is-enforced-on-the-default-runtime-not-on-hostprocess).
+- A Pod reads `Failed` with reason `DeadlineExceeded` or `Evicted`, but something of it still runs? In
+  rare cases a process, or a `vm` Pod's host helper and its guest, outlives a stop the runtime has
+  finished. The node's k3sm log usually has a warning that names the Pod by its UID, which
+  `kubectl get pod <name> -o jsonpath='{.metadata.uid}'` prints. Not every warning gives a process id,
+  so also look for the Pod's command with `ps`. Check that a process is the Pod's before you stop it
+  with `sudo kill`, and stop it before you delete the Pod: the delete does not stop it, and it frees
+  the Pod's address.
 
 See [Limitations](limitations.md#restartpolicy-is-honored-on-the-default-runtime-not-on-the-hostprocess-opt-out)
 for the precise scope.
+For `activeDeadlineSeconds`, see [Limitations](limitations.md#activedeadlineseconds-is-enforced-on-the-default-runtime-not-on-hostprocess).
 
 ## A Pod's Image Will Not Pull
 
@@ -608,7 +645,9 @@ state first:
   system/<label>`.
 - **`failed`** or **`crash-loop`**: it exited with an error. The row quotes the last line of its
   log, and `k3sm status logs <row>` prints more. Fix what the log names, then restart it.
-- **`unknown`** with a warning: launchd says it is running but its process is gone. Restart it.
+- **`unknown`** with a warning: launchd says it is running but its process is gone. Restart it. On the
+  server row it can instead say that the crash-loop record cannot be read: see
+  [The crash-loop breaker tripped](#the-crash-loop-breaker-tripped).
 
 The labels are `io.k3sm.netd`, `io.k3sm.server` on a control-plane Mac and `io.k3sm.agent` on a
 worker. When netd is down, pods on that Mac lose their network and cluster names stop resolving on
@@ -628,10 +667,27 @@ only after eight such attempts in a row. The server counts the Mac as heavily lo
 the one-minute and the five-minute load averages are high, and it writes the load it read into the
 crash-loop record.
 
+`k3sm status` shows text from three sources as plain text: the crash-loop record, the stop
+marker and the applied LAN report. It strips control characters, invisible format characters such
+as bidirectional text controls and zero-width characters, and the line and paragraph separators.
+JSON output is unchanged. A record that is a symlink, is not a regular file, is over 1 MiB or fails
+with an I/O error is not used, and the server row then reads `unknown` with a warning, because a
+parked server cannot be told from a healthy one. A user who may not read the record sees no warning;
+run `sudo k3sm status` to check it. `sudo k3sm install` fails on such a record, and the
+error names its path. Remove the record with `sudo k3sm server --clear-crashloop`, which deletes
+`/var/lib/k3sm/server/crashloop.json` itself, then run the install again. Re-running is safe
+because the new binary is already running and install boots each daemon out and in again.
+
 Each component's previous log is kept beside the current one as `<component>.log.1`. While failures
 are on record, `<component>.log.1` holds the log of the first failed start and is not replaced, and
 the most recent failed start is kept as `<component>.log.2` (its last 4 MiB when it is larger). The
-next start after a healthy bring-up replaces them. `k3sm uninstall` removes these kept logs.
+next start after a healthy bring-up replaces them. A start soon after a healthy run still counts as
+failing while an earlier failure is inside the crash-loop window, so `<component>.log.1` can then
+hold that healthy run's log; `<component>.log.2` still gets the latest failed start. The server keeps
+these logs only in a work dir that no one but root or the server's own user can write. A symlink, a
+hard link or a non-regular file at `<component>.log` stops that component from starting, and the
+error names the path; remove that entry and start the server again. `k3sm uninstall` removes these
+kept logs.
 
 A server that was killed outright leaves its control-plane processes running. Its next start stops
 the ones it left behind before starting its own, so they do not count toward the breaker; a process
@@ -647,10 +703,11 @@ before a restore.
    sudo tail -n 50 /var/lib/k3sm/server/crashloop.json
    ```
 
-2. Fix the fault it names. A fault that cannot heal on retry (a bad flag, a missing file) is
-   quoted in the row's remedy with the command that repairs it. A breaker tripped by repeated loss
-   of the leader lease points at etcd quorum or an overloaded apiserver; check the etcd and
-   apiserver rows on every server.
+2. Fix the fault it names. A fault that cannot heal on retry (a bad flag, a missing file) can
+   show a repair command. If the row's remedy shows a command, run it. The row shows a command
+   only when k3sm wrote it into the record. Otherwise it shows a general remedy that points at the
+   record. A breaker tripped by repeated loss of the leader lease points at etcd quorum or an
+   overloaded apiserver; check the etcd and apiserver rows on every server.
 3. Clear the record. The parked daemon notices and restarts the control plane by itself:
 
    ```sh

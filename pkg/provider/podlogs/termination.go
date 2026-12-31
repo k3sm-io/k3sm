@@ -18,7 +18,6 @@ package podlogs
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 
 	corev1 "k8s.io/api/core/v1"
@@ -63,9 +62,10 @@ func ShouldFallbackToLogs(policy corev1.TerminationMessagePolicy, exitCode int32
 }
 
 // TerminationMessageFromLogs returns the tail of a container instance's log file
-// as its termination message, or the upstream-verbatim error string when the file
-// cannot be read. It never returns an error: an unreadable log is itself the most
-// useful thing the status can say, and a status field is not a place to fail.
+// as its termination message, or upstream's error prefix and a pointer to the
+// node's log when the file cannot be read. It never returns an error: an
+// unreadable log is itself the most useful thing the status can say, and a status
+// field is not a place to fail.
 func TerminationMessageFromLogs(ctx context.Context, path string, log *slog.Logger) string {
 	lines := int64(MaxContainerTerminationMessageLogLines)
 	buf := newTailRing(MaxContainerTerminationMessageLogLength)
@@ -73,7 +73,12 @@ func TerminationMessageFromLogs(ctx context.Context, path string, log *slog.Logg
 	// Both streams into the same ring, so stdout and stderr appear interleaved in
 	// the order they were written — the same view `kubectl logs` gives.
 	if err := ReadLogs(ctx, path, opts, nil, log, buf, buf); err != nil {
-		return fmt.Sprintf("Error on reading termination message from logs: %v", err)
+		// The message is the container's state, which the pod's owner reads; the error
+		// names the log file's path on this node.
+		if log != nil {
+			log.Warn("read the termination message from the container's log", "path", path, "err", err)
+		}
+		return "Error on reading termination message from logs: the node's k3sm log has the details"
 	}
 	return string(buf.Bytes())
 }

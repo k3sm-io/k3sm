@@ -307,8 +307,9 @@ func (r *runtimedRuntime) startProber(pod *corev1.Pod, podIP string) {
 // count is the single restart authority the provider surfaces verbatim.
 // grace_period_seconds is left 0 so runtimed applies its own default window.
 // Every failure, a transport error or a typed refusal in the response, comes
-// back as a *restartFailure, so the worker can surface runtimed's own text and
-// tell a permanent refusal from a transient one by the typed reason.
+// back as a *restartFailure, so the worker can surface runtimed's own text for a
+// refusal, a fixed sentence for an error (it can name paths of this node; the worker
+// logs it), and tell a permanent refusal from a transient one by the typed reason.
 func (r *runtimedRuntime) restartContainerReason(ctx context.Context, podID, container, reason string) error {
 	resp, err := r.rt.RestartContainer(ctx, &runtimev1.RestartContainerRequest{
 		PodId:     podID,
@@ -316,7 +317,7 @@ func (r *runtimedRuntime) restartContainerReason(ctx context.Context, podID, con
 		Reason:    reason,
 	})
 	if err != nil {
-		return &restartFailure{podID: podID, container: container, message: status.Convert(err).Message(), cause: err}
+		return &restartFailure{podID: podID, container: container, message: msgRestartFailedOnNode, cause: err}
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
 		return &restartFailure{
@@ -380,7 +381,7 @@ func (r *runtimedRuntime) startDiedContainer(ctx context.Context, podID, contain
 		return fmt.Errorf("runtimed start container %s/%s: %w", podID, container, err)
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
-		return fmt.Errorf("runtimed start container %s/%s rejected: %s", podID, container, e.GetMessage())
+		return &publicError{fmt.Errorf("runtimed start container %s/%s rejected: %s", podID, container, e.GetMessage())}
 	}
 	return nil
 }

@@ -207,6 +207,7 @@ func TestManifestDataVolumeEntries(t *testing.T) {
 // uninstall that removed it would put the next install back to re-rendering the
 // stock template), and outside every tree the uninstall sweep removes.
 func TestManifestServerArgsRecordEntry(t *testing.T) {
+	useFixedArgsRecords(t)
 	cfg := Config{BinarySource: "/tmp/k3sm", TargetUser: "alice"}.withDefaults()
 
 	var entry artifact

@@ -767,6 +767,9 @@ func TestProcessLivenessZombieIsDead(t *testing.T) {
 	if err := awaitProcessExitEvent(ctx, pid); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := unix.SysctlKinfoProc("kern.proc.pid", pid); errors.Is(err, unix.EPERM) {
+		t.Skipf("the sandbox (a pod's profile) denies the kern.proc.pid sysctl, which is how a zombie is told from a running process: %v", err)
+	}
 	for !isZombie(pid) {
 		if err := ctx.Err(); err != nil {
 			t.Fatalf("pid %d exited and unreaped, but never read as a zombie: %v", pid, err)

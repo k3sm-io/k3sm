@@ -27,6 +27,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"k3sm.io/k3sm/internal/testenv"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/keystore/socket"
 	"k3sm.io/k3sm/pkg/provider"
@@ -92,6 +93,9 @@ func TestServerPodPostureMatchesRuntime(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.dataRoot == install.DefaultDataRoot {
+				testenv.SkipIfLstatDenied(t, tt.opts.workDir)
+			}
 			got, err := serverPodPosture(tt.opts)
 			if err != nil {
 				t.Fatalf("serverPodPosture: %v", err)
@@ -203,7 +207,7 @@ func TestPodProfileCheckScopeLoggedForHostProcess(t *testing.T) {
 	} {
 		var buf bytes.Buffer
 		notePodProfileCheckScope(tt.runtime, slog.New(slog.NewTextHandler(&buf, nil)))
-		got := strings.Contains(buf.String(), "does not apply under --runtime hostprocess") && strings.Contains(buf.String(), "refuses them by uid")
+		got := strings.Contains(buf.String(), "does not apply under --runtime hostprocess") && strings.Contains(buf.String(), "refuses them by uid") && strings.Contains(buf.String(), "can read them directly") && strings.Contains(buf.String(), "the keystore gives no confidentiality against it")
 		if got != tt.logged || (!tt.logged && buf.Len() != 0) {
 			t.Errorf("runtime %q logged %q, want logged %v", tt.runtime, buf.String(), tt.logged)
 		}

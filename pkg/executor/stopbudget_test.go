@@ -172,6 +172,9 @@ func TestStopHonoursItsContextAfterSIGKILL(t *testing.T) {
 		}
 		// Stop keeps reaping what it can: the stuck component is SIGKILLed even
 		// though the budget was already spent when its turn came.
+		// Nothing reaps the stuck child, so this needs the exit of an unreaped one. It
+		// is asked for only here: the assertions above hold without it.
+		requireProcessStateReadable(t, readUnreapedExit)
 		if !processGone(t, stuck.cmd.Process.Pid) {
 			t.Errorf("the stuck component's child is still running; Stop stopped signalling once its budget expired")
 		}

@@ -422,8 +422,10 @@ account by uid and by its current name, so a renamed or recycled uid gets nothin
 whose Pods may expose to it; and the highest access it may get. `allow` adds namespaces to the
 account's grant and, with `--access`, sets its access (a new grant is `read`). System accounts are
 refused. The node checks the grant every time a Pod is created, in the node daemon and again in the
-runtime. An admitted volume is recorded with a Normal `ExposureGranted` Event naming the account,
-the access and the host path.
+runtime. An admitted volume is recorded with a Normal `ExposureGranted` Event naming the account and
+the access. The Event names the host path too when the node uses the default data root,
+`/var/lib/k3sm`; otherwise it says only that the node administrator granted a directory. The node's
+k3sm log has the account, its uid and the path in either case.
 
 **Where it is.** The volume lives on the host at
 `/var/lib/k3sm/expose/<namespace>/<pod>/<volume>` for the Pod's lifetime: created empty when the Pod

@@ -627,21 +627,25 @@ func (r *runtimedRuntime) finishAttempt(t *podTrack, cr *containerRestart, gen u
 // restartFailureCause is the cause a failed re-exec of container surfaces, in
 // the Failed Event (msgFailedRestart) and after the CrashLoopBackOff waiting
 // message: runtimed's own message, with the remedy for a permanent refusal, when
-// the RestartContainer call failed; the error itself otherwise (the
-// StartContainer arm of respawn).
+// runtimed refused the re-exec; a fixed sentence for any other error, which the worker
+// has logged.
 //
 // runtimed's message can carry text a vm guest wrote, so control characters are
 // stripped before it is rendered, and the message alone is cut so the whole
 // Event message fits the apiserver's Event message limit with the container
 // prefix and the remedy intact.
 func restartFailureCause(container string, err error) string {
-	message, suffix := err.Error(), ""
+	message, suffix := msgRestartFailedOnNode, ""
 	var f *restartFailure
-	if errors.As(err, &f) {
+	var refused *publicError // the StartContainer arm of respawn
+	switch {
+	case errors.As(err, &f):
 		message = f.message
 		if f.unsupported {
 			suffix = " (" + msgRestartUnsupported + ")"
 		}
+	case errors.As(err, &refused):
+		message = refused.Error()
 	}
 	budget := maxEventMessageLen - len(msgFailedRestart(container, "")) - len(suffix)
 	return truncateText(stripControlKeepTab(message), budget) + suffix

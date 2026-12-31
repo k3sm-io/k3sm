@@ -60,7 +60,7 @@ func (r *runtimedRuntime) authorizeHostShares(pod *corev1.Pod, box *runtimev1.Po
 		}
 		if entries, err = load(r.hostSharesFile); err != nil {
 			r.log.Error("host share allowlist unreadable; sharing nothing", "file", r.hostSharesFile, "err", err)
-			return hostShareRefusal(firstHostPathVolume(box), err)
+			return hostShareRefusal(firstHostPathVolume(box), &loadError{err})
 		}
 	}
 	// The pod's own namespace, from the API object: a share line naming

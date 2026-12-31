@@ -17,8 +17,10 @@ limitations under the License.
 package keystore
 
 import (
+	"errors"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,7 +45,7 @@ func TestEnsureDirRefusesExtendedACL(t *testing.T) {
 			t.Fatalf("chmod +a: %v: %s", err, out)
 		}
 		err := s.EnsureDir()
-		if !StoreDirRefused(err) || StoreDirRace(err) || !strings.Contains(err.Error(), "extended ACL") || !strings.Contains(err.Error(), "chmod -N") {
+		if !StoreDirRefused(err) || StoreDirRace(err) || StoreDirNotDir(err) || !strings.Contains(err.Error(), "extended ACL") {
 			t.Fatalf("EnsureDir = %v: refused %v race %v, want a refusal naming the ACL", err, StoreDirRefused(err), StoreDirRace(err))
 		}
 		if err := s.CheckDir(); err == nil || !strings.Contains(err.Error(), "extended ACL") {
@@ -63,4 +65,31 @@ func TestEnsureDirRefusesExtendedACL(t *testing.T) {
 			t.Fatal("the new directory kept the inherited ACL")
 		}
 	})
+}
+
+// A directory EnsureDir has just made that denies its own open, by an entry
+// it inherited from its parent, is a denial of that directory, not of the
+// parent, and never the race with a root put.
+func TestEnsureDirNewDirDeniesItsOwnOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("run as root: no ACL entry denies root the open")
+	}
+	s, server := newTestStore(t)
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// only_inherit: the entry denies nothing on the parent itself.
+	if out, err := exec.Command("/bin/chmod", "+a", me.Username+" deny list,search,directory_inherit,only_inherit", server).CombinedOutput(); err != nil {
+		t.Fatalf("chmod +a: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("/bin/chmod", "-N", s.dir).Run() })
+	err = s.EnsureDir()
+	if !errors.Is(err, errNewDirOpen) {
+		t.Fatalf("EnsureDir = %v, want the open of the directory it made denied", err)
+	}
+	d, ok := StoreDirDenial(err)
+	if !ok || StoreDirRace(err) || StoreDirRefused(err) || d.Cause != DeniedOwn || d.Path != s.dir || !d.ACL {
+		t.Fatalf("EnsureDir = %v: race %v denial %+v; want %s denied by its own ACL and not the race", err, StoreDirRace(err), d, s.dir)
+	}
 }

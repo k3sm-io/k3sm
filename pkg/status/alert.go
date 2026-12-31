@@ -478,7 +478,7 @@ func sentence(s string) string {
 // the quoted log line, the counts and ages. The others (pod tables, verbose
 // readiness bodies) stay in the wide view.
 var evidenceKeys = []string{
-	"label", "plist", "pid", "runs", "last-exit", "log-path", "crash-loop", "leader-lost",
+	"label", "plist", "pid", "runs", "last-exit", "log-path", "crash-loop", "crash-loop-phase", "crash-loop-next-attempt", "leader-lost",
 	"credential", "credential-expires", "credential-dir",
 	"server", "tls",
 	"node", "statusAgeSeconds", "leaseAgeSeconds",
@@ -580,11 +580,22 @@ func daemonAlert(r Row, ac alertContext) *Alert {
 	switch crash := r.Wide["crash-loop"]; {
 	case crash == "tripped":
 		return crashLoopParkedAlert(r)
+	case r.State == StateUnknown && r.Detail == crashRecordRefusedDetail:
+		return alert("Something other than a readable crash-loop record is at the record's path, so a server that parked itself could not be told from a healthy one.",
+			docsCrashLoop, steps...)
 	case r.Severity == SeverityWarn && r.State == StateRunning && r.Detail == r.Wide["cp-binaries"]:
 		return stagedAlert(r)
 	case crash == "restarting" && strings.HasPrefix(r.Detail, "lost the leader lease"):
 		return alert("This server keeps losing its leader lease and restarting, which points at etcd quorum or an overloaded apiserver or datastore.",
 			docsEtcd, append([]FixStep{manual("Check the etcd and apiserver rows on every server")}, steps...)...)
+	case crash == "restarting" && r.State == StateCrashLoop && r.Wide["crash-loop-phase"] == PhaseBackingOff:
+		cause := "The control plane is waiting between slow start attempts because the Mac is under load"
+		if next := r.Wide["crash-loop-next-attempt"]; next != "" {
+			cause += "; the next attempt is at " + next
+		}
+		return alert(cause+".", docsStartup, steps...)
+	case crash == "restarting" && r.State == StateCrashLoop && r.Wide["crash-loop-phase"] == PhaseAttempting:
+		return alert("A slow start attempt is running now.", docsStartup, steps...)
 	case crash == "restarting" && r.State == StateCrashLoop:
 		return alert("The control plane keeps failing and being restarted; if it goes on, the crash-loop breaker parks the daemon and the cluster stops serving.",
 			docsStartup, steps...)

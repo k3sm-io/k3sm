@@ -21,6 +21,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,6 +33,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"k3sm.io/darwin-net/pkg/proxy"
 )
 
 // TestNodePortServiceOpensWildcardListener is the rootless rehearsal: a
@@ -41,6 +44,11 @@ import (
 // the Ready backend — proving k3sm's server wiring surfaces NodePort end-to-end
 // (the watch carries NodePort, the proxy binds it directly, >=1024, no helper).
 // The live cross-Mac reachability is the M3 two-Mac lab e2e; this pins the wiring.
+//
+// The EndpointSlice publishes an ordinary pod address, because a loopback address
+// is not a valid Service endpoint. A transport override maps that address to the
+// echo backend's loopback listener, so only the dial is redirected: the slice, the
+// routing table and the pick all carry the published pod address.
 //
 // The proxy's lo0-alias manager is root-gated (it shells out to ifconfig) and its
 // rootless test double is unexported in darwin-net, so the ClusterIP alias is made
@@ -53,6 +61,7 @@ func TestNodePortServiceOpensWildcardListener(t *testing.T) {
 	const (
 		ns      = "default"
 		svcName = "web"
+		podIP   = "100.64.0.5" // published by the slice; no interface carries it
 	)
 	backend := newEchoBackend(t, "np-backend")
 	defer backend.close()
@@ -87,7 +96,7 @@ func TestNodePortServiceOpensWildcardListener(t *testing.T) {
 		},
 		AddressType: discoveryv1.AddressTypeIPv4,
 		Endpoints: []discoveryv1.Endpoint{{
-			Addresses:  []string{backendIP},
+			Addresses:  []string{podIP},
 			Conditions: discoveryv1.EndpointConditions{Ready: &ready},
 		}},
 		Ports: []discoveryv1.EndpointPort{{Port: &backendPort}},
@@ -98,6 +107,9 @@ func TestNodePortServiceOpensWildcardListener(t *testing.T) {
 		WorkDir:       t.TempDir(),
 		DNSVIP:        "10.43.0.10",
 		ClusterDomain: "cluster.local",
+	})
+	s.SetTransportOverrides(map[netip.Addr]proxy.VMPodTransport{
+		netip.MustParseAddr(podIP): {Live: netip.MustParseAddr(backendIP)},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())

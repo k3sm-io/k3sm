@@ -143,19 +143,27 @@ func waitLookupsIdle(t *testing.T) {
 
 // stuckLookups installs a GeneratedUID lookup that blocks until the test
 // ends, and a deadline that has already passed; it counts the lookups made.
-func stuckLookups(t *testing.T) *atomic.Int32 {
+// A caller can return before its lookup goroutine has run, so the count is
+// read only after a receive from started, which is signalled once the first
+// lookup has been counted.
+func stuckLookups(t *testing.T) (calls *atomic.Int32, started <-chan struct{}) {
 	t.Helper()
 	release := make(chan struct{})
-	calls := new(atomic.Int32)
+	entered := make(chan struct{}, 1)
+	calls = new(atomic.Int32)
 	t.Cleanup(func() { close(release); waitLookupsIdle(t) })
 	setSeam(t, &generatedUIDSeam, func(uint32) ([generationSize]byte, error) {
 		calls.Add(1)
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
 		<-release
 		return guid(0xA1), nil
 	})
 	var asked time.Duration
 	setSeam(t, &timerSeam, firesAt(&asked))
-	return calls
+	return calls, entered
 }
 
 // Stuck lookups are bounded: one outstanding lookup per uid, joined by every
@@ -165,7 +173,16 @@ func stuckLookups(t *testing.T) *atomic.Int32 {
 // once.
 func TestGeneratedUIDLookupBoundsStuckCalls(t *testing.T) {
 	t.Run("one per uid", func(t *testing.T) {
-		calls := stuckLookups(t)
+		calls, started := stuckLookups(t)
+		// Each lookup starts one timer, on its caller's goroutine, so this
+		// count is complete once the callers have returned. The seam count
+		// is not: a second lookup may not have reached the seam yet.
+		var timers atomic.Int32
+		timer := timerSeam
+		setSeam(t, &timerSeam, func(d time.Duration) (<-chan time.Time, func() bool) {
+			timers.Add(1)
+			return timer(d)
+		})
 		const n = 16
 		var wg sync.WaitGroup
 		errs := make([]error, n)
@@ -185,12 +202,17 @@ func TestGeneratedUIDLookupBoundsStuckCalls(t *testing.T) {
 		if _, err := lookupGeneratedUID(1001); !errors.Is(err, ErrScopeOwnerUnknown) {
 			t.Fatalf("a caller after the deadline: %v, want ErrScopeOwnerUnknown", err)
 		}
+		// Checked first: with no lookup started, the receive would not end.
+		if c := timers.Load(); c != 1 {
+			t.Fatalf("%d lookup deadlines started for one uid, want 1", c)
+		}
+		<-started
 		if c := calls.Load(); c != 1 {
 			t.Fatalf("%d lookups started for one uid, want 1", c)
 		}
 	})
 	t.Run("global cap", func(t *testing.T) {
-		calls := stuckLookups(t)
+		stuckLookups(t)
 		for uid := uint32(1); uid <= maxOutstandingLookups; uid++ {
 			if _, err := lookupGeneratedUID(uid + 1000); !errors.Is(err, ErrScopeOwnerUnknown) {
 				t.Fatalf("uid %d: %v", uid+1000, err)
@@ -207,7 +229,6 @@ func TestGeneratedUIDLookupBoundsStuckCalls(t *testing.T) {
 		if n != maxOutstandingLookups {
 			t.Fatalf("%d lookups outstanding, want the cap, %d", n, maxOutstandingLookups)
 		}
-		_ = calls
 	})
 }
 

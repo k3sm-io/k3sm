@@ -374,6 +374,10 @@ type runtimedRuntime struct {
 	// window before the node's watch starts).
 	lifetime     chan struct{}
 	lifetimeOnce sync.Once
+	// deadlineStops counts the active-deadline stops running off the resync
+	// tick (startDeadlineStop). Added to under mu only while lifetime is open;
+	// shutdown waits for it after closing lifetime.
+	deadlineStops sync.WaitGroup
 
 	// stopVerbMissingOnce limits the "upgrade runtimed" line to one per
 	// process: a runtimed that answers StopContainer with a transport
@@ -383,9 +387,16 @@ type runtimedRuntime struct {
 }
 
 // shutdown closes the provider's lifetime channel, ending every worker bounded
-// by it. Idempotent, and safe to call from any goroutine.
+// by it, then waits for the active-deadline stops still in flight
+// (deadlineStops). Idempotent, and safe to call from any goroutine not holding
+// r.mu.
 func (r *runtimedRuntime) shutdown() {
-	r.lifetimeOnce.Do(func() { close(r.lifetime) })
+	r.lifetimeOnce.Do(func() {
+		r.mu.Lock()
+		close(r.lifetime)
+		r.mu.Unlock()
+	})
+	r.deadlineStops.Wait()
 }
 
 // Close releases the embedded runtime: it ends the provider's lifetime workers,
@@ -485,11 +496,67 @@ type podTrack struct {
 	// (followRunning). Guarded by restartMu with deleting.
 	stop runtimeStop
 	// evicted, when non-nil, is the terminal status of a pod the node-pressure
-	// eviction manager evicted (evictPod). It is set BEFORE the runtime teardown
-	// starts and never cleared; every status path returns it first, so nothing the
-	// runtime reports during or after the teardown can turn an evicted pod back
-	// into a running or restarting one. Guarded by restartMu with deleting.
+	// eviction manager evicted (evictPod), or of a pod failed for outliving its
+	// activeDeadlineSeconds (failPastDeadline); the status carries its own
+	// reason. An eviction and a deadline failure both set it only once their
+	// stop has succeeded (stopping holds the pod meanwhile). Once set it is
+	// never cleared; every status path returns it
+	// first, so nothing the runtime reports afterwards can turn an evicted pod
+	// back into a running or restarting one. Guarded by restartMu with deleting.
 	evicted *corev1.PodStatus
+	// stopping marks a pod whose node-side stop is in flight: an active
+	// deadline's (startDeadlineStop) or an eviction's (evictPod). It fences a
+	// second stop and, unlike evicted, is not a status, so readers keep
+	// reporting the live pod until the stop succeeds and failPastDeadline or
+	// evictPod sets evicted. Cleared by that, or by a failed stop.
+	// Guarded by restartMu.
+	stopping bool
+	// stopReason is what the last node-side stop is for, reasonDeadlineExceeded or
+	// reasonEvicted. Set with stopping and not cleared. Guarded by restartMu.
+	stopReason string
+	// stopDone is closed when the stop that set stopping ends, however it ended, and
+	// is nil while none is in flight: what a teardown of the pod waits on
+	// (awaitNodeStop). Guarded by restartMu; the channel is closed under it.
+	stopDone chan struct{}
+	// stopCancel ends the grace of the deadline stop in flight, and is nil for an
+	// eviction's, which has none (cutNodeStop). Set and cleared with stopping, under
+	// restartMu.
+	stopCancel context.CancelFunc
+	// stoppingLive is the pod's last live status, read just before stopping was
+	// set. The runtime forgets the pod as its DeletePod begins, so while the
+	// stop is in flight a NotFound (or a failed read) reports this instead of a
+	// synthesized creating status: a Running pod must not read Pending as it
+	// stops. Set with stopping; a failed stop keeps it (the runtime may have
+	// forgotten the pod all the same). Its lifetime is bounded: it ends when a
+	// stop succeeds (finishStopping), or when a runtime read ISSUED after the
+	// last stop attempt began succeeds (observedLive), whichever is first;
+	// otherwise it lives and dies with the track. The discipline that enforces
+	// "issued after": every reader captures stopEpoch (liveReadEpoch) before
+	// its runtime GetPodStatus and passes it to observedLive, which drops the
+	// snapshot only when no stop is in flight and the epoch is unchanged. A
+	// read issued before a stop that completes after the stop failed saw the
+	// pod before the runtime forgot it; letting it drop the snapshot made the
+	// next read synthesize Pending. Guarded by restartMu.
+	stoppingLive *corev1.PodStatus
+	// stopExits holds the container terminations (by container name) a
+	// DELETED status event reported for t while its node-side stop was in
+	// flight (captureStopExits): the runtime's real exit codes, which a
+	// graceful deadline stop overlays on its 137/Error fallback. Reset when a
+	// stop begins, cleared with the stopping mark. Guarded by restartMu.
+	stopExits map[string]corev1.ContainerState
+	// stopEpoch counts the node-side stops (deadline or eviction) begun on t
+	// (beginStopLocked bumps it); see stoppingLive. Guarded by restartMu.
+	stopEpoch uint64
+	// unpersisted holds the terminal status of a pod failed past its active
+	// deadline (failPastDeadline) whose apiserver write has not yet succeeded;
+	// enforceActiveDeadlines retries the write on each resync until it lands, the
+	// pod is replaced or gone, or the track is deleting. Nil once persisted.
+	// Guarded by restartMu.
+	unpersisted *corev1.PodStatus
+	// deadlineStopFailed says a deadline stop of this pod has failed and been
+	// logged at Warn; repeats log at Debug until a stop succeeds. Guarded by
+	// restartMu.
+	deadlineStopFailed bool
 	// rejected marks a track whose pod was refused at admission (admission.go):
 	// evicted holds its rejected status, and the runtime never heard of it, so
 	// DeletePod forgets it without a runtime teardown. Set before the track is
@@ -1943,6 +2010,21 @@ func (r *runtimedRuntime) allocError(pod *corev1.Pod, err error) error {
 	return fmt.Errorf("allocate pod ip for %s/%s: %w", pod.Namespace, pod.Name, err)
 }
 
+// addressError is a podIP error as it may be published. The refusal of a dnsPolicy None
+// config is the pod's own spec; exhaustion keeps its clause without the seam's text; any
+// other cause is the node's.
+func (r *runtimedRuntime) addressError(err error) error {
+	var refusal *podDNSRefusal
+	switch {
+	case errors.As(err, &refusal):
+		return err
+	case errors.Is(err, podnet.ErrPoolExhausted):
+		return &nodeError{sentence: fmt.Sprintf("pod ip pool exhausted on node %s (253 pods/node)", r.nodeName), cause: err}
+	default:
+		return &nodeError{sentence: msgAddressFailedOnNode, cause: err}
+	}
+}
+
 // releasePodNetwork tears down the pod's network allocation, log-and-continue —
 // a teardown error never blocks pod deletion. runtimed's DeletePod RPC already
 // tears the seam down on its side; this provider-side call (idempotent no-op
@@ -2192,7 +2274,11 @@ func (r *runtimedRuntime) buildBox(ctx context.Context, pod *corev1.Pod, podIP s
 	// pod's resolver (toPodBox).
 	box, err := toPodBox(pod, podIP, r.nodeIP, r.podRoot(string(pod.UID)), r.dyldShim, r.clusterRegistry, dnsCfg, r.resolverVIP, r.log)
 	if err != nil {
-		return nil, err
+		// This marks every toPodBox error as the owner's to read. toPodBox may return only
+		// a refusal of the pod's own spec: its annotations, RuntimeClass, hostname, DNS
+		// config and volumes. A new error there must be the owner's own spec text too, and
+		// never wrap an OS error (TestToPodBoxErrorsAreTheOwnersSpec).
+		return nil, &publicError{err}
 	}
 	if err := r.authorizeHostShares(pod, box); err != nil {
 		return nil, err
@@ -2320,8 +2406,8 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 	// Failed pod; this is the provider's own fence behind it, so a restarted
 	// node cannot resurrect a restartPolicy: Always pod that was evicted for
 	// filling memory.
-	if isEvictedPod(pod) || isBudgetRejectedPod(pod) {
-		r.log.Info("CreatePod: the pod was evicted from or rejected by this node; not creating it",
+	if isEvictedPod(pod) || isBudgetRejectedPod(pod) || isDeadlineExceededPod(pod) {
+		r.log.Info("CreatePod: the pod was evicted from, rejected by or failed on this node; not creating it",
 			"namespace", pod.Namespace, "name", pod.Name, "uid", string(pod.UID))
 		return nil
 	}
@@ -2373,8 +2459,8 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 	// re-checked: an idempotent re-create must not stop a running pod whose
 	// claim has since changed, which upstream does not do either.
 	if prior := r.trackByID(id); prior == nil || prior.claimWaiting() {
-		if msg := r.unresolvedClaims(ctx, pod); msg != "" {
-			r.holdForClaims(pod, msg)
+		if msg, detail := r.unresolvedClaims(ctx, pod); msg != "" {
+			r.holdForClaims(pod, msg, detail)
 			return nil
 		}
 	}
@@ -2401,7 +2487,7 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 			// Log here (not just return) so the failure reaches server.log — VK's own
 			// create-error log does not, so a pod stuck Pending is otherwise invisible.
 			r.log.Error("CreatePod: allocate podIP", "namespace", pod.Namespace, "name", pod.Name, "err", err)
-			return fmt.Errorf("create pod %s/%s: %w", pod.Namespace, pod.Name, err)
+			return fmt.Errorf("create pod %s/%s: %w", pod.Namespace, pod.Name, r.addressError(err))
 		}
 		// The interconnect attach (k3sm.io/interconnects) runs once per pod, here
 		// at create and before translation, so the box carries its env. Under
@@ -2417,7 +2503,7 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 			r.log.Error("CreatePod: translate/buildBox", "namespace", pod.Namespace, "name", pod.Name, "err", err)
 			r.recordPodHostnameRefusal(pod, err)
 			r.recordVolumeRefusal(pod, err)
-			return fmt.Errorf("translate pod %s/%s: %w", pod.Namespace, pod.Name, err)
+			return fmt.Errorf("translate pod %s/%s: %w", pod.Namespace, pod.Name, translateError(err))
 		}
 	}
 	// Refuse a pod this node cannot honestly run BEFORE the RPC, and before any
@@ -2482,7 +2568,7 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 	r.mu.Lock()
 	old := r.track[id]
 	_, deleted := r.deleteOwed[id]
-	if deleted || (old != nil && old.evictedStatus() != nil) {
+	if deleted || (old != nil && old.stopFenced()) {
 		// The pod was refused at admission, evicted or deleted while this create
 		// ran. A terminal status is already the apiserver's; a live track here
 		// would run a pod the apiserver reports Failed or no longer holds.
@@ -2586,11 +2672,49 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 	}
 
 	resp, err := r.rt.CreatePod(ctx, &runtimev1.CreatePodRequest{Pod: box})
+	if (err != nil || resp.GetError().GetCode() != 0) && t.stopFenced() {
+		// The node failed the pod, or is stopping it to fail it, while this create was
+		// in the runtime. The track carries that Failed status, so it stays, and the
+		// create has no error to report: Virtual Kubelet would write Pending over the
+		// Failed status, and the pod would run again under a fresh deadline.
+		r.log.Warn("CreatePod: the runtime did not create a pod this node has failed or is stopping; keeping its terminal status",
+			"namespace", pod.Namespace, "name", pod.Name, "uid", id, "err", err, "message", resp.GetError().GetMessage())
+		return nil
+	}
+	if err != nil && isParkableCreateRefusal(err) {
+		// The runtime refused to build beside processes an earlier run of the pod
+		// left alive. Returning the error would drop this track, as the next branch
+		// does for any other RPC error (untrackFailedCreate), and Virtual Kubelet would
+		// create the pod again; but it would first write the pod ProviderFailed, which
+		// for a restartPolicy Never pod is phase Failed, for a condition that clears
+		// once those processes exit. So the pod is parked: kept tracked with its address
+		// reserved, reported ContainerCreating, and re-created once per resync.
+		r.log.Warn("CreatePod: runtimed refused to create beside an earlier run's live processes; the pod is kept and retried",
+			"namespace", pod.Namespace, "name", pod.Name, "pod", string(pod.UID), "err", err)
+		r.parkBlockedCreate(pod, t, err)
+		return nil
+	}
+	if old != nil && !old.claimWaiting() && errors.Is(err, runtimed.ErrPodCreateInFlight) {
+		// The create in flight is the one the replaced track is waiting for, and it
+		// decides what becomes of the pod. Dropping the pod here would have that create
+		// find no track and delete the guest it built, and an error would have Virtual
+		// Kubelet write a restartPolicy Never pod Failed while it runs.
+		r.log.Info("CreatePod: another create of the pod is in flight in runtimed; leaving the pod to it",
+			"namespace", pod.Namespace, "name", pod.Name, "uid", id)
+		r.restoreReplacedTrack(id, t, old)
+		return nil
+	}
 	if err != nil {
-		// No guest to compensate for: r.rt is the runtime in process, and its one
-		// error return comes before it builds (TestCreateRPCHasNoTransportToLoseAGuest).
+		// No guest to compensate for: r.rt is the runtime in process, and its error
+		// returns come before it builds (TestCreateRPCHasNoTransportToLoseAGuest).
+		// So this call created nothing, whatever the error, and VK's retry has to
+		// reach CreatePod again: the track goes, for the reason a pod-level
+		// refusal's does below. A re-create asks the runtime first, as there.
 		r.log.Error("CreatePod: runtimed RPC", "namespace", pod.Namespace, "name", pod.Name, "err", err)
-		return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		if old == nil || !r.runtimeHoldsPod(ctx, id) {
+			r.untrackFailedCreate(id, t)
+		}
+		return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, &nodeError{sentence: msgCreateFailedOnNode, cause: err})
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
 		// A CONTAINER-class image failure failed the WHOLE create, which is the vm
@@ -2633,23 +2757,31 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		}
 		return fmt.Errorf("runtimed create pod %s/%s rejected: %s (%s)", pod.Namespace, pod.Name, e.GetMessage(), resp.GetFailureReason().String())
 	}
-	if r.createBehindDelete(id, t) {
+	if cause := r.createBehindDelete(id, t); cause != "" {
 		// runtimed registers a pod only when its create finishes, and its DeletePod
 		// answers success for an id it has not registered, so a delete inside this
 		// RPC stopped nothing and the guest is running. The delete has the rest of
-		// the pod: the release and the track are createDone's.
-		r.compensateLateCreate(pod)
+		// the pod: the release and the track are createDone's. Behind a node-side
+		// stop there is no delete yet, and both stay for the one that comes.
+		r.compensateLateCreate(pod, cause)
 		return nil
 	}
 	r.completeCreate(pod, t, resp.GetStatus())
 	return nil
 }
 
-// createBehindDelete reports whether a delete of pod id has begun, which is what a
-// create that has just landed has to answer: quiesce marks the track before the
-// delete's RPC, so unmarked means that RPC is still to come and will reach what the
-// create built. A delete that began on a replacement of t marks only the replacement.
+// createBehindDelete returns what a create that has just landed is behind, or "" when the
+// create is to be adopted. The first it answers is a delete of pod id that has begun:
+// quiesce marks the track before the delete's RPC, so unmarked means that RPC is still to
+// come and will reach what the create built. A delete that began on a replacement of t marks only the replacement.
 // Deleting again when the first delete did reach it is a no-op.
+//
+// A node-side stop (an active deadline's or an eviction's) that has begun or succeeded
+// is answered the same way: it can have reached the runtime before the create had
+// registered anything, and so stopped nothing. Its track stays, with the address and the
+// Failed status, for the pod's own DeletePod (commitParkedCreate, for a parked retry).
+//
+// t is read once (lateCreateCause), for the decision and the cause together.
 //
 // A refusal owed is no delete: the create that landed keeps its guest, and the refusal
 // is withdrawn in the same decision.
@@ -2660,19 +2792,26 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 // is another CreatePod. Its queue keeps its own delete of the pod out of a create
 // (TestPodControllerRunsOneCallPerPodKey, vkadapter), so what reaches this is the
 // orphan reaper's delete, off that queue. A same-name successor is another UID.
-func (r *runtimedRuntime) createBehindDelete(id string, t *podTrack) bool {
+func (r *runtimedRuntime) createBehindDelete(id string, t *podTrack) (cause string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if del := r.deleteOwed[id]; (del != nil && !del.refusal) || trackDeleting(t) || r.deleteInRPC[id] != 0 {
+	cause = t.lateCreateCause()
+	if del := r.deleteOwed[id]; (del != nil && !del.refusal) || cause == causePodDeleted || r.deleteInRPC[id] != 0 {
 		t.landedBehindDelete = true
-		return true
+		if cause == "" {
+			cause = causePodDeleted // on another track of the pod, or on none
+		}
+		return cause
+	}
+	if cause != "" {
+		return cause
 	}
 	if live := r.track[id]; live != nil && trackDeleting(live) {
 		t.landedBehindDelete = true
-		return true
+		return causePodDeleted
 	}
 	r.withdrawRefusalLocked(id, t)
-	return false
+	return ""
 }
 
 // untrackRejectedCreate forgets a pod runtimed refused to create at the pod
@@ -2685,6 +2824,10 @@ func (r *runtimedRuntime) createBehindDelete(id string, t *podTrack) bool {
 // the UID holds: the address, the references and the log tree are keyed by the UID,
 // so they are the replacement's now, and its own attempt decides what becomes of them.
 // Only this create's workers go.
+//
+// A track that is terminal, or whose node-side stop is in flight (stopFenced), is left
+// alone too, with all the UID holds: it carries the pod's Failed status, and its own
+// DeletePod releases the rest.
 //
 // A delete owed already has the release, and has removed the log tree. So does an
 // UpdatePod in flight, which can still acquire by the pod's UID: it reads the refusal
@@ -2709,16 +2852,17 @@ func (r *runtimedRuntime) untrackRejectedCreate(pod *corev1.Pod, t *podTrack) {
 	replaced := live != nil && live != t
 	removed := live == t
 	_, owed := r.deleteOwed[id]
+	fenced := t.stopFenced()
 	left := owed || r.updating[id] != 0 || r.fenceReleasing[id] != nil
 	switch {
-	case replaced || owed:
+	case replaced || owed || fenced:
 	case left:
 		r.oweRefusalLocked(id, t)
 	case removed:
 		delete(r.track, id)
 	}
 	var claim *fenceClaim
-	if !replaced && !left {
+	if !replaced && !left && !fenced {
 		claim = r.publishFenceReleaseLocked(id, nil)
 	}
 	r.mu.Unlock()
@@ -2731,6 +2875,35 @@ func (r *runtimedRuntime) untrackRejectedCreate(pod *corev1.Pod, t *podTrack) {
 	if claim != nil {
 		r.removePodLogs(pod)
 	}
+}
+
+// untrackFailedCreate forgets the track t of a create whose RPC returned an error the
+// pod is not parked on (parkableCreateRefusals), so GetPod answers NotFound and Virtual
+// Kubelet's retry is another CreatePod.
+//
+// Unlike untrackRejectedCreate it releases nothing. The runtime returns an error, not
+// a refusal in the response, when something of an earlier instance of the pod may
+// remain, such as a delete that has not finished. That instance may still answer on
+// the pod's /32 and write to its log tree, so neither may be freed for this. The pod is
+// left as a failed translation leaves it: the retry takes the same address, and
+// DeletePod, a later refusal, or the orphan reaper once the apiserver no longer holds
+// the pod, frees what it holds.
+//
+// A track replaced since is left alone, and so is one whose delete has begun or is
+// owed: that delete, or the last call out, forgets it. One that is terminal, or whose
+// node-side stop is in flight (stopFenced), also stays: the track carries the pod's
+// Failed status and any write of it still owed (podTrack.unpersisted). An UpdatePod in
+// flight needs no fence, since what it acquires is what the pod still holds; the
+// runtime answers it NotFound, and Virtual Kubelet's retry of the update is a create.
+func (r *runtimedRuntime) untrackFailedCreate(id string, t *podTrack) {
+	r.mu.Lock()
+	if _, owed := r.deleteOwed[id]; !owed && r.track[id] == t && !trackDeleting(t) && !t.stopFenced() {
+		delete(r.track, id)
+	}
+	r.mu.Unlock()
+	t.cancelRestarts()
+	t.cancelPulls()
+	t.cancelPostStart()
 }
 
 // runtimeHoldsPod reports whether runtimed knows the pod, the question a refused
@@ -2977,11 +3150,14 @@ func (r *runtimedRuntime) UpdatePod(ctx context.Context, pod *corev1.Pod) error 
 	// per podID, so an update re-reads the pod's existing /32 (one authority).
 	podIP, err := r.podIP(ctx, pod)
 	if err != nil {
-		return fmt.Errorf("update pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		// Logged here, as in CreatePod: Virtual Kubelet publishes only the returned text.
+		r.log.Error("UpdatePod: allocate podIP", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+		return fmt.Errorf("update pod %s/%s: %w", pod.Namespace, pod.Name, r.addressError(err))
 	}
 	box, err := r.buildBox(ctx, pod, podIP)
 	if err != nil {
-		return fmt.Errorf("translate pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		r.log.Error("UpdatePod: translate/buildBox", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+		return fmt.Errorf("translate pod %s/%s: %w", pod.Namespace, pod.Name, translateError(err))
 	}
 	// Judged again, as the allocation and the translation can take a while. One
 	// landing after this read costs an RPC runtimed answers NotFound; the release
@@ -2991,7 +3167,8 @@ func (r *runtimedRuntime) UpdatePod(ctx context.Context, pod *corev1.Pod) error 
 	}
 	resp, err := r.rt.UpdatePod(ctx, &runtimev1.UpdatePodRequest{Pod: box})
 	if err != nil {
-		return fmt.Errorf("runtimed update pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		r.log.Error("UpdatePod: runtimed RPC", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+		return fmt.Errorf("runtimed update pod %s/%s: %w", pod.Namespace, pod.Name, &nodeError{sentence: msgUpdateFailedOnNode, cause: err})
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
 		// A refusal of an update that only APPENDED ephemeral containers is the
@@ -3106,10 +3283,10 @@ func (r *runtimedRuntime) checkUpdate(ctx context.Context, pod *corev1.Pod) (t *
 	// A pod whose delete has begun gets no update either: anything acquired behind
 	// the delete's release has no owner. With no track, the deletion stamp and the
 	// tombstone are the only signs an update that arrives after the delete has of it.
-	terminal := isEvictedPod(pod) || isBudgetRejectedPod(pod) || pod.DeletionTimestamp != nil ||
+	terminal := isEvictedPod(pod) || isBudgetRejectedPod(pod) || isDeadlineExceededPod(pod) || pod.DeletionTimestamp != nil ||
 		r.tombstones.has(id)
 	if tracked {
-		terminal = t.rejected || t.evictedStatus() != nil || trackDeleting(t)
+		terminal = t.rejected || t.stopFenced() || trackDeleting(t)
 	}
 	if _, deleted := r.deleteOwed[id]; deleted {
 		terminal = true
@@ -3178,13 +3355,20 @@ func (r *runtimedRuntime) DeletePod(ctx context.Context, pod *corev1.Pod) error 
 		r.forgetRejected(ctx, pod, t)
 		return nil
 	}
-	// An evicted pod's processes are already gone (evictPod stopped them), so
-	// there is nothing for a preStop hook to run in: finish the teardown it left
-	// for this call (the /32, the log tree, the track, the apiserver object).
+	// A node-side stop still in flight is waited for: which teardown the pod needs
+	// depends on how it ends (awaitNodeStop). One that failed leaves an ordinary pod
+	// to stop, with its own grace.
+	if err := r.awaitNodeStop(ctx, pod, t); err != nil {
+		return fmt.Errorf("delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
+	}
+	// The runtime has already finished stopping an evicted pod (evictPod) or one past
+	// its deadline (failPastDeadline), so there is nothing for a preStop hook to
+	// run in: finish the teardown it left for this call (the /32, the log tree, the
+	// track, the apiserver object).
 	// The grace is the floor, not 0: runtimed already forgot the pod, and wire 0
 	// is reserved for evictPod's immediate kill.
 	if t != nil && t.evictedStatus() != nil {
-		return r.teardownPod(ctx, pod, minimumGracePeriodSeconds, nil)
+		return r.deleteError(pod, r.teardownPod(ctx, pod, minimumGracePeriodSeconds, nil))
 	}
 	// The kubelet's killContainer records Killing for each container it stops
 	// before the preStop hook and the stop itself: one per container last
@@ -3206,7 +3390,17 @@ func (r *runtimedRuntime) DeletePod(ctx context.Context, pod *corev1.Pod) error 
 	r.stopVMProbes(pod)
 	r.transport.beginStop(id)
 	grace := r.runPreStop(ctx, pod)
-	return r.teardownPod(ctx, pod, grace, nil)
+	return r.deleteError(pod, r.teardownPod(ctx, pod, grace, nil))
+}
+
+// deleteError logs err, a failed teardown, and returns it as DeletePod may: Virtual
+// Kubelet records the text in an Event on the pod. A nil err stays nil.
+func (r *runtimedRuntime) deleteError(pod *corev1.Pod, err error) error {
+	if err == nil {
+		return nil
+	}
+	r.log.Error("DeletePod: teardown", "namespace", pod.Namespace, "name", pod.Name, "err", err)
+	return fmt.Errorf("delete pod %s/%s: %w", pod.Namespace, pod.Name, &nodeError{sentence: msgDeleteFailedOnNode, cause: err})
 }
 
 // evictPod is the node-pressure eviction manager's termination path (the
@@ -3218,20 +3412,26 @@ func (r *runtimedRuntime) DeletePod(ctx context.Context, pod *corev1.Pod) error 
 //
 // In order:
 //
-//  1. Mark the track evicted, with the full terminal status, BEFORE anything is
-//     stopped, so every status built from here on (stream, backstop, direct
-//     reads) reports the eviction and the restart engine never observes the
-//     teardown's exits as crashes. A second eviction of the same pod is a no-op.
+//  1. Take the track's stopping mark (markEvictionStopping, the deadline
+//     stop's own), with the pod's live status, BEFORE anything is stopped. It
+//     is not a status: every reader goes on reporting the live pod, so nothing
+//     says Failed before the stop has happened. It fences the pod (a second
+//     eviction or a deadline stop, a create, an update, a restart) and keeps
+//     the restart engine from observing the teardown's exits as crashes. A
+//     second eviction of a pod already stopping or terminal issues nothing and
+//     returns errEvictionNotIssued, so the manager does not count it.
 //  2. Emit the pod's Warning Evicted Event (the kubelet records it before the
 //     kill).
 //  3. Quiesce the track (cancel pending re-execs, pulls, postStart), so no
 //     restart can bring an evicted restartPolicy: Always container back.
 //  4. DeletePod by pod id with grace 0 and no preStop. If it FAILS, the
-//     eviction is rolled back: the evicted mark is removed (the processes are
+//     stopping mark is cleared and nothing is published (the processes are
 //     still running, so the pod reports its live status and stays a
 //     candidate), and the error is returned; the manager does not count it.
-//  5. Stop the prober and drop the pod's transport override (a stopped guest's
-//     lease must not keep routing).
+//     Only once it succeeds is the evicted status recorded (finishStopping),
+//     so a failed stop never reads Failed and then Running.
+//  5. Record the budget eviction, stop the prober and drop the pod's
+//     transport override (a stopped guest's lease must not keep routing).
 //  6. Persist the status to the apiserver (synchronously, UID-checked, retried
 //     with a bounded backoff) and push it through the watch callback.
 //
@@ -3265,8 +3465,11 @@ func (r *runtimedRuntime) evictPod(ctx context.Context, pod *corev1.Pod, n evict
 	r.mu.Unlock()
 	prior := r.podWithStatus(ctx, tracked, t)
 	st := evictedPodStatus(prior.Status, n.message, metav1.Now())
-	if !t.markEvicted(st) {
-		return nil
+	if !t.markEvictionStopping(prior.Status.DeepCopy()) {
+		// Another node-side stop holds the pod (an active deadline's that
+		// began after the candidates were listed), or it is already terminal:
+		// this eviction issued no kill, so the manager must not count it.
+		return errEvictionNotIssued
 	}
 	r.recorder.Event(tracked, corev1.EventTypeWarning, reasonEvicted, n.message)
 
@@ -3280,12 +3483,27 @@ func (r *runtimedRuntime) evictPod(ctx context.Context, pod *corev1.Pod, n evict
 		if stopNotIssued(err) {
 			r.history.dropIntent(intent)
 		}
-		t.unmarkEvicted(st)
+		t.clearStopping()
 		return fmt.Errorf("runtimed delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
+	}
+	// Unreachable under today's invariants: only this path sets evicted on a
+	// track while its stopping mark fences every other stop, and rejected is
+	// fixed at admission (beginStopLocked refused it above). Should it ever
+	// fire, the kill above still happened, so the cleanup that publishes
+	// nothing (budget event, prober, transport) still runs; only the status
+	// persist and the callback are skipped, because the other path's status
+	// stands.
+	published := t.finishStopping(st)
+	if !published {
+		r.log.Warn("eviction: the pod was made terminal by another path during its eviction stop; keeping that status",
+			"pod", podKey(pod.Namespace, pod.Name))
 	}
 	r.recordBudgetEvent(tracked, budgetv1alpha1.CounterEviction)
 	r.stopProber(id)
 	r.transport.drop(id)
+	if !published {
+		return nil
+	}
 
 	if err := r.persistEvictedStatus(ctx, tracked, st); err != nil {
 		r.log.Error("eviction: could not persist the evicted status to the apiserver",
@@ -3351,6 +3569,15 @@ func (t *podTrack) quiesce() {
 // runs one call per pod, so what reaches this overlap is the orphan reaper and a held
 // pod's claim worker. An update stops at its next check, and a create at its fence,
 // since owing the delete is what they read.
+//
+// Success from the RPC means the runtime accepted the stop and finished it. It is not proof
+// that nothing is left: a vm helper it could not stop, or a process that survived its
+// sweep, is logged and still ends in success. A node-side stop of the pod is waited for
+// apart from the RPC, so that its outcome is recorded before anything is released.
+// DeletePod waits such a stop out first (awaitNodeStop) and the orphan reaper skips
+// the pod until it is over; an eviction, an immediate kill, can still begin after that, so
+// it is waited for here, and a wait that gives up is a failed
+// stop: nothing is released, and the caller retries.
 func (r *runtimedRuntime) teardownPod(ctx context.Context, pod *corev1.Pod, grace int64, owned *podTrack) error {
 	id := string(pod.UID)
 	r.stopVMProbes(pod)
@@ -3362,6 +3589,9 @@ func (r *runtimedRuntime) teardownPod(ctx context.Context, pod *corev1.Pod, grac
 	r.beginDeleteRPCLocked(id)
 	r.mu.Unlock()
 	_, err := r.rt.DeletePod(ctx, &runtimev1.DeletePodRequest{PodId: id, GracePeriodSeconds: grace})
+	if err == nil {
+		err = r.awaitNodeStop(ctx, pod, t)
+	}
 	t.endRuntimeStop(err)
 	if err != nil {
 		r.mu.Lock()
@@ -3503,13 +3733,24 @@ func (r *runtimedRuntime) GetPodStatus(ctx context.Context, namespace, name stri
 	}
 	// An evicted pod reports its eviction without asking the runtime, which has
 	// already forgotten it.
-	if t := r.trackByID(id); t != nil {
-		if st := t.evictedStatus(); st != nil {
+	pre := r.trackByID(id)
+	var epoch uint64
+	if pre != nil {
+		if st := pre.evictedStatus(); st != nil {
 			return st, nil
 		}
+		// Captured before the runtime call: see podTrack.stoppingLive.
+		epoch = pre.liveReadEpoch()
 	}
 	resp, err := r.rt.GetPodStatus(ctx, &runtimev1.GetPodStatusRequest{PodId: id})
 	if err != nil {
+		// A pod whose deadline or eviction stop is in flight, or failed, reports
+		// its last live status: the runtime may be forgetting it as the stop runs.
+		if t := r.trackByID(id); t != nil {
+			if st := t.stoppingStatus(); st != nil {
+				return st, nil
+			}
+		}
 		return nil, fmt.Errorf("runtimed get pod status %s/%s: %w", namespace, name, err)
 	}
 	t := r.trackByID(id)
@@ -3517,6 +3758,12 @@ func (r *runtimedRuntime) GetPodStatus(ctx context.Context, namespace, name stri
 		return nil, vkadapter.NotFoundf("pod %q not found", namespace+"/"+name)
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
+		// A pod whose deadline or eviction stop is in flight, or failed, is not
+		// being created: the runtime forgot it as its DeletePod began. It reports
+		// its last live status until a stop succeeds and records Failed.
+		if st := t.stoppingStatus(); st != nil {
+			return st, nil
+		}
 		// The provider tracks this pod but the runtime does not know it: either the
 		// CreatePod RPC is still in flight (the track is installed before the
 		// call), or the create was refused for an image failure and the pod is
@@ -3528,6 +3775,9 @@ func (r *runtimedRuntime) GetPodStatus(ctx context.Context, namespace, name stri
 		// case where nothing is being created.
 		st := r.buildStatus(pod.DeepCopy(), t, r.synthesizedStatus(pod, t), r.proberFor(id))
 		return &st, nil
+	}
+	if t == pre {
+		t.observedLive(epoch)
 	}
 	st := r.buildStatus(pod.DeepCopy(), t, resp.GetStatus(), r.proberFor(id))
 	return &st, nil
@@ -3572,7 +3822,18 @@ func (r *runtimedRuntime) podWithStatus(ctx context.Context, tracked *corev1.Pod
 		pod.Status = *st
 		return pod
 	}
+	// Captured before the runtime call: see podTrack.stoppingLive.
+	epoch := t.liveReadEpoch()
 	resp, err := r.rt.GetPodStatus(ctx, &runtimev1.GetPodStatusRequest{PodId: string(pod.UID)})
+	if err != nil || (resp.GetError() != nil && resp.GetError().GetCode() != 0) {
+		// A pod whose deadline or eviction stop is in flight, or failed, keeps
+		// its last live status: the runtime forgets the pod as its DeletePod
+		// begins, and the stop is not a create (see podTrack.stoppingLive).
+		if st := t.stoppingStatus(); st != nil {
+			pod.Status = *st
+			return pod
+		}
+	}
 	switch {
 	case err != nil:
 		// A transport failure says nothing about the pod; leave the status it
@@ -3584,6 +3845,7 @@ func (r *runtimedRuntime) podWithStatus(ctx context.Context, tracked *corev1.Pod
 		// a pod that is legitimately waiting.
 		pod.Status = r.buildStatus(pod, t, r.synthesizedStatus(pod, t), r.proberFor(string(pod.UID)))
 	default:
+		t.observedLive(epoch)
 		pod.Status = r.buildStatus(pod, t, resp.GetStatus(), r.proberFor(string(pod.UID)))
 	}
 	return pod
@@ -3621,7 +3883,13 @@ func (r *runtimedRuntime) buildStatus(pod *corev1.Pod, t *podTrack, rs *runtimev
 	if st := t.evictedStatus(); st != nil {
 		return *st
 	}
-	r.observeExits(pod, t, rs)
+	// A pod whose deadline or eviction stop is in flight reports its live
+	// status (it has published nothing yet), but its teardown's exits are not
+	// crashes: they must not schedule a restart of a container the stop is
+	// ending.
+	if !t.isStopping() {
+		r.observeExits(pod, t, rs)
+	}
 	// The prober follows container instances on the same convergence, so a
 	// liveness restart's hold lifts only once the replacement is observed.
 	observeProbeInstances(ps, rs)
@@ -3763,9 +4031,58 @@ func (r *runtimedRuntime) consume(ctx context.Context, stream *watchStream, done
 			if ev == nil {
 				continue
 			}
-			r.emit(ev.GetStatus())
+			r.handleEvent(ev)
 		}
 	}
+}
+
+// handleEvent dispatches one watch event. A DELETED event for a pod whose
+// node-side stop is in flight is the runtime's account of that stop: its
+// container terminations are captured onto the track (captureStopExits) and
+// nothing is published from it, since its phase is the runtime's, not the
+// stop's. Every other event goes to emit, which publishes nothing for a pod
+// whose stop is still in flight.
+func (r *runtimedRuntime) handleEvent(ev *runtimev1.PodStatusEvent) {
+	if ev.GetType() == runtimev1.PodStatusEventType_POD_STATUS_EVENT_TYPE_DELETED && r.captureStopExits(ev.GetStatus()) {
+		return
+	}
+	r.emit(ev.GetStatus())
+}
+
+// captureStopExits records rs's terminated container states on the pod's track
+// when its node-side stop is in flight, and reports whether it was. The
+// event's phase is never taken.
+func (r *runtimedRuntime) captureStopExits(rs *runtimev1.PodStatus) bool {
+	if rs == nil {
+		return false
+	}
+	t := r.trackByID(rs.GetPodId())
+	if t == nil {
+		return false
+	}
+	exits := map[string]corev1.ContainerState{}
+	collect := func(css []*runtimev1.ContainerStatus) {
+		for _, cs := range css {
+			if cs.GetState().GetTerminated() == nil {
+				continue
+			}
+			exits[cs.GetName()] = toContainerState(cs.GetState())
+		}
+	}
+	collect(rs.GetInitContainerStatuses())
+	collect(rs.GetContainerStatuses())
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	if !t.stopping {
+		return false
+	}
+	if t.stopExits == nil {
+		t.stopExits = map[string]corev1.ContainerState{}
+	}
+	for name, st := range exits {
+		t.stopExits[name] = st
+	}
+	return true
 }
 
 // runBackstop periodically reconciles every tracked pod via GetPodStatus,
@@ -3778,21 +4095,33 @@ func (r *runtimedRuntime) runBackstop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			// A slot-1 pod restored before this node's desired annotation was
-			// readable is verified here, before the status it feeds is built.
-			r.interconnect.recheck(ctx)
-			pods, err := r.GetPods(ctx)
-			if err != nil {
-				continue
-			}
-			cb := r.callback()
-			if cb == nil {
-				continue
-			}
-			for _, p := range pods {
-				cb(p.DeepCopy())
-			}
+			r.resync(ctx)
 		}
+	}
+}
+
+// resync is one backstop tick: the interconnect re-check, the active-deadline
+// enforcement, then every tracked pod's status through the watch callback.
+func (r *runtimedRuntime) resync(ctx context.Context) {
+	// A slot-1 pod restored before this node's desired annotation was
+	// readable is verified here, before the status it feeds is built.
+	r.interconnect.recheck(ctx)
+	// Before the statuses are built, so a pod failed on an earlier tick whose
+	// Failed status is still owed is persisted first. A pod whose deadline
+	// passes here only has its stop started (in the background): it goes on
+	// reporting its live status, on this tick and until that stop succeeds,
+	// and publishes Failed on the first tick after it.
+	r.enforceActiveDeadlines(ctx)
+	pods, err := r.GetPods(ctx)
+	if err != nil {
+		return
+	}
+	cb := r.callback()
+	if cb == nil {
+		return
+	}
+	for _, p := range pods {
+		cb(p.DeepCopy())
 	}
 }
 
@@ -3813,6 +4142,14 @@ func (r *runtimedRuntime) emit(rs *runtimev1.PodStatus) {
 	}
 	r.mu.Unlock()
 	if !ok || cb == nil {
+		return
+	}
+	// A pod whose node-side stop (deadline or eviction) is in flight publishes
+	// nothing the runtime says about it: that stop is tearing it down, so its
+	// events describe the stop, not the pod (handleEvent already takes the
+	// DELETED one). The stop's success publishes Failed; a failed stop's
+	// rollback leaves the pod reporting its live status.
+	if t.isStopping() {
 		return
 	}
 	var ps probeState

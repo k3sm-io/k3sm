@@ -19,6 +19,7 @@ package acceptance
 import (
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,8 +59,9 @@ import (
 // would confound the verdicts. No real repo is read for anything but its scripts,
 // and none is written to.
 
-// ciGuardRepos are the repo directory names whose hack/ci.sh carry this guard.
-// Only k3sm is guaranteed present (it is this module); the siblings are checked
+// ciGuardRepos are the repos whose hack/ci.sh carry this guard, by the last
+// element of their module path, which is also a sibling's directory name. Only
+// this module is guaranteed present; the siblings are checked
 // opportunistically, since they are independent git repos checked out next to
 // k3sm in the workspace and in a lane, but need not be.
 var ciGuardRepos = []string{"k3sm", "apis", "runtimed", "darwin-net"}
@@ -71,13 +73,30 @@ const (
 	failLine = "go list ./... failed"
 )
 
-// ciScripts resolves the reachable hack/ci.sh paths, keyed by repo name. k3sm's
-// own is required; a missing sibling is skipped rather than fatal.
+// moduleName is the last element of the module path root's go.mod declares.
+func moduleName(t *testing.T, root string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		t.Fatalf("read this module's go.mod: %v", err)
+	}
+	for line := range strings.Lines(string(raw)) {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "module" {
+			return path.Base(f[1])
+		}
+	}
+	t.Fatalf("%s/go.mod declares no module", root)
+	return ""
+}
+
+// ciScripts resolves the reachable hack/ci.sh paths, keyed by repo name. This
+// module's own is required, and is known by its module path, so the checkout may
+// have any directory name; a missing sibling is skipped rather than fatal.
 func ciScripts(t *testing.T) map[string]string {
 	t.Helper()
-	root := repoRoot(t)          // .../<workspace-or-lane>/k3sm
+	root := repoRoot(t)          // .../<workspace-or-lane>/<checkout>
 	parent := filepath.Dir(root) // the workspace or lane directory
-	self := filepath.Base(root)
+	self := moduleName(t, root)
 	found := map[string]string{}
 	for _, name := range ciGuardRepos {
 		dir := root
