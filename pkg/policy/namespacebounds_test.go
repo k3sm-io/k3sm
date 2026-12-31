@@ -59,13 +59,14 @@ var (
 // chart object, a Binding or a TokenRequest in a namespace with the labels ns, or for a
 // Namespace, which has no ns. It is a CREATE unless old is set. A Binding goes to
 // pods/binding, or to bindings when subResource is empty.
-// user is who sends it, "tester" when empty, and authz is what the policy's authorizer
+// user is who sends it, "tester" when empty, groups are that user's, and authz is what the policy's authorizer
 // variable asks.
 type boundsRequest struct {
 	ns          map[string]string
 	obj, old    runtime.Object
 	subResource string
 	user        string
+	groups      []string
 	authz       authorizer.UnconditionalAuthorizer
 }
 
@@ -229,7 +230,7 @@ func (p *boundsPolicy) review(t *testing.T, req boundsRequest) (judged bool, ref
 	}
 	attrs, err := admission.NewVersionedAttributes(
 		admission.NewAttributesRecord(req.obj, req.old, gvk, meta.GetNamespace(), meta.GetName(), gvr,
-			req.subResource, op, options, false, &user.DefaultInfo{Name: cmp.Or(req.user, "tester")}),
+			req.subResource, op, options, false, &user.DefaultInfo{Name: cmp.Or(req.user, "tester"), Groups: req.groups}),
 		gvk, admission.NewObjectInterfacesFromScheme(scheme))
 	if err != nil {
 		t.Fatalf("versioned attributes: %v", err)
@@ -763,10 +764,14 @@ func TestBoundedNamespaceRefusesTokenSecrets(t *testing.T) {
 }
 
 // TestBoundedNamespaceCapsTokenLifetime evaluates the policy on token requests: a bounded
-// namespace takes none for a ServiceAccount token of more than a day.
+// namespace takes none for a ServiceAccount token of more than a day, and none that the
+// apiserver would extend to a year, but from a node.
 func TestBoundedNamespaceCapsTokenLifetime(t *testing.T) {
 	policy := compileBoundsPolicy(t, ProvisionNamespaceBounds, "k3sm-namespace-token-bounds", namespaceTokenBounds())
-	const message = "this namespace has pod bounds: a ServiceAccount token may be requested for at most 86400 seconds"
+	const (
+		msgLong     = "this namespace has pod bounds: a ServiceAccount token may be requested for at most 86400 seconds"
+		msgExtended = "this namespace has pod bounds: a ServiceAccount token bound to a Pod cannot be requested for exactly 3607 seconds, which the apiserver extends to a year"
+	)
 	request := func(expirationSeconds *int64) *authenticationv1.TokenRequest {
 		return &authenticationv1.TokenRequest{
 			ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "work"},
@@ -774,6 +779,12 @@ func TestBoundedNamespaceCapsTokenLifetime(t *testing.T) {
 		}
 	}
 	lifetime := func(seconds int64) *authenticationv1.TokenRequest { return request(&seconds) }
+	boundTo := func(kind string, seconds int64) *authenticationv1.TokenRequest {
+		r := lifetime(seconds)
+		r.Spec.BoundObjectRef = &authenticationv1.BoundObjectReference{Kind: kind, APIVersion: "v1", Name: "p", UID: "1"}
+		return r
+	}
+	nodes := []string{"system:nodes", "system:authenticated"}
 	// noField is a request whose spec has no expirationSeconds. A typed request always
 	// has the field, which is null when it is not set.
 	noField := map[string]any{"spec": map[string]any{}}
@@ -782,30 +793,43 @@ func TestBoundedNamespaceCapsTokenLifetime(t *testing.T) {
 		name    string
 		ns      map[string]string
 		obj     *authenticationv1.TokenRequest
+		user    string   // "tester" when empty
+		groups  []string // the user's
 		skipped bool
 		ids     []string
+		message string
 	}{
-		{name: "one second over a day", ns: markedNamespace, obj: lifetime(86401), ids: []string{"K3"}},
-		{name: "a year", ns: markedNamespace, obj: lifetime(365 * 86400), ids: []string{"K3"}},
-		{name: "the longest the API takes", ns: markedNamespace, obj: lifetime(1 << 32), ids: []string{"K3"}},
-		{name: "a year in a signed namespace", ns: signedNamespace, obj: lifetime(365 * 86400), ids: []string{"K3"}},
+		{name: "one second over a day", ns: markedNamespace, obj: lifetime(86401), ids: []string{"K3"}, message: msgLong},
+		{name: "a year", ns: markedNamespace, obj: lifetime(365 * 86400), ids: []string{"K3"}, message: msgLong},
+		{name: "the longest the API takes", ns: markedNamespace, obj: lifetime(1 << 32), ids: []string{"K3"}, message: msgLong},
+		{name: "a year in a signed namespace", ns: signedNamespace, obj: lifetime(365 * 86400), ids: []string{"K3"}, message: msgLong},
+		{name: "a year bound to a Pod, from a node", ns: markedNamespace, obj: boundTo("Pod", 365*86400), user: "system:node:mac-0", groups: nodes, ids: []string{"K3"}, message: msgLong},
+		{name: "3607 seconds bound to a Pod", ns: markedNamespace, obj: boundTo("Pod", 3607), ids: []string{"K4"}, message: msgExtended},
+		{name: "3607 seconds bound to a Pod, from a user in another group", ns: markedNamespace, obj: boundTo("Pod", 3607), groups: []string{"system:authenticated"}, ids: []string{"K4"}, message: msgExtended},
+		{name: "3607 seconds bound to a Pod, from a user only named like a node", ns: markedNamespace, obj: boundTo("Pod", 3607), user: "system:node:mac-0", ids: []string{"K4"}, message: msgExtended},
 
 		{name: "a day", ns: markedNamespace, obj: lifetime(86400)},
 		{name: "an hour", ns: markedNamespace, obj: lifetime(3600)},
 		{name: "no lifetime", ns: markedNamespace, obj: request(nil)},
+		{name: "3607 seconds bound to a Pod, from a node", ns: markedNamespace, obj: boundTo("Pod", 3607), user: "system:node:mac-0", groups: nodes},
+		{name: "3606 seconds bound to a Pod", ns: markedNamespace, obj: boundTo("Pod", 3606)},
+		{name: "3608 seconds bound to a Pod", ns: markedNamespace, obj: boundTo("Pod", 3608)},
+		{name: "3607 seconds, not bound", ns: markedNamespace, obj: lifetime(3607)},
+		{name: "3607 seconds bound to a Secret", ns: markedNamespace, obj: boundTo("Secret", 3607)},
 
 		{name: "a year in an unmarked namespace", ns: plainNamespace, obj: lifetime(365 * 86400), skipped: true},
+		{name: "3607 seconds bound to a Pod in an unmarked namespace", ns: plainNamespace, obj: boundTo("Pod", 3607), skipped: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			judged, refused := policy.review(t, boundsRequest{ns: tt.ns, obj: tt.obj, subResource: "token"})
+			judged, refused := policy.review(t, boundsRequest{ns: tt.ns, obj: tt.obj, subResource: "token", user: tt.user, groups: tt.groups})
 			if judged == tt.skipped {
 				t.Fatalf("evaluated = %v, want %v", judged, !tt.skipped)
 			}
 			if ids := refusedIDs(refused); !slices.Equal(ids, tt.ids) {
 				t.Fatalf("refused by %v, want %v", refused, tt.ids)
 			}
-			if len(refused) > 0 && refused[0].message != message {
-				t.Errorf("message = %q,\n     want %q", refused[0].message, message)
+			if len(refused) > 0 && refused[0].message != tt.message {
+				t.Errorf("message = %q,\n     want %q", refused[0].message, tt.message)
 			}
 		})
 	}
