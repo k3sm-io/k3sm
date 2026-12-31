@@ -23,6 +23,7 @@ import "slices"
 func init() {
 	names := []string{
 		"k3sm-namespace-binding-check",
+		"k3sm-namespace-binding-sender",
 		"k3sm-namespace-bounds-mark",
 		"k3sm-namespace-chart-bounds",
 		"k3sm-namespace-ingress-bounds",

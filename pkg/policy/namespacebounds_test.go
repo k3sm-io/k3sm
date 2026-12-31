@@ -19,6 +19,7 @@ limitations under the License.
 package policy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -56,11 +57,13 @@ var (
 // boundsRequest is an admission request for a Pod, a Service, a Secret, an Ingress, a Helm
 // chart object or a Binding in a namespace with the labels ns, or for a Namespace, which has no
 // ns. It is a CREATE unless old is set. A Binding goes to pods/binding, or to bindings when subResource is empty.
-// authz is what the policy's authorizer variable asks.
+// user is who sends it, "tester" when empty, and authz is what the policy's authorizer
+// variable asks.
 type boundsRequest struct {
 	ns          map[string]string
 	obj, old    runtime.Object
 	subResource string
+	user        string
 	authz       authorizer.UnconditionalAuthorizer
 }
 
@@ -219,7 +222,7 @@ func (p *boundsPolicy) review(t *testing.T, req boundsRequest) (judged bool, ref
 	}
 	attrs, err := admission.NewVersionedAttributes(
 		admission.NewAttributesRecord(req.obj, req.old, gvk, meta.GetNamespace(), meta.GetName(), gvr,
-			req.subResource, op, options, false, &user.DefaultInfo{Name: "tester"}),
+			req.subResource, op, options, false, &user.DefaultInfo{Name: cmp.Or(req.user, "tester")}),
 		gvk, admission.NewObjectInterfacesFromScheme(scheme))
 	if err != nil {
 		t.Fatalf("versioned attributes: %v", err)
