@@ -53,8 +53,8 @@ var (
 	signedNamespace = map[string]string{"k3sm.io/pod-bounds": "v1", "k3sm.io/require-signature": "signed"}
 )
 
-// boundsRequest is an admission request for a Pod, a Service, an Ingress, a Helm chart
-// object or a Binding in a namespace with the labels ns, or for a Namespace, which has no
+// boundsRequest is an admission request for a Pod, a Service, a Secret, an Ingress, a Helm
+// chart object or a Binding in a namespace with the labels ns, or for a Namespace, which has no
 // ns. It is a CREATE unless old is set. A Binding goes to pods/binding, or to bindings when subResource is empty.
 // authz is what the policy's authorizer variable asks.
 type boundsRequest struct {
@@ -174,6 +174,10 @@ func (p *boundsPolicy) review(t *testing.T, req boundsRequest) (judged bool, ref
 	case *corev1.Service:
 		gvk = schema.GroupVersionKind{Version: "v1", Kind: "Service"}
 		gvr = schema.GroupVersionResource{Version: "v1", Resource: "services"}
+		meta = o
+	case *corev1.Secret:
+		gvk = schema.GroupVersionKind{Version: "v1", Kind: "Secret"}
+		gvr = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 		meta = o
 	case *networkingv1.Ingress:
 		gvk = schema.GroupVersionKind{Group: "networking.k8s.io", Version: "v1", Kind: "Ingress"}
@@ -680,6 +684,74 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 	})
 }
 
+// TestBoundedNamespaceRefusesTokenSecrets evaluates the policy on Secrets: a bounded
+// namespace takes no new ServiceAccount token Secret, and a stored one keeps its account
+// but can still be finalized.
+func TestBoundedNamespaceRefusesTokenSecrets(t *testing.T) {
+	policy := compileBoundsPolicy(t, ProvisionNamespaceBounds, "k3sm-namespace-secret-bounds", namespaceSecretBounds())
+	const (
+		tokenType  = "kubernetes.io/service-account-token"
+		nameKey    = "kubernetes.io/service-account.name"
+		uidKey     = "kubernetes.io/service-account.uid"
+		msgToken   = "this namespace has pod bounds: a ServiceAccount token Secret is refused"
+		msgAccount = "this namespace has pod bounds: the ServiceAccount of a token Secret cannot be changed"
+	)
+	secret := func(typ corev1.SecretType, annotations map[string]string, mutate ...func(*corev1.Secret)) *corev1.Secret {
+		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "s", Namespace: "work", Annotations: annotations}, Type: typ}
+		for _, m := range mutate {
+			m(s)
+		}
+		return s
+	}
+	held := func(s *corev1.Secret) { s.Finalizers = []string{"example.com/hold"} }
+	filled := func(s *corev1.Secret) { s.Data = map[string][]byte{"token": []byte("x")} }
+	account := map[string]string{nameKey: "default", uidKey: "1"}
+
+	for _, tt := range []struct {
+		name    string
+		req     boundsRequest
+		skipped bool
+		ids     []string
+		message string
+	}{
+		{name: "token Secret", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, map[string]string{nameKey: "default"})}, ids: []string{"K1"}, message: msgToken},
+		{name: "token Secret with no annotation", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, nil)}, ids: []string{"K1"}, message: msgToken},
+		{name: "token Secret in a signed namespace", req: boundsRequest{ns: signedNamespace, obj: secret(tokenType, account)}, ids: []string{"K1"}, message: msgToken},
+		{name: "Opaque Secret turned into a token Secret", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, account), old: secret(corev1.SecretTypeOpaque, account)}, ids: []string{"K1"}, message: msgToken},
+		{name: "Secret with no type turned into a token Secret", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, account), old: secret("", nil)}, ids: []string{"K1"}, message: msgToken},
+		{name: "account name changed", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, map[string]string{nameKey: "admin", uidKey: "1"}), old: secret(tokenType, account)}, ids: []string{"K2"}, message: msgAccount},
+		{name: "account uid changed", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, map[string]string{nameKey: "default", uidKey: "2"}), old: secret(tokenType, account)}, ids: []string{"K2"}, message: msgAccount},
+		{name: "account uid removed", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, map[string]string{nameKey: "default"}), old: secret(tokenType, account)}, ids: []string{"K2"}, message: msgAccount},
+		{name: "account uid added", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, account), old: secret(tokenType, map[string]string{nameKey: "default"})}, ids: []string{"K2"}, message: msgAccount},
+		{name: "every annotation removed", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, nil), old: secret(tokenType, account)}, ids: []string{"K2"}, message: msgAccount},
+
+		{name: "Opaque Secret", req: boundsRequest{ns: markedNamespace, obj: secret(corev1.SecretTypeOpaque, nil, filled)}},
+		{name: "Secret with no type", req: boundsRequest{ns: markedNamespace, obj: secret("", nil)}},
+		{name: "TLS Secret", req: boundsRequest{ns: markedNamespace, obj: secret(corev1.SecretTypeTLS, nil)}},
+		{name: "account annotation changed on an Opaque Secret", req: boundsRequest{ns: markedNamespace, obj: secret(corev1.SecretTypeOpaque, account), old: secret(corev1.SecretTypeOpaque, nil)}},
+		{name: "finalizer removed from a stored token Secret", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, account), old: secret(tokenType, account, held)}},
+		{name: "finalizer removed from a stored token Secret with no annotation", req: boundsRequest{ns: markedNamespace, obj: secret(tokenType, nil), old: secret(tokenType, nil, held)}},
+		{name: "another annotation added to a stored token Secret", req: boundsRequest{ns: markedNamespace,
+			obj: secret(tokenType, map[string]string{nameKey: "default", uidKey: "1", "example.com/note": "x"}), old: secret(tokenType, account)}},
+
+		{name: "token Secret in an unmarked namespace", req: boundsRequest{ns: plainNamespace, obj: secret(tokenType, account)}, skipped: true},
+		{name: "account changed in an unmarked namespace", req: boundsRequest{ns: plainNamespace, obj: secret(tokenType, nil), old: secret(tokenType, account)}, skipped: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			judged, refused := policy.review(t, tt.req)
+			if judged == tt.skipped {
+				t.Fatalf("evaluated = %v, want %v", judged, !tt.skipped)
+			}
+			if ids := refusedIDs(refused); !slices.Equal(ids, tt.ids) {
+				t.Fatalf("refused by %v, want %v", refused, tt.ids)
+			}
+			if len(refused) > 0 && refused[0].message != tt.message {
+				t.Errorf("message = %q,\n     want %q", refused[0].message, tt.message)
+			}
+		})
+	}
+}
+
 // TestProvisionNamespaceBounds holds the provisioned objects to their shape, and the
 // provisioning to create-or-update.
 func TestProvisionNamespaceBounds(t *testing.T) {
@@ -694,6 +766,7 @@ func TestProvisionNamespaceBounds(t *testing.T) {
 			"k3sm-namespace-pod-bounds":     {"CREATE pods", "UPDATE pods", "UPDATE pods/ephemeralcontainers", "UPDATE pods/status"},
 			"k3sm-namespace-service-bounds": {"CREATE services", "UPDATE services"},
 			"k3sm-namespace-ingress-bounds": {"CREATE ingresses.networking.k8s.io", "UPDATE ingresses.networking.k8s.io"},
+			"k3sm-namespace-secret-bounds":  {"CREATE secrets", "UPDATE secrets"},
 			"k3sm-namespace-chart-bounds":   {"CREATE helmcharts.helm.k3sm.io", "CREATE helmchartconfigs.helm.k3sm.io"},
 		} {
 			pol, err := cs.AdmissionregistrationV1().ValidatingAdmissionPolicies().Get(ctx, name, metav1.GetOptions{})
@@ -738,8 +811,8 @@ func TestProvisionNamespaceBounds(t *testing.T) {
 				t.Fatalf("ProvisionNamespaceBounds: %v", err)
 			}
 		}
-		if len(fakeAPI.objects) != 8 {
-			t.Fatalf("%d objects stored, want 8", len(fakeAPI.objects))
+		if len(fakeAPI.objects) != 10 {
+			t.Fatalf("%d objects stored, want 10", len(fakeAPI.objects))
 		}
 		if len(fakeAPI.updates) != 0 {
 			t.Fatalf("an unchanged set was rewritten: %v", fakeAPI.updates)
@@ -752,6 +825,8 @@ func TestProvisionNamespaceBounds(t *testing.T) {
 			"validatingadmissionpolicies/k3sm-namespace-service-bounds":               {"failurePolicy", "Ignore"},
 			"validatingadmissionpolicies/k3sm-namespace-ingress-bounds":               {"failurePolicy", "Ignore"},
 			"validatingadmissionpolicies/k3sm-namespace-chart-bounds":                 {"failurePolicy", "Ignore"},
+			"validatingadmissionpolicies/k3sm-namespace-secret-bounds":                {"failurePolicy", "Ignore"},
+			"validatingadmissionpolicybindings/k3sm-namespace-secret-bounds-binding":  {"matchResources", map[string]any{}},
 			"validatingadmissionpolicybindings/k3sm-namespace-pod-bounds-binding":     {"matchResources", map[string]any{}},
 			"validatingadmissionpolicybindings/k3sm-namespace-ingress-bounds-binding": {"matchResources", map[string]any{}},
 			"validatingadmissionpolicybindings/k3sm-namespace-chart-bounds-binding":   {"validationActions", []any{"Warn"}},
@@ -790,7 +865,7 @@ func TestProvisionNamespaceBounds(t *testing.T) {
 		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "namespace bounds are not enforced") {
 			t.Fatalf("error = %v, want the seeded one, saying the bounds are not enforced", err)
 		}
-		for _, name := range []string{"k3sm-namespace-service-bounds-binding", "k3sm-namespace-ingress-bounds-binding", "k3sm-namespace-chart-bounds-binding"} {
+		for _, name := range []string{"k3sm-namespace-service-bounds-binding", "k3sm-namespace-ingress-bounds-binding", "k3sm-namespace-chart-bounds-binding", "k3sm-namespace-secret-bounds-binding"} {
 			if _, err := cs.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Get(ctx, name, metav1.GetOptions{}); err != nil {
 				t.Errorf("%s was not provisioned: %v", name, err)
 			}

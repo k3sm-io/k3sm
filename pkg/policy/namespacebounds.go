@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -34,7 +35,7 @@ import (
 )
 
 const (
-	// podBoundsLabel marks a namespace whose Pods and Services are bounded. The
+	// podBoundsLabel marks a namespace whose Pods, Services and Secrets are bounded. The
 	// bindings select on the key alone, so a value nobody expected is bounded too.
 	podBoundsLabel = "k3sm.io/pod-bounds"
 
@@ -50,6 +51,8 @@ const (
 	namespaceIngressBoundsBindingName = "k3sm-namespace-ingress-bounds-binding"
 	namespaceChartBoundsPolicyName    = "k3sm-namespace-chart-bounds"
 	namespaceChartBoundsBindingName   = "k3sm-namespace-chart-bounds-binding"
+	namespaceSecretBoundsPolicyName   = "k3sm-namespace-secret-bounds"
+	namespaceSecretBoundsBindingName  = "k3sm-namespace-secret-bounds-binding"
 
 	// namespacePodBoundsRequestCondition names the pod policy's match condition.
 	namespacePodBoundsRequestCondition = "create-debug-or-image-or-annotation-edit"
@@ -71,8 +74,8 @@ const (
 // namespaceBound is one rule of a namespace bounds policy.
 type namespaceBound struct {
 	// id is stable: "P1" to "P10" for a Pod, "S1" to "S3" for a Service, "I1" for an
-	// Ingress, "H1" for a Helm chart object. There is no P6: EnsureNoForeignUserAdmission
-	// already refuses a foreign user in every namespace.
+	// Ingress, "H1" for a Helm chart object, "K1" and "K2" for a Secret. There is no P6:
+	// EnsureNoForeignUserAdmission already refuses a foreign user in every namespace.
 	id string
 	// validation is the rule as provisioned.
 	validation admissionregistrationv1.Validation
@@ -254,12 +257,43 @@ func namespaceChartBounds() []namespaceBound {
 	}
 }
 
-// ProvisionNamespaceBounds idempotently provisions the four ValidatingAdmissionPolicies
+// namespaceSecretBoundsVariables returns the variables the Secret rules read.
+func namespaceSecretBoundsVariables() []admissionregistrationv1.Variable {
+	isToken := func(object string) string {
+		return fmt.Sprintf("has(%[1]s.type) && %[1]s.type == '%[2]s'", object, corev1.SecretTypeServiceAccountToken)
+	}
+	return []admissionregistrationv1.Variable{
+		{Name: "isToken", Expression: isToken("object")},
+		{Name: "wasToken", Expression: "oldObject != null && " + isToken("oldObject")},
+		{Name: "annotations", Expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"},
+		{Name: "oldAnnotations", Expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"},
+	}
+}
+
+// namespaceSecretBounds returns the Secret rules in order. The token controller fills a
+// Secret of the token type with an API token that does not expire, for the ServiceAccount
+// its annotations name, and a Pod can mount it as a plain Secret volume. No such Secret
+// is created, and a stored one keeps its ServiceAccount; every other write to a stored
+// one passes, so it can still be finalized and deleted. The apiserver itself refuses a
+// change of a Secret's type, and K1 keeps that should it ever be relaxed.
+func namespaceSecretBounds() []namespaceBound {
+	return []namespaceBound{
+		newNamespaceBound("K1", "!variables.isToken || (request.operation == 'UPDATE' && variables.wasToken)",
+			"this namespace has pod bounds: a ServiceAccount token Secret is refused", ""),
+		newNamespaceBound("K2", fmt.Sprintf("!variables.isToken || !variables.wasToken || ['%s', '%s'].all(k, "+
+			"(k in variables.annotations) == (k in variables.oldAnnotations)"+
+			" && (!(k in variables.annotations) || variables.annotations[k] == variables.oldAnnotations[k]))",
+			corev1.ServiceAccountNameKey, corev1.ServiceAccountUIDKey),
+			"this namespace has pod bounds: the ServiceAccount of a token Secret cannot be changed", ""),
+	}
+}
+
+// ProvisionNamespaceBounds idempotently provisions the five ValidatingAdmissionPolicies
 // that bound a namespace labelled k3sm.io/pod-bounds, each with its binding. In such a
 // namespace a Pod that asks for a listed grant of the host is refused, and so is a
-// Service that publishes outside the cluster, an Ingress and a Helm chart. No user,
-// group or ServiceAccount is exempt. Safe to call on every server start
-// (create-or-update; an unchanged spec is not rewritten).
+// Service that publishes outside the cluster, an Ingress, a Helm chart and a
+// ServiceAccount token Secret. No user, group or ServiceAccount is exempt. Safe to call
+// on every server start (create-or-update; an unchanged spec is not rewritten).
 //
 // The policies do not depend on each other, so a failure of one does not keep the
 // others from being provisioned; the returned error carries them all.
@@ -271,7 +305,9 @@ func namespaceChartBounds() []namespaceBound {
 //     ports until they are changed, and can be pointed at other Pods; an Ingress
 //     created before then keeps publishing, and a Helm chart keeps its ServiceAccount;
 //   - what a Pod can reach on the network is unchanged;
-//   - a Secret that holds an API token can still be mounted as a plain volume;
+//   - a token Secret created before then can still be mounted as a plain volume, and so
+//     can a Secret of another type that somebody copied an API token into;
+//   - whoever may request a ServiceAccount's token from the API still gets one;
 //   - a PersistentVolume made by a cluster admin can still point at a host path;
 //   - whoever may create a namespace can use one that is not marked.
 func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) error {
@@ -315,6 +351,15 @@ func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) erro
 					},
 				},
 			}, namespaceChartBounds()),
+		provisionNamespaceBoundsPolicy(ctx, cs, namespaceSecretBoundsPolicyName, namespaceSecretBoundsBindingName, podBoundsLabel,
+			admissionregistrationv1.ValidatingAdmissionPolicySpec{
+				MatchConstraints: &admissionregistrationv1.MatchResources{
+					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
+						namespaceBoundsMatch("secrets", create, update),
+					},
+				},
+				Variables: namespaceSecretBoundsVariables(),
+			}, namespaceSecretBounds()),
 	)
 	if err != nil {
 		return fmt.Errorf("namespace bounds are not enforced: %w", err)
