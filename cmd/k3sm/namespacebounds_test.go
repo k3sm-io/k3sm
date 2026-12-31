@@ -27,6 +27,7 @@ func init() {
 		"k3sm-namespace-chart-bounds",
 		"k3sm-namespace-ingress-bounds",
 		"k3sm-namespace-pod-bounds",
+		"k3sm-namespace-secret-bounds",
 		"k3sm-namespace-service-bounds",
 		"k3sm-namespace-signature-stamp-check",
 		"k3sm-namespace-signature-stamp-required",

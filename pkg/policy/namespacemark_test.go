@@ -21,8 +21,12 @@ package policy
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -51,6 +55,7 @@ const (
 	markKey      = "k3sm.io/pod-bounds"
 	signatureKey = "k3sm.io/require-signature"
 	stampKey     = "k3sm.io/signature-policy"
+	capableKey   = "k3sm.io/signature-policy-capable"
 )
 
 // markAuthorizer allows the one question a holder of the unmark verb on the namespace
@@ -256,10 +261,9 @@ func stampPod(t *testing.T, expression string, ns map[string]string, pod *corev1
 	return stamped
 }
 
-// TestSignatureStampAdmission evaluates the provisioned stamp mutation, the policy that
-// needs the stamp in a signed namespace, and the one that checks a stamp in every
-// namespace.
-func TestSignatureStampAdmission(t *testing.T) {
+// stampExpression returns the provisioned stamp mutation.
+func stampExpression(t *testing.T) string {
+	t.Helper()
 	ctx := context.Background()
 	cs := fake.NewClientset()
 	if err := ProvisionNamespaceMark(ctx, cs); err != nil {
@@ -272,7 +276,19 @@ func TestSignatureStampAdmission(t *testing.T) {
 	if len(mutation.Spec.Mutations) != 1 || mutation.Spec.Mutations[0].JSONPatch == nil {
 		t.Fatalf("mutations = %+v, want one JSONPatch", mutation.Spec.Mutations)
 	}
-	expression := mutation.Spec.Mutations[0].JSONPatch.Expression
+	return mutation.Spec.Mutations[0].JSONPatch.Expression
+}
+
+// withNodeSelector gives the Pod the nodeSelector sel.
+func withNodeSelector(sel map[string]string) func(*corev1.Pod) {
+	return withSpec(func(s *corev1.PodSpec) { s.NodeSelector = maps.Clone(sel) })
+}
+
+// TestSignatureStampAdmission evaluates the provisioned stamp mutation, the policy that
+// needs the stamp in a signed namespace, and the one that checks a stamp in every
+// namespace.
+func TestSignatureStampAdmission(t *testing.T) {
+	expression := stampExpression(t)
 	required := compileBoundsPolicy(t, ProvisionNamespaceMark, "k3sm-namespace-signature-stamp-required", signatureStampRequiredRules())
 	check := compileBoundsPolicy(t, ProvisionNamespaceMark, "k3sm-namespace-signature-stamp-check", signatureStampCheckRules())
 
@@ -292,16 +308,19 @@ func TestSignatureStampAdmission(t *testing.T) {
 			in := boundsPod(func(p *corev1.Pod) { p.Annotations = maps.Clone(tt.in) })
 			want := in.DeepCopy()
 			want.Annotations = tt.want
+			_, stamped := tt.want[stampKey]
+			if stamped {
+				want.Spec.NodeSelector = map[string]string{capableKey: "true"}
+			}
 			got := stampPod(t, expression, tt.ns, in)
 			// The patcher decodes the Pod from JSON, which fills in the kind and the API
 			// version that a typed Pod leaves empty. Every other field is compared.
 			got.TypeMeta = metav1.TypeMeta{}
 			if !apiequality.Semantic.DeepEqual(got, want) {
-				t.Fatalf("the stamped Pod is not the one sent with the annotations %v (- want, + got):\n%s", tt.want, diff.Diff(want, got))
+				t.Fatalf("the stamped Pod is not the one sent with the annotations %v and their selector (- want, + got):\n%s", tt.want, diff.Diff(want, got))
 			}
 			// What the mutation returns, both policies admit, and a Pod with no stamp
 			// outside a signed namespace is evaluated by neither.
-			_, stamped := tt.want[stampKey]
 			for name, policy := range map[string]*boundsPolicy{"required": required, "check": check} {
 				judged, refused := policy.review(t, boundsRequest{ns: tt.ns, obj: got})
 				if judged != stamped || len(refused) != 0 {
@@ -312,6 +331,7 @@ func TestSignatureStampAdmission(t *testing.T) {
 	}
 
 	stamp := func(value string) func(*corev1.Pod) { return withPodAnnotation(stampKey, value) }
+	capable := withNodeSelector(map[string]string{capableKey: "true"})
 	finalizer := func(p *corev1.Pod) { p.Finalizers = []string{"example.com/hold"} }
 	running := func(p *corev1.Pod) { p.Status.Phase = corev1.PodRunning }
 	const (
@@ -369,8 +389,8 @@ func TestSignatureStampAdmission(t *testing.T) {
 		{policy: check, name: "stamp added by a status write", req: boundsRequest{ns: plainNamespace, obj: boundsPod(stamp("signed")), old: boundsPod(), subResource: "status"}, ids: []string{"T3"}, message: msgChanged},
 
 		{policy: check, name: "status write on a stamped Pod", req: boundsRequest{ns: signedNamespace, obj: boundsPod(stamp("signed"), running), old: boundsPod(stamp("signed")), subResource: "status"}},
-		{policy: check, name: "stamped Pod in a signed namespace", req: boundsRequest{ns: signedNamespace, obj: boundsPod(stamp("signed"))}},
-		{policy: check, name: "stamp set by hand in an unmarked namespace", req: boundsRequest{ns: plainNamespace, obj: boundsPod(stamp("signed"))}},
+		{policy: check, name: "stamped Pod in a signed namespace", req: boundsRequest{ns: signedNamespace, obj: boundsPod(stamp("signed"), capable)}},
+		{policy: check, name: "stamp set by hand in an unmarked namespace", req: boundsRequest{ns: plainNamespace, obj: boundsPod(stamp("signed"), capable)}},
 		{policy: check, name: "unstamped Pod in an unmarked namespace", req: boundsRequest{ns: plainNamespace, obj: boundsPod()}, skipped: true},
 		{policy: check, name: "unstamped Pod in a namespace with no labels", req: boundsRequest{obj: boundsPod()}, skipped: true},
 		{policy: check, name: "finalizer write on a stamped Pod", req: boundsRequest{ns: signedNamespace, obj: boundsPod(stamp("signed"), finalizer), old: boundsPod(stamp("signed"))}},
@@ -398,6 +418,153 @@ func TestSignatureStampAdmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSignedPodsSelectCapableNodes holds a stamped Pod to the nodes that enforce the
+// stamp: the mutation adds the nodeSelector entry, the check needs it on a CREATE and
+// keeps it on an UPDATE, a new Pod cannot name its node, and the entry is the label those
+// nodes carry.
+func TestSignedPodsSelectCapableNodes(t *testing.T) {
+	expression := stampExpression(t)
+	check := compileBoundsPolicy(t, ProvisionNamespaceMark, "k3sm-namespace-signature-stamp-check", signatureStampCheckRules())
+	const (
+		msgMissing = `a pod that requires signed start programs must have the nodeSelector entry k3sm.io/signature-policy-capable: "true"`
+		msgRemoved = "nodeSelector entry k3sm.io/signature-policy-capable cannot be removed or changed after the pod is created"
+		msgPlaced  = "a pod that requires signed start programs cannot set spec.nodeName: the scheduler must place it"
+	)
+	onNode := withSpec(func(s *corev1.PodSpec) { s.NodeName = "mac-0" })
+	type selector = map[string]string
+
+	for _, tt := range []struct {
+		name     string
+		ns       map[string]string
+		in, want selector
+		ids      []string // the rules that refuse the mutated Pod
+	}{
+		{name: "selector added", ns: signedNamespace, want: selector{capableKey: "true"}},
+		{name: "merged with the Pod's own", ns: signedNamespace, in: selector{"disk": "ssd"}, want: selector{"disk": "ssd", capableKey: "true"}},
+		{name: "already selected", ns: signedNamespace, in: selector{capableKey: "true"}, want: selector{capableKey: "true"}},
+		{name: "a conflicting value is kept and refused", ns: signedNamespace, in: selector{capableKey: "false", "disk": "ssd"}, want: selector{capableKey: "false", "disk": "ssd"}, ids: []string{"T5"}},
+		{name: "an empty value is kept and refused", ns: signedNamespace, in: selector{capableKey: ""}, want: selector{capableKey: ""}, ids: []string{"T5"}},
+		{name: "a namespace that asks for no signature", ns: markedNamespace, in: selector{"disk": "ssd"}, want: selector{"disk": "ssd"}},
+	} {
+		t.Run("mutation/"+tt.name, func(t *testing.T) {
+			got := stampPod(t, expression, tt.ns, boundsPod(withNodeSelector(tt.in)))
+			if !maps.Equal(got.Spec.NodeSelector, tt.want) {
+				t.Errorf("nodeSelector = %v, want %v", got.Spec.NodeSelector, tt.want)
+			}
+			_, refused := check.review(t, boundsRequest{ns: tt.ns, obj: got})
+			if ids := refusedIDs(refused); !slices.Equal(ids, tt.ids) {
+				t.Fatalf("refused by %v, want %v", refused, tt.ids)
+			}
+			if len(refused) > 0 && refused[0].message != msgMissing {
+				t.Errorf("message = %q,\n     want %q", refused[0].message, msgMissing)
+			}
+		})
+	}
+
+	t.Run("mutation/a Pod that names its node is stamped and refused", func(t *testing.T) {
+		_, refused := check.review(t, boundsRequest{ns: signedNamespace, obj: stampPod(t, expression, signedNamespace, boundsPod(onNode))})
+		if ids := refusedIDs(refused); !slices.Equal(ids, []string{"T7"}) {
+			t.Fatalf("refused by %v, want T7", refused)
+		}
+	})
+
+	// pod is a stamped Pod with the nodeSelector sel.
+	pod := func(sel selector, mutate ...func(*corev1.Pod)) *corev1.Pod {
+		return boundsPod(append(mutate, withPodAnnotation(stampKey, "signed"), withNodeSelector(sel))...)
+	}
+	finalizer := func(p *corev1.Pod) { p.Finalizers = []string{"example.com/hold"} }
+	capable := selector{capableKey: "true"}
+	for _, tt := range []struct {
+		name    string
+		req     boundsRequest
+		skipped bool
+		ids     []string
+		message string
+	}{
+		{name: "stamped with nodeName", req: boundsRequest{ns: signedNamespace, obj: pod(capable, onNode)}, ids: []string{"T7"}, message: msgPlaced},
+		{name: "stamped by hand with nodeName", req: boundsRequest{ns: plainNamespace, obj: pod(capable, onNode)}, ids: []string{"T7"}, message: msgPlaced},
+		{name: "stamped with nodeName and no selector", req: boundsRequest{ns: signedNamespace, obj: pod(nil, onNode)}, ids: []string{"T5", "T7"}, message: msgMissing},
+		{name: "finalizer write on a placed Pod", req: boundsRequest{ns: signedNamespace, obj: pod(capable, onNode, finalizer), old: pod(capable, onNode)}},
+		{name: "status write on a placed Pod", req: boundsRequest{ns: signedNamespace, obj: pod(capable, onNode), old: pod(capable, onNode), subResource: "status"}},
+		{name: "unstamped with nodeName", req: boundsRequest{ns: plainNamespace, obj: boundsPod(onNode)}, skipped: true},
+
+		{name: "missing selector", req: boundsRequest{ns: signedNamespace, obj: pod(nil)}, ids: []string{"T5"}, message: msgMissing},
+		{name: "another selector alone", req: boundsRequest{ns: signedNamespace, obj: pod(selector{"disk": "ssd"})}, ids: []string{"T5"}, message: msgMissing},
+		{name: "missing selector beside a stamp set by hand", req: boundsRequest{ns: plainNamespace, obj: pod(nil)}, ids: []string{"T5"}, message: msgMissing},
+		{name: "selector removed", req: boundsRequest{ns: signedNamespace, obj: pod(nil), old: pod(capable)}, ids: []string{"T6"}, message: msgRemoved},
+		{name: "selector changed", req: boundsRequest{ns: signedNamespace, obj: pod(selector{capableKey: "false"}), old: pod(capable)}, ids: []string{"T6"}, message: msgRemoved},
+
+		{name: "stamped and selected without nodeName", req: boundsRequest{ns: signedNamespace, obj: pod(capable)}},
+		{name: "another entry added to a gated Pod", req: boundsRequest{ns: signedNamespace, obj: pod(selector{capableKey: "true", "disk": "ssd"}), old: pod(capable)}},
+		{name: "finalizer write", req: boundsRequest{ns: signedNamespace, obj: pod(capable, finalizer), old: pod(capable)}},
+		{name: "finalizer write on a Pod stored without the entry", req: boundsRequest{ns: signedNamespace, obj: pod(nil, finalizer), old: pod(nil)}},
+	} {
+		t.Run("check/"+tt.name, func(t *testing.T) {
+			judged, refused := check.review(t, tt.req)
+			if judged == tt.skipped {
+				t.Fatalf("evaluated = %v, want %v", judged, !tt.skipped)
+			}
+			if ids := refusedIDs(refused); !slices.Equal(ids, tt.ids) {
+				t.Fatalf("refused by %v, want %v", refused, tt.ids)
+			}
+			if len(refused) > 0 && refused[0].message != tt.message {
+				t.Errorf("message = %q,\n     want %q", refused[0].message, tt.message)
+			}
+		})
+	}
+
+	// A selector the node side spells differently would leave every stamped Pod Pending,
+	// and a stamp it spells differently would be ignored.
+	t.Run("the node side declares the same strings", func(t *testing.T) {
+		node := stringConstants(t, "../provider/signaturestamp.go")
+		for name, want := range map[string]string{
+			"signatureCapableLabel":     signatureCapableLabel,
+			"signatureCapableValue":     signatureCapableValue,
+			"signaturePolicyAnnotation": signatureStampAnnotation,
+			"signaturePolicySigned":     signatureStampSigned,
+		} {
+			if got, ok := node[name]; !ok || got != want {
+				t.Errorf("pkg/provider %s = %q (declared: %t), want %q", name, got, ok, want)
+			}
+		}
+	})
+}
+
+// stringConstants parses the Go file at path and returns its package constants that are
+// string literals. This package does not import the provider.
+func stringConstants(t *testing.T, path string) map[string]string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	constants := map[string]string{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, value := range vs.Values {
+				lit, ok := value.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				text, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatalf("%s: %v", vs.Names[i].Name, err)
+				}
+				constants[vs.Names[i].Name] = text
+			}
+		}
+	}
+	return constants
 }
 
 // TestBindingAnnotationsRefused evaluates the policy on a Binding, sent through both

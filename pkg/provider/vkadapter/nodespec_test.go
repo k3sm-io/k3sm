@@ -19,6 +19,7 @@ package vkadapter
 import (
 	"bytes"
 	"flag"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,6 +35,48 @@ var updateGolden = flag.Bool("update", false, "rewrite the testdata goldens from
 // nodeSpecGolden is the Node object the node registers, captured from the
 // Virtual Kubelet nodeutil builder before the adapter took over the assembly.
 const nodeSpecGolden = "testdata/registered-node.golden.yaml"
+
+// labelingProvider is a Provider with node labels of its own.
+type labelingProvider struct {
+	*recordingProvider
+	labels map[string]string
+}
+
+func (p labelingProvider) NodeLabels() map[string]string { return p.labels }
+
+// TestNewNodeProviderLabels pins that the labels a provider has for its node are on the
+// Node it registers, beside the ones ConfigureNode set, even when that left none.
+func TestNewNodeProviderLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		configure, want map[string]string
+	}{
+		{"beside configured labels", map[string]string{"example.com/a": "1"}, map[string]string{"example.com/a": "1", "example.com/b": "2"}},
+		{"no configured labels", nil, map[string]string{"example.com/b": "2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newNodeHarness(t)
+			n, err := NewNode("k3sm-labels", NodeConfig{
+				Client:         h.cs,
+				Provider:       labelingProvider{newRecordingProvider(), map[string]string{"example.com/b": "2"}},
+				HTTPListenAddr: "127.0.0.1:0",
+				NumWorkers:     1,
+				ConfigureNode:  func(nd *corev1.Node) { nd.Labels = tc.configure },
+			})
+			if err != nil {
+				t.Fatalf("NewNode: %v", err)
+			}
+			runNode(t, n)
+			got := h.registeredNode()
+			if got == nil {
+				t.Fatal("no Node create was recorded")
+			}
+			if !maps.Equal(got.Labels, tc.want) {
+				t.Errorf("registered labels = %v, want %v", got.Labels, tc.want)
+			}
+		})
+	}
+}
 
 // TestNewNodeSpecParity pins the Node object a k3sm node registers: the default
 // labels, phase and condition set the node starts from, with ConfigureNode's

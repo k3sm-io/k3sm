@@ -37,6 +37,19 @@ const signaturePolicyAnnotation = "k3sm.io/signature-policy"
 // signaturePolicySigned is the one value signaturePolicyAnnotation may have.
 const signaturePolicySigned = "signed"
 
+// signatureCapableLabel and signatureCapableValue are the Node label that says this node
+// enforces the stamp. Admission has every stamped pod select it, so the scheduler gives
+// none to a node built without this feature. pkg/policy declares the same pair.
+const (
+	signatureCapableLabel = "k3sm.io/signature-policy-capable"
+	signatureCapableValue = "true"
+)
+
+// signatureStampNodeLabels returns the Node labels of a node that enforces the stamp.
+func signatureStampNodeLabels() map[string]string {
+	return map[string]string{signatureCapableLabel: signatureCapableValue}
+}
+
 // msgEphemeralHostBinary is the waiting message of an ephemeral container with a host
 // binary image on a stamped pod.
 const msgEphemeralHostBinary = "the pod requires signed start programs: a host binary image is refused; re-run kubectl debug with a registry image"
@@ -57,7 +70,10 @@ const msgEphemeralHostBinary = "the pod requires signed start programs: a host b
 //   - a child process, and a library a program loads.
 //
 // The stamp holds only on a node built with this feature: a node built without it ignores
-// the stamp and runs the pod as any other. The node keeps no copy of the policy either.
+// the stamp and runs the pod as any other. It does not carry signatureCapableLabel, so the
+// scheduler gives it no stamped pod, but a client that may create pod bindings can still
+// bind one to it.
+// The node keeps no copy of the policy either.
 // After a restart of the node it is read again from the pod's annotation, so only admission
 // keeps the stamp from being removed, and a program already running is adopted unchecked.
 //

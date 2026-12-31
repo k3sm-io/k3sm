@@ -49,6 +49,13 @@ const (
 	signatureStampAnnotation = "k3sm.io/signature-policy"
 	signatureStampSigned     = "signed"
 
+	// signatureCapableLabel and signatureCapableValue are the Node label that a node
+	// which enforces the stamp advertises, and the nodeSelector entry that keeps a
+	// stamped Pod off every other node. pkg/provider/signaturestamp.go declares both
+	// under the same names, for the same reason, and a test holds the pairs equal.
+	signatureCapableLabel = "k3sm.io/signature-policy-capable"
+	signatureCapableValue = "true"
+
 	namespaceMarkPolicyName                = "k3sm-namespace-bounds-mark"
 	namespaceMarkBindingName               = "k3sm-namespace-bounds-mark-binding"
 	signatureStampPolicyName               = "k3sm-namespace-signature-stamp"
@@ -150,15 +157,28 @@ func namespaceMarkRules() []namespaceBound {
 	}
 }
 
-// signatureStampPatchExpr renders the JSONPatch list that sets the stamp, and nothing
-// else, on a Pod whose namespace asks for signatures. A Pod with no annotations gets
-// the whole map, since JSON Patch cannot add a key to a map that is absent; "add"
-// replaces a value the author wrote.
+// signatureStampPatchExpr renders the JSONPatch list that sets the stamp and the
+// nodeSelector entry for a node that enforces it, and nothing else, on a Pod whose
+// namespace asks for signatures. A Pod with no annotations, or no nodeSelector, gets the
+// whole map, since JSON Patch cannot add a key to a map that is absent. "add" replaces a
+// stamp the author wrote. A nodeSelector entry the author wrote is left as it is: the
+// author asked for other nodes, so signatureStampCheckRules refuses the Pod instead.
 func signatureStampPatchExpr() string {
-	return fmt.Sprintf(`!(%[1]s) ? [] : has(object.metadata.annotations) ? `+
+	return fmt.Sprintf(`!(%[1]s) ? [] : (has(object.metadata.annotations) ? `+
 		`[JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("%[2]s"), value: "%[3]s"}] : `+
-		`[JSONPatch{op: "add", path: "/metadata/annotations", value: {"%[2]s": "%[3]s"}}]`,
-		namespaceRequiresSignatureExpr(), signatureStampAnnotation, signatureStampSigned)
+		`[JSONPatch{op: "add", path: "/metadata/annotations", value: {"%[2]s": "%[3]s"}}])`+
+		` + (!has(object.spec.nodeSelector) ? `+
+		`[JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"%[4]s": "%[5]s"}}] : `+
+		`"%[4]s" in object.spec.nodeSelector ? [] : `+
+		`[JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("%[4]s"), value: "%[5]s"}])`,
+		namespaceRequiresSignatureExpr(), signatureStampAnnotation, signatureStampSigned, signatureCapableLabel, signatureCapableValue)
+}
+
+// selectsCapableNodeExpr renders the CEL that is true when object, a Pod that must not be
+// null, selects the nodes that enforce the stamp.
+func selectsCapableNodeExpr(object string) string {
+	return fmt.Sprintf("(has(%[1]s.spec.nodeSelector) && '%[2]s' in %[1]s.spec.nodeSelector && %[1]s.spec.nodeSelector['%[2]s'] == '%[3]s')",
+		object, signatureCapableLabel, signatureCapableValue)
 }
 
 // signedStampExpr renders the CEL that is true when object, which must not be null,
@@ -227,12 +247,25 @@ func signatureStampCheckVariables() []admissionregistrationv1.Variable {
 		// Read on an UPDATE only: oldObject is null on a CREATE.
 		{Name: "wasStamped", Expression: hasAnnotationExpr("oldObject", signatureStampAnnotation)},
 		{Name: "stampedSigned", Expression: signedStampExpr("object")},
+		{Name: "selectsCapable", Expression: selectsCapableNodeExpr("object")},
+		// Read on an UPDATE only, as wasStamped is.
+		{Name: "selectedCapable", Expression: selectsCapableNodeExpr("oldObject")},
 	}
 }
 
 // signatureStampCheckRules returns the rules on a stamp that is there, or was, in
-// order. A stamp an author sets in a namespace that does not ask for one is admitted: it
-// only tightens.
+// order. A stamp an author sets in a namespace that does not ask for one is admitted if
+// the author also selects the nodes that enforce it, which the mutation does only in a
+// namespace that asks: it only tightens.
+//
+// T6 repeats what the apiserver already holds: a Pod's nodeSelector is immutable, except
+// that a Pod with scheduling gates may gain entries, never lose or change one. T6 keeps
+// the entry should that ever be relaxed. It compares with the stored Pod, so a Pod stored
+// without the entry can still be finalized and deleted.
+//
+// T7 refuses a new stamped Pod that names its node, since only a scheduler reads the
+// nodeSelector. It judges CREATE alone: every later request on a placed Pod carries the
+// name of its node.
 func signatureStampCheckRules() []namespaceBound {
 	return []namespaceBound{
 		newNamespaceBound("T2", onCreate("!variables.stamped || variables.stampedSigned"),
@@ -241,6 +274,13 @@ func signatureStampCheckRules() []namespaceBound {
 		newNamespaceBound("T3", fmt.Sprintf("variables.isCreate || (variables.stamped == variables.wasStamped"+
 			" && (!variables.stamped || object.metadata.annotations['%[1]s'] == oldObject.metadata.annotations['%[1]s']))", signatureStampAnnotation),
 			fmt.Sprintf("annotation %s cannot be changed after the pod is created", signatureStampAnnotation), ""),
+		// A stamp with another value is T2's to refuse.
+		newNamespaceBound("T5", onCreate("!variables.stampedSigned || variables.selectsCapable"),
+			fmt.Sprintf(`a pod that requires signed start programs must have the nodeSelector entry %s: "%s"`, signatureCapableLabel, signatureCapableValue), ""),
+		newNamespaceBound("T6", "variables.isCreate || !variables.selectedCapable || variables.selectsCapable",
+			fmt.Sprintf("nodeSelector entry %s cannot be removed or changed after the pod is created", signatureCapableLabel), ""),
+		newNamespaceBound("T7", onCreate("!variables.stampedSigned || !has(object.spec.nodeName) || object.spec.nodeName == ''"),
+			"a pod that requires signed start programs cannot set spec.nodeName: the scheduler must place it", ""),
 	}
 }
 
@@ -284,12 +324,14 @@ func bindingCheckRules() []namespaceBound {
 //     relax-pod-bounds verb remove or change one;
 //   - a MutatingAdmissionPolicy that stamps each new Pod of a namespace labelled
 //     k3sm.io/require-signature with k3sm.io/signature-policy: signed, because a node
-//     reads the Pod and never its namespace;
+//     reads the Pod and never its namespace, and has the Pod select the nodes labelled
+//     k3sm.io/signature-policy-capable, which are the ones that enforce the stamp;
 //   - a ValidatingAdmissionPolicy that refuses, in such a namespace, a new Pod the
 //     stamp is missing from, and a new image or ephemeral container on a stored Pod it
 //     is missing from. With no mutating policy it refuses every new Pod there;
-//   - a ValidatingAdmissionPolicy that refuses, in every namespace, an unknown stamp and
-//     a change of the stamp;
+//   - a ValidatingAdmissionPolicy that refuses, in every namespace, an unknown stamp, a
+//     change of the stamp, and a new stamped Pod that does not select those nodes or
+//     that names its node itself;
 //   - a ValidatingAdmissionPolicy that refuses a Binding which would write the stamp,
 //     or in a bounded namespace a refused annotation, onto the Pod it assigns.
 //
@@ -297,9 +339,12 @@ func bindingCheckRules() []namespaceBound {
 // rewritten). A failure of one policy does not keep the others from being provisioned;
 // the returned error carries them all.
 //
-// A node whose build does not know the stamp ignores it, so a namespace gets signed
-// start programs only on a cluster where every node knows it. The stamp covers a
-// container's start program, not a library it loads or a process it starts.
+// A node whose build does not know the stamp ignores it, and does not carry the label, so
+// the scheduler never gives it a stamped Pod: with no node that carries the label the Pod
+// stays Pending. One way past the scheduler remains: a client with the right to create
+// Pod bindings can bind a stamped Pod to any node, because admission cannot read the
+// labels of the node a Binding names. The stamp covers a container's start program, not a
+// library it loads or a process it starts.
 func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error {
 	create, update := admissionregistrationv1.Create, admissionregistrationv1.Update
 	err := errors.Join(

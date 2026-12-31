@@ -59,6 +59,18 @@ func NewVKProvider(rt Runtime, nodeName string) *VKProvider {
 // Compile-time check that the adapter satisfies the full VK provider contract.
 var _ vkadapter.Provider = (*VKProvider)(nil)
 
+// NodeLabels returns the labels the node carries for what this build of the runtimed
+// provider enforces on a pod. Any other Runtime enforces none of it and gets no label.
+func (v *VKProvider) NodeLabels() map[string]string {
+	if _, ok := v.rt.(*runtimedRuntime); !ok {
+		return nil
+	}
+	return signatureStampNodeLabels()
+}
+
+// Compile-time check that the node reads those labels.
+var _ vkadapter.NodeLabeler = (*VKProvider)(nil)
+
 // CreatePod delegates to the Runtime.
 func (v *VKProvider) CreatePod(ctx context.Context, pod *corev1.Pod) error {
 	return v.rt.CreatePod(ctx, pod)
