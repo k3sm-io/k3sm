@@ -244,8 +244,8 @@ type runtimedRuntime struct {
 	clk            clock.Clock
 	dial           dialFunc
 	probeTransport http.RoundTripper
-	// probeTargets checks the host a pod names in a probe or an httpGet hook,
-	// before it is dialed.
+	// probeTargets checks the target of a probe or an httpGet hook before it is
+	// dialed.
 	probeTargets probeTargetGuard
 
 	// client force-deletes a pod from the apiserver the instant its containers are
@@ -1162,7 +1162,7 @@ func newRuntimedWith(rt runtimev1.RuntimeServer, cfg RuntimedConfig, resolver mo
 		clk:            clock.RealClock{},
 		dial:           (&tcpseg.Dialer{}).DialContext,
 		probeTransport: newProbeTransport(),
-		probeTargets:   newProbeTargetGuard(deniedLocalPorts),
+		probeTargets:   newProbeTargetGuard(cfg.NodeIP, deniedLocalPorts),
 		track:          map[string]*podTrack{},
 		probers:        map[string]*podProber{},
 		compensating:   map[string]bool{},

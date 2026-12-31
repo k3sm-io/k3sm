@@ -30,52 +30,79 @@ import (
 // httpGet lifecycle hook, and the node daemon dials it with the node's own
 // network access rather than the pod's. Without a check that turns the daemon
 // into a way to test node services the pod's sandbox keeps it away from. The
-// rule for such a host lives here; a probe or hook that names no host dials the
-// pod's own address and is not subject to it.
+// rule for such a host lives here, with the narrower one for a probe or hook that
+// names no host: that dials the pod's own address, and is refused only for a
+// denied port when the pod shares its address with the node.
 
 // errProbeTargetRefused is the answer for a host that names this node. The text
 // is fixed: it says nothing about what listens here or how the host resolved.
 var errProbeTargetRefused = errors.New("probe target is not allowed: the host is a node-local address")
 
-// probeTargetGuard decides which addresses a pod-supplied probe or hook host may
-// reach. The two functions are seams, so tests need no resolver and no
-// interfaces.
+// probeTargetGuard decides which addresses a probe or hook may reach. The two
+// functions are seams, so tests need no resolver and no interfaces.
 type probeTargetGuard struct {
 	// lookup resolves a hostname to its addresses.
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// hostAddrs lists the addresses this node's interfaces hold.
-	hostAddrs func() ([]netip.Addr, error)
+	hostAddrs func() ([]hostAddr, error)
+	// nodeIP is the node's own address, which a hostNetwork pod shares, as does
+	// every pod when there is no pod network. The zero Addr matches nothing.
+	nodeIP netip.Addr
 	// deniedPorts are the TCP ports every pod's sandbox denies on any address the
 	// node holds (runtimedRuntime.deniedLocalPorts).
 	deniedPorts []uint32
 }
 
+// hostAddr is one address held by an interface of this node.
+type hostAddr struct {
+	addr netip.Addr
+	// alias marks a non-loopback address on the loopback interface. A pod's own
+	// address is held that way, so an alias alone does not make an address the
+	// node's.
+	alias bool
+}
+
 // newProbeTargetGuard returns the production guard: the system resolver and the
 // node's live interfaces.
-func newProbeTargetGuard(deniedPorts []uint32) probeTargetGuard {
-	return probeTargetGuard{
+func newProbeTargetGuard(nodeIP string, deniedPorts []uint32) probeTargetGuard {
+	g := probeTargetGuard{
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
 		hostAddrs:   interfaceAddrs,
 		deniedPorts: deniedPorts,
 	}
+	if ip, err := netip.ParseAddr(nodeIP); err == nil {
+		g.nodeIP = ip.Unmap()
+	}
+	return g
 }
 
-// interfaceAddrs lists the addresses assigned to this node's interfaces.
-func interfaceAddrs() ([]netip.Addr, error) {
-	addrs, err := net.InterfaceAddrs()
+// interfaceAddrs lists the addresses assigned to this node's interfaces. One
+// unreadable interface fails the whole read, so a caller never takes a partial
+// list for the full one.
+func interfaceAddrs() ([]hostAddr, error) {
+	ifaces, err := net.Interfaces()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list interfaces: %w", err)
 	}
-	out := make([]netip.Addr, 0, len(addrs))
-	for _, a := range addrs {
-		ipn, ok := a.(*net.IPNet)
-		if !ok {
-			continue
+	var out []hostAddr
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			return nil, fmt.Errorf("list addresses of %s: %w", iface.Name, err)
 		}
-		if ip, ok := netip.AddrFromSlice(ipn.IP); ok {
-			out = append(out, ip.Unmap())
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(ipn.IP)
+			if !ok {
+				continue
+			}
+			ip = ip.Unmap()
+			out = append(out, hostAddr{addr: ip, alias: iface.Flags&net.FlagLoopback != 0 && !ip.IsLoopback()})
 		}
 	}
 	return out, nil
@@ -127,7 +154,41 @@ func (g probeTargetGuard) deniedOnHost(a netip.Addr, port int32) bool {
 		return false
 	}
 	held, err := g.hostAddrs()
-	return err != nil || slices.Contains(held, a.WithZone(""))
+	return err != nil || slices.ContainsFunc(held, func(h hostAddr) bool { return h.addr == a.WithZone("") })
+}
+
+// deniedOnPodAddr reports whether port is one pods are denied and podIP, the
+// address a probe or hook with no host dials, is the node's own rather than the
+// pod's. The pod's own address is an alias on the loopback interface, so a pod
+// that has one may still listen on, and be probed at, a denied port number. If
+// podIP or the node's addresses cannot be read, a denied port is refused.
+func (g probeTargetGuard) deniedOnPodAddr(podIP string, port int32) bool {
+	if !slices.Contains(g.deniedPorts, uint32(port)) {
+		return false
+	}
+	a, err := netip.ParseAddr(podIP)
+	if err != nil {
+		return true
+	}
+	a = a.Unmap()
+	if a.IsLoopback() || a.IsUnspecified() || a == g.nodeIP {
+		return true
+	}
+	held, err := g.hostAddrs()
+	return err != nil || slices.ContainsFunc(held, func(h hostAddr) bool { return h.addr == a && !h.alias })
+}
+
+// guardPodAddr wraps check, whose target is podIP and port, so that each attempt
+// is refused before it dials when deniedOnPodAddr says so. Any other port on a
+// loopback pod address stays allowed: with no pod network that is where the pod
+// itself listens.
+func (g probeTargetGuard) guardPodAddr(podIP string, port int32, check checkFunc) checkFunc {
+	return func(ctx context.Context, timeout time.Duration) error {
+		if g.deniedOnPodAddr(podIP, port) {
+			return errProbeTargetRefused
+		}
+		return check(ctx, timeout)
+	}
 }
 
 // guard wraps check, whose target is the pod-supplied host and port, so that each
@@ -142,35 +203,60 @@ func (g probeTargetGuard) guard(host string, port int32, check checkFunc) checkF
 		if err != nil {
 			return err
 		}
-		return check(context.WithValue(cctx, pinnedTargetsKey{}, targets), timeout)
+		pin := pinnedTargets{addrs: targets}
+		pin.deadline, _ = cctx.Deadline()
+		return check(context.WithValue(cctx, pinnedTargetsKey{}, pin), timeout)
 	}
 }
 
-// pinnedTargetsKey is the context key guard passes the checked addresses under.
-// A context value is what reaches a dial made inside http.Transport, which keeps
+// pinnedTargetsKey is the context key guard passes a pinnedTargets under. A
+// context value is what reaches a dial made inside http.Transport, which keeps
 // the request's values while the URL keeps the hostname that the Host header and
 // the TLS server name are taken from.
 type pinnedTargetsKey struct{}
 
+// pinnedTargets is what one guarded attempt may dial.
+type pinnedTargets struct {
+	addrs []netip.AddrPort
+	// deadline is when the attempt ends; zero means it has none (a postStart
+	// hook). It is carried here because http.Transport drops the request's
+	// deadline from the context it dials with.
+	deadline time.Time
+}
+
+// attempt returns the context for dialing one address with left addresses still
+// to try, this one included: an equal share of the time that remains, so an
+// address that never answers leaves time for the next one.
+func (p pinnedTargets) attempt(ctx context.Context, left int) (context.Context, context.CancelFunc) {
+	if p.deadline.IsZero() {
+		return context.WithCancel(ctx)
+	}
+	now := time.Now()
+	return context.WithDeadline(ctx, now.Add(p.deadline.Sub(now)/time.Duration(left)))
+}
+
 // pinnedDial returns a dial that, for a guarded attempt, connects to the checked
-// addresses in order and ignores the address it was asked for. Any other dial is
-// passed through unchanged.
+// addresses in order within the attempt's deadline and ignores the address it was
+// asked for. Any other dial is passed through unchanged. When every address fails
+// the first one's error is returned.
 func pinnedDial(dial dialFunc) dialFunc {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		targets, ok := ctx.Value(pinnedTargetsKey{}).([]netip.AddrPort)
+		pin, ok := ctx.Value(pinnedTargetsKey{}).(pinnedTargets)
 		if !ok {
 			return dial(ctx, network, address)
 		}
 		firstErr := errors.New("probe target has no address")
-		for i, t := range targets {
-			conn, err := dial(ctx, network, t.String())
+		for i, t := range pin.addrs {
+			actx, cancel := pin.attempt(ctx, len(pin.addrs)-i)
+			conn, err := dial(actx, network, t.String())
+			cancel() // ends the connect only; an open connection is unaffected
 			if err == nil {
 				return conn, nil
 			}
 			if i == 0 {
 				firstErr = err
 			}
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || (!pin.deadline.IsZero() && !time.Now().Before(pin.deadline)) {
 				break
 			}
 		}

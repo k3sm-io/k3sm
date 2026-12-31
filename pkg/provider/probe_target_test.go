@@ -19,10 +19,14 @@ package provider
 import (
 	"context"
 	"errors"
+	"maps"
+	"net"
 	"net/http"
 	"net/netip"
 	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -40,8 +44,12 @@ var fakeProbeNames = map[string][]string{
 	"empty.example":    {},
 }
 
-// nodeLANAddr is the address the fake node's interface holds.
-const nodeLANAddr = "192.168.1.10"
+// The addresses the fake node's interfaces hold besides 127.0.0.1.
+const (
+	nodeLANAddr    = "192.168.1.10" // the node IP newDeniedPortRuntime configures
+	nodeSecondAddr = "192.168.1.11" // another address of the node, not its node IP
+	podAliasAddr   = "10.0.0.5"     // a pod's own address, aliased on lo0
+)
 
 // useFakeProbeNet replaces r's resolver and interface list, and returns the
 // names looked up.
@@ -59,8 +67,13 @@ func useFakeProbeNet(r *runtimedRuntime) *[]string {
 		}
 		return out, nil
 	}
-	r.probeTargets.hostAddrs = func() ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr(nodeLANAddr)}, nil
+	r.probeTargets.hostAddrs = func() ([]hostAddr, error) {
+		return []hostAddr{
+			{addr: netip.MustParseAddr("127.0.0.1")},
+			{addr: netip.MustParseAddr(podAliasAddr), alias: true},
+			{addr: netip.MustParseAddr(nodeLANAddr)},
+			{addr: netip.MustParseAddr(nodeSecondAddr)},
+		}, nil
 	}
 	return &lookups
 }
@@ -69,7 +82,7 @@ func useFakeProbeNet(r *runtimedRuntime) *[]string {
 // is refused, what is dialed, and that a name is looked up once and dialed by
 // address.
 func TestProbeHostTargets(t *testing.T) {
-	const podIP = "10.0.0.5"
+	const podIP = podAliasAddr
 	for _, tc := range []struct {
 		name        string
 		host        string
@@ -147,7 +160,7 @@ func TestProbeHostTargets(t *testing.T) {
 // node cannot list its own addresses.
 func TestProbeHostDeniedPortFailsClosed(t *testing.T) {
 	g := probeTargetGuard{
-		hostAddrs:   func() ([]netip.Addr, error) { return nil, errors.New("no interface list") },
+		hostAddrs:   func() ([]hostAddr, error) { return nil, errors.New("no interface list") },
 		deniedPorts: []uint32{deniedProbePort},
 	}
 	if _, err := g.resolve(context.Background(), "192.0.2.7", deniedProbePort); !errors.Is(err, errProbeTargetRefused) {
@@ -156,6 +169,163 @@ func TestProbeHostDeniedPortFailsClosed(t *testing.T) {
 	if _, err := g.resolve(context.Background(), "192.0.2.7", 8080); err != nil {
 		t.Errorf("other port: err = %v, want nil", err)
 	}
+	if !g.deniedOnPodAddr(podAliasAddr, deniedProbePort) {
+		t.Error("no host, denied port: allowed, want it refused")
+	}
+	if g.deniedOnPodAddr(podAliasAddr, 8080) {
+		t.Error("no host, other port: refused, want it allowed")
+	}
+}
+
+// TestProbePodAddressTargets covers a probe or hook that names no host: a denied
+// port is refused where the pod shares its address with the node, and nothing else
+// changes, loopback included.
+func TestProbePodAddressTargets(t *testing.T) {
+	const denied = "12379"
+	for _, tc := range []struct {
+		name     string
+		podIP    string
+		port     int32
+		wantDial string // empty: refused, nothing is dialed
+	}{
+		{name: "loopback pod address, denied port", podIP: "127.0.0.1", port: deniedProbePort},
+		{name: "node IP as pod address, denied port", podIP: nodeLANAddr, port: deniedProbePort},
+		{name: "another node address as pod address, denied port", podIP: nodeSecondAddr, port: deniedProbePort},
+		{name: "loopback pod address, other port", podIP: "127.0.0.1", port: 8080, wantDial: "127.0.0.1:8080"},
+		{name: "node IP as pod address, other port", podIP: nodeLANAddr, port: 8080, wantDial: nodeLANAddr + ":8080"},
+		{name: "own pod address aliased on lo0, denied port", podIP: podAliasAddr, port: deniedProbePort, wantDial: podAliasAddr + ":" + denied},
+		{name: "own pod address on no interface, denied port", podIP: "10.0.0.6", port: deniedProbePort, wantDial: "10.0.0.6:" + denied},
+	} {
+		httpGet := &corev1.HTTPGetAction{Port: intstr.FromInt32(tc.port)}
+		probe := func(h corev1.ProbeHandler) func(*runtimedRuntime) error {
+			return func(r *runtimedRuntime) error {
+				return r.buildCheck("uid", tc.podIP, r.probeSeamsFor("uid", false), &corev1.Container{Name: "c0"},
+					&corev1.Probe{ProbeHandler: h})(context.Background(), 5*time.Second)
+			}
+		}
+		for _, h := range []struct {
+			name string
+			run  func(*runtimedRuntime) error
+		}{
+			{"tcpSocket probe", probe(corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(tc.port)}})},
+			{"httpGet probe", probe(corev1.ProbeHandler{HTTPGet: httpGet})},
+			{"grpc probe", probe(corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: tc.port}})},
+			{"httpGet hook", func(r *runtimedRuntime) error {
+				return r.runHook(context.Background(), "uid", tc.podIP, "c0", nil,
+					&corev1.LifecycleHandler{HTTPGet: httpGet}, 5*time.Second)
+			}},
+		} {
+			t.Run(tc.name+"/"+h.name, func(t *testing.T) {
+				r, rec := newDeniedPortRuntime(t)
+				r.probeTransport = newProbeTransportOver(rec.dial)
+				useFakeProbeNet(r)
+
+				err := h.run(r)
+				if err == nil {
+					t.Fatal("err = nil; the recording dial never connects, so every case must fail")
+				}
+				if got, want := errors.Is(err, errProbeTargetRefused), tc.wantDial == ""; got != want {
+					t.Errorf("refused = %v (err %v), want %v", got, err, want)
+				}
+				got := rec.dialed()
+				if tc.wantDial == "" {
+					if len(got) != 0 {
+						t.Errorf("dialed %v, want no dial", got)
+					}
+					return
+				}
+				// gRPC may retry a failed connect within the attempt, so the count is
+				// not fixed; every dial must still go to the pod.
+				if len(got) == 0 || slices.ContainsFunc(got, func(a string) bool { return a != tc.wantDial }) {
+					t.Errorf("dialed %v, want only %s", got, tc.wantDial)
+				}
+			})
+		}
+	}
+}
+
+// TestProbeSplitsItsTimeoutAcrossAddresses pins that a name whose first address
+// never answers still reaches the second one, and that the whole attempt ends at
+// the probe's timeout. The bubble's clock is virtual, so the times are exact.
+func TestProbeSplitsItsTimeoutAcrossAddresses(t *testing.T) {
+	const (
+		first   = "192.0.2.7:8080"
+		second  = "192.0.2.8:8080"
+		timeout = 2 * time.Second
+	)
+	for _, tc := range []struct {
+		name         string
+		secondHangs  bool
+		wantDuration time.Duration
+	}{
+		{name: "second address refuses", wantDuration: timeout / 2},
+		{name: "neither address answers", secondHangs: true, wantDuration: timeout},
+	} {
+		for _, handler := range []string{"tcpSocket", "httpGet"} {
+			t.Run(tc.name+"/"+handler, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					start := time.Now()
+					var mu sync.Mutex
+					dials := map[string]time.Duration{}
+					dial := func(ctx context.Context, _, address string) (net.Conn, error) {
+						mu.Lock()
+						dials[address] = time.Since(start)
+						mu.Unlock()
+						if address == second && !tc.secondHangs {
+							return nil, errRecordedDial
+						}
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					g := probeTargetGuard{lookup: func(context.Context, string) ([]netip.Addr, error) {
+						return []netip.Addr{netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("192.0.2.8")}, nil
+					}}
+					check := tcpProbe(pinnedDial(dial), "twohomed.example", 8080)
+					if handler == "httpGet" {
+						check = httpProbe(newProbeTransportOver(dial), "HTTP", "twohomed.example", 8080, "/", nil)
+					}
+
+					err := g.guard("twohomed.example", 8080, check)(context.Background(), timeout)
+					if !errors.Is(err, context.DeadlineExceeded) {
+						t.Errorf("err = %v, want the timeout of the first address", err)
+					}
+					if got := time.Since(start); got != tc.wantDuration {
+						t.Errorf("the attempt took %v, want %v", got, tc.wantDuration)
+					}
+					synctest.Wait()
+					mu.Lock()
+					defer mu.Unlock()
+					want := map[string]time.Duration{first: 0, second: timeout / 2}
+					if !maps.Equal(dials, want) {
+						t.Errorf("dials by start time = %v, want %v", dials, want)
+					}
+				})
+			})
+		}
+	}
+}
+
+// TestProbeConnectsToTheSecondAddress pins that a connection to a later address
+// is a success once an earlier one used up its share of the timeout.
+func TestProbeConnectsToTheSecondAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, server := net.Pipe()
+		defer func() { _ = server.Close() }()
+		dial := func(ctx context.Context, _, address string) (net.Conn, error) {
+			if address == "192.0.2.8:8080" {
+				return client, nil
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		g := probeTargetGuard{lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("192.0.2.8")}, nil
+		}}
+		err := g.guard("twohomed.example", 8080, tcpProbe(pinnedDial(dial), "twohomed.example", 8080))(context.Background(), 2*time.Second)
+		if err != nil {
+			t.Errorf("err = %v, want nil: the second address answers", err)
+		}
+	})
 }
 
 // TestProbeRedirectToLoopbackIsNotFollowed pins that an allowed host cannot send

@@ -170,7 +170,7 @@ func (r *runtimedRuntime) buildCheck(podID, podIP string, seams probeSeams, c *c
 		if t.Host != "" {
 			return r.probeTargets.guard(t.Host, port, tcpProbe(pinnedDial(seams.dial), t.Host, port))
 		}
-		return tcpProbe(seams.dial, podIP, port)
+		return r.probeTargets.guardPodAddr(podIP, port, tcpProbe(seams.dial, podIP, port))
 	case p.GRPC != nil:
 		// gRPC health probe (the standard grpc.health.v1 Health/Check RPC).
 		// GRPCAction.Port is a plain int32 — gRPC has no named-port form — so it
@@ -186,9 +186,9 @@ func (r *runtimedRuntime) buildCheck(podID, podIP string, seams probeSeams, c *c
 		if p.GRPC.Service != nil {
 			service = *p.GRPC.Service
 		}
-		return seams.notEvaluatedAware(func(dial dialFunc) checkFunc {
+		return r.probeTargets.guardPodAddr(podIP, p.GRPC.Port, seams.notEvaluatedAware(func(dial dialFunc) checkFunc {
 			return grpcProbe(dial, podIP, p.GRPC.Port, service)
-		})
+		}))
 	case p.Exec != nil:
 		return execCheck(r.rt, podID, c.Name, p.Exec.Command)
 	default:
@@ -208,8 +208,8 @@ func (r *runtimedRuntime) buildCheck(podID, podIP string, seams probeSeams, c *c
 // pod's address), a lifecycle hook passes the shared r.probeTransport. An unresolvable
 // named port yields an always-failing check (the misconfiguration surfaces rather
 // than masking as success); a hook caller treats that failure as best-effort. A
-// host the pod names is checked per attempt before anything is dialed
-// (probeTargetGuard); the default host is not.
+// host the pod names is checked per attempt before anything is dialed; the
+// default host is checked only for a denied port (probeTargetGuard).
 func (r *runtimedRuntime) httpGetCheck(rt http.RoundTripper, podIP, container string, ports []corev1.ContainerPort, h *corev1.HTTPGetAction) checkFunc {
 	host := podIP
 	if h.Host != "" {
@@ -227,7 +227,7 @@ func (r *runtimedRuntime) httpGetCheck(rt http.RoundTripper, podIP, container st
 	if h.Host != "" {
 		return r.probeTargets.guard(h.Host, port, check)
 	}
-	return check
+	return r.probeTargets.guardPodAddr(podIP, port, check)
 }
 
 // unresolvedCheck is a check that always fails: used when a supported handler's

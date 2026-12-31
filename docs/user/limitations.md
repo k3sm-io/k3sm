@@ -1027,6 +1027,8 @@ in one is dialed from the node. A `host` that is, or resolves to, a loopback, un
 address is refused, and so is a port the Pod sandbox denies on any of the node's own addresses. The
 probe or hook fails without connecting. This differs from upstream, where a `hostNetwork` Pod often
 sets `host: 127.0.0.1`: leave `host` out to reach the Pod's own address, or use an `exec` probe.
+A probe (gRPC included) or hook with no `host` is refused only on a denied port, and only when the Pod
+shares the node's address, as a `hostNetwork` Pod does and every Pod does under `--network none`.
 
 ### `activeDeadlineSeconds` Is Enforced on the Default Runtime, Not on `hostprocess`
 

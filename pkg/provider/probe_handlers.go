@@ -119,7 +119,7 @@ func httpProbe(rt http.RoundTripper, scheme, host string, port int32, path strin
 			Timeout:   timeout,
 			// Do not follow redirects: a 3xx is a successful probe result. It also
 			// means a redirect target is never dialed, so only the first host needs
-			// the check a pod-supplied host gets (probeTargetGuard).
+			// checking (probeTargetGuard).
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 		resp, err := client.Do(req)
