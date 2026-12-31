@@ -31,7 +31,8 @@ import (
 
 // TestHandlerSeamEmpty pins the handler registry: empty in an ordinary build,
 // every handler resolving as the built-in table says, and a registered one
-// reaching translation once without being able to replace a built-in.
+// reaching translation once without being able to take a reserved name or
+// change the backend.
 //
 // Not parallel: it writes the package registry.
 func TestHandlerSeamEmpty(t *testing.T) {
@@ -56,30 +57,35 @@ func TestHandlerSeamEmpty(t *testing.T) {
 		return toPodBox(pod, "10.42.0.5", "10.42.0.5", "/var/lib/k3sm/pods/uid-web", "", "", netv1.DNSConfig{}, "", nil)
 	}
 	// hostPath is carried only for a native pod, so it shows the volume rule.
-	hostPathVolumes := func(handler string) ([]*runtimev1.Volume, error) {
-		pod := newPod(handler)
+	addHostPath := func(pod *corev1.Pod) *corev1.Pod {
 		pod.Spec.Volumes = []corev1.Volume{{
 			Name:         "h",
 			VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/opt/data"}},
 		}}
 		pod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "h", MountPath: "/data"}}
-		return toVolumes(pod, "")
+		return pod
 	}
 
 	for _, tc := range []struct {
 		name        string
 		handler     string
+		emptyName   bool // runtimeClassName points at ""
 		wantBackend runtimev1.SandboxBackend
 		wantErr     error
 		wantNative  bool
 	}{
 		{name: "no class", wantBackend: runtimev1.SandboxBackend_SANDBOX_BACKEND_UNSPECIFIED, wantNative: true},
+		{name: "empty class name", emptyName: true, wantBackend: runtimev1.SandboxBackend_SANDBOX_BACKEND_UNSPECIFIED, wantNative: true},
 		{name: "vm", handler: string(runtimev1.HandlerVM), wantBackend: runtimev1.SandboxBackend_SANDBOX_BACKEND_VM},
 		{name: "wasm", handler: string(runtimev1.HandlerWasm), wantBackend: runtimev1.SandboxBackend_SANDBOX_BACKEND_WASM},
 		{name: "unknown", handler: added, wantErr: runtimev1.ErrUnknownHandler},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			box, err := translate(newPod(tc.handler))
+			pod := newPod(tc.handler)
+			if tc.emptyName {
+				pod.Spec.RuntimeClassName = new(string)
+			}
+			box, err := translate(pod)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("toPodBox error = %v, want %v", err, tc.wantErr)
 			}
@@ -89,19 +95,65 @@ func TestHandlerSeamEmpty(t *testing.T) {
 			if got := box.GetSandboxProfile().GetBackend(); got != tc.wantBackend {
 				t.Errorf("backend = %v, want %v", got, tc.wantBackend)
 			}
-			vols, err := hostPathVolumes(tc.handler)
+			withHostPath := addHostPath(newPod(tc.handler))
+			if tc.emptyName {
+				withHostPath.Spec.RuntimeClassName = new(string)
+			}
+			vols, err := toVolumes(withHostPath, "")
 			if native := err == nil && len(vols) == 1 && vols[0].GetHostPath() != nil; native != tc.wantNative {
 				t.Errorf("hostPath carried = %v (err %v), want %v", native, err, tc.wantNative)
 			}
 		})
 	}
 
+	// The volumes are translated before the class is resolved, so an unknown
+	// class with a volume only a native pod gets is refused for the volume.
+	t.Run("refusal order", func(t *testing.T) {
+		_, err := translate(addHostPath(newPod(added)))
+		var refused *volumeRefusal
+		if !errors.As(err, &refused) {
+			t.Fatalf("toPodBox error = %v, want the volume refusal", err)
+		}
+		if errors.Is(err, runtimev1.ErrUnknownHandler) {
+			t.Errorf("toPodBox error = %v, want the volume refusal before the class one", err)
+		}
+	})
+
 	t.Cleanup(func() { clear(handlerSeams) })
+	noop := func(*corev1.Pod, *runtimev1.PodBox) error { return nil }
+	reserved := []runtimev1.HandlerName{"", runtimev1.HandlerVM, runtimev1.HandlerWasm, runtimeClassContainerVM}
+
+	t.Run("registration", func(t *testing.T) {
+		clear(handlerSeams)
+		for _, handler := range reserved {
+			if err := registerHandlerSeam(handler, noop); err == nil {
+				t.Errorf("registerHandlerSeam(%q) = nil, want a refusal", handler)
+			}
+		}
+		for handler := range runtimev1.DefaultHandlerConfig().Handlers {
+			if err := registerHandlerSeam(handler, noop); err == nil {
+				t.Errorf("registerHandlerSeam(%q) = nil, want a refusal", handler)
+			}
+		}
+		if err := registerHandlerSeam(added, nil); err == nil {
+			t.Error("a nil seam was registered")
+		}
+		if len(handlerSeams) != 0 {
+			t.Fatalf("refused registrations left %d entries", len(handlerSeams))
+		}
+		if err := registerHandlerSeam(added, noop); err != nil {
+			t.Fatalf("registerHandlerSeam: %v", err)
+		}
+		if err := registerHandlerSeam(added, noop); err == nil {
+			t.Error("a second registration replaced the first")
+		}
+	})
 
 	t.Run("registered", func(t *testing.T) {
+		clear(handlerSeams)
 		pod := newPod(added)
 		calls := 0
-		handlerSeams[added] = func(got *corev1.Pod, box *runtimev1.PodBox) error {
+		err := registerHandlerSeam(added, func(got *corev1.Pod, box *runtimev1.PodBox) error {
 			calls++
 			if got != pod {
 				t.Error("seam got another pod")
@@ -110,6 +162,9 @@ func TestHandlerSeamEmpty(t *testing.T) {
 				t.Error("seam got an unfinished box")
 			}
 			return nil
+		})
+		if err != nil {
+			t.Fatalf("registerHandlerSeam: %v", err)
 		}
 		box, err := translate(pod)
 		if err != nil {
@@ -125,7 +180,7 @@ func TestHandlerSeamEmpty(t *testing.T) {
 		if !proto.Equal(box, plain) {
 			t.Errorf("box = %v, want the classless box %v", box, plain)
 		}
-		vols, err := hostPathVolumes(added)
+		vols, err := toVolumes(addHostPath(newPod(added)), "")
 		if err != nil || len(vols) != 1 || vols[0].GetHostPath() == nil {
 			t.Errorf("volumes = %v (err %v), want the native hostPath", vols, err)
 		}
@@ -133,7 +188,10 @@ func TestHandlerSeamEmpty(t *testing.T) {
 
 	t.Run("refusal", func(t *testing.T) {
 		refusal := errors.New("refused by the seam")
-		handlerSeams[added] = func(*corev1.Pod, *runtimev1.PodBox) error { return refusal }
+		clear(handlerSeams)
+		if err := registerHandlerSeam(added, func(*corev1.Pod, *runtimev1.PodBox) error { return refusal }); err != nil {
+			t.Fatalf("registerHandlerSeam: %v", err)
+		}
 		box, err := translate(newPod(added))
 		if !errors.Is(err, refusal) {
 			t.Fatalf("toPodBox error = %v, want the seam's", err)
@@ -143,19 +201,49 @@ func TestHandlerSeamEmpty(t *testing.T) {
 		}
 	})
 
-	t.Run("built-in names are not replaceable", func(t *testing.T) {
-		for _, handler := range []runtimev1.HandlerName{"", runtimev1.HandlerVM, runtimev1.HandlerWasm} {
+	t.Run("backend change", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			seam handlerSeam
+		}{
+			{name: "another backend", seam: func(_ *corev1.Pod, box *runtimev1.PodBox) error {
+				box.SandboxProfile.Backend = runtimev1.SandboxBackend_SANDBOX_BACKEND_VM
+				return nil
+			}},
+			{name: "no profile", seam: func(_ *corev1.Pod, box *runtimev1.PodBox) error {
+				box.SandboxProfile = nil
+				return nil
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				clear(handlerSeams)
+				if err := registerHandlerSeam(added, tc.seam); err != nil {
+					t.Fatalf("registerHandlerSeam: %v", err)
+				}
+				box, err := translate(newPod(added))
+				if !errors.Is(err, errSeamChangedBackend) {
+					t.Fatalf("toPodBox error = %v, want errSeamChangedBackend", err)
+				}
+				if box != nil {
+					t.Error("a refused pod must have no box")
+				}
+			})
+		}
+	})
+
+	// The lookup ignores a reserved name even when the map is written directly.
+	t.Run("reserved names are not replaceable", func(t *testing.T) {
+		clear(handlerSeams)
+		for _, handler := range reserved {
 			handlerSeams[handler] = func(*corev1.Pod, *runtimev1.PodBox) error {
 				t.Errorf("seam registered under %q was called", handler)
 				return nil
 			}
-			want, err := runtimev1.DefaultHandlerConfig().Backend(handler)
-			if err != nil {
-				t.Fatalf("built-in %q: %v", handler, err)
-			}
+			// container-vm is not in the table, so it stays refused as unknown.
+			want, wantErr := runtimev1.DefaultHandlerConfig().Backend(handler)
 			box, err := translate(newPod(string(handler)))
-			if err != nil {
-				t.Fatalf("toPodBox %q: %v", handler, err)
+			if (err == nil) != (wantErr == nil) || (wantErr != nil && !errors.Is(err, runtimev1.ErrUnknownHandler)) {
+				t.Fatalf("toPodBox %q error = %v, want %v", handler, err, wantErr)
 			}
 			if got := box.GetSandboxProfile().GetBackend(); got != want {
 				t.Errorf("%q backend = %v, want %v", handler, got, want)

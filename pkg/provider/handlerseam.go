@@ -17,26 +17,68 @@ limitations under the License.
 package provider
 
 import (
+	"errors"
+	"fmt"
+
 	corev1 "k8s.io/api/core/v1"
 
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
 // handlerSeam adjusts the translated request of a pod whose RuntimeClass names
-// the handler it is registered under. toPodBox calls it once, after the rest of
-// the translation; an error refuses the pod.
+// the handler it is registered under. toPodBox calls it once per translation,
+// after the rest of the translation; an error refuses the pod.
 //
 // A registered handler runs on the host-process backend: it resolves as a pod
-// with no RuntimeClass does, for the request and for its volumes. A seam must
-// not change box.SandboxProfile.Backend, because podSandboxBackend answers for
-// the pod elsewhere in the provider without calling the seam.
+// with no RuntimeClass does, for the request and for its volumes.
+//
+// A seam may set the fields of box.SandboxProfile that narrow what the pod may
+// do, such as clearing AllowNetwork, AllowGpu or AllowInternetEgress. It must
+// not set Backend, DataVolumePath or anything else that widens the profile, must
+// not remove the profile, and leaves the rest of the box and the pod as they
+// are. toPodBox refuses a pod whose seam removed the profile or changed its
+// Backend, because podSandboxBackend answers for the pod elsewhere in the
+// provider without calling the seam. The other rules are not checked.
+//
+// The text of a seam's error is shown to the pod owner, so it must carry no host
+// path, no uid and no content of a file on the node.
 type handlerSeam func(pod *corev1.Pod, box *runtimev1.PodBox) error
 
+// errSeamChangedBackend refuses a pod whose seam broke the backend rule.
+var errSeamChangedBackend = errors.New("the handler changed the sandbox backend")
+
 // handlerSeams holds the RuntimeClass handlers added beside the built-in table
-// (runtimev1.DefaultHandlerConfig). None is registered. It is written only from
-// an init function and is read without a lock. An entry under a built-in name is
-// never consulted.
+// (runtimev1.DefaultHandlerConfig). None is registered. It is written only
+// through registerHandlerSeam and is read without a lock.
 var handlerSeams = map[runtimev1.HandlerName]handlerSeam{}
+
+// reservedHandler reports whether handler already has a meaning in k3sm, so no
+// seam may take it: the empty name, every name the built-in table knows, and
+// container-vm, a guest class the table does not map.
+func reservedHandler(handler runtimev1.HandlerName) bool {
+	if handler == runtimeClassContainerVM {
+		return true
+	}
+	_, err := runtimev1.DefaultHandlerConfig().Backend(handler)
+	return err == nil
+}
+
+// registerHandlerSeam registers seam under handler. It is called only from an
+// init function. It refuses a reserved name, a nil seam and a second
+// registration, and a refused handler stays unknown.
+func registerHandlerSeam(handler runtimev1.HandlerName, seam handlerSeam) error {
+	if reservedHandler(handler) {
+		return fmt.Errorf("register handler %q: the name is reserved", handler)
+	}
+	if seam == nil {
+		return fmt.Errorf("register handler %q: nil seam", handler)
+	}
+	if _, ok := handlerSeams[handler]; ok {
+		return fmt.Errorf("register handler %q: already registered", handler)
+	}
+	handlerSeams[handler] = seam
+	return nil
+}
 
 // podHandler returns the pod's RuntimeClass handler name, "" when it names none.
 func podHandler(pod *corev1.Pod) runtimev1.HandlerName {
@@ -46,10 +88,10 @@ func podHandler(pod *corev1.Pod) runtimev1.HandlerName {
 	return runtimev1.HandlerName(*pod.Spec.RuntimeClassName)
 }
 
-// registeredSeam returns the seam registered for handler. The empty name and
-// every built-in handler have none, whatever the registry holds.
+// registeredSeam returns the seam registered for handler. A reserved name has
+// none, whatever the registry holds.
 func registeredSeam(handler runtimev1.HandlerName) (handlerSeam, bool) {
-	if _, err := runtimev1.DefaultHandlerConfig().Backend(handler); err == nil {
+	if reservedHandler(handler) {
 		return nil, false
 	}
 	seam, ok := handlerSeams[handler]

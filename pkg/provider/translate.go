@@ -303,6 +303,9 @@ func toPodBox(pod *corev1.Pod, podIP, nodeIP, rootfsRoot, dyldShim, clusterRegis
 		if err := seam(pod, box); err != nil {
 			return nil, fmt.Errorf("runtimeClassName %q: %w", handler, err)
 		}
+		if box.SandboxProfile == nil || box.SandboxProfile.Backend != backend {
+			return nil, fmt.Errorf("runtimeClassName %q: %w", handler, errSeamChangedBackend)
+		}
 	}
 	return box, nil
 }
