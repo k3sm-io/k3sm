@@ -248,8 +248,8 @@ func TestCandidateIndexSchemaGolden(t *testing.T) {
 		}
 		// Candidates start at rc.1: rc.0 has no order, so no document may name it.
 		got, err := ParseCandidateIndex([]byte(asCandidate("rc.0")(t, string(golden))), "v0.3.0-rc.0")
-		if !errors.Is(err, ErrReleaseIndex) || got != (ReleaseIndex{}) {
-			t.Errorf("rc.0: got %+v, %v, want a refusal", got, err)
+		if !errors.Is(err, ErrReleaseIndex) || !strings.Contains(err.Error(), "cannot be ordered") || got != (ReleaseIndex{}) {
+			t.Errorf("rc.0: got %+v, %v, want a refusal that says the tags cannot be ordered", got, err)
 		}
 	})
 
