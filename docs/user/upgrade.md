@@ -63,7 +63,13 @@ creates the `Update` named `current` that the server's update controller rolls.
 - `--drain` evicts each node's pods before that node is updated, through the eviction API, so
   PodDisruptionBudgets hold. The server is never drained, and a one-node cluster cannot drain.
 - `--allow-downgrade` permits a release older than a node runs; without it such an update is
-  refused before any node is touched.
+  refused before any node is touched. A node whose running build cannot be ordered against the target
+  needs the flag too, even when the target is newer. That is a development build, or a build from a
+  modified source tree. If a roll has already failed on such a node, run `k3sm update abort` first, then
+  apply again with the flag. The flag applies to every node in the roll, so a node on a newer release
+  moves down as well: read the versions in the plan before you confirm. The target must be a release
+  (`vX.Y.Z`) or a release candidate (`vX.Y.Z-rc.N`, N from 1). A node refuses any other version, and no
+  flag overrides that.
 - `--signature if-signed` (the default) holds the release to the installed build's signer: a
   Developer ID build accepts only the same team's signature, an ad-hoc build accepts an ad-hoc
   or a team-signed release. `required` refuses any release without a Developer ID signature. The release's
@@ -165,7 +171,8 @@ every node on `vX.Y.Z-rc.2`, `ahead`. When `vX.Y.Z` publishes the row reads `beh
 from a candidate to its final is an ordinary forward update on either channel.
 
 A cluster only moves down when you say so. Nothing offers a lower release, and `k3sm update apply` refuses a
-target older than a node runs unless you pass `--allow-downgrade`. That also holds after a candidate is
+target older than a node runs unless you pass `--allow-downgrade`. A node on a development or modified build
+has no order against a release, so it also refuses the update without that flag. The rule also holds after a candidate is
 withdrawn: a node on `rc.2` does not fall back to `rc.1` by itself. A cluster partly moved, say one node on a
 candidate and one on the older stable, reads `behind` with the detail `newer than the latest release`, and
 the roll is refused for the newer node until downgrade is allowed.
@@ -355,8 +362,9 @@ node:
 
 1. Checks the payload's signature against the cluster CA it pins, and refuses an unsigned payload,
    one signed by any other CA, or one naming another release than the Node asks for, before it
-   downloads anything. It also refuses a release older than the one it runs unless the update
-   allows a downgrade.
+   downloads anything. It refuses a version that is not a release or release candidate tag, with no
+   override. It also refuses a release older than the build it runs, or one that cannot be ordered
+   against that build, unless the update allows a downgrade.
 2. Writes the phase `Downloading` and fetches the release archive over HTTPS from `github.com`
    (following redirects only to `objects.githubusercontent.com` and
    `release-assets.githubusercontent.com`, each one checked), at most 512 MiB and within 10

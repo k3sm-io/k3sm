@@ -38,8 +38,9 @@ var ErrRefused = errors.New("update refused")
 // Payload is the JSON value of the k3sm.io/update-payload Node annotation the
 // update controller writes and signs (EncodePayload, SignPayload).
 type Payload struct {
-	// Version is the release tag the payload installs; it must equal the
-	// Node's k3sm.io/update-version.
+	// Version is the release tag the payload installs: a release or a cut
+	// release candidate (version.CanonicalTag). It must equal the Node's
+	// k3sm.io/update-version.
 	Version string `json:"version"`
 	// URL is the darwin/arm64 release archive.
 	URL string `json:"url"`
@@ -48,12 +49,16 @@ type Payload struct {
 	// Signature is the code-signature policy: if-signed (also when empty) or
 	// required.
 	Signature updatesv1alpha1.UpdateSignaturePolicy `json:"signature"`
-	// AllowDowngrade permits a tag below the running build.
+	// AllowDowngrade permits a tag below the running build, or over a running
+	// build that has no order against a release. It says nothing about Version,
+	// which is a release or a cut candidate either way.
 	AllowDowngrade bool `json:"allowDowngrade,omitempty"`
 }
 
 // ParsePayload decodes and checks the payload annotation: a known signature
-// policy and a lowercase hex sha256. The archive URL is the HostPin's to judge.
+// policy, a canonical release tag and a lowercase hex sha256. No field of the
+// payload makes another version acceptable. The archive URL is the HostPin's to
+// judge.
 func ParsePayload(raw string) (Payload, error) {
 	var p Payload
 	dec := json.NewDecoder(strings.NewReader(raw))
@@ -69,8 +74,8 @@ func ParsePayload(raw string) (Payload, error) {
 	default:
 		return Payload{}, fmt.Errorf("%w: unknown signature policy %q", ErrRefused, p.Signature)
 	}
-	if !version.ValidTag(p.Version) {
-		return Payload{}, fmt.Errorf("%w: the payload names no valid release tag", ErrRefused)
+	if !version.CanonicalTag(p.Version) {
+		return Payload{}, fmt.Errorf("%w: the payload version %.64q is not a release or release candidate tag", ErrRefused, p.Version)
 	}
 	if !isSHA256Hex(p.SHA256) {
 		return Payload{}, fmt.Errorf("%w: the payload sha256 is not a lowercase hex sha256", ErrRefused)
