@@ -32,6 +32,7 @@ func init() {
 		"k3sm-namespace-service-bounds",
 		"k3sm-namespace-signature-stamp-check",
 		"k3sm-namespace-signature-stamp-required",
+		"k3sm-namespace-token-bounds",
 	}
 	wantExtraClusterPolicyCount += 2
 	wantExtraMutatingPolicyNames = append(wantExtraMutatingPolicyNames, "k3sm-namespace-signature-stamp")

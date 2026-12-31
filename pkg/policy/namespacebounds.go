@@ -53,6 +53,12 @@ const (
 	namespaceChartBoundsBindingName   = "k3sm-namespace-chart-bounds-binding"
 	namespaceSecretBoundsPolicyName   = "k3sm-namespace-secret-bounds"
 	namespaceSecretBoundsBindingName  = "k3sm-namespace-secret-bounds-binding"
+	namespaceTokenBoundsPolicyName    = "k3sm-namespace-token-bounds"
+	namespaceTokenBoundsBindingName   = "k3sm-namespace-token-bounds-binding"
+
+	// maxBoundedTokenSeconds is the longest lifetime a request for a ServiceAccount's
+	// token may name in a bounded namespace: one day.
+	maxBoundedTokenSeconds = 24 * 60 * 60
 
 	// namespacePodBoundsRequestCondition names the pod policy's match condition.
 	namespacePodBoundsRequestCondition = "create-debug-or-image-or-annotation-edit"
@@ -74,8 +80,9 @@ const (
 // namespaceBound is one rule of a namespace bounds policy.
 type namespaceBound struct {
 	// id is stable: "P1" to "P10" for a Pod, "S1" to "S3" for a Service, "I1" for an
-	// Ingress, "H1" for a Helm chart object, "K1" and "K2" for a Secret. There is no P6:
-	// EnsureNoForeignUserAdmission already refuses a foreign user in every namespace.
+	// Ingress, "H1" for a Helm chart object, "K1" and "K2" for a Secret, "K3" for a
+	// token request. There is no P6: EnsureNoForeignUserAdmission already refuses a foreign
+	// user in every namespace.
 	id string
 	// validation is the rule as provisioned.
 	validation admissionregistrationv1.Validation
@@ -288,12 +295,25 @@ func namespaceSecretBounds() []namespaceBound {
 	}
 }
 
-// ProvisionNamespaceBounds idempotently provisions the five ValidatingAdmissionPolicies
+// namespaceTokenBounds returns the rule on a request for a ServiceAccount's token. The
+// apiserver sets no maximum lifetime of its own, since one would clamp every projected
+// token in the cluster. A request that names no lifetime is admitted: the apiserver gives
+// it one hour, and does so before admission, but the field is null in an object that skipped
+// that default.
+func namespaceTokenBounds() []namespaceBound {
+	return []namespaceBound{
+		newNamespaceBound("K3", fmt.Sprintf("!has(object.spec.expirationSeconds) || object.spec.expirationSeconds == null || object.spec.expirationSeconds <= %d", maxBoundedTokenSeconds),
+			fmt.Sprintf("this namespace has pod bounds: a ServiceAccount token may be requested for at most %d seconds", maxBoundedTokenSeconds), ""),
+	}
+}
+
+// ProvisionNamespaceBounds idempotently provisions the six ValidatingAdmissionPolicies
 // that bound a namespace labelled k3sm.io/pod-bounds, each with its binding. In such a
 // namespace a Pod that asks for a listed grant of the host is refused, and so is a
-// Service that publishes outside the cluster, an Ingress, a Helm chart and a
-// ServiceAccount token Secret. No user, group or ServiceAccount is exempt. Safe to call
-// on every server start (create-or-update; an unchanged spec is not rewritten).
+// Service that publishes outside the cluster, an Ingress, a Helm chart, a ServiceAccount
+// token Secret and a request for a ServiceAccount token of more than a day. No user, group
+// or ServiceAccount is exempt. Safe to call on every server start (create-or-update; an
+// unchanged spec is not rewritten).
 //
 // The policies do not depend on each other, so a failure of one does not keep the
 // others from being provisioned; the returned error carries them all.
@@ -307,7 +327,14 @@ func namespaceSecretBounds() []namespaceBound {
 //   - what a Pod can reach on the network is unchanged;
 //   - a token Secret created before then can still be mounted as a plain volume, and so
 //     can a Secret of another type that somebody copied an API token into;
-//   - whoever may request a ServiceAccount's token from the API still gets one;
+//   - whoever may request a ServiceAccount's token from the API still gets one, for at
+//     most a day, and can ask again. A token issued before then keeps its lifetime. The
+//     apiserver itself extends one kind of token past the bound: one bound to a Pod, for
+//     its own audience, that was requested for exactly 3607 seconds lasts up to a year, or
+//     until that Pod is deleted;
+//   - whoever may impersonate a ServiceAccount of the namespace acts as it with no token;
+//   - a Pod created before then with a projected token of more than a day gets no new one,
+//     so its token expires;
 //   - a PersistentVolume made by a cluster admin can still point at a host path;
 //   - whoever may create a namespace can use one that is not marked.
 func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) error {
@@ -360,6 +387,16 @@ func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) erro
 				},
 				Variables: namespaceSecretBoundsVariables(),
 			}, namespaceSecretBounds()),
+		provisionNamespaceBoundsPolicy(ctx, cs, namespaceTokenBoundsPolicyName, namespaceTokenBoundsBindingName, podBoundsLabel,
+			admissionregistrationv1.ValidatingAdmissionPolicySpec{
+				MatchConstraints: &admissionregistrationv1.MatchResources{
+					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
+						// The object is a TokenRequest of authentication.k8s.io, but the
+						// resource it is sent to is in the core group.
+						namespaceBoundsMatch("serviceaccounts/token", create),
+					},
+				},
+			}, namespaceTokenBounds()),
 	)
 	if err != nil {
 		return fmt.Errorf("namespace bounds are not enforced: %w", err)
