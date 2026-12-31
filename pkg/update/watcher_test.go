@@ -169,6 +169,17 @@ func (r *rollRig) backoff(ctx context.Context, d time.Duration) error {
 
 func newRollRig(t *testing.T, running string, sum string) *rollRig {
 	t.Helper()
+	if sum == "" {
+		s := sha256.Sum256([]byte("the archive"))
+		sum = hex.EncodeToString(s[:])
+	}
+	return newRollRigFor(t, version.Info{Version: running, KubeVersion: "v1.37.1"},
+		Payload{Version: rollTestTag, URL: rollTestURL, SHA256: sum, Signature: updatesv1alpha1.UpdateSignatureIfSigned})
+}
+
+// newRollRigFor is a rig whose node runs running and is handed p, signed.
+func newRollRigFor(t *testing.T, running version.Info, p Payload) *rollRig {
+	t.Helper()
 	ca, err := certs.NewCA("k3sm-cluster-ca")
 	if err != nil {
 		t.Fatal(err)
@@ -177,11 +188,7 @@ func newRollRig(t *testing.T, running string, sum string) *rollRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum == "" {
-		s := sha256.Sum256([]byte("the archive"))
-		sum = hex.EncodeToString(s[:])
-	}
-	raw, err := EncodePayload(Payload{Version: rollTestTag, URL: rollTestURL, SHA256: sum, Signature: updatesv1alpha1.UpdateSignatureIfSigned})
+	raw, err := EncodePayload(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +197,7 @@ func newRollRig(t *testing.T, running string, sum string) *rollRig {
 		t.Fatal(err)
 	}
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: rollTestNode, Annotations: map[string]string{
-		updatesv1alpha1.AnnotationUpdateVersion: rollTestTag,
+		updatesv1alpha1.AnnotationUpdateVersion: p.Version,
 		AnnotationUpdatePayload:                 string(raw),
 		AnnotationUpdatePayloadSig:              sig,
 		AnnotationUpdateSigner:                  string(signer.CertPEM),
@@ -205,7 +212,7 @@ func newRollRig(t *testing.T, running string, sum string) *rollRig {
 	w, err := New(Config{
 		Node:      rollTestNode,
 		Client:    r.cs,
-		Running:   version.Info{Version: running, KubeVersion: "v1.37.1"},
+		Running:   running,
 		Root:      root,
 		Fetcher:   r,
 		Netd:      r,
@@ -506,4 +513,112 @@ func TestRunLooksAgainAfterABudgetIsUsed(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// TestWatcherBuildTiers pins what a node does with a signed payload for each
+// relation between the release it names and the build that runs. Every case runs
+// with and without allowDowngrade, which speaks about the running build only:
+// it lets a release replace a newer build or one that cannot be ordered, and
+// never lets in a version that is not a release or a cut candidate.
+func TestWatcherBuildTiers(t *testing.T) {
+	t.Parallel()
+	const (
+		installs     = "" // the payload reaches the root helper
+		done         = "Done"
+		older        = "is older than the running"
+		unordered    = "cannot be ordered against the running build"
+		nonCanonical = "is not a release or release candidate tag"
+	)
+	archive := sha256.Sum256([]byte("the archive"))
+	for _, tc := range []struct {
+		name    string
+		target  string
+		running string
+		// dirty is a modified tree recorded beside the running version.
+		dirty bool
+		// refuse and allow are the outcomes without and with allowDowngrade:
+		// installs, done, or the refusal's text.
+		refuse, allow string
+	}{
+		{name: "newer release", target: "v0.2.0", running: "0.1.0", refuse: installs, allow: installs},
+		{name: "release over its candidate", target: "v0.2.0", running: "v0.2.0-rc.3", refuse: installs, allow: installs},
+		{name: "newer candidate", target: "v0.2.0-rc.10", running: "0.2.0-rc.9", refuse: installs, allow: installs},
+		{name: "candidate over an older release", target: "v0.2.0-rc.1", running: "0.1.9", refuse: installs, allow: installs},
+
+		{name: "equal release", target: "v0.2.0", running: "0.2.0", refuse: done, allow: done},
+		{name: "equal candidate", target: "v0.2.0-rc.1", running: "v0.2.0-rc.1", refuse: done, allow: done},
+
+		// A node already on the requested build installs nothing, whatever the
+		// version is.
+		{name: "equal full build", target: "v0.2.0-full.57", running: "0.2.0-full.57", refuse: done, allow: done},
+
+		{name: "older release", target: "v0.2.0", running: "0.3.0", refuse: older, allow: installs},
+		{name: "older than a candidate", target: "v0.2.0", running: "0.2.1-rc.1", refuse: older, allow: installs},
+		{name: "candidate under its release", target: "v0.2.0-rc.1", running: "0.2.0", refuse: older, allow: installs},
+		{name: "older candidate", target: "v0.2.0-rc.9", running: "0.2.0-rc.10", refuse: older, allow: installs},
+
+		{name: "over a roll build", target: "v0.2.0", running: "0.1.0-rc.0.57+2eda966a1b2c", refuse: unordered, allow: installs},
+		{name: "over a full build", target: "v0.2.0", running: "0.1.0-full.57+2eda966a1b2c", refuse: unordered, allow: installs},
+		{name: "over a test build", target: "v0.2.0", running: "0.1.0-test.57", refuse: unordered, allow: installs},
+		{name: "candidate over a roll build", target: "v0.2.0-rc.1", running: "0.2.0-rc.0.57", refuse: unordered, allow: installs},
+		{name: "over a dirty test build", target: "v0.2.0", running: "0.1.0-test.57+2eda966a1b2c.dirty", refuse: unordered, allow: installs},
+		{name: "over candidate zero", target: "v0.2.0", running: "0.1.0-rc.0", refuse: unordered, allow: installs},
+		{name: "over an old development build", target: "v0.2.0", running: "0.1.0-dev.2eda966a1b2c", refuse: unordered, allow: installs},
+		{name: "over a pseudo-version", target: "v0.2.0", running: "v0.1.1-0.20261015120000-0123456789ab", refuse: unordered, allow: installs},
+		{name: "over a release with a tail", target: "v0.2.0", running: "0.1.0+build.5", refuse: unordered, allow: installs},
+		{name: "over an unstamped build", target: "v0.2.0", running: "dev", refuse: unordered, allow: installs},
+		{name: "over a build with no version", target: "v0.2.0", running: "", refuse: unordered, allow: installs},
+		{name: "over a snapshot build", target: "v0.2.0", running: "0.1.0-snapshot-2eda966", refuse: unordered, allow: installs},
+		{name: "over a number past the limit", target: "v0.2.0", running: "1000000000.0.0", refuse: unordered, allow: installs},
+		{name: "over a version past the length limit", target: "v0.2.0", running: "0.1.0-" + strings.Repeat("a", 200), refuse: unordered, allow: installs},
+		{name: "over a version that names a modified tree", target: "v0.2.0", running: "0.2.0+dirty", refuse: unordered, allow: installs},
+		{name: "over an older release from a modified tree", target: "v0.2.0", running: "0.1.0", dirty: true, refuse: unordered, allow: installs},
+		{name: "over the same release from a modified tree", target: "v0.2.0", running: "0.2.0", dirty: true, refuse: unordered, allow: installs},
+
+		{name: "roll target", target: "v0.2.0-rc.0.57", running: "0.1.0", refuse: nonCanonical, allow: nonCanonical},
+		{name: "full target", target: "v0.2.0-full.57", running: "0.1.0", refuse: nonCanonical, allow: nonCanonical},
+		{name: "test target", target: "v0.2.0-test.57", running: "0.1.0", refuse: nonCanonical, allow: nonCanonical},
+		{name: "newer roll target over a roll build", target: "v0.2.0-rc.0.58", running: "0.2.0-rc.0.57", refuse: nonCanonical, allow: nonCanonical},
+		{name: "newer full target over a full build", target: "v0.2.0-full.58", running: "0.2.0-full.57", refuse: nonCanonical, allow: nonCanonical},
+		{name: "newer test target over a test build", target: "v0.2.0-test.58", running: "0.2.0-test.57", refuse: nonCanonical, allow: nonCanonical},
+		{name: "candidate zero target", target: "v0.2.0-rc.0", running: "0.1.0", refuse: nonCanonical, allow: nonCanonical},
+		{name: "pseudo-version target", target: "v0.2.1-0.20261015120000-0123456789ab", running: "0.1.0", refuse: nonCanonical, allow: nonCanonical},
+		{name: "old development target", target: "v0.2.0-dev.2eda966a1b2c", running: "0.1.0", refuse: nonCanonical, allow: nonCanonical},
+		{name: "unknown target over an unknown build", target: "v0.2.0-beta.1", running: "dev", refuse: nonCanonical, allow: nonCanonical},
+	} {
+		for _, allow := range []bool{false, true} {
+			name, want := tc.name, tc.refuse
+			if allow {
+				name, want = tc.name+" with allowDowngrade", tc.allow
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				r := newRollRigFor(t, version.Info{Version: tc.running, Dirty: tc.dirty, KubeVersion: "v1.37.1"}, Payload{
+					Version: tc.target, URL: rollTestURL, SHA256: hex.EncodeToString(archive[:]),
+					Signature: updatesv1alpha1.UpdateSignatureIfSigned, AllowDowngrade: allow,
+				})
+				if err := r.w.Sync(context.Background()); err != nil {
+					t.Fatalf("Sync = %v", err)
+				}
+				phase, msg := ParsePhase(r.storedNode().Annotations[updatesv1alpha1.AnnotationUpdatePhase])
+				wantPhase, wantCalls := updatesv1alpha1.UpdateNodePhaseFailed, 0
+				switch want {
+				case installs:
+					wantPhase, wantCalls = updatesv1alpha1.UpdateNodePhaseRestarting, 1
+				case done:
+					wantPhase = updatesv1alpha1.UpdateNodePhaseDone
+				default:
+					if !strings.Contains(msg, want) || !strings.HasSuffix(msg, failRecovery) {
+						t.Errorf("the message = %q, want it to say %q and name the recovery", msg, want)
+					}
+				}
+				if phase != wantPhase {
+					t.Errorf("the phase = %q (%s), want %q", phase, msg, wantPhase)
+				}
+				if r.fetches != wantCalls || r.netd != wantCalls {
+					t.Errorf("fetched %d times and ran the installer %d times, want %d each", r.fetches, r.netd, wantCalls)
+				}
+			})
+		}
+	}
 }

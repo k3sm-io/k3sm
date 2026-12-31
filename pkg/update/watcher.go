@@ -43,10 +43,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 
+	"k3sm.io/apis/buildversion"
 	updatesv1alpha1 "k3sm.io/apis/updates/v1alpha1"
 	"k3sm.io/darwin-net/pkg/netd/wire"
 
-	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/version"
 )
 
@@ -354,8 +354,8 @@ func (w *Watcher) attempt(ctx context.Context, tag string, ann map[string]string
 	if err := (HostPin{Base: w.cfg.ReleaseBase}).CheckRaw(p.URL); err != nil {
 		return w.fail(ctx, log, err, "")
 	}
-	if cmp, ok := install.CompareReleaseVersions(tag, w.cfg.Running.Version); ok && cmp < 0 && !p.AllowDowngrade {
-		return w.fail(ctx, log, fmt.Errorf("%w: %s is older than the running %s and the update does not allow a downgrade", ErrRefused, tag, w.cfg.Running.Version), "")
+	if err := checkNotDowngrade(p, w.cfg.Running); err != nil {
+		return w.fail(ctx, log, err, "")
 	}
 	dir, err := w.newAttemptDir()
 	if err != nil {
@@ -412,6 +412,48 @@ func (w *Watcher) attempt(ctx context.Context, tag string, ann map[string]string
 		return w.writePhase(ctx, next, "")
 	}
 	return nil
+}
+
+// checkNotDowngrade refuses a payload whose version is below the running build,
+// or has no order against it, unless the payload allows a downgrade: without
+// that a node installs only what is provably not older. Only releases and cut
+// candidates are ordered, so a running build of any other form, and any build
+// from a modified tree, needs the permission. p is a payload ParsePayload
+// accepted, so its version is a release or a candidate already.
+func checkNotDowngrade(p Payload, running version.Info) error {
+	if p.AllowDowngrade {
+		return nil
+	}
+	// A version that does not parse is of an unknown class, and the class is
+	// what decides, so the reason is not needed here.
+	target, _ := buildversion.Parse(p.Version)
+	current, _ := buildversion.Parse(running.Version)
+	// The version of a modified tree may be a plain release, with the
+	// modification recorded only beside it.
+	current.Dirty = current.Dirty || running.Dirty
+	relation := buildversion.NotComparable
+	if isReleaseOrCandidate(target) && isReleaseOrCandidate(current) {
+		relation = buildversion.Relate(target, current)
+	}
+	switch relation {
+	case buildversion.Same, buildversion.Newer:
+		return nil
+	case buildversion.Older:
+		return fmt.Errorf("%w: %s is older than the running %s and the update does not allow a downgrade", ErrRefused, p.Version, running.Version)
+	default:
+		return fmt.Errorf("%w: %s cannot be ordered against the running build %q and the update does not allow a downgrade", ErrRefused, p.Version, running.Version)
+	}
+}
+
+// isReleaseOrCandidate reports whether v is a release or a cut release
+// candidate, the only versions a managed update installs or orders.
+func isReleaseOrCandidate(v buildversion.Version) bool {
+	switch v.Class {
+	case buildversion.ClassRelease, buildversion.ClassCandidate:
+		return true
+	default:
+		return false
+	}
 }
 
 func (w *Watcher) now() time.Time {
