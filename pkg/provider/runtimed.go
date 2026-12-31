@@ -244,6 +244,9 @@ type runtimedRuntime struct {
 	clk            clock.Clock
 	dial           dialFunc
 	probeTransport http.RoundTripper
+	// probeTargets checks the target of a probe or an httpGet hook before it is
+	// dialed.
+	probeTargets probeTargetGuard
 
 	// client force-deletes a pod from the apiserver the instant its containers are
 	// torn down. Virtual Kubelet's PodController (v1.14.0) otherwise delays the
@@ -597,6 +600,12 @@ type podTrack struct {
 	// after it is released.
 	shimMu     sync.Mutex
 	shimWarned map[string]bool
+
+	// targetMu guards targetRefused, the containers a ProbeTargetRefused Event was
+	// already recorded for (recordTargetRefused). Never held with another lock; the
+	// Event is recorded after it is released.
+	targetMu      sync.Mutex
+	targetRefused map[string]bool
 
 	// refreshWarnMu guards refreshWarned, the set of volume × failure-class
 	// pairs already recorded as a ProjectedVolumeRefreshFailed Event for this
@@ -1177,6 +1186,7 @@ func newRuntimedWith(rt runtimev1.RuntimeServer, cfg RuntimedConfig, resolver mo
 		clk:            clock.RealClock{},
 		dial:           (&tcpseg.Dialer{}).DialContext,
 		probeTransport: newProbeTransport(),
+		probeTargets:   newProbeTargetGuard(cfg.NodeIP, deniedLocalPorts),
 		track:          map[string]*podTrack{},
 		probers:        map[string]*podProber{},
 		compensating:   map[string]bool{},

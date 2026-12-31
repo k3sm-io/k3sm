@@ -1023,6 +1023,17 @@ process that exits stays exited until a `Deployment`/`Job` controller replaces t
 
 **An image edit on a running Pod does not restart its container, as it does upstream.** The container stays on its image and `containerStatuses[].image` keeps naming it until the Pod is recreated: a `vm` Pod records a `Warning` `ImageEditNotApplied` Event, while a native Pod on the default runtime records no warning and can report `Pulling` and `Pulled` for the new image though nothing runs it. A `vm` Pod parked on an image failure takes the edit at its next retry.
 
+### A Probe or Hook Cannot Name a Node-Local `host`
+
+The node daemon runs `httpGet` and `tcpSocket` probes and `httpGet` lifecycle hooks itself, so a `host`
+in one is dialed from the node. A `host` that is, or resolves to, a loopback, unspecified or link-local
+address is refused, and so is a port the Pod sandbox denies on any of the node's own addresses. The
+probe or hook fails without connecting, and the Pod gets one `ProbeTargetRefused` Warning Event per
+container. This differs from upstream, where a `hostNetwork` Pod often sets `host: 127.0.0.1`: leave
+`host` out to reach the Pod's own address, or use an `exec` probe.
+A probe (gRPC included) or hook with no `host` is refused only on a denied port, and only when the Pod
+shares the node's address, as a `hostNetwork` Pod does and every Pod does under `--network none`.
+
 ### `activeDeadlineSeconds` Is Enforced on the Default Runtime, Not on `hostprocess`
 
 A Pod that runs past its `activeDeadlineSeconds` is marked `Failed` with reason `DeadlineExceeded`. The check runs every 10 s, so this can happen up to about 10 s after the deadline. The Pod's IP address stays reserved until you delete the Pod. Its containers get the Pod's `terminationGracePeriodSeconds` to stop, but never less than 2 s and, on a native Pod, never more than 30 s. A `vm` Pod is the exception: its guest counts the Pod's own grace period, so with one longer than 30 s its containers can run for up to about 60 s. Upstream Kubernetes has no such maximum. k3sm sets one because a native Pod's memory limit is not enforced while the stop runs, and the Pod cannot be evicted then. The maximum applies to this stop and to a Pod evicted while it was still being created ([Memory Pressure and Eviction](#memory-pressure-and-eviction)): a Pod you delete before its deadline still gets its full grace period. `preStop` hooks do not run.
