@@ -19,6 +19,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,7 @@ import (
 	"k3sm.io/k3sm/internal/hostacl"
 	"k3sm.io/k3sm/pkg/runtimeclass"
 	"k3sm.io/runtimed/pkg/hostshare"
+	"k3sm.io/runtimed/pkg/image"
 )
 
 func exposeVolume(name string, mut func(*corev1.CSIVolumeSource)) corev1.Volume {
@@ -146,9 +148,10 @@ func TestToPodBoxExpose(t *testing.T) {
 
 // TestCreatePodExpose pins the provider's half of the exposure decision: the
 // account is resolved on the node and the volume reaches the runtime, with a
-// Normal ExposureGranted Event naming the account, access and host path, only
-// when a root-made grant admits it; otherwise the pod is refused before the
-// RPC with one FailedExposure Event.
+// Normal ExposureGranted Event naming the account and access, only when a
+// root-made grant admits it; otherwise the pod is refused before the RPC with
+// one FailedExposure Event. The Event names the directory only under the
+// default data root and never the uid; the node's log has both.
 func TestCreatePodExpose(t *testing.T) {
 	t.Parallel()
 	grants := []hostshare.ExposeGrant{{UID: 501, User: "miko", Namespaces: []string{"apps"}, ReadWrite: false}}
@@ -176,10 +179,17 @@ func TestCreatePodExpose(t *testing.T) {
 	}
 	loadGrants := func(string) ([]hostshare.ExposeGrant, error) { return grants, nil }
 
-	t.Run("granted", func(t *testing.T) {
+	granted := func(t *testing.T, defaultRoot bool) {
 		t.Parallel()
 		rec := record.NewFakeRecorder(16)
 		f, r, root := newRT(rec, loadGrants)
+		if defaultRoot {
+			// The fake runtime makes no directory, so nothing is written there.
+			root = image.DefaultRoot
+			r.exposeRoot = root
+		}
+		logs := &lockedLog{}
+		r.log = slog.New(slog.NewTextHandler(logs, nil))
 		pod := exposePod("apps", "agentd-0", exposeVolume("sockets", nil), true)
 		if err := r.CreatePod(context.Background(), pod); err != nil {
 			t.Fatalf("CreatePod = %v, want the granted exposure to reach the runtime", err)
@@ -192,10 +202,56 @@ func TestCreatePodExpose(t *testing.T) {
 		}
 		events := strings.Join(pendingEvents(rec.Events), "|")
 		dir := filepath.Join(root, "expose", "apps", "agentd-0", "sockets")
-		for _, want := range []string{corev1.EventTypeNormal + " " + reasonExposureGranted, "miko", "read", dir} {
+		for _, want := range []string{corev1.EventTypeNormal + " " + reasonExposureGranted, "miko", "read"} {
 			if !strings.Contains(events, want) {
 				t.Errorf("events %q lack %q", events, want)
 			}
+		}
+		if strings.Contains(events, "uid") || strings.Contains(events, "501") {
+			t.Errorf("events %q name the account's uid", events)
+		}
+		if got := strings.Contains(events, root); got != defaultRoot {
+			t.Errorf("events %q name the data root %s: %v, want %v", events, root, got, defaultRoot)
+		}
+		where := "at a directory the node administrator granted"
+		if defaultRoot {
+			where = "at " + dir
+		}
+		if !strings.Contains(events, where) {
+			t.Errorf("events %q lack %q", events, where)
+		}
+		line := logs.line("exposure granted")
+		for _, want := range []string{"account=miko", "uid=501", dir} {
+			if !strings.Contains(line, want) {
+				t.Errorf("the node's log line %q lacks %q", line, want)
+			}
+		}
+	}
+	t.Run("granted/default_root", func(t *testing.T) { granted(t, true) })
+	t.Run("granted/other_root", func(t *testing.T) { granted(t, false) })
+	t.Run("a failed account lookup is logged, bounded", func(t *testing.T) {
+		t.Parallel()
+		rec := record.NewFakeRecorder(16)
+		_, r, _ := newRT(rec, loadGrants)
+		logs := &lockedLog{}
+		r.log = slog.New(slog.NewTextHandler(logs, nil))
+		r.lookupExposeUser = func(string) (uint32, error) {
+			return 0, errors.New("directory service down" + strings.Repeat("x", 4096))
+		}
+		err := r.CreatePod(context.Background(), exposePod("apps", "agentd-0", exposeVolume("sockets", nil), true))
+		if err == nil {
+			t.Fatal("CreatePod = nil, want the pod refused")
+		}
+		const cause = "directory service down"
+		if published := err.Error() + strings.Join(pendingEvents(rec.Events), "|"); strings.Contains(published, cause) {
+			t.Errorf("published %q, which names the lookup's failure", published)
+		}
+		line := logs.line(cause)
+		if line == "" {
+			t.Fatal("the lookup's error is not in the node's log")
+		}
+		if strings.Contains(line, strings.Repeat("x", maxLoggedLookupError+1)) {
+			t.Errorf("the logged error is not cut to %d bytes: %d-byte line", maxLoggedLookupError, len(line))
 		}
 	})
 	for _, tc := range []struct {
