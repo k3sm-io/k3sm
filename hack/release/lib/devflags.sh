@@ -130,10 +130,11 @@ release_dirs_problems() {
 release_env_problems() {
 	local name want got bad=0 allowed
 	allowed=" PATH HOME GOCACHE GOPATH GOMODCACHE TMPDIR K3SM_RELEASE_ENV_ROOT GOENV GOTOOLCHAIN PWD OLDPWD SHLVL _ __CF_USER_TEXT_ENCODING $* "
-	while IFS= read -r name; do
-		[ -n "$name" ] || continue
+	# Word splitting on purpose: a name holds no space, and a loop fed from /dev/fd
+	# would be skipped, and so pass, in a sandbox that refuses to open it.
+	for name in $(compgen -e); do
 		case "$allowed" in *" $name "*) ;; *) echo "    the environment carries $name"; bad=1 ;; esac
-	done < <(compgen -e)
+	done
 	[ -z "$(declare -Fx)" ] || { echo "    the environment carries an exported shell function"; bad=1; }
 	release_dirs_problems || bad=1
 	# With GOENV=off the go command reports no env file, an empty GOENV. The variable
@@ -250,7 +251,8 @@ devflag_fixture_go() {
 		cat <<-'EOT'
 			case "$1 ${2:-}" in
 			"version -m")
-				read -r _ main tags < <(LC_ALL=C grep -a '^FIXTURE-BUILD ' "$3") || exit 0
+				build="$(LC_ALL=C grep -a '^FIXTURE-BUILD ' "$3")" || exit 0
+				read -r _ main tags <<<"$build"
 				printf '%s: go1.0.0\n\tpath\t%s\n\tbuild\t-trimpath=true\n' "$3" "$main"
 				[ -z "$tags" ] || printf '\tbuild\t-tags=%s\n' "$tags"
 				;;
