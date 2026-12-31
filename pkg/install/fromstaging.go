@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"k3sm.io/k3sm/pkg/updater/layout"
@@ -173,6 +174,10 @@ type StagingOptions struct {
 	// it, and a release older than the installed one is refused unless
 	// AllowDowngrade. See checkStagedVersion.
 	StagedVersion string
+	// StagedBuildInfo reads the running binary's own build information, which
+	// tells a release from a build with a development flag that carries a
+	// release version (see classifyStagedBuild). Nil means debug.ReadBuildInfo.
+	StagedBuildInfo func() (*debug.BuildInfo, bool)
 	// AllowDowngrade is --allow-downgrade (with --from-staging only): install a
 	// release over a newer version, or over one that cannot be read or
 	// compared. It never admits a staged build that is not a release.

@@ -82,6 +82,9 @@ creates the `Update` named `current` that the server's update controller rolls.
 - `k3sm update apply --clear-pin` removes that pin and exits. It takes no other flag (except
   `--yes`) and must run as root.
 
+A node that reports no k3sm version stops a managed update: wait for k3sm to register it, or remove it,
+then apply again.
+
 While an update is in progress, `apply` refuses and names its phase. A finished update
 (`Succeeded`, `Failed` or `Cancelled`) is removed and replaced, so a retry is a new update.
 
