@@ -155,7 +155,7 @@ func ensureKeystoreFiles(dataRoot string, svcUID, svcGID, rootUID int) error {
 	if err := ensureKeystoreSockDir(dfd, rootUID); err != nil {
 		return err
 	}
-	g, err := openKeystoreLogs(dfd, rootUID)
+	g, err := openKeystoreLogs(dfd, dataRoot, rootUID)
 	if err != nil {
 		return err
 	}
@@ -342,16 +342,19 @@ var keystoreStderr io.Writer = os.Stderr
 var keystoreFstatSeam = unix.Fstat
 
 // keystoreLogs is install's hold on keystore-logs/ and keystore-staging/.
+// staging is keystore-staging/'s path, only for a refusal to name.
 type keystoreLogs struct {
 	dfd, lfd, sfd int
 	rootUID       int
+	staging       string
 }
 
 // openKeystoreLogs creates keystore-logs/ (root's 0755) or keeps the one
 // there, and opens and judges it: a directory of rootUID at 0755, with no
-// flag and no ACL. It opens keystore-staging/ and cleans it.
-func openKeystoreLogs(dfd, rootUID int) (*keystoreLogs, error) {
-	g := &keystoreLogs{dfd: dfd, lfd: -1, sfd: -1, rootUID: rootUID}
+// flag and no ACL. It opens keystore-staging/ and cleans it. dataRoot is the
+// path dfd was opened at.
+func openKeystoreLogs(dfd int, dataRoot string, rootUID int) (*keystoreLogs, error) {
+	g := &keystoreLogs{dfd: dfd, lfd: -1, sfd: -1, rootUID: rootUID, staging: filepath.Join(dataRoot, keystore.StagingDirName)}
 	var err error
 	if g.lfd, err = openRootDir(dfd, keystore.LogsDirName, keystoreLogsDirMode, rootUID, keystoreLogsDirMode); err != nil {
 		return nil, err
@@ -360,7 +363,7 @@ func openKeystoreLogs(dfd, rootUID int) (*keystoreLogs, error) {
 		g.close()
 		return nil, err
 	}
-	if err := keystore.CleanStagingDir(g.sfd, fileAttrSeam); err != nil {
+	if err := keystore.CleanStagingDir(g.sfd, g.staging, fileAttrSeam); err != nil {
 		g.close()
 		return nil, fmt.Errorf("clean %s: %w", keystore.StagingDirName, err)
 	}
@@ -450,14 +453,14 @@ func (g *keystoreLogs) ensureLog(name string, svcUID, svcGID int) error {
 		return fmt.Errorf("before creating %s: %w", name, err)
 	}
 	if err := g.buildLogDir(nd, name, svcUID, svcGID); err != nil {
-		_ = keystore.CleanStagingDir(g.sfd, fileAttrSeam) // the next install cleans what this leaves
+		_ = keystore.CleanStagingDir(g.sfd, g.staging, fileAttrSeam) // the next install cleans what this leaves
 		return err
 	}
 	if err := beforeLogStep("rename"); err != nil {
 		return fmt.Errorf("before placing %s: %w", dir, err)
 	}
 	if err := unix.RenameatxNp(g.sfd, nd, g.lfd, dir, unix.RENAME_EXCL); err != nil {
-		_ = keystore.CleanStagingDir(g.sfd, fileAttrSeam) // as above
+		_ = keystore.CleanStagingDir(g.sfd, g.staging, fileAttrSeam) // as above
 		return fmt.Errorf("place %s in %s: %w", dir, keystore.LogsDirName, err)
 	}
 	if err := beforeLogStep("fsync"); err != nil {

@@ -76,6 +76,21 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// useFixedArgsRecords gives both arguments records a fixed path outside every
+// tree the installer owns, for a test whose verdict turns on where the records
+// are. The scratch paths TestMain sets follow the temp directory, which in a
+// k3sm pod is itself under the default data root. Nothing is at the path: such a
+// test reaches the records only through fakeSystem.
+func useFixedArgsRecords(t *testing.T) {
+	t.Helper()
+	server, agent := dataroot.DefaultServerArgsRecordPath, dataroot.DefaultAgentArgsRecordPath
+	t.Cleanup(func() {
+		dataroot.DefaultServerArgsRecordPath, dataroot.DefaultAgentArgsRecordPath = server, agent
+	})
+	dataroot.DefaultServerArgsRecordPath = "/nonexistent/k3sm-install-test/io.k3sm.server-args.json"
+	dataroot.DefaultAgentArgsRecordPath = "/nonexistent/k3sm-install-test/io.k3sm.agent-args.json"
+}
+
 // fakeSystem records every privileged seam call in order so a test can assert
 // the install orchestration without any real privilege.
 type fakeSystem struct {

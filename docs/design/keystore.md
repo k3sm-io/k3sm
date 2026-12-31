@@ -1609,7 +1609,19 @@ before any `mv`, the restored floor goes to `.undo` first, the moved-aside floor
 in place as a restore stopped before its merge, and there `pre-restore.d/restored` is the only copy
 of the keystore being brought back, which the restore's way back deletes. So the undo first makes
 `pre-restore.d/undo`, an empty directory the merge ignores, and the restore's way back refuses
-while it is there (`TestRestoreWayBackRefusesAFinishedUndo`). `list` and `show` run with a warning on stderr and, until the merge, find no
+while it is there. An undo started from an older copy of the guide left no such mark, so the way
+back also refuses unless the live floor is missing or is, byte for byte, the one saved with the
+backup: an undo has put the moved-aside floor there, and an undo only follows a merge
+(`TestRestoreWayBackRefusesAFinishedUndo`). The two floors differ when they hold a live entry: a merge
+of equal floors would then add a fence, and a merge that changes anything refuses a moved-aside floor
+equal to the restored one (`checkMergeInput`). With no live entry in them a merge of equal floors
+changes nothing, is not refused, and moves the staged tree in as `already merged`, so an undo of that
+restore by the older guide passes this check; the guide says so. Each block of the recipe that moves or
+removes anything is one `( ... )` group, which a shell reads whole before it runs any of it. Pasted
+line by line into a shell started from another, such as `sudo -s`, a check's `exit 1` would end only
+the inner shell, and the outer one would run the lines after it; in the group it ends the group's
+subshell, and `$B` is still set there, which it would not be in a `sh -c`
+(`TestRecipeShellMatchesAnOperatorsPaste`). `list` and `show` run with a warning on stderr and, until the merge, find no
 entry, since the restored tree is staged (below). A successful merge renames its input to
 `keystore-floor.json.merged-<unix>` beside it, through the data root descriptor the lock
 judged (never over an existing file, and only if the name is still the file it read), which
@@ -2087,9 +2099,12 @@ multi-byte character as a class of its bytes, and differs on top-level alternati
 `keystorePrefixPattern`). So a `\x`, `\u` or `\p` escape, a `(?` group, a non-ASCII byte inside
 `[...]`, a top-level `|`, a trailing `$`, an alternation of whole spellings, or a group missing
 a fold or carrying a spelling beyond it is refused as `OffPodProfile`, however Go would read it:
-a profile without the shape fails the check (`TestProfileDeniesSocket`). The check is lexical and narrower than Seatbelt: it reads
-top-level `(allow ...)` and `(deny ...)` forms only, so a rule nested in any other form is not
-seen; only an exact `(subpath "P")` filter, bare or under `(remote unix-socket ...)`, covers the
+a profile without the shape fails the check (`TestProfileDeniesSocket`). The check is lexical and narrower than Seatbelt, and
+refuses a profile holding a form it does not read (`TestProfileCheckRefusesUnreadShapes`): each
+top-level form must be `(version N)`, `(import "system.sb")`, which counts as an allow of
+everything when it comes after a deny, or an `(allow ...)` or `(deny ...)` of plain operation names
+and then filters, with no rule, import or definition inside a filter; and a symbol holding `#`, `|`
+or a quote mark, a `#| |#` comment among them, is refused. Only an exact `(subpath "P")` filter, bare or under `(remote unix-socket ...)`, covers the
 socket's directory, so a `literal`, `prefix` or `regex` filter, or one under `require-any` or
 `require-all`, does not; paths are compared as text in the spellings above, with no symlink
 resolved; and the `regex` counts only in the shape above, read as text, so the check does not

@@ -827,6 +827,17 @@ func blockWith(t *testing.T, blocks [][]string, want string) []string {
 	return found[0]
 }
 
+// groupSteps returns the lines of block, a recipe's, between the "(" and ")"
+// that make it one group: a shell reads all of a group before it runs any of
+// it, so a check's exit ends the whole paste, in a nested shell too.
+func groupSteps(t *testing.T, block []string) []string {
+	t.Helper()
+	if len(block) < 3 || block[0] != "(" || block[len(block)-1] != ")" {
+		t.Fatalf("the recipe block %q is not one ( ) group", block)
+	}
+	return block[1 : len(block)-1]
+}
+
 // recursiveChange reports whether line runs chown, chgrp, chmod or chflags
 // with a short-option cluster holding -R.
 func recursiveChange(line string) bool {
@@ -1021,8 +1032,29 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		// first mv, so a failed check stops the steps with nothing moved,
 		// and every mv of the undo takes -n, so it never replaces a file.
 		blocks := recipeBlocks(string(raw))
-		restore := blockWith(t, blocks, "sudo ditto /path/to/backup/$B/keystore /var/lib/k3sm/pre-restore.d/restored")
-		undo := blockWith(t, blocks, "sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1")
+		restore := groupSteps(t, blockWith(t, blocks, "sudo ditto /path/to/backup/$B/keystore /var/lib/k3sm/pre-restore.d/restored"))
+		undo := groupSteps(t, blockWith(t, blocks, "sudo mv -n /var/lib/k3sm/keystore-floor.json /var/lib/k3sm/keystore-floor.json.undo || exit 1"))
+		// Every block that checks, moves or removes is one group.
+		groups := 0
+		for _, block := range blocks {
+			if slices.ContainsFunc(block, func(line string) bool {
+				return strings.HasSuffix(line, "|| exit 1") || strings.HasPrefix(line, "sudo mv ") || strings.HasPrefix(line, "sudo rm")
+			}) {
+				groupSteps(t, block)
+				groups++
+			}
+		}
+		if n := strings.Count(doc, "your shell stays open"); groups != 6 || n != groups {
+			t.Errorf("%d recipe blocks check, move or remove, and docs/user/keys.md says %d times that a failure leaves the shell open; want 6 of each", groups, n)
+		}
+		for _, want := range []string{
+			"run that `install` line again on its own, then these lines from the first",
+			"it does not recognize an undo started from an older copy of this guide when the floor you moved aside held no live entry",
+		} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("docs/user/keys.md does not say %q", want)
+			}
+		}
 		for name, block := range map[string][]string{"restore": restore, "undo": undo} {
 			firstMv := -1
 			for i, line := range block {
@@ -1098,7 +1130,8 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 		// Before either rm it refuses a server/keystore beside a staged copy,
 		// which only a merge or an undo leaves, and any undo by its mark: with
 		// every move done, one looks like a stopped restore otherwise
-		// (TestRestoreWayBackRefusesAFinishedUndo runs them).
+		// (TestRestoreWayBackRefusesAFinishedUndo runs them). An older guide's
+		// undo has no mark, so it also refuses a floor that is not the saved one.
 		if !strings.Contains(doc, "Use them only for a restore that stopped before its merge, never for an undo") {
 			t.Error("docs/user/keys.md does not say the restore's way back is not for an undo")
 		}
@@ -1114,6 +1147,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 				`sudo test -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1`,
 				`sudo test ! -e /var/lib/k3sm/pre-restore.d/undo || exit 1`,
 				`{ sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore; } || { sudo test ! -e /var/lib/k3sm/pre-restore.d/restored && sudo test ! -e /var/lib/k3sm/pre-restore.d/keystore; } || exit 1`,
+				`sudo test ! -L /var/lib/k3sm/keystore-floor.json && { sudo test ! -e /var/lib/k3sm/keystore-floor.json || sudo cmp -s -- /var/root/keystore-floor-backup/"$B"/keystore-floor.json /var/lib/k3sm/keystore-floor.json; } || exit 1`,
 				`sudo rm -f /var/lib/k3sm/keystore-floor.json || exit 1`,
 				`sudo rm -rf /var/lib/k3sm/pre-restore.d/restored || exit 1`,
 				`sudo test ! -e /var/lib/k3sm/server/keystore && sudo test ! -L /var/lib/k3sm/server/keystore && sudo mv -n /var/lib/k3sm/pre-restore.d/keystore /var/lib/k3sm/server/keystore || exit 1`,
@@ -1129,7 +1163,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 				`sudo test ! -e /var/lib/k3sm/keystore-floor.json && sudo test ! -L /var/lib/k3sm/keystore-floor.json && sudo mv -n /var/lib/k3sm/keystore-floor.json.undo /var/lib/k3sm/keystore-floor.json || exit 1`,
 			}},
 		} {
-			if got := blockWith(t, blocks, back.holds); !slices.Equal(got, back.want) {
+			if got := groupSteps(t, blockWith(t, blocks, back.holds)); !slices.Equal(got, back.want) {
 				t.Errorf("the %s's way back is %q, want %q", name, got, back.want)
 			}
 		}
@@ -1143,6 +1177,7 @@ func TestKeysRollbackRoundTrip(t *testing.T) {
 				continue
 			}
 			deletes++
+			block, at = groupSteps(t, block), at-1
 			if want := []string{
 				"sudo test ! -e /var/lib/k3sm/keystore-floor.json.pre-restore || exit 1",
 				"sudo test ! -e /var/lib/k3sm/keystore-floor.json.undo || exit 1",

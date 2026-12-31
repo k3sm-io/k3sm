@@ -33,6 +33,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	runtimev1 "k3sm.io/apis/runtime/v1"
+
+	"k3sm.io/k3sm/internal/testenv"
 )
 
 // fakeImagesDaemon is a stand-in for runtimed's Images service. It records what
@@ -172,13 +174,8 @@ func (f *fakeImagesDaemon) LoadImage(stream runtimev1.Images_LoadImageServer) er
 // substituted transport.
 func serveFakeImages(t *testing.T, fake runtimev1.ImagesServer) string {
 	t.Helper()
-	// t.TempDir() embeds the test name and overflows darwin's 104-byte sun_path.
-	dir, err := os.MkdirTemp("", "k3i")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "runtimed.sock")
+	const name = "runtimed.sock"
+	sock := filepath.Join(testenv.SocketDir(t, name), name)
 	lis, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("listen: %v", err)

@@ -1267,8 +1267,9 @@ func TestDeadlineStopTimesOutAndIsRetried(t *testing.T) {
 // DeletePod begins, so the pod reads NotFound even though the stop then
 // failed. With hang the stop hangs until its context is done (the per-stop
 // timeout); otherwise it returns Unavailable. With keep the stop fails before
-// the runtime forgets the pod, which it then still knows. Later stops reach the
-// fake runtime, which answers a stop of a forgotten pod with success.
+// the runtime forgets the pod, which it then still knows. With hold the failing
+// stop returns only once hold is closed. Later stops reach the fake runtime,
+// which answers a stop of a forgotten pod with success.
 type forgettingStopRuntime struct {
 	*fakeRuntimeServer
 	failID string
@@ -1276,8 +1277,19 @@ type forgettingStopRuntime struct {
 	keep   bool
 
 	mu     sync.Mutex
+	hold   chan struct{}
 	failed bool
 	stops  int
+}
+
+// holdFailure makes the failing stop wait, once the runtime has forgotten the pod
+// or not (keep), until the returned func is called. That func may be called twice.
+func (f *forgettingStopRuntime) holdFailure() (release func()) {
+	hold := make(chan struct{})
+	f.mu.Lock()
+	f.hold = hold
+	f.mu.Unlock()
+	return sync.OnceFunc(func() { close(hold) })
 }
 
 func (f *forgettingStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
@@ -1287,6 +1299,7 @@ func (f *forgettingStopRuntime) DeletePod(ctx context.Context, req *runtimev1.De
 	if fail {
 		f.failed = true
 	}
+	hold := f.hold
 	f.mu.Unlock()
 	if !fail {
 		return f.fakeRuntimeServer.DeletePod(ctx, req)
@@ -1295,6 +1308,9 @@ func (f *forgettingStopRuntime) DeletePod(ctx context.Context, req *runtimev1.De
 		f.fakeRuntimeServer.mu.Lock()
 		delete(f.fakeRuntimeServer.created, req.GetPodId())
 		f.fakeRuntimeServer.mu.Unlock()
+	}
+	if hold != nil {
+		<-hold
 	}
 	if f.hang {
 		<-ctx.Done()
@@ -1536,11 +1552,18 @@ func assertRunningNotWaiting(t *testing.T, surface string, st corev1.PodStatus) 
 }
 
 // failOneDeadlineStop runs the tick that starts h's pod's deadline stop, which
-// fs fails, and checks the stop is over and its live status kept.
+// fs fails, and checks the stop is over and its live status kept. The tick reads
+// every pod's status itself after it has started the stop, and such a read drops
+// the live status of a stop that has already failed (observedLive). So the stop is
+// held until the tick has returned: the caller's read is the first after it.
 func failOneDeadlineStop(t *testing.T, h *deadlineStopHarness, fs *forgettingStopRuntime, tr *podTrack) {
 	t.Helper()
+	release := fs.holdFailure()
+	// Runs before the caller's shutdown, which waits for the stop.
+	t.Cleanup(release)
 	h.clk.Step(20 * time.Minute)
 	h.r.resync(context.Background())
+	release()
 	waitDeadlineStops(h.r)
 	if n := fs.stopCount(); n != 1 {
 		t.Fatalf("runtime stops after the tick = %d, want 1", n)
