@@ -256,7 +256,7 @@ registry reference, and a Pod on this node with `imagePullPolicy: Never` finds i
 
 ### The Daemon Socket
 
-`pull`, `load`, `import`, `prune` and `migrate` are clients of the node's runtime daemon (and so is
+`pull`, `load`, `import`, `prune`, `unpin` and `migrate` are clients of the node's runtime daemon (and so is
 `push` when its source is a reference in this node's cache), reached over a local unix socket.
 `tag`, `untag`, `inspect`, `save`, `ls` and `df` read or write the cluster registry and never dial
 it. A running `k3sm server` (or `k3sm agent`) serves that socket as part of normal bring-up, so
@@ -402,6 +402,34 @@ prune or the registry's scheduled garbage collection reclaims them. The table on
 usual lines; the interruption is reported on stderr, and the command exits non-zero after printing
 the report. It is safe to run the prune again: it plans from the registry's current state, so a
 manifest that is already gone is simply not listed and the rest are deleted.
+
+### Releasing an Old Pin: `k3sm image unpin`
+
+An older release recorded a pin on the node when you pulled or tagged an image by name, and `prune`
+keeps a pinned image. Current releases add no pins, but a node upgraded from an older one can still
+hold some. `unpin` drops one of them and keeps the others:
+
+```sh
+sudo k3sm image unpin ghcr.io/org/app:v1 --platform darwin/arm64
+```
+
+On success it prints one line:
+
+```
+unpinned ghcr.io/org/app:v1 for darwin/arm64
+```
+
+- The reference must be spelled exactly as it was recorded, and `--platform os/arch[/variant]` is
+  required. If no pin matches, the command reports an error and removes nothing.
+- A pin recorded with an OS version cannot be selected by `--platform` yet. `unpin` reports that no
+  pin matches and removes nothing.
+- It deletes no image content. A later `k3sm image prune --force` reclaims the image once no Pod
+  uses it.
+- It uses the node's [daemon socket](#the-daemon-socket), so run it with `sudo` on the node that
+  holds the pin.
+
+`k3sm image untag` is a different command: it removes a tag from the cluster registry and does not
+touch a node's pins.
 
 ### A Pull Reserves Its Space
 
