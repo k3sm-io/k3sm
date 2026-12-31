@@ -185,9 +185,21 @@ func newStopReplyFixture(t *testing.T, rt *stopReplyRuntime) *stopReplyFixture {
 	clk := testclock.NewFakeClock(time.Unix(10000, 0))
 	x.r.clk = clk
 	t.Cleanup(x.r.shutdown)
+	// CreatePod publishes the created status from a goroutine of its own. Wait for it:
+	// one still being built as a test stops the pod can take on the restart the stop's
+	// exits schedule, and be published as a second stopped status.
+	created := make(chan struct{})
+	publishedOnce := sync.OnceFunc(func() { close(created) })
+	x.r.mu.Lock()
+	x.r.notify = func(*corev1.Pod) { publishedOnce() }
+	x.r.mu.Unlock()
 	if err := x.r.CreatePod(context.Background(), x.pod.DeepCopy()); err != nil {
 		t.Fatalf("CreatePod: %v", err)
 	}
+	awaitClosed(t, created, "the created status to be published")
+	x.r.mu.Lock()
+	x.r.notify = nil
+	x.r.mu.Unlock()
 	if x.tr = x.r.trackByID(string(x.pod.UID)); x.tr == nil {
 		t.Fatal("pod not tracked after CreatePod")
 	}
