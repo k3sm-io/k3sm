@@ -102,3 +102,45 @@ func registeredSeam(handler runtimev1.HandlerName) (handlerSeam, bool) {
 	seam, ok := handlerSeams[handler]
 	return seam, ok
 }
+
+// podSandboxBackend resolves the pod's RuntimeClass (spec.runtimeClassName) to the
+// SandboxBackend runtimed must confine it with, via the apis built-in
+// handler→backend table (runtimev1.DefaultHandlerConfig). The empty/absent
+// RuntimeClass resolves to SANDBOX_BACKEND_UNSPECIFIED (the host-process default
+// that defers the rung choice to runtimed's host-OS-version-gated SelectBackend)
+// and "vm" resolves to SANDBOX_BACKEND_VM. A handler registered in handlerSeams
+// resolves as the empty one does. A non-empty handler with no mapping
+// returns an error wrapping runtimev1.ErrUnknownHandler: k3sm fails closed (the
+// pod's CreatePod is refused) rather than running a pod that requested stronger
+// isolation on a weaker backend.
+func podSandboxBackend(pod *corev1.Pod) (runtimev1.SandboxBackend, error) {
+	handler := podHandler(pod)
+	if _, ok := registeredSeam(handler); ok {
+		return runtimev1.SandboxBackend_SANDBOX_BACKEND_UNSPECIFIED, nil
+	}
+	backend, err := runtimev1.DefaultHandlerConfig().Backend(handler)
+	if err != nil {
+		return runtimev1.SandboxBackend_SANDBOX_BACKEND_UNSPECIFIED,
+			fmt.Errorf("resolve runtimeClassName %q: %w", handler, err)
+	}
+	return backend, nil
+}
+
+// applyHandlerSeam runs the seam registered for the pod's handler on the
+// finished box and returns the box, unchanged when none is registered. A seam
+// that fails, removes the sandbox profile or moves it off backend refuses the
+// pod, and then no box is returned.
+func applyHandlerSeam(pod *corev1.Pod, box *runtimev1.PodBox, backend runtimev1.SandboxBackend) (*runtimev1.PodBox, error) {
+	handler := podHandler(pod)
+	seam, ok := registeredSeam(handler)
+	if !ok {
+		return box, nil
+	}
+	if err := seam(pod, box); err != nil {
+		return nil, fmt.Errorf("runtimeClassName %q: %w", handler, err)
+	}
+	if box.SandboxProfile == nil || box.SandboxProfile.Backend != backend {
+		return nil, fmt.Errorf("runtimeClassName %q: %w", handler, errSeamChangedBackend)
+	}
+	return box, nil
+}

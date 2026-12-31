@@ -298,16 +298,7 @@ func toPodBox(pod *corev1.Pod, podIP, nodeIP, rootfsRoot, dyldShim, clusterRegis
 		}
 	}
 	// Last, so a registered handler sees the finished request (see handlerSeam).
-	handler := podHandler(pod)
-	if seam, ok := registeredSeam(handler); ok {
-		if err := seam(pod, box); err != nil {
-			return nil, fmt.Errorf("runtimeClassName %q: %w", handler, err)
-		}
-		if box.SandboxProfile == nil || box.SandboxProfile.Backend != backend {
-			return nil, fmt.Errorf("runtimeClassName %q: %w", handler, errSeamChangedBackend)
-		}
-	}
-	return box, nil
+	return applyHandlerSeam(pod, box, backend)
 }
 
 // podRequestsGPU reports whether the pod asks for the GPU under either name, by
@@ -647,29 +638,6 @@ func dnsPolicyNoneConfig(c *corev1.PodDNSConfig) (netv1.DNSConfig, dnsNoneFormin
 		cfg.Options = append(cfg.Options, opt)
 	}
 	return cfg, forming
-}
-
-// podSandboxBackend resolves the pod's RuntimeClass (spec.runtimeClassName) to the
-// SandboxBackend runtimed must confine it with, via the apis built-in
-// handler→backend table (runtimev1.DefaultHandlerConfig). The empty/absent
-// RuntimeClass resolves to SANDBOX_BACKEND_UNSPECIFIED — the host-process default
-// that defers the rung choice to runtimed's host-OS-version-gated SelectBackend —
-// and "vm" resolves to SANDBOX_BACKEND_VM. A handler registered in handlerSeams
-// resolves as the empty one does. A non-empty handler with no mapping
-// returns an error wrapping runtimev1.ErrUnknownHandler: k3sm fails closed (the
-// pod's CreatePod is refused) rather than running a pod that requested stronger
-// isolation on a weaker backend.
-func podSandboxBackend(pod *corev1.Pod) (runtimev1.SandboxBackend, error) {
-	handler := podHandler(pod)
-	if _, ok := registeredSeam(handler); ok {
-		return runtimev1.SandboxBackend_SANDBOX_BACKEND_UNSPECIFIED, nil
-	}
-	backend, err := runtimev1.DefaultHandlerConfig().Backend(handler)
-	if err != nil {
-		return runtimev1.SandboxBackend_SANDBOX_BACKEND_UNSPECIFIED,
-			fmt.Errorf("resolve runtimeClassName %q: %w", handler, err)
-	}
-	return backend, nil
 }
 
 // podVMMemoryBytes returns the RAM (bytes) to provision a vm-RuntimeClass pod's
