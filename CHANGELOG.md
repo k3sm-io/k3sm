@@ -12,6 +12,11 @@ pin, its date, and the tarball's sha256.
 
 ### Added
 
+- `k3sm version` prints a `build tier:` line under its first line, and `k3sm status -o json` carries the
+  same word as `version.buildTier`: `release`, `rc`, `full`, `test` or `unknown`. A binary with a
+  development flag compiled in reads `full`, whatever its version says. It is a label for display only. The
+  first line of `k3sm version` and `schemaVersion` are unchanged. See
+  [versions](docs/user/versions.md#read-the-live-pin) and [the status JSON](docs/user/status-json.md#the-full-report).
 - `k3sm install --from-staging` takes `--allow-non-release`, which installs a build that is not a release
   (`X.Y.Z-rc.0.C`, `X.Y.Z-full.C`, `X.Y.Z-test.C` or `X.Y.Z-dev.<commit>`) without comparing its version with the
   installed one, and logs a warning with both versions. The signature checks still run first and are

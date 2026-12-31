@@ -223,7 +223,7 @@ func streamReport(at time.Time, nodeReady bool) status.Report {
 				Detail: "mac: node status posted " + (age + 2*time.Second).String() + " ago · lease renewed " + (age % (10 * time.Second)).String() + " ago"},
 			{Name: status.RowRuntimed, State: status.StateNeedsAdmin, Severity: status.SeveritySkip, Detail: "the runtime socket is owner-only", Remedy: "sudo k3sm status"},
 		},
-		Version:   version.Info{Version: "v0.1.7", Commit: "abc123", GoVersion: "go1.26.1", Platform: "darwin/arm64"},
+		Version:   version.Info{Version: "v0.1.7", BuildTier: "release", Commit: "abc123", GoVersion: "go1.26.1", Platform: "darwin/arm64"},
 		Host:      "26.1",
 		Timestamp: at,
 	}

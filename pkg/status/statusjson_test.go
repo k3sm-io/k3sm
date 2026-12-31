@@ -81,7 +81,7 @@ var (
 	alertOptional   = []string{"since"}
 	fixStepRequired = []string{"step", "needsAdmin", "confirm"}
 	fixStepOptional = []string{"command"}
-	versionRequired = []string{"version", "commit", "dirty", "date", "goVersion", "platform", "kubeVersion", "kineVersion"}
+	versionRequired = []string{"version", "buildTier", "commit", "dirty", "date", "goVersion", "platform", "kubeVersion", "kineVersion"}
 	versionOptional = []string{"modules"}
 	moduleRequired  = []string{"path", "sha"}
 	peerRequired    = []string{"name", "state", "detail"}
@@ -115,6 +115,7 @@ var (
 // every key of the embedded version object.
 var contractVersion = version.Info{
 	Version:     "v0.1.7",
+	BuildTier:   "release",
 	Commit:      "0123456789abcdef0123456789abcdef01234567",
 	Date:        "2026-10-01T00:00:00Z",
 	GoVersion:   "go1.26.1",

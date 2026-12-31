@@ -1,0 +1,10 @@
+k3sm 0.3.2-test.57+2eda966a1b2c
+  build tier:    full
+  commit:        0123456789abcdef0123456789abcdef01234567
+  built:         2026-10-01T00:00:00Z
+  go:            go1.27.5
+  platform:      darwin/arm64
+  kubernetes:    v1.37.3
+  kine:          v0.17.2
+  modules:
+    k3sm.io/k3sm         (devel)
