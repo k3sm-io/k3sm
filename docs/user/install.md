@@ -170,8 +170,8 @@ from its own bundle as root: it copies the bundle into a new directory under
 - the running `k3sm` and every file it installs come from that directory;
 - a `--token-file` sits directly inside the directory, owned by `root` with mode `600` and one
   link (it is removed as soon as it is read);
-- the version is a release (`X.Y.Z`) or a release candidate (`X.Y.Z-rc.N`, N from 1), and no older
-  than the installed one;
+- the version is a release (`X.Y.Z`) or a release candidate (`X.Y.Z-rc.N`, N from 1), and the
+  installed k3sm, if there is one, is a release or release candidate that is no newer;
 - the programs in the directory are signed the way the installed `k3sm` allows:
   - a first install needs every program signed with a Developer ID Application certificate from one
     team;
@@ -185,16 +185,8 @@ cannot be read or compared). It never admits a build that is not a release. Pass
 `--require-team-signature` to refuse any program without a Developer ID team signature, whatever the
 installed `k3sm` is signed with.
 
-Pass `--allow-non-release` to install a build that is not a release: `X.Y.Z-rc.0.C`, `X.Y.Z-full.C`,
-`X.Y.Z-test.C` or the older `X.Y.Z-dev.<commit>`. Such a build has no order against a release, so its
-version is not compared with the installed one, and the install logs a warning with both versions. A
-build from a modified source tree (`.dirty`) is taken for the `full`, `test` and `dev` forms, never for
-`X.Y.Z-rc.0.C`. A build that is neither a release nor one of these forms is refused whatever the flags.
-The signature checks still run first and are unchanged, and an older release still needs
-`--allow-downgrade`. The flag works only with `--from-staging`, applies to that one run, and is never
-recorded. Developer mode does not turn it on.
-
-Without the flag, such a build is refused, on a first install and with `--allow-downgrade` too.
+A build that is not a release is refused unless you pass `--allow-non-release`. See
+[Installing a Build That Is Not a Release](#installing-a-build-that-is-not-a-release).
 
 Without `--agent`, `--server-join` or `--token-file`, `k3sm install --from-staging <dir>` updates
 whatever is installed, in place. It reads the role from the installed daemon and keeps every
@@ -212,6 +204,40 @@ unchanged, and [Privacy](privacy.md) lists what the check sends.
 To remove an install made from the app, run `sudo k3sm uninstall`, or use **Uninstall k3sm…** in the
 app's Settings > Advanced, which keeps the cluster's data unless you tick **Also delete k3sm's
 data**. Dragging the app to the Trash does not remove k3sm: the cluster keeps running.
+
+### Installing a Build That Is Not a Release
+
+`k3sm install --from-staging` refuses a build that is not a release or a release candidate, on a first
+install and with `--allow-downgrade` too. `--allow-non-release` admits these forms, which
+[Versions](versions.md#the-version-of-a-build) explains:
+
+- `X.Y.Z-rc.0.C`, from an unmodified source tree only;
+- `X.Y.Z-full.C`, `X.Y.Z-test.C` and the older `X.Y.Z-dev.<commit>`, from a modified source tree too
+  (the version then ends in `.dirty`).
+
+```sh
+sudo /Library/k3sm.staging/<dir>/k3sm install --from-staging /Library/k3sm.staging/<dir> --allow-non-release
+```
+
+Any other version is refused whatever the flags: a build with no version (`dev`), a snapshot, a Go
+pseudo-version, `X.Y.Z-rc.0`, or a release or release candidate with a commit after it, such as
+`0.4.0+2eda966a1b2c`.
+
+A build the flag admits has no order against a release, so its version is not compared with the
+installed one. The install logs a warning that names both versions, with `none` for the installed one
+on a first install and `unknown` when it cannot be read.
+
+The flag relaxes the version check only. The directory and signature checks above run first and are
+unchanged, so an ad-hoc signed build still needs [developer mode](#developer-mode) on a first install or
+over a team-signed k3sm. An older release still needs `--allow-downgrade`.
+
+The flag applies to that one run and is never recorded, and developer mode does not turn it on. Without
+`--from-staging` it is refused, because a plain `sudo k3sm install` does not check the version. A managed
+update never passes it.
+
+To go back to a release with `--from-staging` or `k3sm update apply`, pass `--allow-downgrade`, even when
+the release has a higher number, because the installed build cannot be compared with it. A plain
+`sudo k3sm install` of the release needs no flag.
 
 ## Developer mode
 
