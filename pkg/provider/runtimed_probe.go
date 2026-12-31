@@ -76,8 +76,7 @@ func (r *runtimedRuntime) probeSeamsFor(podID string, vmBacked bool) probeSeams 
 	// A private transport, because its dialer is private. DisableKeepAlives is
 	// what makes one per pod cheap (newProbeTransport pools nothing), and it dies
 	// with the prober that holds it.
-	tr := newProbeTransport()
-	tr.DialContext = dial
+	tr := newProbeTransportOver(dial)
 	seams := probeSeams{dial: dial, transport: tr, closeIdle: tr.CloseIdleConnections}
 	if !vmBacked || r.transport == nil {
 		return seams
@@ -164,15 +163,14 @@ func (r *runtimedRuntime) buildCheck(podID, podIP string, seams probeSeams, c *c
 		return r.httpGetCheck(seams.transport, podIP, c.Name, c.Ports, p.HTTPGet)
 	case p.TCPSocket != nil:
 		t := p.TCPSocket
-		host := podIP
-		if t.Host != "" {
-			host = t.Host
-		}
 		port, ok := resolvePort(t.Port, c.Ports)
 		if !ok {
 			return unresolvedCheck("tcpSocket", c.Name)
 		}
-		return tcpProbe(seams.dial, host, port)
+		if t.Host != "" {
+			return r.probeTargets.guard(t.Host, port, tcpProbe(pinnedDial(seams.dial), t.Host, port))
+		}
+		return tcpProbe(seams.dial, podIP, port)
 	case p.GRPC != nil:
 		// gRPC health probe (the standard grpc.health.v1 Health/Check RPC).
 		// GRPCAction.Port is a plain int32 — gRPC has no named-port form — so it
@@ -209,7 +207,9 @@ func (r *runtimedRuntime) buildCheck(podID, podIP string, seams probeSeams, c *c
 // caller's transport: a prober passes its own (probeSeams, which resolves a vm
 // pod's address), a lifecycle hook passes the shared r.probeTransport. An unresolvable
 // named port yields an always-failing check (the misconfiguration surfaces rather
-// than masking as success); a hook caller treats that failure as best-effort.
+// than masking as success); a hook caller treats that failure as best-effort. A
+// host the pod names is checked per attempt before anything is dialed
+// (probeTargetGuard); the default host is not.
 func (r *runtimedRuntime) httpGetCheck(rt http.RoundTripper, podIP, container string, ports []corev1.ContainerPort, h *corev1.HTTPGetAction) checkFunc {
 	host := podIP
 	if h.Host != "" {
@@ -223,7 +223,11 @@ func (r *runtimedRuntime) httpGetCheck(rt http.RoundTripper, podIP, container st
 	if scheme == "" {
 		scheme = "HTTP"
 	}
-	return httpProbe(rt, scheme, host, port, h.Path, h.HTTPHeaders)
+	check := httpProbe(rt, scheme, host, port, h.Path, h.HTTPHeaders)
+	if h.Host != "" {
+		return r.probeTargets.guard(h.Host, port, check)
+	}
+	return check
 }
 
 // unresolvedCheck is a check that always fails: used when a supported handler's

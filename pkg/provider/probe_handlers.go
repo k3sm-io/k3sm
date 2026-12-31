@@ -117,7 +117,9 @@ func httpProbe(rt http.RoundTripper, scheme, host string, port int32, path strin
 		client := &http.Client{
 			Transport: rt,
 			Timeout:   timeout,
-			// Do not follow redirects: a 3xx is a successful probe result.
+			// Do not follow redirects: a 3xx is a successful probe result. It also
+			// means a redirect target is never dialed, so only the first host needs
+			// the check a pod-supplied host gets (probeTargetGuard).
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 		resp, err := client.Do(req)
@@ -201,11 +203,18 @@ func execCheck(rt runtimev1.RuntimeServer, podID, container string, cmd []string
 // are not pooled (each probe is a fresh, short-lived request). Its dialer clamps
 // the TCP segment size (tcpseg): a pod address is an lo0 alias, so an unclamped
 // connection would carry lo0-sized segments onto the mesh if the alias went away
-// mid-request. probeSeamsFor overrides DialContext per pod with the pod's own
-// dial, which is itself clamped (r.dial).
+// mid-request. A prober's transport is built over the pod's own dial instead
+// (newProbeTransportOver), which is itself clamped (r.dial).
 func newProbeTransport() *http.Transport {
+	return newProbeTransportOver((&tcpseg.Dialer{}).DialContext)
+}
+
+// newProbeTransportOver is newProbeTransport over a given dial. The dial is
+// wrapped so an httpGet that names its own host connects to the addresses that
+// were checked (pinnedDial).
+func newProbeTransportOver(dial dialFunc) *http.Transport {
 	return &http.Transport{
-		DialContext:       (&tcpseg.Dialer{}).DialContext,
+		DialContext:       pinnedDial(dial),
 		DisableKeepAlives: true,
 		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // probe targets are pod-local, no PKI (kubelet parity)
 	}

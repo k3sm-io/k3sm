@@ -542,7 +542,8 @@ func (r *runtimedRuntime) transportGateFor(pod *corev1.Pod) transportGate {
 // probe the wrong process entirely.
 //
 // Only the pod's OWN address is rewritten: a probe carrying an explicit
-// tcpSocket.Host / httpGet.Host names some other target and is dialed verbatim.
+// tcpSocket.Host / httpGet.Host names some other target, which is checked
+// (probeTargetGuard) and then dialed at the address it resolved to.
 // The comparison is against the node's own guest record — the same authority
 // observeTransport keys the override on — so the probe and the proxy translate
 // one identity to one lease.
