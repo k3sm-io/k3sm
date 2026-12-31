@@ -637,12 +637,15 @@ ConfigMap and a Pod that mounts it sees the new value within roughly a minute, w
 
 ### NetworkPolicy Is a Policy Hint, Not a Security Boundary
 
-NetworkPolicy is enforced **only on Service-VIP-mediated ingress** at the userspace proxy, with
-per-pod source fidelity for same-node clients. Any direct pod-IP connection, including **all
-headless-Service and StatefulSet traffic**, bypasses it completely. **Egress rules and `ipBlock`
-are never enforced**, and policies against `kube-dns` or the `kubernetes` VIP are unenforceable
-because those VIPs bypass the proxy. It is a policy hint, NOT a security boundary. Isolate untrusted
-workloads with the [`vm` RuntimeClass](vm-runtimeclass.md).
+NetworkPolicy is enforced **only on ingress that passes through the userspace proxy**: Service-VIP
+traffic, with per-pod source fidelity for same-node clients, and a direct dial of a `vm` Pod's pod
+IP, which the node relays (see
+[`vm` Pods: Services and Direct Pod IPs](#vm-pods-services-and-direct-pod-ips)). A direct
+connection to a native Pod's pod IP, including **all headless-Service and StatefulSet traffic** to
+native Pods, bypasses it completely. **Egress rules and `ipBlock` are never enforced**, and
+policies against `kube-dns` or the `kubernetes` VIP are unenforceable because those VIPs bypass the
+proxy. It is a policy hint, NOT a security boundary. Isolate untrusted workloads with the
+[`vm` RuntimeClass](vm-runtimeclass.md).
 
 In a multi-node cluster:
 

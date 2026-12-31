@@ -238,8 +238,8 @@ func toPodBox(pod *corev1.Pod, podIP, nodeIP, rootfsRoot, dyldShim, clusterRegis
 		return nil, err
 	}
 	// data_volume_path is the only path the pod may write; default-deny otherwise.
-	// allow_network is true so the pod can reach the Service proxy + cluster DNS VIP
-	// (runtime scopes it to the pod IP).
+	// allow_network is true for the Service proxy + cluster DNS VIP. It is not a per-address
+	// limit: a native pod can reach any pod IP, Service or outside address (docs/user/limitations.md).
 	box.SandboxProfile = &runtimev1.SandboxProfile{
 		Backend:        backend,
 		DataVolumePath: rootfsRoot,
