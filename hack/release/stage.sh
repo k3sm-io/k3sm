@@ -29,9 +29,9 @@
 #                    on every Mach-O, the arm64 arch assert, the macOS 26
 #                    minimum-OS ceiling, the build-info check
 #                    (no staged file names a hack package of any k3sm module
-#                    or is an archive, every Go Mach-O a shipped main:
-#                    buildinfo_set_problems), and the k3sm-vmhost
-#                    virtualization-entitlement read-back) over a tree that already
+#                    or is an archive, every Go Mach-O a shipped main built
+#                    without a development-flag tag: buildinfo_set_problems),
+#                    and the k3sm-vmhost virtualization-entitlement read-back) over a tree that already
 #                    exists. It also permits the release archive's own text
 #                    members at the tree root (ARCHIVE_NON_MACHO_FILES), so the
 #                    extracted archive verifies; staging never does. This is the seam a release gate run from the parent
@@ -133,8 +133,12 @@
 # operator's HOME back, for the gh login it downloads with; GOENV=off and the private
 # Go caches still apply to it. Before the first signature, and again under
 # --verify-release, a tree is refused when any file holds a development flag's canary
-# string or a main k3sm owns was built with a tag.
-# A lab stage and --verify-only make neither check, so a flagged lab build works.
+# string, any binary was built with a development-flag tag, or a main k3sm owns was
+# built with any tag.
+# Every mode, a lab stage and --verify-only included, refuses a Mach-O, a helper or an
+# upstream binary too, whose build info carries a development-flag tag
+# (buildinfo_set_problems). A lab stage does not refuse a caller's GOFLAGS; it clears
+# them for every Go build, a stored one included (GOENV=off).
 #
 # Staging scans every staged Go child with govulncheck (-mode=binary, the version
 # hack/ci.sh pins) after the payload is final and before signing: a finding whose
@@ -209,7 +213,7 @@ die() { echo "stage: $*" >&2; exit 1; }
 # is the one on PATH, as in sign.sh and publish.sh, never the caller's GO.
 refuse_dev_flags() {
 	local problems
-	echo "==> verify no development flag: no canary string, no tag on a main k3sm owns"
+	echo "==> verify no development flag: no canary string, no ${DEVFLAG_TAG_PREFIX}* tag on any binary, no tag on a main k3sm owns"
 	if ! problems="$(GO=go devflag_problems "$1")"; then
 		printf '%s\n' "$problems" >&2
 		die "development flag: $1 is not a release build, or cannot be checked for one (above)"
@@ -1134,8 +1138,8 @@ func main() { fmt.Fprintln(os.Stdout, fmt.Sprintf("%d", len(os.Args))) }
 GO
 	probe="$t/probe" plain="$t/probe-unstripped"
 	echo "==> children vuln scan: build the probe child (stripped, like the -s -w control-plane builds) and plant a database"
-	if ! (cd "$t/prog" && GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o "$probe" . &&
-		GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -trimpath -o "$plain" .); then
+	if ! (cd "$t/prog" && GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o "$probe" . &&
+		GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -trimpath -o "$plain" .); then
 		bad "children vuln scan: could not build the probe program"
 		return 0
 	fi
@@ -1360,12 +1364,14 @@ HACK_BYTES_RE='k3sm\.io/[A-Za-z0-9._-]+(/v[0-9]+)?/hack[/.]'
 #     into a main of its own module shows (build info lists modules, not
 #     packages; the function and file names in the pclntab survive -s -w and
 #     -trimpath), and how a text file naming one shows.
-# For every Mach-O, `go version -m` (read, never executed) must also report
+# For every Mach-O, `go version -m` (read, never executed; the go on PATH, as in
+# refuse_dev_flags, so a caller's GO cannot hide a setting) must also report
 # exactly one main path, in SHIPPED_MAINS; no path, mod, dep or => module path
-# may name a hack package of a k3sm module; and no => replacement target may have a path
-# element named hack. A Mach-O without readable build info passes only when
-# NON_GO_MACHOS names it. Prints one line per problem; returns 0 only when there
-# are none.
+# may name a hack package of a k3sm module; no => replacement target may have a path
+# element named hack; and no tag in the -tags build setting may begin with
+# DEVFLAG_TAG_PREFIX (lib/devflags.sh), whoever's main it is and in every mode. A
+# Mach-O without readable build info passes only when NON_GO_MACHOS names it. Prints
+# one line per problem; returns 0 only when there are none.
 buildinfo_set_problems() {
 	local tree="$1" mode="${2:-}" f rel desc text mains bad=0 hits rc perm
 	while IFS= read -r f; do
@@ -1407,7 +1413,7 @@ buildinfo_set_problems() {
 			esac
 			echo "    $rel: a non-Mach-O file NON_MACHO_FILES does not permit ($desc)"; bad=1; continue ;;
 		esac
-		if ! text="$("$GO" version -m "$f" 2>/dev/null)" || ! grep_text "$text" -Eq '^[[:space:]]+path[[:space:]]'; then
+		if ! text="$(GOENV=off GOFLAGS='' GOTOOLCHAIN=local go version -m "$f" 2>/dev/null)" || ! grep_text "$text" -Eq '^[[:space:]]+path[[:space:]]'; then
 			grep_text "$NON_GO_MACHOS" -qxF -- "$rel" || { echo "    $rel: a Mach-O with no Go build info that NON_GO_MACHOS does not name"; bad=1; }
 			continue
 		fi
@@ -1421,8 +1427,83 @@ buildinfo_set_problems() {
 		[ -z "$hits" ] || { echo "    $rel: build info names a k3sm hack package: $(paste -sd ';' - <<<"$hits")"; bad=1; }
 		hits="$(printf '%s\n' "$text" | awk '$1 == "=>" { n = split($2, e, "/"); for (i = 1; i <= n; i++) if (e[i] == "hack") { print $2; break } }')"
 		[ -z "$hits" ] || { echo "    $rel: a module is replaced by a hack path: $(paste -sd ';' - <<<"$hits")"; bad=1; }
+		hits="$(devflag_tags <<<"$text")"
+		[ -z "$hits" ] || { echo "    $rel: build info carries a development-flag tag: $(paste -sd ';' - <<<"$hits")"; bad=1; }
 	done < <(find "$tree" -type f | LC_ALL=C sort)
 	return "$bad"
+}
+
+# dev_flag_set_cases <tmp>: a development-flag tag in any Mach-O of a set refuses the
+# set, in the check itself and in both verify modes, and neither an exported nor a
+# stored Go flag or toolchain choice reaches a build. Uses self_test's ok and bad. No
+# compiler and no real signature: the binaries and tools are lib/devflags.sh's fixtures.
+dev_flag_set_cases() {
+	local F="$1/dev-flags" me tag rel mode out d bin blog
+	me="$HERE/$(basename "$0")"
+	bin="$F/bin" blog="$F/builds.log"
+	tag="${DEVFLAG_TAG_PREFIX}stage_selftest"
+	echo "==> development flags: a flagged binary refuses the whole set"
+	if grep -qxF "const featureFlagTagPrefix = \"$DEVFLAG_TAG_PREFIX\"" "$REPO_ROOT/pkg/version/version.go"; then
+		ok "the tag prefix is the one pkg/version uses"
+	else
+		bad "DEVFLAG_TAG_PREFIX is not pkg/version's featureFlagTagPrefix"
+	fi
+	devflag_fixture_tools "$bin" "$HERE/testdata/codesign-devid-synthetic.txt"
+	dev_verify() { PATH="$bin:$PATH" GO=go CODESIGN=codesign "$me" "$@" 2>&1; }
+
+	d="$F/clean"
+	devflag_fixture_set "$d"
+	manifest_write "$d" "fixture" || bad "the clean fixture's manifest was not written"
+	if out="$(PATH="$bin:$PATH" buildinfo_set_problems "$d")"; then ok "a clean set passes, its upstream binary recording tags of its own"; else bad "a clean set was refused: $out"; fi
+	if out="$(dev_verify "$d" --verify-only)"; then ok "control: --verify-only passes the clean set"; else bad "--verify-only refused the clean set: $out"; fi
+	if out="$(dev_verify "$d" --verify-release ABCDE12345)"; then ok "control: --verify-release passes the clean set"; else bad "--verify-release refused the clean set: $out"; fi
+
+	for rel in k3sm k3sm-execshim k3sm-vmhost cp-payload/kubectl; do
+		d="$F/flagged-${rel##*/}"
+		devflag_fixture_set "$d" "$rel" "$tag"
+		manifest_write "$d" "fixture" || bad "the fixture manifest of a flagged $rel was not written"
+		for mode in "" stub archive; do
+			if out="$(PATH="$bin:$PATH" buildinfo_set_problems "$d" "$mode")"; then
+				bad "a flagged $rel passed (mode '${mode:-staged}')"
+			elif [ "$out" = "    $rel: build info carries a development-flag tag: $tag" ]; then
+				ok "a flagged $rel is refused, and only it (mode '${mode:-staged}')"
+			else
+				bad "a flagged $rel: wrong refusal (mode '${mode:-staged}'): $out"
+			fi
+		done
+		if out="$(dev_verify "$d" --verify-only)"; then
+			bad "--verify-only passed a flagged $rel"
+		elif grep_text "$out" -qF "    $rel: build info carries a development-flag tag: $tag"; then
+			ok "--verify-only refuses a flagged $rel"
+		else
+			bad "--verify-only, flagged $rel: the tag is not named: $out"
+		fi
+		# refuse_dev_flags, which runs first, stops these, the upstream binary included.
+		if out="$(dev_verify "$d" --verify-release ABCDE12345)"; then
+			bad "--verify-release passed a flagged $rel"
+		elif grep_text "$out" -F "    $rel: " | grep -F "$tag" >/dev/null; then
+			ok "--verify-release refuses a flagged $rel"
+		else
+			bad "--verify-release, flagged $rel: the tag is not named: $out"
+		fi
+	done
+	unset -f dev_verify
+
+	# A lab stage as far as its second Go build, where the fake go stops it. Both the
+	# exported and the stored GOFLAGS name a tag, and both toolchain settings allow a
+	# download.
+	mkdir -p "$F/buildbin" "$F/home/Library/Application Support/go"
+	printf 'GOFLAGS=-tags=%s\nGOTOOLCHAIN=auto\n' "$tag" >"$F/home/Library/Application Support/go/env"
+	# shellcheck disable=SC2016 # the fake's own text
+	printf '#!/usr/bin/env bash\n[ "$1" = build ] || exit 0\nprintf "%%s|%%s|%%s|%%s\\n" "${GOFLAGS-unset}" "${GOENV-unset}" "${GOTOOLCHAIN-unset}" "${!#}" >>%q\ncase "${!#}" in *k3sm-execshim) exit 3 ;; esac\n' "$blog" >"$F/buildbin/go"
+	chmod 0755 "$F/buildbin/go"
+	if out="$(env -u GOENV "PATH=$F/buildbin:$PATH" "HOME=$F/home" "GOFLAGS=-tags=$tag" GOTOOLCHAIN=auto "$me" "$F/lab-out" --stub-payload 2>&1)"; then
+		bad "the fake go did not stop the lab stage: $out"
+	elif [ "$(cat "$blog" 2>/dev/null)" = $'|off|local|./cmd/k3sm\n|off|local|k3sm.io/runtimed/cmd/k3sm-execshim' ]; then
+		ok "a lab stage's Go builds see neither an exported nor a stored GOFLAGS, and GOTOOLCHAIN=local"
+	else
+		bad "the Go settings of a lab stage's builds: $(cat "$blog" 2>/dev/null); $out"
+	fi
 }
 
 # ---- self-test --------------------------------------------------------------------
@@ -1571,6 +1652,8 @@ cat "%s" >&2
 		bad "a 3-Mach-O tree passed the floor"
 	elif grep_text "$out" -q "floor"; then ok "Mach-O floor enforced"; else bad "floor failure not named: $out"; fi
 
+	dev_flag_set_cases "$tmp"
+
 	echo "==> build info: a shipped main passes, a hack package of any k3sm module is refused"
 	# Every binary is built from a throwaway module in the temp dir (never the
 	# repo), with -trimpath -ldflags='-s -w' as the payload's children are, and
@@ -1613,9 +1696,38 @@ cat "%s" >&2
 	printf '//go:build v2dep\n\npackage main\n\nimport _ "%s/plantdep"\n' "$vp" >"$br/cmd/k3sm-execshim/v2dep.go"
 	printf '//go:build netdep\n\npackage main\n\nimport _ "%s/plantdep"\n' "$np" >"$br/cmd/k3sm-execshim/netdep.go"
 	printf 'package main\n\nimport _ "example.com/plantrep"\n\nfunc main() { println("vmhost") }\n' >"$br/cmd/k3sm-vmhost/main.go"
-	bgo() { (cd "$1" && shift && GOWORK=off GOTOOLCHAIN=local GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$GO" build -trimpath -ldflags='-s -w' "$@") >/dev/null 2>&1; }
+	bgo() { (cd "$1" && shift && GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$GO" build -trimpath -ldflags='-s -w' "$@") >/dev/null 2>&1; }
 	# bt <name>: a fresh tree holding the two allowed clang dylibs.
 	bt() { rm -rf "$tmp/bi-$1"; mkdir -p "$tmp/bi-$1"; cp "$tree/k3sm" "$tmp/bi-$1/libk3sm_pathrebase_shim.dylib"; cp "$tree/k3sm" "$tmp/bi-$1/libk3sm_getaddrinfo_shim.dylib"; }
+	# One real build with a development-flag tag, so both checks are proven against the
+	# record the go command writes, not only the fixtures' copy of it. Its main is an
+	# upstream one, which may record any other tag. The checks read it with the go on PATH.
+	local bf="$tmp/bi-flag-src" bftag="${DEVFLAG_TAG_PREFIX}selftest"
+	if ! command -v go >/dev/null 2>&1; then
+		echo "  skip  a real build with a development-flag tag: go is not on PATH"
+	else
+		mkdir -p "$bf/cmd/kubectl" "$tmp/bi-flag/cp-payload"
+		printf 'module k8s.io/kubernetes\n\ngo 1.26\n' >"$bf/go.mod"
+		printf 'package main\n\nfunc main() {}\n' >"$bf/cmd/kubectl/main.go"
+		if ! GO=go bgo "$bf" -tags "$bftag" -o "$tmp/bi-flag/cp-payload/kubectl" ./cmd/kubectl; then
+			bad "the real build with a development-flag tag did not build"
+		else
+			if out="$(buildinfo_set_problems "$tmp/bi-flag")"; then
+				bad "a real build with a development-flag tag passed the build-info check"
+			elif [ "$out" = "    cp-payload/kubectl: build info carries a development-flag tag: $bftag" ]; then
+				ok "a real build with a development-flag tag is refused by the build-info check"
+			else
+				bad "a real build with a development-flag tag, build-info check: wrong refusal: $out"
+			fi
+			if out="$(GO=go devflag_problems "$tmp/bi-flag")"; then
+				bad "a real build with a development-flag tag passed the check sign.sh runs"
+			elif [ "$out" = "    cp-payload/kubectl: main k8s.io/kubernetes/cmd/kubectl was built with -tags=$bftag" ]; then
+				ok "a real build with a development-flag tag is refused by the check sign.sh runs"
+			else
+				bad "a real build with a development-flag tag, sign.sh's check: wrong refusal: $out"
+			fi
+		fi
+	fi
 	bt ok
 	if bgo "$bm" -o "$tmp/bi-ok/k3sm" ./cmd/k3sm && bgo "$bm" -o "$tmp/bi-serve" ./hack/plant/serve &&
 		bgo "$bm" -tags planthack -o "$tmp/bi-linked" ./cmd/k3sm && bgo "$bm" -o "$tmp/bi-extra" ./cmd/k3sm-extra &&
@@ -2501,6 +2613,14 @@ PAYLOAD_DIR="$OUT/cp-payload"
 export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=26.0
 export CGO_CFLAGS="${CGO_CFLAGS:+$CGO_CFLAGS }-mmacosx-version-min=26.0"
 export CGO_LDFLAGS="${CGO_LDFLAGS:+$CGO_LDFLAGS }-mmacosx-version-min=26.0"
+# No GOFLAGS the caller exports or stored with `go env -w` reaches any of those builds,
+# `k3sm payload`'s included. GOENV=off is part of clearing it: the go command falls back
+# to a stored value when the variable is empty. Neither turns off the toolchain's own
+# go.env file, so a GOFLAGS set there still applies to a lab build; release staging has
+# refused all three by now, and verify_tree refuses a development-flag tag from any
+# source. GOENV=off also drops a stored GOTOOLCHAIN, whose default may download a
+# toolchain, so the go on PATH is pinned here.
+export GOFLAGS='' GOENV=off GOTOOLCHAIN=local
 read_pins
 
 # The per-pod VM host helper is the ONLY k3sm binary that carries
@@ -2565,7 +2685,7 @@ verify_tree() {
 	[ "$bad_minos" = 0 ] || die "a staged Mach-O requires macOS newer than $MAX_MINOS_MAJOR (every cgo and clang build here pins -mmacosx-version-min=26.0)"
 	[ "$n_macho" -ge "$MACHO_FLOOR" ] || die "only $n_macho Mach-O(s) found under $OUT — the set cannot be complete"
 
-	echo "==> verify every file: no k3sm hack package, no archive; every Go Mach-O a shipped main"
+	echo "==> verify every file: no k3sm hack package, no archive; every Go Mach-O a shipped main, none built with a ${DEVFLAG_TAG_PREFIX}* tag"
 	local bi_out
 	# --verify-only runs over an extracted release archive, so it also permits the
 	# archive's own root text members (ARCHIVE_NON_MACHO_FILES); staging and
@@ -2575,7 +2695,7 @@ verify_tree() {
 	[ "$VERIFY_ONLY" = 1 ] && bi_mode=archive
 	if ! bi_out="$(buildinfo_set_problems "$OUT" "$bi_mode")"; then
 		printf '%s\n' "$bi_out" >&2
-		die "a staged file names a k3sm hack package or is an archive, or a Mach-O is not a shipped main (above)"
+		die "a staged file names a k3sm hack package or is an archive, or a Mach-O is not a shipped main or carries a ${DEVFLAG_TAG_PREFIX}* build tag (above)"
 	fi
 
 	# The entitlement, read back off the signed Mach-O. codesign attaches NO

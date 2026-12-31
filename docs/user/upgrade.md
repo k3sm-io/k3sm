@@ -14,9 +14,10 @@ release tag, when it was published, the Kubernetes version it ships when its rel
 version of the `k3sm` binary you ran, and every node of the cluster with the version its kubelet
 reports, marked `current`, `behind`, or `ahead` (newer than the latest release, such as a build of
 a tag not yet published). Only releases and release candidates are compared. Everything else is
-`unknown`: a node whose kubelet reports no k3sm version, a development build, a build from a modified
-tree, and a build of an untagged commit, whose version is a Go pseudo-version such as
-`v0.2.1-0.20261101120000-96fbff948562`. It only reads; it downloads and installs nothing. It exits 0 when the check finished and 1 when it
+`unknown`, such as a node whose kubelet reports no k3sm version, a build that is
+[not a release](versions.md#the-version-of-a-build), a build from a modified tree, and a build of an
+untagged commit, whose version is a Go pseudo-version such as `v0.2.1-0.20261101120000-96fbff948562`.
+It only reads; it downloads and installs nothing. It exits 0 when the check finished and 1 when it
 could not (GitHub unreachable, for example), with the reason on stderr.
 
 The same check feeds the `update` row of `k3sm status` on a server. The server runs it at most once
@@ -64,12 +65,14 @@ creates the `Update` named `current` that the server's update controller rolls.
   PodDisruptionBudgets hold. The server is never drained, and a one-node cluster cannot drain.
 - `--allow-downgrade` permits a release older than a node runs; without it such an update is
   refused before any node is touched. A node whose running build cannot be ordered against the target
-  needs the flag too, even when the target is newer. That is a development build, or a build from a
-  modified source tree. If a roll has already failed on such a node, run `k3sm update abort` first, then
-  apply again with the flag. The flag applies to every node in the roll, so a node on a newer release
-  moves down as well: read the versions in the plan before you confirm. The target must be a release
-  (`vX.Y.Z`) or a release candidate (`vX.Y.Z-rc.N`, N from 1). A node refuses any other version, and no
-  flag overrides that.
+  needs the flag too, even when the target is newer. That is every build that is not a release or a
+  release candidate, and every build from a modified source tree (see
+  [Versions](versions.md#the-version-of-a-build)). If a roll has already failed on such a node, run
+  `k3sm update abort` first, then apply again with the flag. The flag applies to every node in the
+  roll, so a node on a newer release moves down as well: read the versions in the plan before you
+  confirm. The target must be a release (`vX.Y.Z`) or a release candidate (`vX.Y.Z-rc.N`, N from 1).
+  An update to any other version ends `Failed` before any node is touched, a node refuses one too, and
+  no flag overrides that.
 - `--signature if-signed` (the default) holds the release to the installed build's signer: a
   Developer ID build accepts only the same team's signature, an ad-hoc build accepts an ad-hoc
   or a team-signed release. `required` refuses any release without a Developer ID signature. The release's
@@ -175,10 +178,10 @@ every node on `vX.Y.Z-rc.2`, `ahead`. When `vX.Y.Z` publishes the row reads `beh
 from a candidate to its final is an ordinary forward update on either channel.
 
 A cluster only moves down when you say so. Nothing offers a lower release, and `k3sm update apply` refuses a
-target older than a node runs unless you pass `--allow-downgrade`. A node on a development or modified build
-has no order against a release, so it also refuses the update without that flag. The rule also holds after a candidate is
-withdrawn: a node on `rc.2` does not fall back to `rc.1` by itself. A cluster partly moved, say one node on a
-candidate and one on the older stable, reads `behind` with the detail `newer than the latest release`, and
+target older than a node runs unless you pass `--allow-downgrade`. A build that is not a release or a
+release candidate has no order against the target, so a node that runs one also stops the update without that
+flag. The rule also holds after a candidate is withdrawn: a node on `rc.2` does not fall back to
+`rc.1` by itself. A cluster partly moved, say one node on a candidate and one on the older stable, reads `behind` with the detail `newer than the latest release`, and
 the roll is refused for the newer node until downgrade is allowed.
 
 The way off a bad candidate, under the update chain as it is today:

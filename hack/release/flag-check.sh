@@ -64,6 +64,8 @@ self_test() {
 	refuses "one binary is checked like a tree" "was built with -tags=$tag" check "$T/tagged/k3sm"
 	f="$T/up-canary"; mk_tree "$f"; devflag_fixture_bin "$f/cp-payload/kubectl" "$up" "" "$canary"
 	refuses "a canary in an upstream binary is refused" "cp-payload/kubectl: carries" check "$f"
+	f="$T/up-tagged"; mk_tree "$f"; devflag_fixture_bin "$f/cp-payload/kubectl" "$up" "providerless,$tag"
+	refuses "an upstream binary built with a development-flag tag is refused" "cp-payload/kubectl: main $up was built with -tags=providerless,$tag" check "$f"
 	f="$T/text-canary"; mk_tree "$f"; printf '%s\n' "$canary" >"$f/cp-payload/kube.version"
 	refuses "a canary in a text file is refused" "cp-payload/kube.version: carries" check "$f"
 	f="$T/unlisted"; mk_tree "$f"; devflag_fixture_bin "$f/k3sm" command-line-arguments "$tag"
@@ -172,8 +174,13 @@ self_test() {
 	refuses "--verify-release refuses a canary" "carries a development flag's canary" stage_verify "$T/canary" --verify-release ABCDE12345
 	out="$(stage_verify "$T/clean" --verify-release ABCDE12345 2>&1)" || true
 	if grep -qF "==> verify completeness" <<<"$out" && ! grep -qF "stage: development flag" <<<"$out"; then ok "--verify-release takes a clean tree past the flag check"; else bad "--verify-release over a clean tree"; fi
-	out="$(stage_verify "$T/tagged" --verify-only 2>&1)" || true
-	if grep -qF "==> verify completeness" <<<"$out" && ! grep -qF "development flag" <<<"$out"; then ok "--verify-only leaves a flagged lab tree alone"; else bad "--verify-only over a flagged tree"; fi
+	# --verify-only reaches the build info after the signature and minimum-OS checks, so
+	# its tools answer those as well. verify_only <GO> <tree>
+	local tools="$T/verify-tools"
+	devflag_fixture_tools "$tools" "$HERE/testdata/codesign-devid-synthetic.txt"
+	verify_only() { PATH="$tools:$PATH" CODESIGN=codesign GO="$1" "$HERE/stage.sh" "$2" --verify-only; }
+	refuses "--verify-only refuses a flagged lab tree" "k3sm: build info carries a development-flag tag: $tag" verify_only go "$T/tagged"
+	refuses "a GO that hides tags does not get a flagged tree past --verify-only" "k3sm: build info carries a development-flag tag: $tag" verify_only "$hiding" "$T/tagged"
 	# Release staging itself needs real builds, so here only the order is checked.
 	local at_check at_sign
 	# shellcheck disable=SC2016 # literal lines of stage.sh
