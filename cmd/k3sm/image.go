@@ -84,9 +84,10 @@ unpin   drop one operator pin from this node: the record an older daemon kept
         when an operator pulled or tagged an image by name, which makes prune
         keep that image. Both the exact reference and --platform are required,
         and every other pin stays. No content is deleted: a later prune
-        reclaims what no pod uses. It goes through the daemon's socket, so run
-        it as root (or as the k3sm service user). It does not touch the
-        cluster registry; untag does that.
+        reclaims what no pod uses. A pin recorded with an OS version cannot be
+        selected by --platform yet: unpin finds no match and removes nothing.
+        It goes through the daemon's socket, so run it as root (or as the k3sm
+        service user). It does not touch the cluster registry; untag does that.
 inspect report what the cluster registry holds under a tag or a
         <repository>@<digest>: digest, platform, creation time,
         entrypoint/cmd, user, working directory, and each layer's digest and
