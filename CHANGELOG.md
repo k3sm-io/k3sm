@@ -61,6 +61,9 @@ pin, its date, and the tarball's sha256.
 
 ### Fixed
 
+- `k3sm install --from-staging` now refuses a build that carries a release version but was built with a
+  development flag, or whose build information cannot be read, unless you pass `--allow-non-release`. Before,
+  it was installed as a release.
 - A build or command that a Pod starts under `time`, `timeout`, `nice`, `nohup`, `script`, `stdbuf` or
   `caffeinate` now keeps the Pod's view of its paths. A node gets the new copies of these tools at its
   next `sudo k3sm install`. See [limitations](docs/user/limitations.md#volume-mounts-resolve-for-native-workloads-and-host-shells).
@@ -159,6 +162,7 @@ pin, its date, and the tarball's sha256.
   gets a Warning `PodStopIncomplete` Event and keeps its last status, and its name and address stay
   held until k3sm restarts on that node.
   [Troubleshooting](docs/user/troubleshooting.md#stuck-or-crash-looping-pods) says what to do.
+- `hack/release/sign.sh` now refuses a tree in which any binary, an upstream one such as `kubectl` included, was built with a development-flag tag, before it signs anything.
 
 ## v0.3.1 — 2026-12-15
 

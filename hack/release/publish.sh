@@ -95,8 +95,9 @@
 #      --upload), the disk image copy and its alias against the hash taken
 #      at its checks, the release index copy and any alias likewise, and the
 #      checksums file against all of them; the tarball is extracted once more and
-#      refused (dev-flag) if any file carries a development flag's canary string
-#      or a main k3sm owns was built with a build tag
+#      refused (dev-flag) if any file carries a development flag's canary string,
+#      any binary was built with a development-flag tag, or a main k3sm owns was
+#      built with any build tag
 #      (hack/release/lib/devflags.sh); then
 #      gh release create <tag> --draft --verify-tag with those assets
 #      (--prerelease for an -rc.N tag)
@@ -1849,7 +1850,7 @@ on_pty() {
 # caller's T, FPATH, log, repo, tag, TEAM, ID, sign and attended. The binaries are
 # fixtures (lib/devflags.sh), read back by a fixture go command.
 dev_flag_cases() {
-	local dtag="k3sm_""flag_publish_selftest" canary="${DEVFLAG_CANARY_PREFIX}publish_selftest:v1" F="$T/flags" kind want d
+	local dtag="k3sm_""flag_publish_selftest" canary="${DEVFLAG_CANARY_PREFIX}publish_selftest:v1" F="$T/flags" kind want d uptags
 	local gobin="$F/bin"
 	echo "development flags"
 	devflag_fixture_go "$gobin/go"
@@ -1859,17 +1860,23 @@ dev_flag_cases() {
 	sign_check="$(echo 'set -euo pipefail; TREE="$1"'
 		sed -n '/^refuse() {$/,/^}$/p; /^# ---- no development flag, before any signature/,/^# ---- the Mach-Os, inside out/p' "$sign"
 		echo 'echo CHECK-PASSED')"
-	for kind in clean tagged canary; do
-		d="$F/$kind/tree"
+	for kind in clean tagged canary flagged-upstream; do
+		d="$F/$kind/tree" uptags=providerless
 		case "$kind" in
 		clean) devflag_fixture_bin "$d/k3sm" k3sm.io/k3sm/cmd/k3sm ;;
 		tagged) devflag_fixture_bin "$d/k3sm" k3sm.io/k3sm/cmd/k3sm "$dtag" ;;
 		canary) devflag_fixture_bin "$d/k3sm" k3sm.io/k3sm/cmd/k3sm "" "$canary" ;;
+		flagged-upstream) devflag_fixture_bin "$d/k3sm" k3sm.io/k3sm/cmd/k3sm; uptags="providerless,$dtag" ;;
 		esac
-		# An upstream binary that records tags of its own is no reason to refuse.
-		devflag_fixture_bin "$d/cp-payload/kubectl" k8s.io/kubernetes/cmd/kubectl providerless
+		# An upstream binary that records tags of its own is no reason to refuse, unless
+		# one of them is a development flag's.
+		devflag_fixture_bin "$d/cp-payload/kubectl" k8s.io/kubernetes/cmd/kubectl "$uptags"
 		mk_manifest "$d"
-		case "$kind" in tagged) want="was built with -tags=$dtag" ;; *) want="carries a development flag's canary" ;; esac
+		case "$kind" in
+		tagged) want="was built with -tags=$dtag" ;;
+		flagged-upstream) want="cp-payload/kubectl: main k8s.io/kubernetes/cmd/kubectl was built with -tags=$uptags" ;;
+		*) want="carries a development flag's canary" ;;
+		esac
 
 		(PATH="$FPATH" package_assets "$d" "$tag" "$d.assets") >/dev/null 2>&1
 		: >"$log"; rm -f "$T/uploaded"
@@ -1891,7 +1898,7 @@ dev_flag_cases() {
 		rc=0
 		out="$(PATH="$gobin:$FPATH" bash -c "$sign_check" "$sign" "$d" 2>&1)" || rc=$?
 		if [ "$kind" = clean ]; then
-			if [ "$rc" -eq 0 ] && [ "$out" = CHECK-PASSED ]; then ok "control: sign.sh's check passes a clean tree"; else
+			if [ "$rc" -eq 0 ] && [ "$out" = CHECK-PASSED ]; then ok "control: sign.sh's check passes a clean tree, its upstream binary recording a tag of its own"; else
 				bad "sign.sh's check, clean tree (rc=$rc)"; printf '%s\n' "$out" | sed 's/^/       /'
 			fi
 		elif [ "$rc" -eq 2 ] && grep -q "REFUSE: dev-flag" <<<"$out" && grep -qF -- "$want" <<<"$out"; then

@@ -14,7 +14,8 @@
 # change edits. --edited names a file with one edited import path per line.
 #
 # With no mode flag the gate is the full gate, unchanged. One explicit mode narrows
-# only the go vet and go test package sets; every other stage still runs:
+# only the go vet and go test package sets; every other stage still runs, and the
+# flag-on pass (flag_on_pass below) always takes every package:
 #   --packages <file>  read a k3sm-affected/v1 package list (the format the affected-set
 #                      selector writes; its grammar is restated in hack/lib/affected-mode.sh).
 #                      A missing, unreadable, malformed or unknown-version file, or an
@@ -178,6 +179,78 @@ if grep -qx "module k3sm.io/k3sm" go.mod 2>/dev/null; then
 	gv_allow_lint hack/release/govulncheck.allow "$(date -u +%Y-%m-%d)"
 fi
 
+# run_go_tests <go test argument>...: go test -race over the arguments, which end with
+# the packages. Exits 1 on a red run.
+#
+# The run is a go test -json stream piped through hack/lib/testresults.go,
+# which validates hack/quarantine.txt and applies it for the tier. It echoes
+# the output a plain go test prints and ends with the failing tests, so a red
+# run ends with them, not only a long scroll. Its exit status says whether go
+# test itself should have failed (0: no failure, 3: only registry-excused
+# failures), so the two statuses are checked against each other: neither can
+# turn the other green. The gate runs under a minimal PATH (the staticcheck
+# acceptance test); the stage needs nothing beyond go and cat.
+run_go_tests() {
+	local st go_rc tr_rc
+	CGO_ENABLED=$CGO go build -o "$ci_tmp/testresults" hack/lib/testresults.go
+	set +e
+	# 20m, not the default 10m: pkg/keystore under -race runs close to 10m on a loaded build host.
+	CGO_ENABLED=$CGO go test -race -count=1 -timeout 20m -json "$@" 2>"$ci_tmp/gotest.err" \
+		| "$ci_tmp/testresults" -registry hack/quarantine.txt -tier "$test_tier" ${edited_pkgs[@]+"${edited_pkgs[@]}"}
+	st=("${PIPESTATUS[@]}")
+	set -e
+	go_rc="${st[0]}" tr_rc="${st[1]}"
+	if [ -s "$ci_tmp/gotest.err" ]; then
+		echo "==> [k3sm] go test stderr:" >&2
+		cat "$ci_tmp/gotest.err" >&2
+	fi
+	case "$go_rc:$tr_rc" in
+		0:0) ;;
+		1:3) echo "==> [k3sm] go test failed only on quarantined tests (see QUARANTINED above)" ;;
+		*:1) echo "==> [k3sm] test stage RED (go test exit $go_rc); the RED lines above say why" >&2; exit 1 ;;
+		*:0) echo "FAIL: [k3sm] go test exited $go_rc but its stream holds no failure; read the stderr above" >&2; exit 1 ;;
+		*) echo "FAIL: [k3sm] go test exit $go_rc and testresults exit $tr_rc disagree" >&2; exit 1 ;;
+	esac
+}
+
+# flag_on_files [-tags <tags>]: every package with the files and tests a build selects.
+flag_on_files() {
+	CGO_ENABLED=$CGO go list -f '{{.ImportPath}} {{.GoFiles}} {{.CgoFiles}} {{.TestGoFiles}} {{.XTestGoFiles}}' "$@" ./...
+}
+
+# The flag-on pass: vet, build and test once more with every development flag compiled
+# in. No default build selects a file under a k3sm_flag_<id> tag, so the stages before
+# it say nothing about one. hack/flags.declared lists the ids of the flags that are not
+# released. The pass takes every package in every mode: an affected-package list is
+# computed without the tags, so it can miss a package that only a flagged build reaches.
+# TestCIGuardRequiresFlagOnPass runs this function and holds the gate to it.
+flag_on_pass() {
+	local id ids tags="" off on
+	echo "==> [k3sm] flag-on pass"
+	ids="$(cat hack/flags.declared)" || { echo "FAIL: [k3sm] flag-on pass: cannot read hack/flags.declared" >&2; exit 1; }
+	for id in $ids; do
+		[[ "$id" =~ ^[a-z0-9_]+$ ]] || { echo "FAIL: [k3sm] flag-on pass: hack/flags.declared holds '$id', which is no flag id" >&2; exit 1; }
+		tags="${tags:+$tags,}k3sm_flag_$id"
+	done
+	if [ -z "$tags" ]; then
+		echo "==> [k3sm] flag-on pass: no flags"
+		return 0
+	fi
+	# Tags that select nothing would make this pass a repeat of the default one.
+	off="$(flag_on_files)" || { echo "FAIL: [k3sm] flag-on pass: go list failed" >&2; exit 1; }
+	on="$(flag_on_files -tags "$tags")" || { echo "FAIL: [k3sm] flag-on pass: go list -tags $tags failed" >&2; exit 1; }
+	if [ "$on" = "$off" ]; then
+		echo "FAIL: [k3sm] flag-on pass: -tags $tags selects the same packages, files and tests as no tag" >&2
+		exit 1
+	fi
+	echo "==> [k3sm] flag-on pass: go vet -tags $tags"
+	CGO_ENABLED=$CGO go vet -tags "$tags" ./...
+	echo "==> [k3sm] flag-on pass: go build -tags $tags"
+	CGO_ENABLED=$CGO go build -tags "$tags" ./...
+	echo "==> [k3sm] flag-on pass: go test -race -tags $tags (quarantine tier: $test_tier)"
+	run_go_tests -tags "$tags" ./...
+}
+
 # Enumerate the Go packages BEFORE deciding to skip anything. Exit 0 with empty
 # output means "no Go packages yet" — the legitimate skip this guard was written
 # for. A NON-ZERO exit (broken go.mod, unresolvable dependency, bad GOWORK, absent
@@ -203,35 +276,9 @@ if [ -n "$go_pkgs" ]; then
 	# audit passes both found races that the gate had let through; both were
 	# caught by running -race by hand, which is exactly the work a gate exists
 	# to stop repeating.
-	# The run is a go test -json stream piped through hack/lib/testresults.go,
-	# which validates hack/quarantine.txt and applies it for the tier. It echoes
-	# the output a plain go test prints and ends with the failing tests, so a red
-	# run ends with them, not only a long scroll. Its exit status says whether go
-	# test itself should have failed (0: no failure, 3: only registry-excused
-	# failures), so the two statuses are checked against each other: neither can
-	# turn the other green. The gate runs under a minimal PATH (the staticcheck
-	# acceptance test); the stage needs nothing beyond go and cat.
 	if [ ${#test_set[@]} -gt 0 ]; then
 		echo "==> [k3sm] go test -race (quarantine tier: $test_tier)"
-		CGO_ENABLED=$CGO go build -o "$ci_tmp/testresults" hack/lib/testresults.go
-		set +e
-		# 20m, not the default 10m: pkg/keystore under -race runs close to 10m on a loaded build host.
-		CGO_ENABLED=$CGO go test -race -count=1 -timeout 20m -json "${test_set[@]}" 2>"$ci_tmp/gotest.err" \
-			| "$ci_tmp/testresults" -registry hack/quarantine.txt -tier "$test_tier" ${edited_pkgs[@]+"${edited_pkgs[@]}"}   # e2e/ is //go:build e2e — excluded here
-		st=("${PIPESTATUS[@]}")
-		set -e
-		go_rc="${st[0]}" tr_rc="${st[1]}"
-		if [ -s "$ci_tmp/gotest.err" ]; then
-			echo "==> [k3sm] go test stderr:" >&2
-			cat "$ci_tmp/gotest.err" >&2
-		fi
-		case "$go_rc:$tr_rc" in
-			0:0) ;;
-			1:3) echo "==> [k3sm] go test failed only on quarantined tests (see QUARANTINED above)" ;;
-			*:1) echo "==> [k3sm] test stage RED (go test exit $go_rc); the RED lines above say why" >&2; exit 1 ;;
-			*:0) echo "FAIL: [k3sm] go test exited $go_rc but its stream holds no failure; read the stderr above" >&2; exit 1 ;;
-			*) echo "FAIL: [k3sm] go test exit $go_rc and testresults exit $tr_rc disagree" >&2; exit 1 ;;
-		esac
+		run_go_tests "${test_set[@]}"   # e2e/ is //go:build e2e, excluded here
 	else
 		echo "==> [k3sm] go test: skipped (no affected package)"
 		# The test stage is also where hack/quarantine.txt is validated: a malformed
@@ -271,11 +318,7 @@ if [ -n "$go_pkgs" ]; then
 		echo "==> [k3sm] go vet -tags $tag"; CGO_ENABLED=$CGO go vet -tags "$tag" ./...
 	done
 
-	# Code under a feature tag is in no default build, so the test stage above never
-	# runs its tests. These are the packages that hold any.
-	echo "==> [k3sm] go test -race -tags k3sm_flag_pod_connect"
-	CGO_ENABLED=$CGO go test -race -count=1 -tags k3sm_flag_pod_connect ./pkg/connect ./pkg/aggregated
-	CGO_ENABLED=$CGO go test -race -count=1 -tags k3sm_flag_pod_connect -run '^TestBuildRegistersItsAggregatedAPIs$' ./cmd/k3sm
+	flag_on_pass
 
 	# staticcheck, scoped to non-test code with -tests=false.
 	#
