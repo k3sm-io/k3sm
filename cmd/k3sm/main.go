@@ -19,9 +19,10 @@ limitations under the License.
 package main
 
 import (
-	"context"
 	"fmt"
+	"io"
 	"os"
+	"slices"
 
 	"k3sm.io/k3sm/pkg/version"
 )
@@ -80,181 +81,35 @@ See docs/DESIGN.md for the roadmap.
 `
 
 func main() {
-	ver := version.Get()
-	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, usage, ver.Version)
-		os.Exit(2)
+	if code := dispatch(topVerbs, os.Args, os.Stdout, os.Stderr); code != 0 {
+		os.Exit(code)
 	}
-	switch os.Args[1] {
-	case "version", "-v", "--version":
-		// --short prints the release version alone, the machine-readable
-		// answer the installer reads off an installed binary.
-		if len(os.Args) > 2 && os.Args[2] == "--short" {
-			fmt.Println(ver.Version)
-			return
-		}
-		fmt.Print(ver)
-	case "-h", "--help", "help":
-		fmt.Printf(usage, ver.Version)
-	case "server":
-		if err := runServer(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm server:", err)
-			os.Exit(1)
-		}
-	case "node":
-		if err := runNode(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm node:", err)
-			os.Exit(1)
-		}
-	case "agent":
-		if err := runAgent(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm agent:", err)
-			os.Exit(1)
-		}
-	case "netd":
-		if err := runNetd(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm netd:", err)
-			os.Exit(1)
-		}
-	case "install":
-		if err := runInstall(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm install:", err)
-			reportStillCordoned(err, os.Stderr)
-			os.Exit(1)
-		}
-	case "payload":
-		if err := runPayload(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm payload:", err)
-			os.Exit(1)
-		}
-	case "stop":
-		if code := runStop(os.Args[2:], os.Stdout, os.Stderr); code != 0 {
-			os.Exit(code)
-		}
-	case "start":
-		if code := runStart(os.Args[2:], os.Stdout, os.Stderr); code != 0 {
-			os.Exit(code)
-		}
-	case "restart":
-		if code := runRestart(os.Args[2:], os.Stderr); code != 0 {
-			os.Exit(code)
-		}
-	case "network":
-		if code := runNetwork(os.Args[2:], os.Stdout, os.Stderr); code != 0 {
-			os.Exit(code)
-		}
-	case "share":
-		if code := runShare(os.Args[2:], os.Stdout, os.Stderr); code != 0 {
-			os.Exit(code)
-		}
-	case "expose":
-		if code := runExpose(os.Args[2:], os.Stdout, os.Stderr); code != 0 {
-			os.Exit(code)
-		}
-	case netdRemoveMeshVerb:
-		if code := runNetdRemoveMesh(os.Args[2:], os.Stderr); code != 0 {
-			os.Exit(code)
-		}
-	case "uninstall":
-		if err := runUninstall(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm uninstall:", err)
-			os.Exit(1)
-		}
-	case "datavol":
-		if err := runDatavol(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm datavol:", err)
-			os.Exit(1)
-		}
-	case "token":
-		if err := runToken(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm token:", err)
-			os.Exit(1)
-		}
-	case "certificate":
-		if err := runCertificate(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm certificate:", err)
-			os.Exit(1)
-		}
-	case "snapshot":
-		if err := runSnapshot(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm snapshot:", err)
-			os.Exit(1)
-		}
-	case "secrets-encrypt":
-		// The exit code is the verdict: a refused or unreadable state is
-		// non-zero, so a script can gate on it.
-		os.Exit(runSecretsEncrypt(os.Args[2:], os.Stdout, os.Stderr))
-	case "keys":
-		// keys returns its own exit code: list exits 1 on a corrupt entry, and
-		// rewrap 3 when it completed an earlier rewrap instead.
-		os.Exit(runKeys(os.Args[2:], os.Stdout, os.Stderr))
-	case "interconnect":
-		if err := runInterconnect(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm interconnect:", err)
-			os.Exit(1)
-		}
-	case "kubectl":
-		if err := runKubectl(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm kubectl:", err)
-			os.Exit(1)
-		}
-	case "kubeconfig":
-		if err := runKubeconfig(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm kubeconfig:", err)
-			os.Exit(1)
-		}
-	case "status":
-		// status returns its own exit code: the code IS the verdict (running,
-		// stopped, degraded, not-installed, unknown), so the generic exit-1
-		// wrapper the other verbs use would throw the answer away.
-		os.Exit(runStatus(os.Args[2:]))
-	case "alerts":
-		// alerts exits with the status verdict, for the reason status does.
-		os.Exit(runAlerts(os.Args[2:]))
-	case "update":
-		os.Exit(runUpdate(context.Background(), os.Args[2:], newUpdateEnv()))
-	case "doctor":
-		// doctor returns its own exit code for the same reason status does: the
-		// code is the verdict (1 for a failed check, 4 for a WARN-only run),
-		// and the generic exit-1 wrapper would collapse the two.
-		os.Exit(runDoctor(os.Args[2:]))
-	case "dev":
-		if err := runDev(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm dev:", err)
-			os.Exit(1)
-		}
-	case "build":
-		if err := runBuild(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm build:", err)
-			os.Exit(1)
-		}
-	case "builder":
-		if err := runBuilder(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm builder:", err)
-			os.Exit(1)
-		}
-	case "image":
-		if err := runImage(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm image:", err)
-			os.Exit(1)
-		}
-	case "files":
-		if code := runFiles(os.Args[2:], os.Stdout, os.Stderr); code != 0 {
-			os.Exit(code)
-		}
-	case "model":
-		if err := runModel(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm model:", err)
-			os.Exit(1)
-		}
-	case "registry":
-		if err := runRegistry(os.Args[2:], os.Stdout, os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "k3sm registry:", err)
-			os.Exit(1)
-		}
-	default:
-		fmt.Fprintf(os.Stderr, "k3sm: unknown command %q\n\n", os.Args[1])
-		fmt.Fprintf(os.Stderr, usage, ver.Version)
-		os.Exit(2)
+}
+
+// dispatch runs the verb argv names (argv[0] is the program) from table and
+// returns the process exit code. A handler's error is printed as
+// "k3sm <verb>: <error>" and exits 1; a missing or unknown verb prints the
+// usage text to stderr and exits 2.
+func dispatch(table []topVerb, argv []string, stdout, stderr io.Writer) int {
+	if len(argv) < 2 {
+		fmt.Fprintf(stderr, usage, version.Get().Version)
+		return 2
 	}
+	for _, v := range table {
+		if v.name != argv[1] && !slices.Contains(v.aliases, argv[1]) {
+			continue
+		}
+		code, err := v.run(argv[2:], stdout, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, "k3sm "+v.name+":", err)
+			if v.onError != nil {
+				v.onError(err, stderr)
+			}
+			return 1
+		}
+		return code
+	}
+	fmt.Fprintf(stderr, "k3sm: unknown command %q\n\n", argv[1])
+	fmt.Fprintf(stderr, usage, version.Get().Version)
+	return 2
 }
