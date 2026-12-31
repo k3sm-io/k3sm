@@ -60,7 +60,7 @@ case "$1" in
 	case "$(tailOf "$last")" in ` + signedSuffix + `|` + devIDSuffix + `) exit 0 ;; esac
 	exit 1
 	;;
--dv)
+-dv|-dvv)
 	case "$(tailOf "$last")" in
 	` + signedSuffix + `) echo "Signature=adhoc" >&2; exit 0 ;;
 	` + devIDSuffix + `) echo "Authority=Developer ID Application: Someone" >&2; exit 0 ;;

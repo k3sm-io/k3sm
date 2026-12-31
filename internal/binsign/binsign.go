@@ -127,7 +127,7 @@ func DeveloperIDRequirement(teamID string) (string, error) {
 }
 
 // Codesign is the production Signer. Verify uses runtimed's image.CodesignTool
-// (`codesign --verify --strict`, then `codesign -dv` for an ad-hoc signature).
+// (`codesign --verify --strict`, then `codesign -dvv` for an ad-hoc signature).
 // Sign runs `codesign -s - -f -i <identifier>`: an ad-hoc identity, no hardened
 // runtime and no library validation (both would block a DYLD insert), the same
 // flags as image.AdHocSign plus the identifier. The zero value is usable.
