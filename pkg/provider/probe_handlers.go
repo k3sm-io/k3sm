@@ -117,7 +117,9 @@ func httpProbe(rt http.RoundTripper, scheme, host string, port int32, path strin
 		client := &http.Client{
 			Transport: rt,
 			Timeout:   timeout,
-			// Do not follow redirects: a 3xx is a successful probe result.
+			// Do not follow redirects: a 3xx is a successful probe result. It also
+			// means a redirect target is never dialed, so only the first host needs
+			// checking (probeTargetGuard).
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 		resp, err := client.Do(req)
@@ -201,14 +203,25 @@ func execCheck(rt runtimev1.RuntimeServer, podID, container string, cmd []string
 // are not pooled (each probe is a fresh, short-lived request). Its dialer clamps
 // the TCP segment size (tcpseg): a pod address is an lo0 alias, so an unclamped
 // connection would carry lo0-sized segments onto the mesh if the alias went away
-// mid-request. probeSeamsFor overrides DialContext per pod with the pod's own
-// dial, which is itself clamped (r.dial).
+// mid-request. The dialer is wrapped so an httpGet that names its own host
+// connects to the addresses that were checked (pinnedDial). A prober's transport
+// replaces the dialer with the pod's own dial (newProbeTransportOver).
 func newProbeTransport() *http.Transport {
 	return &http.Transport{
-		DialContext:       (&tcpseg.Dialer{}).DialContext,
+		DialContext:       pinnedDial((&tcpseg.Dialer{}).DialContext),
 		DisableKeepAlives: true,
 		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // probe targets are pod-local, no PKI (kubelet parity)
 	}
+}
+
+// newProbeTransportOver is newProbeTransport with its dialer replaced by dial,
+// pinned to the checked addresses in the same way. dial must itself clamp the
+// segment size: the one production caller (probeSeamsFor) passes the pod's dial,
+// which always connects through r.dial, a tcpseg.Dialer.
+func newProbeTransportOver(dial dialFunc) *http.Transport {
+	tr := newProbeTransport()
+	tr.DialContext = pinnedDial(dial)
+	return tr
 }
 
 // execStream is an in-process grpc.BidiStreamingServer[ExecRequest, ExecResponse]
