@@ -422,14 +422,17 @@ func TestSignatureStampAdmission(t *testing.T) {
 
 // TestSignedPodsSelectCapableNodes holds a stamped Pod to the nodes that enforce the
 // stamp: the mutation adds the nodeSelector entry, the check needs it on a CREATE and
-// keeps it on an UPDATE, and the entry is the label those nodes carry.
+// keeps it on an UPDATE, a new Pod cannot name its node, and the entry is the label those
+// nodes carry.
 func TestSignedPodsSelectCapableNodes(t *testing.T) {
 	expression := stampExpression(t)
 	check := compileBoundsPolicy(t, ProvisionNamespaceMark, "k3sm-namespace-signature-stamp-check", signatureStampCheckRules())
 	const (
 		msgMissing = `a pod that requires signed start programs must have the nodeSelector entry k3sm.io/signature-policy-capable: "true"`
 		msgRemoved = "nodeSelector entry k3sm.io/signature-policy-capable cannot be removed or changed after the pod is created"
+		msgPlaced  = "a pod that requires signed start programs cannot set spec.nodeName: the scheduler must place it"
 	)
+	onNode := withSpec(func(s *corev1.PodSpec) { s.NodeName = "mac-0" })
 	type selector = map[string]string
 
 	for _, tt := range []struct {
@@ -460,6 +463,13 @@ func TestSignedPodsSelectCapableNodes(t *testing.T) {
 		})
 	}
 
+	t.Run("mutation/a Pod that names its node is stamped and refused", func(t *testing.T) {
+		_, refused := check.review(t, boundsRequest{ns: signedNamespace, obj: stampPod(t, expression, signedNamespace, boundsPod(onNode))})
+		if ids := refusedIDs(refused); !slices.Equal(ids, []string{"T7"}) {
+			t.Fatalf("refused by %v, want T7", refused)
+		}
+	})
+
 	// pod is a stamped Pod with the nodeSelector sel.
 	pod := func(sel selector, mutate ...func(*corev1.Pod)) *corev1.Pod {
 		return boundsPod(append(mutate, withPodAnnotation(stampKey, "signed"), withNodeSelector(sel))...)
@@ -469,24 +479,32 @@ func TestSignedPodsSelectCapableNodes(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		req     boundsRequest
+		skipped bool
 		ids     []string
 		message string
 	}{
+		{name: "stamped with nodeName", req: boundsRequest{ns: signedNamespace, obj: pod(capable, onNode)}, ids: []string{"T7"}, message: msgPlaced},
+		{name: "stamped by hand with nodeName", req: boundsRequest{ns: plainNamespace, obj: pod(capable, onNode)}, ids: []string{"T7"}, message: msgPlaced},
+		{name: "stamped with nodeName and no selector", req: boundsRequest{ns: signedNamespace, obj: pod(nil, onNode)}, ids: []string{"T5", "T7"}, message: msgMissing},
+		{name: "finalizer write on a placed Pod", req: boundsRequest{ns: signedNamespace, obj: pod(capable, onNode, finalizer), old: pod(capable, onNode)}},
+		{name: "status write on a placed Pod", req: boundsRequest{ns: signedNamespace, obj: pod(capable, onNode), old: pod(capable, onNode), subResource: "status"}},
+		{name: "unstamped with nodeName", req: boundsRequest{ns: plainNamespace, obj: boundsPod(onNode)}, skipped: true},
+
 		{name: "missing selector", req: boundsRequest{ns: signedNamespace, obj: pod(nil)}, ids: []string{"T5"}, message: msgMissing},
 		{name: "another selector alone", req: boundsRequest{ns: signedNamespace, obj: pod(selector{"disk": "ssd"})}, ids: []string{"T5"}, message: msgMissing},
 		{name: "missing selector beside a stamp set by hand", req: boundsRequest{ns: plainNamespace, obj: pod(nil)}, ids: []string{"T5"}, message: msgMissing},
 		{name: "selector removed", req: boundsRequest{ns: signedNamespace, obj: pod(nil), old: pod(capable)}, ids: []string{"T6"}, message: msgRemoved},
 		{name: "selector changed", req: boundsRequest{ns: signedNamespace, obj: pod(selector{capableKey: "false"}), old: pod(capable)}, ids: []string{"T6"}, message: msgRemoved},
 
-		{name: "selected", req: boundsRequest{ns: signedNamespace, obj: pod(capable)}},
+		{name: "stamped and selected without nodeName", req: boundsRequest{ns: signedNamespace, obj: pod(capable)}},
 		{name: "another entry added to a gated Pod", req: boundsRequest{ns: signedNamespace, obj: pod(selector{capableKey: "true", "disk": "ssd"}), old: pod(capable)}},
 		{name: "finalizer write", req: boundsRequest{ns: signedNamespace, obj: pod(capable, finalizer), old: pod(capable)}},
 		{name: "finalizer write on a Pod stored without the entry", req: boundsRequest{ns: signedNamespace, obj: pod(nil, finalizer), old: pod(nil)}},
 	} {
 		t.Run("check/"+tt.name, func(t *testing.T) {
 			judged, refused := check.review(t, tt.req)
-			if !judged {
-				t.Fatal("the stamped Pod was not evaluated")
+			if judged == tt.skipped {
+				t.Fatalf("evaluated = %v, want %v", judged, !tt.skipped)
 			}
 			if ids := refusedIDs(refused); !slices.Equal(ids, tt.ids) {
 				t.Fatalf("refused by %v, want %v", refused, tt.ids)

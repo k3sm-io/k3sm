@@ -262,6 +262,10 @@ func signatureStampCheckVariables() []admissionregistrationv1.Variable {
 // that a Pod with scheduling gates may gain entries, never lose or change one. T6 keeps
 // the entry should that ever be relaxed. It compares with the stored Pod, so a Pod stored
 // without the entry can still be finalized and deleted.
+//
+// T7 refuses a new stamped Pod that names its node, since only a scheduler reads the
+// nodeSelector. It judges CREATE alone: every later request on a placed Pod carries the
+// name of its node.
 func signatureStampCheckRules() []namespaceBound {
 	return []namespaceBound{
 		newNamespaceBound("T2", onCreate("!variables.stamped || variables.stampedSigned"),
@@ -275,6 +279,8 @@ func signatureStampCheckRules() []namespaceBound {
 			fmt.Sprintf(`a pod that requires signed start programs must have the nodeSelector entry %s: "%s"`, signatureCapableLabel, signatureCapableValue), ""),
 		newNamespaceBound("T6", "variables.isCreate || !variables.selectedCapable || variables.selectsCapable",
 			fmt.Sprintf("nodeSelector entry %s cannot be removed or changed after the pod is created", signatureCapableLabel), ""),
+		newNamespaceBound("T7", onCreate("!variables.stampedSigned || !has(object.spec.nodeName) || object.spec.nodeName == ''"),
+			"a pod that requires signed start programs cannot set spec.nodeName: the scheduler must place it", ""),
 	}
 }
 
@@ -324,7 +330,8 @@ func bindingCheckRules() []namespaceBound {
 //     stamp is missing from, and a new image or ephemeral container on a stored Pod it
 //     is missing from. With no mutating policy it refuses every new Pod there;
 //   - a ValidatingAdmissionPolicy that refuses, in every namespace, an unknown stamp, a
-//     change of the stamp, and a stamped Pod that does not select those nodes;
+//     change of the stamp, and a new stamped Pod that does not select those nodes or
+//     that names its node itself;
 //   - a ValidatingAdmissionPolicy that refuses a Binding which would write the stamp,
 //     or in a bounded namespace a refused annotation, onto the Pod it assigns.
 //
@@ -334,10 +341,10 @@ func bindingCheckRules() []namespaceBound {
 //
 // A node whose build does not know the stamp ignores it, and does not carry the label, so
 // the scheduler never gives it a stamped Pod: with no node that carries the label the Pod
-// stays Pending. Only the scheduler reads a nodeSelector. A Pod created with
-// spec.nodeName set, or bound by a Binding that somebody else sends, goes to the node it
-// names. The stamp covers a container's start program, not a library it loads or a
-// process it starts.
+// stays Pending. One way past the scheduler remains: a client with the right to create
+// Pod bindings can bind a stamped Pod to any node, because admission cannot read the
+// labels of the node a Binding names. The stamp covers a container's start program, not a
+// library it loads or a process it starts.
 func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error {
 	create, update := admissionregistrationv1.Create, admissionregistrationv1.Update
 	err := errors.Join(

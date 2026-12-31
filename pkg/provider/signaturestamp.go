@@ -71,7 +71,8 @@ const msgEphemeralHostBinary = "the pod requires signed start programs: a host b
 //
 // The stamp holds only on a node built with this feature: a node built without it ignores
 // the stamp and runs the pod as any other. It does not carry signatureCapableLabel, so the
-// scheduler gives it no stamped pod, but a pod that names its node skips the scheduler.
+// scheduler gives it no stamped pod, but a client that may create pod bindings can still
+// bind one to it.
 // The node keeps no copy of the policy either.
 // After a restart of the node it is read again from the pod's annotation, so only admission
 // keeps the stamp from being removed, and a program already running is adopted unchecked.
