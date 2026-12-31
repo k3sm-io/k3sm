@@ -114,17 +114,18 @@ func TestCheckVettedTags(t *testing.T) {
 	t.Parallel()
 
 	tiers, flags := []string{"integration", "e2e"}, []string{"alpha"}
+	tagA, tagB := featureFlagTagPrefix+flags[0], featureFlagTagPrefix+"beta"
 	for _, tc := range []struct {
 		name   string
 		vetted []string
 		ok     bool
 	}{
-		{"tiers and the declared flag", []string{"k3sm_flag_alpha", "e2e", "integration"}, true},
+		{"tiers and the declared flag", []string{tagA, "e2e", "integration"}, true},
 		{"declared flag not vetted", []string{"integration", "e2e"}, false},
-		{"undeclared flag", []string{"integration", "e2e", "k3sm_flag_alpha", "k3sm_flag_beta"}, false},
+		{"undeclared flag", []string{"integration", "e2e", tagA, tagB}, false},
 		{"flag by its bare id", []string{"integration", "e2e", "alpha"}, false},
-		{"tier not vetted", []string{"integration", "k3sm_flag_alpha"}, false},
-		{"tier not exempt", []string{"integration", "e2e", "bench", "k3sm_flag_alpha"}, false},
+		{"tier not vetted", []string{"integration", tagA}, false},
+		{"tier not exempt", []string{"integration", "e2e", "bench", tagA}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := checkVettedTags(tc.vetted, tiers, flags); (err == nil) != tc.ok {
