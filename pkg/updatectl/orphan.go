@@ -28,11 +28,22 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	updatesv1alpha1 "k3sm.io/apis/updates/v1alpha1"
+	"k3sm.io/k3sm/pkg/update"
 )
 
 // rollAnnotationPrefix is the prefix of every Node annotation a roll leaves,
 // the same set `k3sm update abort` clears.
 const rollAnnotationPrefix = "k3sm.io/update-"
+
+// holdAnnotations are the annotations of the controller's hold on a node, the ones
+// release removes. A node whose entry is Done carries none of them.
+var holdAnnotations = []string{
+	CordonedAnnotation,
+	HandedOverAnnotation,
+	ReadyAtAnnotation,
+	update.AnnotationUpdatePayloadSig,
+	update.AnnotationUpdateSigner,
+}
 
 // ReasonOrphanReleased is the Event a Node gets when the controller clears
 // update annotations no Update accounts for.
@@ -78,8 +89,10 @@ func (c *Controller) releaseOrphans(ctx context.Context, current *updatesv1alpha
 //     ends the Update Cancelled, which accounts for none of this, so the
 //     controller finishes a node the abort could not patch;
 //   - the record on a node it moved: the release asked for, its payload and the
-//     phase reported, with any late admin token rotation mark. release has
-//     already taken the rest, and the record goes with its Update.
+//     phase reported, with any late admin token rotation mark. The record goes
+//     with its Update. The rest is the controller's hold, which release has
+//     usually taken already. One still there is not accounted for, so a node
+//     whose entry was written Done before its cordon was lifted is let go here.
 func orphanedAnnotations(current *updatesv1alpha1.Update, n *corev1.Node) []string {
 	var keys []string
 	for k := range n.Annotations {
@@ -100,7 +113,7 @@ func orphanedAnnotations(current *updatesv1alpha1.Update, n *corev1.Node) []stri
 			case e.Phase == updatesv1alpha1.UpdateNodePhaseFailed && endedAs(current, ReasonFailed):
 				return nil
 			case e.Phase == updatesv1alpha1.UpdateNodePhaseDone && n.Annotations[updatesv1alpha1.AnnotationUpdateVersion] == current.Spec.Version:
-				return nil
+				keys = slices.DeleteFunc(keys, func(k string) bool { return !slices.Contains(holdAnnotations, k) })
 			}
 			break
 		}
