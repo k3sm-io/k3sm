@@ -654,9 +654,9 @@ func startProvisioner(ctx context.Context, plan serverPlan, cs kubernetes.Interf
 }
 
 // startServerOperators starts the server's operators: the MLX operator, the
-// interconnect resolver, the update controller, then the host cpu taint
-// reconciler. Its stop drains them in reverse order (the host cpu taint
-// reconciler first, then the update controller), before exec.Stop
+// interconnect resolver, the update controller, the host cpu taint reconciler,
+// then whatever serverOperators lists. Its stop drains them in reverse order (the
+// listed ones first, then the host cpu taint reconciler), before exec.Stop
 // tears the control plane down, exactly as separate defers in runServer would.
 // It also starts the hourly update check for `k3sm status`, which ends with
 // ctx.
@@ -674,7 +674,9 @@ func startServerOperators(ctx context.Context, plan serverPlan, restCfg *rest.Co
 	go runUpdateRecorder(ctx, plan.opts.workDir, plan.opts.nodeName, releaseBaseURL(plan.opts.updateReleaseBase), cs, dyn, logger)
 	stopUpdates := startUpdateController(ctx, plan, restCfg, cs, logger)
 	stopHostLoad := startHostLoadReconciler(ctx, cs, logger)
+	stopListed := startListedOperators(ctx, serverOperators, restCfg, logger)
 	return mlxGPU, func() {
+		stopListed()
 		stopHostLoad()
 		stopUpdates()
 		stopInterconnect()

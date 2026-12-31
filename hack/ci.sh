@@ -314,7 +314,7 @@ if [ -n "$go_pkgs" ]; then
 	# A tagged file that no stage COMPILES can break on main invisibly: a helper added
 	# under no tag collided with one under `kinecompat`, and the compat gate could not
 	# build for a full day because nothing here ever tried.
-	for tag in integration kinecompat e2e k3sm_flag_pod_connect; do
+	for tag in integration kinecompat e2e k3sm_flag_pod_connect k3sm_flag_namespace_expiry; do
 		echo "==> [k3sm] go vet -tags $tag"; CGO_ENABLED=$CGO go vet -tags "$tag" ./...
 	done
 
