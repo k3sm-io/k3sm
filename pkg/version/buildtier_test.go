@@ -37,6 +37,31 @@ func tagsReader(mainVersion, tags string) func() (*debug.BuildInfo, bool) {
 	}
 }
 
+// TestDevelopmentFlag pins which build information carries a development flag,
+// and that missing build information is not read as "no flag".
+func TestDevelopmentFlag(t *testing.T) {
+	t.Parallel()
+	const flag = "k3sm_flag_pod_connect"
+	for _, tt := range []struct {
+		name           string
+		reader         func() (*debug.BuildInfo, bool)
+		flagged, known bool
+	}{
+		{"no tags", tagsReader("(devel)", ""), false, true},
+		{"other tags", tagsReader("(devel)", "netgo,no_"+flag), false, true},
+		{"a flag", tagsReader("(devel)", flag), true, true},
+		{"a flag after another tag", tagsReader("(devel)", "netgo,"+flag), true, true},
+		{"no build information", func() (*debug.BuildInfo, bool) { return nil, false }, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if flagged, known := DevelopmentFlag(tt.reader); flagged != tt.flagged || known != tt.known {
+				t.Errorf("DevelopmentFlag = %v, %v; want %v, %v", flagged, known, tt.flagged, tt.known)
+			}
+		})
+	}
+}
+
 // TestInfoBuildTier pins the build tier of each form of version, that a
 // development flag in the build info wins over the version, and that status JSON
 // and `k3sm version` both carry the word.

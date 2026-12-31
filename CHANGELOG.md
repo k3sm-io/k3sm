@@ -61,6 +61,9 @@ pin, its date, and the tarball's sha256.
 
 ### Fixed
 
+- `k3sm install --from-staging` now refuses a build that carries a release version but was built with a
+  development flag, or whose build information cannot be read, unless you pass `--allow-non-release`. Before,
+  it was installed as a release.
 - A probe (`httpGet` or `tcpSocket`) or an `httpGet` lifecycle hook whose `host` is, or resolves to, a
   loopback, unspecified or link-local address is now refused, and so is one that names a port the Pod
   sandbox denies on the node's own addresses. Before, a Pod could use it to test services on the node
