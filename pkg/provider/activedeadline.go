@@ -342,13 +342,10 @@ func (r *runtimedRuntime) failPastDeadline(ctx context.Context, tracked *corev1.
 	id := string(tracked.UID)
 	t.quiesceForEviction()
 	intent := r.recordStopIntent(tracked, "")
-	err := r.stopRuntimePod(ctx, id, deadlineStopGrace(tracked))
+	err := r.stopRuntimePod(ctx, tracked, deadlineStopGrace(tracked), false)
 	if err != nil && status.Code(err) != codes.NotFound {
 		if stopNotIssued(err) {
 			r.history.dropIntent(intent)
-		}
-		if errors.Is(err, errStopSurvivors) {
-			t.keepSurvivorStatus(tracked.Status)
 		}
 		t.clearStopping()
 		return fmt.Errorf("runtimed delete pod %s/%s: %w", tracked.Namespace, tracked.Name, err)

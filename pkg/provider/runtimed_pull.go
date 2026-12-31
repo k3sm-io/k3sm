@@ -1740,7 +1740,7 @@ func (r *runtimedRuntime) runCompensatingDelete(pod *corev1.Pod, podID, cause st
 	// The delete is k3sm's stop: record it before the first attempt.
 	intent := r.recordStopIntent(pod, "")
 	for {
-		err := r.compensatingStop(pod, podID, cause)
+		err := r.compensatingStop(pod, cause)
 		if err == nil {
 			var again bool
 			again, claim, retired = r.compensatingDeleteLanded(podID)
@@ -1773,7 +1773,7 @@ func (r *runtimedRuntime) runCompensatingDelete(pod *corev1.Pod, podID, cause st
 
 // compensatingStop is one attempt of a compensating delete, with the grace and the bound
 // lateCreateStop gives cause. Each attempt gets the bound anew.
-func (r *runtimedRuntime) compensatingStop(pod *corev1.Pod, podID, cause string) error {
+func (r *runtimedRuntime) compensatingStop(pod *corev1.Pod, cause string) error {
 	ctx := context.Background()
 	grace, bound := lateCreateStop(pod, cause)
 	if bound > 0 {
@@ -1781,7 +1781,7 @@ func (r *runtimedRuntime) compensatingStop(pod *corev1.Pod, podID, cause string)
 		ctx, cancel = context.WithTimeout(ctx, bound)
 		defer cancel()
 	}
-	return r.stopRuntimePod(ctx, podID, grace)
+	return r.stopRuntimePod(ctx, pod, grace, true)
 }
 
 // compensatingDeleteLeftSurvivors decides, in one r.mu section with the late creates that

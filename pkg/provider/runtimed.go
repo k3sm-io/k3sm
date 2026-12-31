@@ -330,9 +330,12 @@ type runtimedRuntime struct {
 	// stopSurvivors is the set of pod ids whose stop ended with something of the pod
 	// possibly still running (stopRuntimePod). An entry stays for the provider's life:
 	// the runtime has forgotten the pod, so nothing it answers later clears it, and the
-	// pod keeps its track, address and apiserver object. The runtime's sweep at the next
-	// daemon start decides what is left. Guarded by mu; created on first use.
+	// pod keeps its track, address and apiserver object until the daemon restarts.
+	// Guarded by mu; created on first use.
 	stopSurvivors map[string]struct{}
+	// stopCalls holds, per pod id, the runtime DeletePod calls in flight and the status
+	// held back until they answer (stopRuntimePod). Guarded by mu; created on first use.
+	stopCalls map[string]*podStops
 	// admittedHook, when set, runs in CreatePod right after admission let the
 	// create through, before anything is registered: the seam a test uses to hold
 	// one create inside the admission window. Nil in production; set before any
@@ -539,7 +542,8 @@ type podTrack struct {
 	// otherwise it lives and dies with the track. The discipline that enforces
 	// "issued after": every reader captures stopEpoch (liveReadEpoch) before
 	// its runtime GetPodStatus and passes it to observedLive, which drops the
-	// snapshot only when no stop is in flight and the epoch is unchanged. A
+	// snapshot only when no stop is in flight and the epoch is unchanged. A delete's
+	// stop keeps one here too, for as long as it is in flight (holdLiveStatus). A
 	// read issued before a stop that completes after the stop failed saw the
 	// pod before the runtime forgot it; letting it drop the snapshot made the
 	// next read synthesize Pending. Guarded by restartMu.
@@ -551,8 +555,12 @@ type podTrack struct {
 	// stop begins, cleared with the stopping mark. Guarded by restartMu.
 	stopExits map[string]corev1.ContainerState
 	// stopEpoch counts the node-side stops (deadline or eviction) begun on t
-	// (beginStopLocked bumps it); see stoppingLive. Guarded by restartMu.
+	// (beginStopLocked bumps it) and the runtime stops of t that ended
+	// (releaseLiveStatus); see stoppingLive. Guarded by restartMu.
 	stopEpoch uint64
+	// liveHolds counts the runtime stops of t in flight (holdLiveStatus), during which
+	// no read drops stoppingLive. Guarded by restartMu.
+	liveHolds int
 	// unpersisted holds the terminal status of a pod failed past its active
 	// deadline (failPastDeadline) whose apiserver write has not yet succeeded;
 	// enforceActiveDeadlines retries the write on each resync until it lands, the
@@ -3497,14 +3505,11 @@ func (r *runtimedRuntime) evictPod(ctx context.Context, pod *corev1.Pod, n evict
 	// The intent write is time-boxed: a stalled disk must not hold back the
 	// kill that keeps the node from running out of memory.
 	intent := r.recordStopIntentWithin(tracked, "", budgetIntentWriteBound)
-	if err := r.stopRuntimePod(ctx, id, 0); err != nil {
+	if err := r.stopRuntimePod(ctx, tracked, 0, false); err != nil {
 		// Only a definitive refusal proves the kill did not happen; after a
 		// deadline or a lost transport it may have, so the intent stays.
 		if stopNotIssued(err) {
 			r.history.dropIntent(intent)
-		}
-		if errors.Is(err, errStopSurvivors) {
-			t.keepSurvivorStatus(prior.Status)
 		}
 		t.clearStopping()
 		return fmt.Errorf("runtimed delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
@@ -3612,7 +3617,7 @@ func (r *runtimedRuntime) teardownPod(ctx context.Context, pod *corev1.Pod, grac
 	r.mu.Lock()
 	r.beginDeleteRPCLocked(id)
 	r.mu.Unlock()
-	err := r.stopRuntimePod(ctx, id, grace)
+	err := r.stopRuntimePod(ctx, pod, grace, false)
 	if err == nil {
 		err = r.awaitNodeStop(ctx, pod, t)
 	}
@@ -3623,9 +3628,6 @@ func (r *runtimedRuntime) teardownPod(ctx context.Context, pod *corev1.Pod, grac
 	}
 	t.endRuntimeStop(err)
 	if err != nil {
-		if errors.Is(err, errStopSurvivors) {
-			t.keepSurvivorStatus(pod.Status)
-		}
 		r.mu.Lock()
 		r.endDeleteRPCLocked(id)
 		r.mu.Unlock()
@@ -3943,8 +3945,14 @@ func (r *runtimedRuntime) buildStatus(pod *corev1.Pod, t *podTrack, rs *runtimev
 	// k3sm.io/shim-inactive condition and the node turns it into one Warning
 	// Event per pod per reason, on whichever status path delivers it first.
 	r.observeShimInactive(pod, t, rs)
-	// AFTER the observation above, never before: the gate is a read of the very
-	// lease map that call just updated, so PodReady reflects THIS status rather
+	return r.assembleStatus(pod, t, rs, ps)
+}
+
+// assembleStatus is buildStatus without its observations: it renders rs with the overlays
+// and schedules, records and feeds nothing.
+func (r *runtimedRuntime) assembleStatus(pod *corev1.Pod, t *podTrack, rs *runtimev1.PodStatus, ps probeState) corev1.PodStatus {
+	// AFTER buildStatus's observations, never before: the gate is a read of the very
+	// lease map observeTransport just updated, so PodReady reflects THIS status rather
 	// than trailing it by one. A vm pod whose override is not installed is
 	// undialable at the address its EndpointSlice carries, so its POD-LEVEL
 	// PodReady is withheld (its ContainersReady and container Ready flags are
@@ -4168,7 +4176,7 @@ func (r *runtimedRuntime) emit(rs *runtimev1.PodStatus) {
 	t, ok := r.track[id]
 	cb := r.notify
 	pr := r.probers[id]
-	survivors := r.stopSurvivorsLeftLocked(id)
+	withheld := r.withholdLocked(id, rs)
 	var pod *corev1.Pod
 	if ok {
 		pod = t.pod.DeepCopy()
@@ -4177,9 +4185,9 @@ func (r *runtimedRuntime) emit(rs *runtimev1.PodStatus) {
 	if !ok || cb == nil {
 		return
 	}
-	// The runtime has forgotten a pod whose stop left survivors, so an event of it that
-	// arrives now is the stop's, and says the pod succeeded.
-	if survivors {
+	// A status that says the pod has stopped waits for the runtime's reply to the stop,
+	// and is dropped when that says something may still run (stopRuntimePod).
+	if withheld {
 		return
 	}
 	// A pod whose node-side stop (deadline or eviction) is in flight publishes

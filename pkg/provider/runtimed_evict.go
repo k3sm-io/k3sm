@@ -287,7 +287,7 @@ func (t *podTrack) liveReadEpoch() uint64 {
 func (t *podTrack) observedLive(epoch uint64) {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
-	if !t.stopping && t.stopEpoch == epoch {
+	if !t.stopping && t.liveHolds == 0 && t.stopEpoch == epoch {
 		t.stoppingLive = nil
 	}
 }

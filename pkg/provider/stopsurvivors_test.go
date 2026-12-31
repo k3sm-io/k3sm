@@ -28,7 +28,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/record"
 	testclock "k8s.io/utils/clock/testing"
 
@@ -43,6 +45,11 @@ type stopReplyRuntime struct {
 	first    *runtimev1.DeletePodResponse
 	firstErr error
 	keep     bool
+	// during, when set, runs inside the first call, once the pod is forgotten and before
+	// the reply: where runtimed publishes its DELETED event. Set before the call.
+	during func()
+	// secondAnswered, when set, is closed as the second call answers.
+	secondAnswered chan struct{}
 
 	mu    sync.Mutex
 	calls int
@@ -51,14 +58,20 @@ type stopReplyRuntime struct {
 func (s *stopReplyRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
 	s.mu.Lock()
 	s.calls++
-	first := s.calls == 1
+	first, second := s.calls == 1, s.calls == 2
 	s.mu.Unlock()
 	if first && s.keep {
 		return s.first, s.firstErr
 	}
 	resp, err := s.fakeRuntimeServer.DeletePod(ctx, req)
 	if first {
+		if s.during != nil {
+			s.during()
+		}
 		return s.first, s.firstErr
+	}
+	if second && s.secondAnswered != nil {
+		close(s.secondAnswered)
 	}
 	return resp, err
 }
@@ -72,13 +85,81 @@ func (s *stopReplyRuntime) stopCalls() int {
 // survivorDetail is what a runtime could say of survivors. None of it may be published.
 const survivorDetail = "pid 4242 of uid 47011 under /node/private/pods: operation not permitted"
 
-// stopReplyFixture is one pod running on a provider over a stopReplyRuntime.
+// survivorsReply is runtimed's reply to a stop that left something running.
+func survivorsReply() *runtimev1.DeletePodResponse {
+	return &runtimev1.DeletePodResponse{
+		Error:         &rpcstatus.Status{Code: int32(codes.Internal), Message: survivorDetail},
+		FailureReason: runtimev1.FailureReason_FAILURE_REASON_STOP_SURVIVORS,
+	}
+}
+
+// deletedEvent is what runtimed publishes as a stop of pod id ends, before it answers.
+func deletedEvent(id string) *runtimev1.PodStatusEvent {
+	return &runtimev1.PodStatusEvent{
+		Type: runtimev1.PodStatusEventType_POD_STATUS_EVENT_TYPE_DELETED,
+		Status: &runtimev1.PodStatus{
+			PodId: id,
+			Phase: runtimev1.PodPhase_POD_PHASE_SUCCEEDED,
+			ContainerStatuses: []*runtimev1.ContainerStatus{{
+				Name:  "c0",
+				State: &runtimev1.ContainerState{Terminated: &runtimev1.ContainerStateTerminated{ExitCode: 143, Reason: "Error"}},
+			}},
+		},
+	}
+}
+
+// hasRunningContainer is Virtual Kubelet's running: a pod being deleted whose status fails
+// it is removed from the apiserver at once.
+func hasRunningContainer(st corev1.PodStatus) bool {
+	for _, cs := range st.ContainerStatuses {
+		if cs.State.Terminated == nil && cs.State.Waiting == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// stopReplyFixture is one pod running on a provider over a stopReplyRuntime, with an
+// address and an apiserver object.
 type stopReplyFixture struct {
 	r   *runtimedRuntime
 	rt  *stopReplyRuntime
 	tr  *podTrack
 	pod *corev1.Pod
 	rec *record.FakeRecorder
+	cs  *fake.Clientset
+}
+
+// assertKept requires the pod to hold what its teardown releases (want true), or none of
+// it: its address, its track and its apiserver object.
+func (x *stopReplyFixture) assertKept(t *testing.T, want bool) {
+	t.Helper()
+	id := string(x.pod.UID)
+	if got := addressHeld(x.r, id); got != want {
+		t.Errorf("address held = %v, want %v", got, want)
+	}
+	if got := x.r.trackByID(id) != nil; got != want {
+		t.Errorf("tracked = %v, want %v", got, want)
+	}
+	_, err := x.cs.CoreV1().Pods(x.pod.Namespace).Get(context.Background(), x.pod.Name, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		t.Fatalf("apiserver get: %v", err)
+	}
+	if got := err == nil; got != want {
+		t.Errorf("Pod object present = %v, want %v", got, want)
+	}
+}
+
+// assertSurvivorStatus requires the pod to read Running with the fixed sentence.
+func (x *stopReplyFixture) assertSurvivorStatus(t *testing.T) {
+	t.Helper()
+	st, err := x.r.GetPodStatus(context.Background(), x.pod.Namespace, x.pod.Name)
+	if err != nil {
+		t.Fatalf("GetPodStatus: %v", err)
+	}
+	if st.Phase != corev1.PodRunning || st.Message != msgStopSurvivorsOnNode {
+		t.Errorf("status = %s %q, want Running %q", st.Phase, st.Message, msgStopSurvivorsOnNode)
+	}
 }
 
 func newStopReplyFixture(t *testing.T, rt *stopReplyRuntime) *stopReplyFixture {
@@ -88,10 +169,16 @@ func newStopReplyFixture(t *testing.T, rt *stopReplyRuntime) *stopReplyFixture {
 	x.pod.Spec.ActiveDeadlineSeconds = &deadline
 	x.r = newRuntimedWith(rt, RuntimedConfig{
 		NodeName: "n",
-		NodeIP:   "192.168.1.10",
+		NodeIP:   testNodeIP,
 		Root:     t.TempDir(), PodLogsDir: t.TempDir(),
 		Recorder: x.rec,
+		Network:  NewPodNetAdapter(newFakeIPAM(t, "100.64.0.0/24"), testNodeIP, nil),
 	}, nil, nil)
+	x.cs = fake.NewClientset()
+	x.r.client = x.cs
+	if _, err := x.cs.CoreV1().Pods(x.pod.Namespace).Create(context.Background(), x.pod.DeepCopy(), metav1.CreateOptions{}); err != nil {
+		t.Fatalf("apiserver create: %v", err)
+	}
 	clk := testclock.NewFakeClock(time.Unix(10000, 0))
 	x.r.clk = clk
 	t.Cleanup(x.r.shutdown)
@@ -136,7 +223,7 @@ func TestStopReplyWithSurvivorsIsNotTreatedAsStopped(t *testing.T) {
 		err  error
 		want outcome
 	}{
-		{name: "survivors", resp: refused(runtimev1.FailureReason_FAILURE_REASON_STOP_SURVIVORS, codes.Internal), want: survivors},
+		{name: "survivors", resp: survivorsReply(), want: survivors},
 		{name: "internal, from an older runtime", resp: refused(runtimev1.FailureReason_FAILURE_REASON_INTERNAL, codes.Internal), want: survivors},
 		{name: "no error", resp: &runtimev1.DeletePodResponse{}, want: stopped},
 		{name: "another error in the reply", resp: refused(runtimev1.FailureReason_FAILURE_REASON_UNSPECIFIED, codes.Unavailable), want: failed},
@@ -256,28 +343,24 @@ func TestStopReplyWithSurvivorsIsNotTreatedAsStopped(t *testing.T) {
 					t.Errorf("eviction candidates = %d, want none: another stop frees nothing", len(cands))
 				}
 				if x.r.trackByID(id) != x.tr {
-					t.Error("the pod's track is gone, want it kept")
+					t.Error("the pod's track is not the one it had")
 				}
+				x.assertKept(t, true)
 				// The runtime's late account of the stop says the pod succeeded.
 				var emitted []corev1.PodStatus
 				x.r.mu.Lock()
 				x.r.notify = func(p *corev1.Pod) { emitted = append(emitted, p.Status) }
 				x.r.mu.Unlock()
-				x.r.handleEvent(&runtimev1.PodStatusEvent{
-					Type:   runtimev1.PodStatusEventType_POD_STATUS_EVENT_TYPE_DELETED,
-					Status: &runtimev1.PodStatus{PodId: id, Phase: runtimev1.PodPhase_POD_PHASE_SUCCEEDED},
-				})
+				x.r.handleEvent(deletedEvent(id))
 				if len(emitted) != 0 {
 					t.Errorf("a late DELETED event published %+v, want nothing", emitted)
 				}
-				st, err := x.r.GetPodStatus(ctx, x.pod.Namespace, x.pod.Name)
-				if err != nil {
-					t.Fatalf("GetPodStatus: %v", err)
+				x.assertSurvivorStatus(t)
+				events := recordedEvents(x.rec.Events)
+				if n := countEvents(events, "Warning "+reasonPodStopIncomplete+" "+msgStopSurvivorsOnNode); n != 1 {
+					t.Errorf("%s Events = %d, want 1 in %q", reasonPodStopIncomplete, n, events)
 				}
-				if st.Phase != corev1.PodRunning || st.Message != msgStopSurvivorsOnNode {
-					t.Errorf("status = %s %q, want Running %q", st.Phase, st.Message, msgStopSurvivorsOnNode)
-				}
-				assertPrivate(t, recordedEvents(x.rec.Events)...)
+				assertPrivate(t, events...)
 			})
 		}
 	}
@@ -331,7 +414,167 @@ func TestStopReplyWithSurvivorsIsNotTreatedAsStopped(t *testing.T) {
 			if held != tc.wantHeld {
 				t.Errorf("the pod's address is held = %v, want %v", held, tc.wantHeld)
 			}
-			assertPrivate(t, recordedEvents(x.rec.Events)...)
+			events := recordedEvents(x.rec.Events)
+			wantEvents := 0
+			if tc.wantHeld {
+				wantEvents = 1
+				// The pod carries no status here, as one created late does not.
+				x.assertKept(t, true)
+				x.assertSurvivorStatus(t)
+			}
+			if n := countEvents(events, reasonPodStopIncomplete); n != wantEvents {
+				t.Errorf("%s Events = %d, want %d in %q", reasonPodStopIncomplete, n, wantEvents, events)
+			}
+			assertPrivate(t, events...)
 		})
 	}
+}
+
+// TestStopPublishesNoStoppedStatusBeforeTheReply: runtimed forgets the pod and publishes
+// its DELETED event, phase Succeeded, before its DeletePod answers. Virtual Kubelet removes
+// a pod being deleted from the apiserver once its status has no running container, so
+// neither that event nor a resync inside the call may publish one. A clean reply then
+// publishes what was held; any other never does.
+//
+// Fails-before: the event was published as it came, and the resync reported every
+// container Waiting.
+func TestStopPublishesNoStoppedStatusBeforeTheReply(t *testing.T) {
+	ctx := context.Background()
+	for _, site := range []struct {
+		name string
+		stop func(x *stopReplyFixture)
+	}{
+		// The pod carries no status, so what is read during the call was taken before it.
+		{"delete", func(x *stopReplyFixture) { _ = x.r.DeletePod(ctx, x.pod.DeepCopy()) }},
+		{"orphan reaper", func(x *stopReplyFixture) { x.r.reapOrphan(ctx, x.pod.DeepCopy(), x.tr) }},
+	} {
+		for _, reply := range []struct {
+			name      string
+			resp      *runtimev1.DeletePodResponse
+			err       error
+			stopped   bool
+			survivors bool
+		}{
+			{name: "survivors", resp: survivorsReply(), survivors: true},
+			{name: "no error", resp: &runtimev1.DeletePodResponse{}, stopped: true},
+			{name: "gRPC error", err: status.Error(codes.Unavailable, survivorDetail)},
+		} {
+			t.Run(site.name+"/"+reply.name, func(t *testing.T) {
+				rt := &stopReplyRuntime{fakeRuntimeServer: newFakeRuntimeServer(), first: reply.resp, firstErr: reply.err}
+				x := newStopReplyFixture(t, rt)
+				id := string(x.pod.UID)
+				var (
+					mu        sync.Mutex
+					published []corev1.PodStatus
+				)
+				x.r.mu.Lock()
+				x.r.notify = func(p *corev1.Pod) {
+					mu.Lock()
+					defer mu.Unlock()
+					published = append(published, *p.Status.DeepCopy())
+				}
+				x.r.mu.Unlock()
+				stoppedOnes := func() (stopped []corev1.PodStatus, all int) {
+					mu.Lock()
+					defer mu.Unlock()
+					for _, st := range published {
+						if !hasRunningContainer(st) {
+							stopped = append(stopped, st)
+						}
+					}
+					return stopped, len(published)
+				}
+				rt.during = func() {
+					exited := deletedEvent(id)
+					exited.Type = runtimev1.PodStatusEventType_POD_STATUS_EVENT_TYPE_MODIFIED
+					exited.Status.Phase = runtimev1.PodPhase_POD_PHASE_RUNNING
+					x.r.handleEvent(exited)
+					x.r.handleEvent(deletedEvent(id))
+					_, before := stoppedOnes()
+					x.r.resync(ctx)
+					stopped, after := stoppedOnes()
+					if len(stopped) != 0 {
+						t.Errorf("published as stopped before the reply: %+v", stopped)
+					}
+					if after <= before {
+						t.Error("the resync published nothing, so it proves nothing")
+					}
+					x.assertKept(t, true)
+				}
+
+				site.stop(x)
+				if n := rt.stopCalls(); n != 1 {
+					t.Fatalf("runtime stops = %d, want 1", n)
+				}
+				if reply.survivors {
+					x.r.handleEvent(deletedEvent(id))
+					x.r.resync(ctx)
+					x.assertSurvivorStatus(t)
+				}
+				stopped, _ := stoppedOnes()
+				if !reply.stopped {
+					if len(stopped) != 0 {
+						t.Errorf("published as stopped: %+v, want nothing", stopped)
+					}
+					x.assertKept(t, true)
+					return
+				}
+				// The DELETED event alone: it replaced the one held before it.
+				if len(stopped) != 1 {
+					t.Errorf("published as stopped = %+v, want the held event once", stopped)
+				}
+				x.assertKept(t, false)
+			})
+		}
+	}
+}
+
+// TestEvictionOverlappingADeleteWithSurvivors: an eviction's stop that comes behind a
+// delete's is answered with success, as the runtime has forgotten the pod, while the
+// delete's own reply tells of survivors. The eviction waits for that reply and records no
+// Failed status over it.
+func TestEvictionOverlappingADeleteWithSurvivors(t *testing.T) {
+	ctx := context.Background()
+	rt := &stopReplyRuntime{
+		fakeRuntimeServer: newFakeRuntimeServer(),
+		first:             survivorsReply(),
+		secondAnswered:    make(chan struct{}),
+	}
+	x := newStopReplyFixture(t, rt)
+	evicted := make(chan error, 1)
+	rt.during = func() {
+		go func() {
+			evicted <- x.r.evictPod(ctx, x.pod.DeepCopy(), evictionNotice{signal: signalCompressor, message: "evicted for the test"})
+		}()
+		awaitClosed(t, rt.secondAnswered, "the eviction's stop to be answered")
+	}
+
+	if err := x.r.DeletePod(ctx, x.pod.DeepCopy()); err == nil || !strings.HasSuffix(err.Error(), msgStopSurvivorsOnNode) {
+		t.Errorf("DeletePod = %v, want the sentence %q", err, msgStopSurvivorsOnNode)
+	}
+	if err := awaitErr(t, evicted, "the eviction"); !errors.Is(err, errStopSurvivors) {
+		t.Errorf("evictPod = %v, want %v", err, errStopSurvivors)
+	}
+	if st := x.tr.evictedStatus(); st != nil {
+		t.Errorf("the eviction recorded %s/%s over the survivors", st.Phase, st.Reason)
+	}
+	x.assertKept(t, true)
+	x.assertSurvivorStatus(t)
+	if n := countEvents(recordedEvents(x.rec.Events), reasonPodStopIncomplete); n != 1 {
+		t.Errorf("%s Events = %d, want 1", reasonPodStopIncomplete, n)
+	}
+}
+
+// TestOrphanWithNoStatusShowsTheSurvivorSentence: with no status of the pod to be had, from
+// the runtime or from the pod itself, a stop that left survivors still says so.
+func TestOrphanWithNoStatusShowsTheSurvivorSentence(t *testing.T) {
+	rt := &stopReplyRuntime{fakeRuntimeServer: newFakeRuntimeServer(), first: survivorsReply()}
+	x := newStopReplyFixture(t, rt)
+	rt.fakeRuntimeServer.mu.Lock()
+	rt.fakeRuntimeServer.statusFIFO = append(rt.fakeRuntimeServer.statusFIFO, status.Error(codes.Unavailable, survivorDetail))
+	rt.fakeRuntimeServer.mu.Unlock()
+
+	x.r.reapOrphan(context.Background(), x.pod.DeepCopy(), x.tr)
+	x.assertKept(t, true)
+	x.assertSurvivorStatus(t)
 }
