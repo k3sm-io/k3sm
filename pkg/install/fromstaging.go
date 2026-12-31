@@ -46,12 +46,14 @@ import (
 //   - a --token-file is a direct child of <dir>, root-owned, mode exactly
 //     0600, a regular file with one link, read once and unlinked at once
 //     (stagingtoken.go);
-//   - the staged version is a semantic version no lower than the installed one
-//     (unless --allow-downgrade; releaseversion.go). It need not be a release:
-//     a non-release build, a dirty one included, passes when it orders at or
-//     above the installed one, on a first install, or with --allow-downgrade.
-//     With --allow-non-release the forms that flag admits skip the order
-//     check, and every other non-release build is refused;
+//   - the staged build is a release or a cut release candidate, no older than
+//     the installed one unless --allow-downgrade (releaseversion.go). A release
+//     version is not enough: a build made with a development flag, or whose
+//     build information cannot be read, is not a release (stagedbuild.go). A
+//     build that is not a release is refused, on a first install and with
+//     --allow-downgrade too, unless --allow-non-release admits it, which skips
+//     the order check. That flag admits only the forms classifyStaged names and
+//     the two cases above;
 //   - the tree's signing follows the installed build (checkSigningContinuity):
 //     a team-signed install takes only that team's Developer ID signature on
 //     every Mach-O, an ad-hoc signed install takes an ad-hoc tree or a

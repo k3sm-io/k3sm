@@ -180,6 +180,10 @@ from its own bundle as root: it copies the bundle into a new directory under
   - an ad-hoc signed install takes programs signed by one Developer ID team, or programs that are all
     ad-hoc signed.
 
+A build with a release or release candidate version that was made with a development flag, or whose build
+information cannot be read, is not a release either: it also needs `--allow-non-release`, and its version
+is then not compared with the installed one.
+
 Pass `--allow-downgrade` to install an older release on purpose (or over an install whose version
 cannot be read or compared). It never admits a build that is not a release. Pass
 `--require-team-signature` to refuse any program without a Developer ID team signature, whatever the
