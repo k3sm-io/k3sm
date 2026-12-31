@@ -32,6 +32,13 @@ pin, its date, and the tarball's sha256.
 
 ### Fixed
 
+- A probe (`httpGet` or `tcpSocket`) or an `httpGet` lifecycle hook whose `host` is, or resolves to, a
+  loopback, unspecified or link-local address is now refused, and so is one that names a port the Pod
+  sandbox denies on the node's own addresses. Before, a Pod could use it to test services on the node
+  that its sandbox keeps it away from. The probe or hook fails without connecting, and the Pod
+  gets one `ProbeTargetRefused` Warning Event per container. A probe (gRPC included) or hook with no
+  `host` still dials the Pod's own address, and is refused only on a port the sandbox denies when the
+  Pod shares the node's address. A Pod that sets `host: 127.0.0.1` must drop it or use an `exec` probe.
 - The restore steps in [the keys guide](docs/user/keys.md) can no longer be undone with the wrong
   commands: the undo steps now mark an undo as started, and the way back from a stopped restore
   refuses while that mark is there. Before, it would have deleted the only copy of the keystore the
