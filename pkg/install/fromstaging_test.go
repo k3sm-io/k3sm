@@ -225,8 +225,10 @@ func stagedFixture() (*fakeStagingFS, Config) {
 			FromStagingDir: testStagedDir,
 			Executable:     testStagedExe,
 			StagedVersion:  "v0.4.0",
-			StagingFS:      sfs,
-			Signer:         fakeSigner{ids: signedTree(nil)},
+			// Not the test binary's own, which may be built with any tags.
+			StagedBuildInfo: buildInfoWithTags(""),
+			StagingFS:       sfs,
+			Signer:          fakeSigner{ids: signedTree(nil)},
 		},
 	}
 	return sfs, cfg.withDefaults()

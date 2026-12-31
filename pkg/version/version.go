@@ -198,10 +198,8 @@ const buildTierUnknown = "unknown"
 // whatever its version says. Otherwise the class of the version decides, so a
 // build from a modified tree is unknown, although its version still names a tier.
 func buildTier(version, tags string) string {
-	for tag := range strings.SplitSeq(tags, ",") {
-		if strings.HasPrefix(tag, featureFlagTagPrefix) {
-			return buildversion.ClassFull.String()
-		}
+	if hasDevelopmentFlag(tags) {
+		return buildversion.ClassFull.String()
 	}
 	// The error only says why a version is unknown, which the class already says.
 	v, _ := buildversion.Parse(version)
@@ -209,6 +207,33 @@ func buildTier(version, tags string) string {
 		return buildTierUnknown
 	}
 	return v.Tier()
+}
+
+// hasDevelopmentFlag reports whether the comma-separated build tags compile a
+// development feature flag in.
+func hasDevelopmentFlag(tags string) bool {
+	for tag := range strings.SplitSeq(tags, ",") {
+		if strings.HasPrefix(tag, featureFlagTagPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// DevelopmentFlag reports whether the binary that readBuildInfo describes was
+// built with a development feature flag. known is false when there is no build
+// information to tell from. Pass debug.ReadBuildInfo for the running binary.
+func DevelopmentFlag(readBuildInfo func() (*debug.BuildInfo, bool)) (flagged, known bool) {
+	bi, ok := readBuildInfo()
+	if !ok || bi == nil {
+		return false, false
+	}
+	for _, s := range bi.Settings {
+		if s.Key == "-tags" && hasDevelopmentFlag(s.Value) {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // modules resolves the assembled SHA/version of each k3sm.io module from the

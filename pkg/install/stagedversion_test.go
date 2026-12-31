@@ -25,6 +25,18 @@ import (
 	"testing"
 )
 
+// buildInfoWithTags is a build-information reader for a binary built with the
+// given -tags value. An empty one records no setting, as the go command does.
+func buildInfoWithTags(tags string) func() (*debug.BuildInfo, bool) {
+	return func() (*debug.BuildInfo, bool) {
+		bi := &debug.BuildInfo{}
+		if tags != "" {
+			bi.Settings = []debug.BuildSetting{{Key: "-tags", Value: tags}}
+		}
+		return bi, true
+	}
+}
+
 // TestCheckStagedVersionMatrix pins which flag admits which staged build. Each
 // row is one kind of staged build over one installed version, and each of its
 // columns is one set of flags. The two flags together admit what either admits.
@@ -35,7 +47,9 @@ func TestCheckStagedVersionMatrix(t *testing.T) {
 		release = "v0.4.0"
 		older   = "v0.3.0"
 		newer   = "v0.5.0"
+		flagTag = "k3sm_flag_pod_connect"
 	)
+	noBuildInfo := func() (*debug.BuildInfo, bool) { return nil, false }
 	// What each row does under no flag, --allow-downgrade, --allow-non-release
 	// and both.
 	type columns struct{ none, downgrade, nonRelease, both bool }
@@ -51,9 +65,10 @@ func TestCheckStagedVersionMatrix(t *testing.T) {
 		staged    string
 		installed string // "" = nothing is installed, unless readErr is set
 		readErr   error
+		buildInfo func() (*debug.BuildInfo, bool) // nil = readable, no tags
 		admitted  columns
-		want      error  // of a refusal
-		hint      string // what a refusal says about the flags
+		want      error  // of a refusal, when it does not follow from admitted
+		hint      string // what a refusal says about the build
 	}{
 		{name: "canonical over an older release", staged: release, installed: older, admitted: always},
 		{name: "canonical over the same release", staged: release, installed: "0.4.0", admitted: always},
@@ -86,6 +101,16 @@ func TestCheckStagedVersionMatrix(t *testing.T) {
 		{name: "old dev, clean", staged: "0.1.0-dev." + sha, installed: "v0.0.9", admitted: nonReleaseOnly},
 		{name: "old dev, dirty", staged: "0.1.0-dev." + sha + ".dirty", installed: "v0.0.9", admitted: nonReleaseOnly},
 
+		{name: "canonical with an unrelated tag", staged: release, installed: older, buildInfo: buildInfoWithTags("netgo"), admitted: always},
+		{name: "canonical with a flag tag", staged: release, installed: older, buildInfo: buildInfoWithTags("netgo," + flagTag), admitted: nonReleaseOnly, want: ErrNotRelease, hint: "built with a development flag"},
+		{name: "canonical with a flag tag on a first install", staged: release, buildInfo: buildInfoWithTags(flagTag), admitted: nonReleaseOnly, want: ErrNotRelease, hint: "built with a development flag"},
+		{name: "canonical with a flag tag over a newer release", staged: release, installed: newer, buildInfo: buildInfoWithTags(flagTag), admitted: nonReleaseOnly, want: ErrNotRelease, hint: "built with a development flag"},
+		{name: "candidate with a flag tag", staged: "v0.4.0-rc.1", installed: older, buildInfo: buildInfoWithTags(flagTag), admitted: nonReleaseOnly, want: ErrNotRelease, hint: "built with a development flag"},
+		{name: "canonical with no build information", staged: release, installed: older, buildInfo: noBuildInfo, admitted: nonReleaseOnly, want: ErrNotRelease, hint: "build information cannot be read"},
+		{name: "full with a flag tag", staged: "0.4.0-full.57+" + sha, installed: older, buildInfo: buildInfoWithTags(flagTag), admitted: nonReleaseOnly},
+		{name: "full with no build information", staged: "0.4.0-full.57+" + sha, installed: older, buildInfo: noBuildInfo, admitted: nonReleaseOnly},
+		{name: "unstamped with a flag tag", staged: "dev", installed: older, buildInfo: buildInfoWithTags(flagTag), admitted: never, hint: "carries no version"},
+
 		{name: "dirty roll", staged: "0.4.0-rc.0.57+" + sha + ".dirty", installed: older, admitted: never, hint: "built from a modified tree"},
 		{name: "dirty roll on a first install", staged: "0.4.0-rc.0.57+" + sha + ".dirty", admitted: never, hint: "built from a modified tree"},
 
@@ -105,9 +130,12 @@ func TestCheckStagedVersionMatrix(t *testing.T) {
 		case downgradeOnly:
 			wantErr, hints = ErrDowngrade, []string{"pass --allow-downgrade"}
 		case nonReleaseOnly:
-			hints = []string{"pass --allow-non-release", "--allow-downgrade does not admit it"}
+			hints = append(hints, "pass --allow-non-release", "--allow-downgrade does not admit it")
 		case never:
 			hints = append(hints, "no flag admits it")
+		}
+		if row.want != nil {
+			wantErr = row.want
 		}
 		for _, col := range []struct {
 			name                  string
@@ -128,6 +156,9 @@ func TestCheckStagedVersionMatrix(t *testing.T) {
 				}
 				if row.readErr != nil {
 					sfs.verErr[path] = row.readErr
+				}
+				if row.buildInfo != nil {
+					cfg.StagedBuildInfo = row.buildInfo
 				}
 				var logs strings.Builder
 				cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
@@ -150,6 +181,9 @@ func TestCheckStagedVersionMatrix(t *testing.T) {
 					if !strings.Contains(err.Error(), hint) {
 						t.Errorf("checkStagedVersion = %v, want it to say %q", err, hint)
 					}
+				}
+				if wantErr == ErrNotRelease && strings.Contains(err.Error(), path) {
+					t.Errorf("checkStagedVersion = %v, want no host path", err)
 				}
 			})
 		}

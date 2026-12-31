@@ -33,6 +33,9 @@ var (
 	// ErrUnversioned reports a staged build that is not a release: one that
 	// needs AllowNonRelease and did not get it, or one that no flag admits.
 	ErrUnversioned = errors.New("the staged k3sm carries no release version")
+	// ErrNotRelease reports a staged build that carries a release version but
+	// is not a release (classifyStagedBuild), without AllowNonRelease.
+	ErrNotRelease = errors.New("the staged k3sm is not a release")
 	// ErrDowngrade reports a staged version lower than the installed one, or
 	// an installed version this install cannot compare against.
 	ErrDowngrade = errors.New("the staged k3sm would replace a newer or unknown installed version")
@@ -49,17 +52,23 @@ var (
 //     admitted one is not compared: a warning names both versions.
 //   - Anything else is refused whatever the flags.
 //
+// A release version alone does not make a release: see classifyStagedBuild.
+//
 // installedPath is the installed k3sm as preflightFromStaging resolved it, the
 // file the signing checks read.
 func checkStagedVersion(cfg Config, installedPath string) error {
-	switch classifyStaged(cfg.StagedVersion) {
+	kind, reason := classifyStagedBuild(cfg)
+	switch kind {
 	case stagedRelease:
 		return checkStagedOrder(cfg, installedPath)
 	case stagedNonRelease:
+		if !cfg.AllowNonRelease && reason != "" {
+			return fmt.Errorf("install: %w: its version is %q, but %s; pass --allow-non-release to install it anyway (--allow-downgrade does not admit it)", ErrNotRelease, cfg.StagedVersion, reason)
+		}
 		if !cfg.AllowNonRelease {
 			return fmt.Errorf("install: %w: %q is not a release or a release candidate; pass --allow-non-release to install it anyway (--allow-downgrade does not admit it)", ErrUnversioned, cfg.StagedVersion)
 		}
-		warnNonRelease(cfg, installedPath)
+		warnNonRelease(cfg, installedPath, reason)
 		return nil
 	default:
 		return fmt.Errorf("install: %w: %s; no flag admits it, --allow-non-release included", ErrUnversioned, refusedReason(cfg.StagedVersion))
@@ -149,10 +158,14 @@ func classifyStaged(raw string) stagedKind {
 
 // warnNonRelease logs the staged and the installed version of an install that
 // AllowNonRelease admitted. An installed version that cannot be read does not
-// refuse: there is no order to check it for.
-func warnNonRelease(cfg Config, installedPath string) {
+// refuse: there is no order to check it for. reason, when there is one, says why
+// a build with a release version is not a release.
+func warnNonRelease(cfg Config, installedPath, reason string) {
 	installed, err := cfg.StagingFS.BinaryVersion(installedPath)
 	attrs := []any{"staged", cfg.StagedVersion}
+	if reason != "" {
+		attrs = append(attrs, "reason", reason)
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		attrs = append(attrs, "installed", "none")
