@@ -29,6 +29,9 @@ import (
 // the handler it is registered under. toPodBox calls it once per translation,
 // after the rest of the translation; an error refuses the pod.
 //
+// A seam must be deterministic for a given pod: a pod is translated again after
+// it is created, on update and attach among others, and must get the same answer.
+//
 // A registered handler runs on the host-process backend: it resolves as a pod
 // with no RuntimeClass does, for the request and for its volumes.
 //
@@ -66,6 +69,8 @@ func reservedHandler(handler runtimev1.HandlerName) bool {
 // registerHandlerSeam registers seam under handler. It is called only from an
 // init function. It refuses a reserved name, a nil seam and a second
 // registration, and a refused handler stays unknown.
+//
+//lint:ignore U1000 the registration entry point has no caller until the first handler lands
 func registerHandlerSeam(handler runtimev1.HandlerName, seam handlerSeam) error {
 	if reservedHandler(handler) {
 		return fmt.Errorf("register handler %q: the name is reserved", handler)
