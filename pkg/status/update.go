@@ -52,63 +52,41 @@ const (
 	// UpdateBehind is one that runs an older release.
 	UpdateBehind = "behind"
 	// UpdateAhead is one that runs a release newer than the latest (a build
-	// from a tag not yet published as a release, or of an untagged commit past
-	// it).
+	// from a tag not yet published as a release).
 	UpdateAhead = "ahead"
 	// UpdateUnknown is one whose version does not compare: no k3sm version at
-	// all, a dev build, or a build from a modified tree.
+	// all, or a build that is not a release or a release candidate, such as a
+	// development build, a build of an untagged commit or one from a modified
+	// tree.
 	UpdateUnknown = "unknown"
 )
 
-// ReleaseState compares a k3sm build version with the latest release tag in
-// semver order, build metadata ignored: UpdateCurrent, UpdateBehind,
-// UpdateAhead, or UpdateUnknown when latest is not a tagged release or have is
-// not comparable (a dev build, a build from a modified tree). A build of an
-// untagged commit (a Go pseudo-version) ranks by its core, so it is never
-// current (BuildState says it is untagged). It is the one comparison both the
-// check and the status row make; it is for display, and nothing that chooses
-// what to install acts on it.
+// ReleaseState compares a k3sm build version with the latest release tag:
+// UpdateCurrent, UpdateBehind or UpdateAhead when both are a release or a release
+// candidate, and UpdateUnknown for every other pair (version.CompareReleases). It
+// is the one comparison both the check and the status row make; it is for display,
+// and nothing that chooses what to install acts on it.
 func ReleaseState(have, latest string) string {
-	state, _ := BuildState(have, latest)
-	return state
-}
-
-// BuildState is ReleaseState plus, for a build of an untagged commit, the
-// release core it was built as ("0.1.8"), so a caller can say it is an
-// untagged build; untaggedOf is empty for a tagged release.
-func BuildState(have, latest string) (state, untaggedOf string) {
-	cmp, of, ok := version.CompareBuild(have, latest)
+	cmp, ok := version.CompareReleases(latest, have)
 	switch {
 	case !ok:
-		return UpdateUnknown, ""
-	case cmp < 0:
-		return UpdateBehind, of
+		return UpdateUnknown
 	case cmp > 0:
-		return UpdateAhead, of
+		return UpdateBehind
+	case cmp < 0:
+		return UpdateAhead
 	}
-	return UpdateCurrent, of
+	return UpdateCurrent
 }
 
 // NodeReleaseState is ReleaseState for a node's kubelet version, which carries
 // its k3sm release after "+k3sm." (version.Info.NodeVersion).
 func NodeReleaseState(kubelet, latest string) string {
-	state, _ := NodeBuildState(kubelet, latest)
-	return state
-}
-
-// NodeBuildState is BuildState for a node's kubelet version.
-func NodeBuildState(kubelet, latest string) (state, untaggedOf string) {
 	rel, ok := version.NodeRelease(kubelet)
 	if !ok {
-		return UpdateUnknown, ""
+		return UpdateUnknown
 	}
-	return BuildState(rel, latest)
-}
-
-// UntaggedLabel is how a build of an untagged commit is named beside its
-// state: "untagged build of 0.1.8".
-func UntaggedLabel(untaggedOf string) string {
-	return "untagged build of " + untaggedOf
+	return ReleaseState(rel, latest)
 }
 
 // UpdateRecord is what an update check records for `k3sm status`.
@@ -471,11 +449,8 @@ func updateCheckRow(row Row, rec UpdateRecord, now time.Time, lastGood string) R
 		return row
 	}
 	var behind, ahead, unknown []string
-	add := func(name, ver, state, untaggedOf string) {
+	add := func(name, ver, state string) {
 		label := name + " (" + ClipText(ver, updateTextMax) + ")"
-		if untaggedOf != "" {
-			label = name + " (" + UntaggedLabel(untaggedOf) + ")"
-		}
 		switch state {
 		case UpdateBehind:
 			behind = append(behind, label)
@@ -486,17 +461,16 @@ func updateCheckRow(row Row, rec UpdateRecord, now time.Time, lastGood string) R
 		}
 	}
 	for _, n := range rec.Nodes {
-		state, of := NodeBuildState(n.Version, rec.Latest)
-		add(n.Name, n.Version, state, of)
+		add(n.Name, n.Version, NodeReleaseState(n.Version, rec.Latest))
 	}
 	// With no node list (no apiserver to ask), the binary is the one fact
 	// there is.
 	if len(rec.Nodes) == 0 {
-		state, of := UpdateUnknown, ""
+		state := UpdateUnknown
 		if !rec.InstalledDirty {
-			state, of = BuildState(rec.Installed, rec.Latest)
+			state = ReleaseState(rec.Installed, rec.Latest)
 		}
-		add("this Mac", rec.Installed, state, of)
+		add("this Mac", rec.Installed, state)
 	}
 	row.Remedy = ""
 	newer := ""

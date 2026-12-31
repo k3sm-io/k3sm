@@ -24,6 +24,10 @@ pin, its date, and the tarball's sha256.
 
 ### Changed
 
+- `k3sm update check` and the `update` row of `k3sm status` now show `unknown` for a node or binary whose
+  version is a Go pseudo-version (a build of an untagged commit) or an old `-dev.<commit>` build. Before,
+  they ranked it `ahead` or `behind`, and called the first an untagged build. Only releases and release
+  candidates are compared. See [upgrade](docs/user/upgrade.md#checking-for-an-update).
 - The `mlx-serve` stage clears uv's catalog, mirror and config-file redirects before uv installs or lists a Python, so an inherited value cannot replace the digests built into uv. In the stage Job uv is digest-pinned; on a local run the digests follow the uv supplied.
 
 ### Fixed

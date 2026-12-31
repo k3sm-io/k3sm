@@ -239,7 +239,8 @@ valid_version() { [[ "$1" =~ ^v(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}(-rc
 require_canonical_version() {
 	valid_version "$1" ||
 		refuse non-canonical-tag "'$1' is not canonical by pkg/version/testdata/release-tags.txt: vMAJOR.MINOR.PATCH[-rc.N], no leading zeros; nothing was uploaded."
-	# Readers take rc.0; only this writer refuses to publish it.
+	# The pattern above admits rc.0, as the app's readers do. pkg/version.CanonicalTag
+	# refuses it, so the channel would never offer it.
 	[[ "$1" != *-rc.0 ]] ||
 		refuse zero-candidate "'$1': candidates are numbered from 1, because a zero candidate would sort below every later development build of the same version; nothing was uploaded."
 }

@@ -292,8 +292,13 @@ func (ix ReleaseIndex) check(kind releaseIndexKind) error {
 	case !version.ValidTag(ix.MinimumSupportedTag) || !finalTag.MatchString(ix.MinimumSupportedTag):
 		return errors.New("minimumSupportedTag is not a final release tag vMAJOR.MINOR.PATCH")
 	}
-	// Both tags matched their grammar, so both parse and the comparison is defined.
-	if c, ok := version.CompareReleases(ix.MinimumSupportedTag, ix.Tag); !ok || c > 0 {
+	// Both tags matched their grammar, which still admits a tag of X.Y.Z-rc.0. That
+	// one is never cut and has no order, so it is refused here.
+	c, ok := version.CompareReleases(ix.MinimumSupportedTag, ix.Tag)
+	if !ok {
+		return fmt.Errorf("minimumSupportedTag %s and tag %s cannot be ordered", ix.MinimumSupportedTag, ix.Tag)
+	}
+	if c > 0 {
 		return fmt.Errorf("minimumSupportedTag %s is above tag %s", ix.MinimumSupportedTag, ix.Tag)
 	}
 	t, err := time.Parse(releaseIssuedAtLayout, ix.IssuedAt)

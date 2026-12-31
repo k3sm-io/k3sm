@@ -82,8 +82,13 @@ func TestCanonicalTagWholeString(t *testing.T) {
 	}
 }
 
-// TestCompareReleases pins semver precedence and what is not a release.
+// TestCompareReleases pins the order of releases and cut candidates, and that
+// nothing else has one, whichever side it is on.
 func TestCompareReleases(t *testing.T) {
+	const (
+		stamp = "20261025152241-96fbff948562"
+		sha   = "2eda966a1b2c"
+	)
 	cases := []struct {
 		a, b string
 		cmp  int
@@ -94,57 +99,39 @@ func TestCompareReleases(t *testing.T) {
 		{"0.10.0", "0.9.0", 1, true},
 		{"v0.2.0-rc.1", "v0.2.0", -1, true},
 		{"v0.2.0-rc.2", "v0.2.0-rc.10", -1, true},
-		{"v0.2.0-rc.1", "v0.2.0-rc", 1, true},
-		{"v0.2.0-1", "v0.2.0-alpha", -1, true},
-		{"v0.2.0+build.5", "v0.2.0", 0, true},
+		{"v0.2.0-rc.2", "0.2.0-rc.2", 0, true},
+		{"v0.2.1-rc.1", "v0.2.0", 1, true},
+		{"v0.2.0-rc.0", "v0.2.0", 0, false},
+		{"v0.2.0-rc.0", "v0.2.0-rc.0", 0, false},
+		{"v0.2.0-rc.0.57+" + sha, "v0.1.7", 0, false},
+		{"0.2.0-rc.0.57." + sha, "v0.1.7", 0, false},
+		{"v0.2.0-rc.0.57+" + sha, "v0.2.0-rc.0.58+" + sha, 0, false},
+		{"v0.2.0-full.57+" + sha, "v0.1.7", 0, false},
+		{"v0.2.0-full.57+" + sha, "v0.2.0-full.57+" + sha, 0, false},
+		{"v0.2.0-test.57+" + sha, "v0.1.7", 0, false},
+		{"v0.2.0-test.57+" + sha, "v0.2.0-full.57+" + sha, 0, false},
+		{"v0.2.0-rc", "v0.1.7", 0, false},
+		{"v0.2.0-alpha", "v0.1.7", 0, false},
+		{"v0.2.0+build.5", "v0.2.0", 0, false},
+		{"v0.2.0-rc.20261015120000", "v0.1.7", 0, false},
 		{"dev", "v0.2.0", 0, false},
-		{"0.2.0.dirty", "v0.2.0", 0, false},
-		{"v0.0.0-20261015120000-0123456789ab", "v0.2.0", 0, false},
-		{"v0.2.1-0.20261015120000-0123456789ab", "v0.2.0", 0, false},
-		{"0.2.1-0.20261015120000-0123456789ab.dirty", "v0.2.0", 0, false},
-		{"v0.2.1-0.20261015120000-0123456789ab+dirty", "v0.2.0", 0, false},
-		{"v0.2.0-rc.20261015120000", "v0.2.0", -1, true},
+		{"0.2.0-dev." + sha, "v0.1.7", 0, false},
+		{"0.2.0-snapshot-2eda966", "v0.1.7", 0, false},
+		{"0.2.0.dirty", "v0.1.7", 0, false},
+		{"v0.2.0+dirty", "v0.1.7", 0, false},
+		{"v0.0.0-" + stamp, "v0.2.0", 0, false},
+		{"v0.2.1-0." + stamp, "v0.2.0", 0, false},
+		{"0.2.1-0." + stamp + ".dirty", "v0.2.0", 0, false},
+		{"v0.2.1-0." + stamp + "+dirty", "v0.2.0", 0, false},
 		{"v01.2.3", "v0.2.0", 0, false},
+		{"", "v0.2.0", 0, false},
 	}
 	for _, tc := range cases {
-		cmp, ok := CompareReleases(tc.a, tc.b)
-		if cmp != tc.cmp || ok != tc.ok {
+		if cmp, ok := CompareReleases(tc.a, tc.b); cmp != tc.cmp || ok != tc.ok {
 			t.Errorf("CompareReleases(%q, %q) = %d, %v; want %d, %v", tc.a, tc.b, cmp, ok, tc.cmp, tc.ok)
 		}
-	}
-}
-
-// TestCompareBuild pins the display comparison: a tagged build orders as
-// CompareReleases does, a Go pseudo-version ranks by its core and prerelease
-// and names its core, and a dev or dirty build, or an untagged release side,
-// does not compare.
-func TestCompareBuild(t *testing.T) {
-	const stamp = "20261025152241-96fbff948562"
-	cases := []struct {
-		build, release string
-		cmp            int
-		untaggedOf     string
-		ok             bool
-	}{
-		{"v0.2.0", "0.2.0", 0, "", true},
-		{"0.1.7", "v0.2.0", -1, "", true},
-		{"v0.2.0-rc.1", "v0.2.0", -1, "", true},
-		{"v0.1.8-0." + stamp, "v0.1.7", 1, "0.1.8", true},
-		{"0.1.8-0." + stamp, "v0.1.8", -1, "0.1.8", true},
-		{"v0.1.8-0." + stamp, "v0.1.8-rc.1", -1, "0.1.8", true},
-		{"v0.1.8-rc.1.0." + stamp, "v0.1.8-rc.1", 1, "0.1.8", true},
-		{"v0.0.0-" + stamp, "v0.1.7", -1, "0.0.0", true},
-		{"v0.1.8-0." + stamp + "+dirty", "v0.1.7", 0, "", false},
-		{"0.1.8-0." + stamp + ".dirty", "v0.1.7", 0, "", false},
-		{"v0.2.0+dirty", "v0.1.7", 0, "", false},
-		{"0.2.0.dirty", "v0.1.7", 0, "", false},
-		{"dev", "v0.1.7", 0, "", false},
-		{"v0.1.7", "v0.1.8-0." + stamp, 0, "", false},
-	}
-	for _, tc := range cases {
-		cmp, of, ok := CompareBuild(tc.build, tc.release)
-		if cmp != tc.cmp || of != tc.untaggedOf || ok != tc.ok {
-			t.Errorf("CompareBuild(%q, %q) = %d, %q, %v; want %d, %q, %v", tc.build, tc.release, cmp, of, ok, tc.cmp, tc.untaggedOf, tc.ok)
+		if cmp, ok := CompareReleases(tc.b, tc.a); cmp != -tc.cmp || ok != tc.ok {
+			t.Errorf("CompareReleases(%q, %q) = %d, %v; want %d, %v", tc.b, tc.a, cmp, ok, -tc.cmp, tc.ok)
 		}
 	}
 }
