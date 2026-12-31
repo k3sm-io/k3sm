@@ -45,8 +45,8 @@ const (
 )
 
 // maxDeadlineStopGraceSeconds caps the grace of an active-deadline stop, and of the
-// delete of a create that lands behind one (compensatingStop), and of no other stop.
-// The kubelet has no such cap: a pod past its deadline gets its own
+// delete of a create that lands behind one or behind an eviction (lateCreateStop), and of
+// no other stop. The kubelet has no such cap: a pod past its deadline gets its own
 // terminationGracePeriodSeconds (calculateEffectiveGracePeriod,
 // pkg/kubelet/pod_workers.go, v1.36.2). k3sm differs because the runtime ends the pod's
 // memory sampler, its only memory limit on the host, as the stop begins, and eviction

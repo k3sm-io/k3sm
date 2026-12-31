@@ -757,6 +757,7 @@ func TestPurgeRerunWithOnlyTheAccountLeft(t *testing.T) {
 		{name: "allowed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			useFixedArgsRecords(t)
 			r := newPurgeRig(t, RoleServer, false)
 			d := r.cfg.withDefaults()
 			r.f.files = map[string][]byte{d.ServerArgsRecord: []byte("{}")}
@@ -845,6 +846,7 @@ func TestDsclPermissionDenied(t *testing.T) {
 // only the server record (no agent plist is on disk), and a re-run over a
 // partially purged Mac still removes, and tolerates the absence of, both.
 func TestPurgeRemovesBothArgsRecordsWithoutTheManifest(t *testing.T) {
+	useFixedArgsRecords(t)
 	r := newPurgeRig(t, RoleServer, false)
 	d := r.cfg.withDefaults()
 	if slices.ContainsFunc(r.manifest(), func(a artifact) bool { return a.path == d.AgentArgsRecord }) {

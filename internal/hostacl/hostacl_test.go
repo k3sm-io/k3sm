@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"k3sm.io/k3sm/internal/testenv"
 )
 
 // podUID stands in for _k3sm: nobody (-2), which every Mac resolves.
@@ -30,12 +32,12 @@ const podUID = 4294967294
 
 func tree(t *testing.T) (root, outside string) {
 	t.Helper()
-	base, err := os.MkdirTemp("/tmp", "acl")
+	// OpenNoFollow refuses a symlink on the way, and /var is one.
+	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(base) })
-	base, _ = filepath.EvalSymlinks(base)
+	testenv.SkipIfAncestorDenied(t, base)
 	root = filepath.Join(base, "share")
 	outside = filepath.Join(base, "outside")
 	for _, d := range []string{filepath.Join(root, "sub"), outside} {

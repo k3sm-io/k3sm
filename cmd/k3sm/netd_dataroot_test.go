@@ -31,6 +31,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"k3sm.io/k3sm/internal/testenv"
 	"k3sm.io/k3sm/pkg/dataroot"
 	"k3sm.io/k3sm/pkg/install"
 )
@@ -187,17 +188,11 @@ func (f *fakeOwn) touching(path string) []string {
 	return out
 }
 
-// tempRoot returns a short-lived directory to hang a data root off. It is
-// os.MkdirTemp rather than t.TempDir because a unix socket path is capped near
-// 104 bytes and t.TempDir embeds the (long) subtest name.
+// tempRoot returns a short-lived directory to hang a data root off, one a unix
+// socket fits under (testenv.SocketDir). It may be a relative path.
 func tempRoot(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "k3sm")
-	if err != nil {
-		t.Fatalf("temp dir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	return testenv.SocketDir(t, "k3sm/run/netd.sock")
 }
 
 // captureLogs redirects the default slog logger into a buffer for the test.
@@ -356,7 +351,8 @@ func TestListenNetdGuardsDataRoot(t *testing.T) {
 	})
 
 	t.Run("a shadowed root is refused without creating anything", func(t *testing.T) {
-		base := tempRoot(t)
+		// An fstab entry names an absolute path, and no socket is bound here.
+		base := t.TempDir()
 		root := filepath.Join(base, "k3sm")
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			t.Fatalf("mkdir: %v", err)
