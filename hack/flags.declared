@@ -1,3 +1,4 @@
 pod_connect
 namespace_expiry
 namespace_bounds
+cluster_member
