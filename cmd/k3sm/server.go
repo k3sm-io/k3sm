@@ -1384,6 +1384,7 @@ func provisionClusterPolicies(ctx context.Context, cs kubernetes.Interface, mode
 	if err := runtimeclass.Provision(ctx, cs); err != nil {
 		logger.Error("provision vm runtime class", "err", err)
 	}
+	provisionExtraClusterPolicies(ctx, cs, logger)
 }
 
 // canonicalServerNodeName checks the server's --node-name. A name with no
