@@ -31,7 +31,7 @@ import (
 // rebuilt box to runtimed. runtimed starts each appended entry once, under the
 // pod's own profile, and reports it under ephemeral_container_statuses.
 //
-// Two shapes are refused on this side, and their refusal is DERIVED from the pod
+// Three shapes are refused on this side, and their refusal is DERIVED from the pod
 // on every status build rather than stored, so a provider restart, a status
 // replace, or a second UpdatePod can never lose or duplicate it:
 //
@@ -42,9 +42,13 @@ import (
 //     booted guest. The entry is not sent either. runtimed would answer
 //     FAILURE_REASON_UNSUPPORTED and keep no record of it, so a box that kept
 //     listing the entry would draw the same refusal on every later update of
-//     the pod and its label and annotation changes would never apply.
+//     the pod and its label and annotation changes would never apply;
+//   - an entry with a host binary image, on a pod that requires signed start
+//     programs (stampedEphemeralRefusal). An ephemeral container can never be
+//     removed, so refusing the pod instead would fail every later update of a
+//     running pod.
 //
-// Both render the kubelet's CreateContainerConfigError, the reason it gives a
+// All render the kubelet's CreateContainerConfigError, the reason it gives a
 // container whose configuration cannot be generated. A status the runtime does
 // report for a name always wins over the derived one, and an entry that is
 // neither reported nor refused reads Waiting ContainerCreating, the kubelet's
@@ -61,11 +65,12 @@ const msgEphemeralOnVM = "ephemeral containers are not supported on the vm Runti
 
 // toRuntimeEphemeralContainers translates the ephemeral containers runtimed is
 // asked to start, through the same path as every other container. Every entry
-// the node refuses (ephemeralRejections: a targetContainerName, or any entry of
-// a vm pod) is left out. The fields upstream forbids on an ephemeral container
-// (ports, probes, resources, lifecycle) are rejected by apiserver validation,
-// and restartPolicy is never mapped for a non-init container, so nothing the
-// proto forbids is produced.
+// the node refuses (ephemeralRejections: a targetContainerName, any entry of a
+// vm pod, or a host binary image where signatures are required) is left out.
+// The fields upstream forbids on an ephemeral container (ports, probes,
+// resources, lifecycle) are rejected by apiserver validation, and restartPolicy
+// is never mapped for a non-init container, so nothing the proto forbids is
+// produced.
 func toRuntimeEphemeralContainers(pod *corev1.Pod) []*runtimev1.Container {
 	ecs := pod.Spec.EphemeralContainers
 	refused := map[string]bool{}
@@ -109,6 +114,10 @@ func ephemeralRejections(pod *corev1.Pod) []ephemeralRejection {
 			out = append(out, ephemeralRejection{ec.Name, ec.Image, msgEphemeralTargetUnsupported})
 		case vm:
 			out = append(out, ephemeralRejection{ec.Name, ec.Image, msgEphemeralOnVM})
+		default:
+			if msg := stampedEphemeralRefusal(pod, ec); msg != "" {
+				out = append(out, ephemeralRejection{ec.Name, ec.Image, msg})
+			}
 		}
 	}
 	return out

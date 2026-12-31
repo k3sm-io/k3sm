@@ -155,6 +155,9 @@ func toPodBox(pod *corev1.Pod, podIP, nodeIP, rootfsRoot, dyldShim, clusterRegis
 		// while still rejecting the UNSPECIFIED fail-closed default.
 		SignaturePolicy: runtimev1.SignaturePolicy_SIGNATURE_POLICY_ADHOC_OK,
 	}
+	if err := applySignatureStamp(pod, box); err != nil {
+		return nil, err
+	}
 	if podIP != "" {
 		box.PodIps = []string{podIP}
 	}
@@ -241,7 +244,7 @@ func toPodBox(pod *corev1.Pod, podIP, nodeIP, rootfsRoot, dyldShim, clusterRegis
 	// allow_network is true for the Service proxy + cluster DNS VIP. It is not a per-address
 	// limit: a native pod can reach any pod IP, Service or outside address (docs/user/limitations.md).
 	box.SandboxProfile = &runtimev1.SandboxProfile{
-		Backend:        backend,
+		Backend:        stampedBackend(box, backend),
 		DataVolumePath: rootfsRoot,
 		AllowNetwork:   true,
 	}
