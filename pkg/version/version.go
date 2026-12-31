@@ -32,6 +32,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"k3sm.io/apis/buildversion"
 	"k3sm.io/k3sm/pkg/executor"
 )
 
@@ -108,6 +109,11 @@ type ModuleRef struct {
 type Info struct {
 	// Version is the k3sm release version (stamped, or recovered from build info).
 	Version string `json:"version"`
+	// BuildTier is the word of the build tier: "release", "rc", "full" or
+	// "test", or "unknown" when the version names none. It is a display label
+	// only, read from what the binary says about itself, and proves nothing about
+	// the build: no decision may read it.
+	BuildTier string `json:"buildTier"`
 	// Commit is the k3sm source revision (stamped, or vcs.revision).
 	Commit string `json:"commit"`
 	// Dirty reports that the VCS-recovered Commit was built from a modified
@@ -151,6 +157,7 @@ func get(version, commit, date, kubeVersion, kineVersion string, readBuildInfo f
 	}
 	bi, ok := readBuildInfo()
 	if !ok {
+		info.BuildTier = buildTier(info.Version, "")
 		return info
 	}
 	// Fallback: fill the fields the ldflags did not stamp from the embedded
@@ -164,6 +171,7 @@ func get(version, commit, date, kubeVersion, kineVersion string, readBuildInfo f
 	for _, s := range bi.Settings {
 		settings[s.Key] = s.Value
 	}
+	info.BuildTier = buildTier(info.Version, settings["-tags"])
 	if info.Commit == "" {
 		info.Commit = settings["vcs.revision"]
 		// The dirty marker is meaningful only for the VCS-recovered SHA: a
@@ -176,6 +184,31 @@ func get(version, commit, date, kubeVersion, kineVersion string, readBuildInfo f
 	}
 	info.Modules = modules(bi)
 	return info
+}
+
+// featureFlagTagPrefix starts the name of every build tag that compiles a
+// development feature flag in.
+const featureFlagTagPrefix = "k3sm_flag_"
+
+// buildTierUnknown is Info.BuildTier for a version that names no build tier.
+const buildTierUnknown = "unknown"
+
+// buildTier derives Info.BuildTier from the version and from the comma-separated
+// build tags the binary records. A development flag makes any build a full one,
+// whatever its version says. Otherwise the class of the version decides, so a
+// build from a modified tree is unknown, although its version still names a tier.
+func buildTier(version, tags string) string {
+	for tag := range strings.SplitSeq(tags, ",") {
+		if strings.HasPrefix(tag, featureFlagTagPrefix) {
+			return buildversion.ClassFull.String()
+		}
+	}
+	// The error only says why a version is unknown, which the class already says.
+	v, _ := buildversion.Parse(version)
+	if v.Class == buildversion.ClassUnknown {
+		return buildTierUnknown
+	}
+	return v.Tier()
 }
 
 // modules resolves the assembled SHA/version of each k3sm.io module from the
@@ -255,7 +288,9 @@ func sanitizeBuildMetadata(s string) string {
 // String renders the multi-line human-readable output for `k3sm version`.
 func (i Info) String() string {
 	var b strings.Builder
+	// Installers and scripts read the version off line 1, so it stays bare.
 	fmt.Fprintf(&b, "k3sm %s\n", i.Version)
+	fmt.Fprintf(&b, "  build tier:    %s\n", i.BuildTier)
 	if i.Commit != "" {
 		dirty := ""
 		if i.Dirty {
