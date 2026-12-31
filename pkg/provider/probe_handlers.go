@@ -203,21 +203,25 @@ func execCheck(rt runtimev1.RuntimeServer, podID, container string, cmd []string
 // are not pooled (each probe is a fresh, short-lived request). Its dialer clamps
 // the TCP segment size (tcpseg): a pod address is an lo0 alias, so an unclamped
 // connection would carry lo0-sized segments onto the mesh if the alias went away
-// mid-request. A prober's transport is built over the pod's own dial instead
-// (newProbeTransportOver), which is itself clamped (r.dial).
+// mid-request. The dialer is wrapped so an httpGet that names its own host
+// connects to the addresses that were checked (pinnedDial). A prober's transport
+// replaces the dialer with the pod's own dial (newProbeTransportOver).
 func newProbeTransport() *http.Transport {
-	return newProbeTransportOver((&tcpseg.Dialer{}).DialContext)
-}
-
-// newProbeTransportOver is newProbeTransport over a given dial. The dial is
-// wrapped so an httpGet that names its own host connects to the addresses that
-// were checked (pinnedDial).
-func newProbeTransportOver(dial dialFunc) *http.Transport {
 	return &http.Transport{
-		DialContext:       pinnedDial(dial),
+		DialContext:       pinnedDial((&tcpseg.Dialer{}).DialContext),
 		DisableKeepAlives: true,
 		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // probe targets are pod-local, no PKI (kubelet parity)
 	}
+}
+
+// newProbeTransportOver is newProbeTransport with its dialer replaced by dial,
+// pinned to the checked addresses in the same way. dial must itself clamp the
+// segment size: the one production caller (probeSeamsFor) passes the pod's dial,
+// which always connects through r.dial, a tcpseg.Dialer.
+func newProbeTransportOver(dial dialFunc) *http.Transport {
+	tr := newProbeTransport()
+	tr.DialContext = pinnedDial(dial)
+	return tr
 }
 
 // execStream is an in-process grpc.BidiStreamingServer[ExecRequest, ExecResponse]
