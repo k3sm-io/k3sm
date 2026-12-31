@@ -111,6 +111,11 @@ pin, its date, and the tarball's sha256.
 - `k3sm status logs` and the `k3sm network lan` commands strip control and invisible format characters
   from the log lines and the applied LAN report they print. In a log line a tab is shown as four
   spaces.
+- A Pod that was deleted, evicted or past its deadline is no longer reported as stopped when the
+  container runtime says that a process of it, or a `vm` Pod's guest, may still be running. The Pod
+  gets a Warning `PodStopIncomplete` Event and keeps its last status, and its name and address stay
+  held until k3sm restarts on that node.
+  [Troubleshooting](docs/user/troubleshooting.md#stuck-or-crash-looping-pods) says what to do.
 
 ## v0.3.1 — 2026-12-15
 

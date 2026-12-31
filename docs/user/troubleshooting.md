@@ -287,13 +287,40 @@ container is restarted in place with an upstream-shaped `CrashLoopBackOff` backo
   period counts: a shorter or forced delete sent while one is already waiting has no effect until
   that one returns. See
   [Limitations](limitations.md#activedeadlineseconds-is-enforced-on-the-default-runtime-not-on-hostprocess).
-- A Pod reads `Failed` with reason `DeadlineExceeded` or `Evicted`, but something of it still runs? In
-  rare cases a process, or a `vm` Pod's host helper and its guest, outlives a stop the runtime has
-  finished. The node's k3sm log usually has a warning that names the Pod by its UID, which
-  `kubectl get pod <name> -o jsonpath='{.metadata.uid}'` prints. Not every warning gives a process id,
-  so also look for the Pod's command with `ps`. Check that a process is the Pod's before you stop it
-  with `sudo kill`, and stop it before you delete the Pod: the delete does not stop it, and it frees
-  the Pod's address.
+- A Pod has a Warning `PodStopIncomplete` Event, "the node could not confirm that every process of the
+  pod has stopped"? The node stopped the Pod, because it was deleted, evicted or past its deadline, but
+  a process of it, or a `vm` Pod's host helper and its guest, may still be running. The node does not
+  report such a Pod as stopped. It keeps the Pod's last status, with the same sentence as its message,
+  a deleted Pod stays `Terminating`, unless its containers had already been reported as exited, and
+  the node does not try the stop again. A container that had exited can show `Running` again, not
+  ready, to keep the Pod there. The Pod's name and address are held until k3sm restarts on that
+  node, so a replacement with the same name, such as a StatefulSet's, does not start there before
+  then, even after a forced delete. As the node's admin:
+  1. On the node that runs the Pod, search the k3sm log for the Pod's UID, which
+     `kubectl get pod <name> -o jsonpath='{.metadata.uid}'` prints, and for "survived SIGKILL" near
+     the same time. Not every warning gives a process id, so also look for the Pod's command with
+     `ps`.
+  2. Check each process before you stop it, because the system reuses process ids and another Pod or
+     a program of the Mac can have the same command:
+
+     ```sh
+     ps -o pid,ppid,user,lstart,command -p <pid>
+     ```
+
+     Compare the start time and the command with the log's line for that process id. Its
+     `startUnixNano` is the start time in nanoseconds: `date -r` with its first ten digits prints it
+     as a date. With no such line, the process must have started while the Pod was running, as the
+     user the Pod runs as. If anything does not fit, leave the process alone. If it all fits, run
+     `sudo kill <pid>`. Do this before the restart, which frees the Pod's name and address and may
+     not stop a process that is still running.
+  3. If the Pod was evicted or was past its deadline, delete it now with `kubectl delete pod <name>`.
+     It is not marked `Failed`, so if it is still there after the restart the node may start it
+     again. It stays `Terminating` until the restart, so add `--wait=false`.
+  4. Run `sudo k3sm restart` on that node. Other Pods keep running (see
+     [Stop and Start](stop-start.md)). The node then finishes the delete.
+
+  The node does not notice by itself that the last process has gone, so the restart is needed even
+  when nothing is left.
 
 See [Limitations](limitations.md#restartpolicy-is-honored-on-the-default-runtime-not-on-the-hostprocess-opt-out)
 for the precise scope.

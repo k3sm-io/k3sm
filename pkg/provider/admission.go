@@ -553,8 +553,9 @@ func (u *uidTombstones) has(id string) bool {
 }
 
 // createIsStale reports whether a create of UID id arrives behind the pod's teardown,
-// or beside a compensating delete, which would take what the create builds. A refused
-// pod's delete is neither: it tore nothing down, and a create of it owns its guest.
+// or beside a compensating delete, which would take what the create builds, or beside
+// what a stop of the pod left running (stopSurvivors). A refused pod's delete is none of
+// these: it tore nothing down, and a create of it owns its guest.
 func (r *runtimedRuntime) createIsStale(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -564,15 +565,17 @@ func (r *runtimedRuntime) createIsStale(id string) bool {
 // createIsStaleLocked is createIsStale for a caller that holds r.mu.
 func (r *runtimedRuntime) createIsStaleLocked(id string) bool {
 	_, compensating := r.compensating[id]
-	return compensating || r.tornDown.has(id)
+	return compensating || r.tornDown.has(id) || r.stopSurvivorsLeftLocked(id)
 }
 
 // inFlightLocked reports whether a create or an update of pod id has not returned,
 // so it can still acquire by the pod's UID, or whether a guest a late create built
 // still stands, answering on the pod's /32 until its compensating delete lands
-// (runCompensatingDelete). A release waits for all of them. The caller holds r.mu.
+// (runCompensatingDelete). What a stop of the pod left running (stopSurvivors) counts for
+// as long as it is recorded, as it may still use the /32. A release waits for all of
+// them. The caller holds r.mu.
 func (r *runtimedRuntime) inFlightLocked(id string) bool {
-	return r.admitting[id] != 0 || r.updating[id] != 0 || r.compensating[id]
+	return r.admitting[id] != 0 || r.updating[id] != 0 || r.compensating[id] || r.stopSurvivorsLeftLocked(id)
 }
 
 // claimFenceReleaseLocked decides, under r.mu, that the caller releases what pod

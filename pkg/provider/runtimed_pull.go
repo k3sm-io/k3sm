@@ -1715,6 +1715,9 @@ func (r *runtimedRuntime) compensateLateCreate(pod *corev1.Pod, cause string) {
 // id. It returns only when the delete has landed or the provider is shutting
 // down, and clears the pod's entry in r.compensating either way.
 //
+// A delete that left survivors ends the loop too, as another would answer success and prove
+// nothing (stopRuntimePod); the pod keeps its address, since inFlightLocked counts what is left.
+//
 // Once the delete lands, it is the last call out if nothing else is, so it runs the
 // release a delete owes; the entry stays at false while that runs. A shutdown releases
 // nothing, as the guest was never confirmed gone: the next daemon start decides it.
@@ -1737,13 +1740,22 @@ func (r *runtimedRuntime) runCompensatingDelete(pod *corev1.Pod, podID, cause st
 	// The delete is k3sm's stop: record it before the first attempt.
 	intent := r.recordStopIntent(pod, "")
 	for {
-		err := r.compensatingStop(pod, podID, cause)
+		err := r.compensatingStop(pod, cause)
 		if err == nil {
 			var again bool
 			again, claim, retired = r.compensatingDeleteLanded(podID)
 			if again {
 				continue
 			}
+			return
+		}
+		if errors.Is(err, errStopSurvivors) {
+			if r.compensatingDeleteLeftSurvivors(podID) {
+				continue
+			}
+			retired = true
+			r.log.Error("the delete of the pod a late create left behind ended with something of it possibly still running; not deleting it again",
+				"namespace", pod.Namespace, "name", pod.Name, "pod", podID, "err", err)
 			return
 		}
 		r.log.Warn("could not delete the pod a late create left behind; retrying under the back-off",
@@ -1761,7 +1773,7 @@ func (r *runtimedRuntime) runCompensatingDelete(pod *corev1.Pod, podID, cause st
 
 // compensatingStop is one attempt of a compensating delete, with the grace and the bound
 // lateCreateStop gives cause. Each attempt gets the bound anew.
-func (r *runtimedRuntime) compensatingStop(pod *corev1.Pod, podID, cause string) error {
+func (r *runtimedRuntime) compensatingStop(pod *corev1.Pod, cause string) error {
 	ctx := context.Background()
 	grace, bound := lateCreateStop(pod, cause)
 	if bound > 0 {
@@ -1769,8 +1781,22 @@ func (r *runtimedRuntime) compensatingStop(pod *corev1.Pod, podID, cause string)
 		ctx, cancel = context.WithTimeout(ctx, bound)
 		defer cancel()
 	}
-	_, err := r.rt.DeletePod(ctx, &runtimev1.DeletePodRequest{PodId: podID, GracePeriodSeconds: grace})
-	return err
+	return r.stopRuntimePod(ctx, pod, grace, lateStop)
+}
+
+// compensatingDeleteLeftSurvivors decides, in one r.mu section with the late creates that
+// join, what a compensating delete of pod id that left survivors does next: again if a
+// create joined behind this attempt, since its guest is a new one to stop, else nothing.
+// The entry then goes here, so a later late create opens a delete of its own.
+func (r *runtimedRuntime) compensatingDeleteLeftSurvivors(id string) (again bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.compensateAgain[id] {
+		delete(r.compensateAgain, id)
+		return true
+	}
+	delete(r.compensating, id)
+	return false
 }
 
 // compensatingDeleteLanded decides, in one r.mu section with the late creates that

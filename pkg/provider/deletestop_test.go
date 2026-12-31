@@ -283,9 +283,14 @@ func TestDeletingVMPodStopsProbesAndKeepsItsRelayUntilTheGuestStops(t *testing.T
 				t.Fatalf("GetPods: %v", err)
 			}
 			n.checkOverrides(t, "after a backstop NotFound", sets, frozen)
-			seen := n.seenCount(id)
+			// It is held for the stop's answer, which alone says whether the pod stopped.
 			n.rt.pushDeleted(t, id, leaseFirst)
-			n.awaitStatus(t, id, seen+1)
+			waitCond(t, "the DELETED to be held for the stop's answer", func() bool {
+				n.r.mu.Lock()
+				defer n.r.mu.Unlock()
+				stops := n.r.stopCalls[id]
+				return stops != nil && stops.held != nil
+			})
 			n.checkOverrides(t, "after a DELETED ahead of the stop's answer", sets, frozen)
 
 			close(held.release)
