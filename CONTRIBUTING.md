@@ -30,7 +30,8 @@ missing.
 The Go gate runs `gofmt -l`, `go vet`, `go build`, `go test` (`go test -race` in
 `apis`, `runtimed`, `darwin-net` and `k3sm`), the per-file license-header check, `staticcheck -tests=false ./...`,
 a `go mod tidy` no-diff check, `hack/verify-deps.sh`, and `govulncheck`, and it compiles
-any integration-tagged tests without running them. Each Go
+any integration-tagged tests without running them. In `k3sm` it then vets, builds and
+tests every package again with the development flags of `hack/flags.declared` on. Each Go
 repository documents its commands in `docs/GO-STANDARDS.md`. Two tools are pinned,
 and the gate fails when either is missing or is any other version. Each runs in a k3sm
 pod, where the pinned build is:
