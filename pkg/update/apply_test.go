@@ -86,6 +86,58 @@ func TestParsePayload(t *testing.T) {
 	}
 }
 
+// TestPayloadCanonicalOnly holds the payload's version to the release tag
+// corpus: a release and a cut candidate are accepted, and every other version is
+// refused, with allowDowngrade too.
+func TestPayloadCanonicalOnly(t *testing.T) {
+	t.Parallel()
+	type tagCase struct {
+		tag string
+		ok  bool
+	}
+	var cases []tagCase
+	for _, tag := range corpusTags(t, "canonical") {
+		cases = append(cases, tagCase{tag, true})
+	}
+	for _, tag := range corpusTags(t, "refused") {
+		cases = append(cases, tagCase{tag, false})
+	}
+	for _, tag := range []string{
+		"",
+		"v9.0.0-rc.0",
+		"v9.0.0-rc.0.57+2eda966a1b2c",
+		"v9.0.0-full.57+2eda966a1b2c",
+		"v9.0.0-full.57.2eda966a1b2c",
+		"v9.0.0-test.57+2eda966a1b2c.dirty",
+		"v9.0.0-dev.2eda966a1b2c",
+		"v9.0.0-snapshot-2eda966",
+		"v9.0.0 ",
+		"v9.0.0\n",
+		"v9.0.0-" + strings.Repeat("a", 200),
+	} {
+		cases = append(cases, tagCase{tag, false})
+	}
+	for _, tc := range cases {
+		for _, allow := range []bool{false, true} {
+			in := Payload{Version: tc.tag, URL: rollTestURL, SHA256: strings.Repeat("a", 64), Signature: "if-signed", AllowDowngrade: allow}
+			raw, err := EncodePayload(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ParsePayload(string(raw))
+			if tc.ok {
+				if err != nil || got != in {
+					t.Errorf("ParsePayload(version %q, allowDowngrade %t) = %+v, %v, want it accepted", tc.tag, allow, got, err)
+				}
+				continue
+			}
+			if !errors.Is(err, ErrRefused) || got != (Payload{}) {
+				t.Errorf("ParsePayload(version %q, allowDowngrade %t) = %+v, %v, want ErrRefused", tc.tag, allow, got, err)
+			}
+		}
+	}
+}
+
 func TestFormatPhase(t *testing.T) {
 	t.Parallel()
 	if got := FormatPhase("Downloading", ""); got != "Downloading" {

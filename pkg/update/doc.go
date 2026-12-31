@@ -44,9 +44,11 @@ limitations under the License.
 //     the signature must cover the exact payload bytes. A node can write its
 //     own annotations, so nothing else in them is trusted, and an unsigned
 //     payload is never even downloaded;
+//   - refuses a payload whose version is not a release or a cut release
+//     candidate, whatever else the payload says;
 //   - refuses a payload for another tag, an archive URL its HostPin does not
-//     admit, and a tag below the running build unless the payload allows a
-//     downgrade;
+//     admit, and a tag below the running build, or one that has no order
+//     against it, unless the payload allows a downgrade;
 //   - writes Downloading and fetches the archive (at most MaxArchiveBytes,
 //     within DownloadTimeout) into a fresh directory under its own root, a
 //     directory of the data root the service user owns;

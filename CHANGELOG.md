@@ -28,6 +28,10 @@ pin, its date, and the tarball's sha256.
   version is a Go pseudo-version (a build of an untagged commit) or an old `-dev.<commit>` build. Before,
   they ranked it `ahead` or `behind`, and called the first an untagged build. Only releases and release
   candidates are compared. See [upgrade](docs/user/upgrade.md#checking-for-an-update).
+- A node now refuses a managed update, before it downloads anything, when the build it runs cannot be ordered
+  against the release: a development build, a Go pseudo-version, or a build from a modified tree. Pass
+  `--allow-downgrade` to `k3sm update apply` to replace such a build. A node also refuses an update to
+  anything but a release (`vX.Y.Z`) or a release candidate (`vX.Y.Z-rc.N`, N from 1), and no flag changes that.
 - The `mlx-serve` stage clears uv's catalog, mirror and config-file redirects before uv installs or lists a Python, so an inherited value cannot replace the digests built into uv. In the stage Job uv is digest-pinned; on a local run the digests follow the uv supplied.
 
 ### Fixed
