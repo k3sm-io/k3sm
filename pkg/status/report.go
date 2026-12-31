@@ -186,6 +186,9 @@ type Report struct {
 	// daemon, a record older than BudgetRecordMaxAge, an unusable one, or a
 	// k3sm older than the block. It adds no verdict or state word.
 	Budget *budgetv1alpha1.NodeBudgetStatus `json:"budget,omitempty"`
+	// memberBlock is empty, and encodes to nothing, but in a build with the
+	// cluster_member development flag.
+	memberBlock
 	// ImageMigration is the image migration row (ImageMigrationRow), for the
 	// text screen only. It is deliberately not in Rows and not in the JSON
 	// encoding: the -o json contract is unchanged, and the verdict and the
