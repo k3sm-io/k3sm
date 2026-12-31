@@ -49,6 +49,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 K3SM_ROOT="$(cd "$HERE/../.." && pwd)"
 MAIN_GO="$K3SM_ROOT/cmd/k3sm/main.go"
+VERBS_GO="$K3SM_ROOT/cmd/k3sm/verbs.go"
 STATUS_GO="$K3SM_ROOT/cmd/k3sm/status.go"
 SELF="$HERE/status.sh"
 DATA_ROOT="/var/lib/k3sm"
@@ -63,6 +64,7 @@ echo "==> k3sm status acceptance (the one screen, and its exit-code contract)"
 s0=ok
 [ -f "$SELF" ] && bash -n "$SELF" || s0=no
 [ -f "$MAIN_GO" ] || s0=no
+[ -f "$VERBS_GO" ] || s0=no
 [ -f "$STATUS_GO" ] || s0=no
 [ -d "$K3SM_ROOT/pkg/status" ] || s0=no
 ladder "$s0" "s.0  gate parses (bash -n) + cmd/k3sm/status.go and pkg/status present"
@@ -74,14 +76,13 @@ if [ "$s0" != ok ]; then
 fi
 
 # ---- s.1 — the verb is wired, and wired to return its OWN exit code ---------
-# The second pin is the load-bearing one: every other verb in main.go funnels
-# through `os.Exit(1)` on error, which would collapse stopped / degraded /
-# not-installed / unknown into a single number and destroy the contract.
+# The argsExitCode adapter is the load-bearing half of the first pin: a verb
+# wired through argsError exits 1 on any error, which would collapse stopped /
+# degraded / not-installed / unknown into a single number and destroy the contract.
 w=ok
-grep -q 'case "status":' "$MAIN_GO" || w=no
-grep -q 'os.Exit(runStatus(os.Args\[2:\]))' "$MAIN_GO" || w=no
+grep -qF '{name: "status", mark: verbOpen, run: argsExitCode(runStatus)}' "$VERBS_GO" || w=no
 grep -q '  status      show what is running' "$MAIN_GO" || w=no
-ladder "$w" "s.1  main.go dispatches status and exits with runStatus's own code"
+ladder "$w" "s.1  the verb table dispatches status and exits with runStatus's own code"
 
 # ---- s.2 — the exit-code table is documented where it is defined ------------
 # `k3sm status --help` is the canonical home of the table. A code that exists in
