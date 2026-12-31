@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -32,6 +33,7 @@ import (
 
 	netv1 "k3sm.io/apis/net/v1"
 	runtimev1 "k3sm.io/apis/runtime/v1"
+	"k3sm.io/k3sm/pkg/provider/vkadapter"
 	"k3sm.io/runtimed/pkg/image"
 	runtimed "k3sm.io/runtimed/pkg/runtime"
 	"k3sm.io/runtimed/pkg/sandbox"
@@ -198,6 +200,26 @@ func TestSignedStampRefusesAdHocBinary(t *testing.T) {
 			t.Errorf("the runtime was sent %d pods, want none", n)
 		}
 	})
+}
+
+// TestSignatureCapableNodeLabel pins that a node which enforces the stamp says so, and
+// that one with the hostprocess runtime, which checks no signature, does not.
+func TestSignatureCapableNodeLabel(t *testing.T) {
+	r, _ := newRuntimedFake(t)
+	for _, tc := range []struct {
+		name     string
+		provider vkadapter.Provider
+		want     map[string]string
+	}{
+		{"runtimed", NewVKProvider(r, "mac-0"), map[string]string{"k3sm.io/signature-policy-capable": "true"}},
+		{"hostprocess", NewHostProcess("mac-0", t.TempDir(), "127.0.0.1", record.NewFakeRecorder(1)), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := addedNodeLabels(t, tc.provider); !maps.Equal(got, tc.want) {
+				t.Errorf("the provider added the node labels %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 // errText is err's text, or "" for no error.

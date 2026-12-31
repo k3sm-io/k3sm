@@ -99,6 +99,12 @@ type Provider interface {
 	PortForward(ctx context.Context, namespace, pod string, port int32, stream io.ReadWriteCloser) error
 }
 
+// NodeLabeler is implemented by a Provider that has labels of its own for the node it
+// runs. NewNode sets them after ConfigureNode, and calls NodeLabels once.
+type NodeLabeler interface {
+	NodeLabels() map[string]string
+}
+
 // NewNaiveNodeProvider returns a NaiveNodeProvider ready to accept UpdateStatus
 // calls. It MUST be built through this constructor: the zero value has no notify
 // channel, so UpdateStatus on it blocks forever.

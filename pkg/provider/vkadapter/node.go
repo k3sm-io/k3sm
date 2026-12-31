@@ -318,6 +318,11 @@ func newNode(nodeName string, cfg NodeConfig, timings nodeTimings) (*Node, error
 
 	nodeSpec := defaultNodeSpec(nodeName)
 	cfg.ConfigureNode(nodeSpec)
+	if l, ok := cfg.Provider.(NodeLabeler); ok {
+		for key, value := range l.NodeLabels() {
+			metav1.SetMetaDataLabel(&nodeSpec.ObjectMeta, key, value)
+		}
+	}
 	var np vknode.NodeProvider
 	if cfg.NodeProvider != nil {
 		var err error

@@ -24,6 +24,9 @@ import (
 	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
+// signatureStampNodeLabels returns no label in this build.
+func signatureStampNodeLabels() map[string]string { return nil }
+
 // applySignatureStamp does nothing in this build: a pod that asks for signed start programs
 // runs as any other.
 func applySignatureStamp(*corev1.Pod, *runtimev1.PodBox) error { return nil }
