@@ -33,7 +33,8 @@ release engineering. What ships:
   with no chroot, and stays SIP-compatible. *(on macOS 26.5.1)* Linux images run too, opt-in,
   under the `vm` RuntimeClass below.
 - **Seatbelt isolation.** A generated **default-deny SBPL profile** per pod (read `/System`+the pod
-  dir, write only the pod's APFS data volume, network scoped to the pod IP).
+  dir, write only the pod's APFS data volume). The profile does not filter the network: a native pod
+  can reach any pod IP, any Service and any outside address.
 - **One `k3sm server`.** A single binary embeds the upstream apiserver / scheduler /
   controller-manager (built from source for darwin/arm64) over **kine → SQLite**, plus the Virtual
   Kubelet Darwin node, a userspace Service proxy, and DNS.
