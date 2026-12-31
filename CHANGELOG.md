@@ -16,12 +16,15 @@ pin, its date, and the tarball's sha256.
   same word as `version.buildTier`: `release`, `rc`, `full`, `test` or `unknown`. A binary with a
   development flag compiled in reads `full`, whatever its version says. It is a label for display only. The
   first line of `k3sm version` and `schemaVersion` are unchanged. See
-  [versions](docs/user/versions.md#read-the-live-pin) and [the status JSON](docs/user/status-json.md#the-full-report).
+  [versions](docs/user/versions.md#the-version-of-a-build) and [the status JSON](docs/user/status-json.md#the-full-report).
 - `k3sm install --from-staging` takes `--allow-non-release`, which installs a build that is not a release
   (`X.Y.Z-rc.0.C`, `X.Y.Z-full.C`, `X.Y.Z-test.C` or `X.Y.Z-dev.<commit>`) without comparing its version with the
   installed one, and logs a warning with both versions. The signature checks still run first and are
   unchanged, an older release still needs `--allow-downgrade`, and developer mode does not turn the flag on.
-  See [install](docs/user/install.md).
+  See [install](docs/user/install.md#installing-a-build-that-is-not-a-release).
+- [Versions](docs/user/versions.md#the-version-of-a-build) explains the version of a build: the forms it can
+  have, the build tier of each, and which builds an install and a managed update accept with and without
+  `--allow-downgrade` and `--allow-non-release`.
 - `sudo k3sm image unpin <reference> --platform <os/arch>` drops one image pin that an older release
   recorded on a node, and keeps the others. Before, no command could remove a pin, so
   `k3sm image prune` kept that image. It deletes no image content itself. A pin recorded with an OS

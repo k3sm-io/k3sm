@@ -30,8 +30,8 @@ run on hardware, that is an added caveat: nobody has exercised it on real Macs y
 7. [The cluster registry](registry.md) covers the cluster's one image store, `registry-k3sm:6450`,
    where you push a locally built image and pull it back through the ordinary Kubernetes image path.
 8. [Storage](storage.md) covers local-path PVs, node affinity, and what is and isn't supported.
-9. [Version support](versions.md) names the Kubernetes version k3sm tracks and shows how to read the
-   live pin.
+9. [Version support](versions.md) names the Kubernetes version k3sm tracks, shows how to read the
+   live pin, and explains the version of a k3sm build.
 10. [Upgrades](upgrade.md) walks through upgrading a node or cluster and the launchd restart model.
 11. [Certificates](certificates.md) covers the two CAs, `k3sm certificate rotate`, and what it does
     not do.
