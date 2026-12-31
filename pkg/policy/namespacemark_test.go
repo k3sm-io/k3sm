@@ -58,18 +58,20 @@ const (
 	capableKey   = "k3sm.io/signature-policy-capable"
 )
 
-// markAuthorizer allows the one question a holder of the unmark verb on the namespace
-// "work" would pass, when holder is set, and denies every other. It records what it was
-// asked.
+// markAuthorizer allows the question allow, and every question about the namespace
+// allowIn, as a Role there with every verb on every resource does. It denies every other,
+// and records what it was asked. A question is the verb, group, resource, subresource,
+// namespace and name, joined by "|".
 type markAuthorizer struct {
-	holder bool
-	asked  []string
+	allow   string
+	allowIn string
+	asked   []string
 }
 
 func (a *markAuthorizer) Authorize(_ context.Context, attrs authorizer.Attributes) (authorizer.Decision, string, error) {
 	question := strings.Join([]string{attrs.GetVerb(), attrs.GetAPIGroup(), attrs.GetResource(), attrs.GetSubresource(), attrs.GetNamespace(), attrs.GetName()}, "|")
 	a.asked = append(a.asked, question)
-	if a.holder && question == "relax-pod-bounds||namespaces|||work" {
+	if question == a.allow || (a.allowIn != "" && attrs.GetNamespace() == a.allowIn) {
 		return authorizer.DecisionAllow, "", nil
 	}
 	return authorizer.DecisionDeny, "", nil
@@ -161,7 +163,10 @@ func TestNamespaceMarkProtected(t *testing.T) {
 		}
 		check := func(t *testing.T, req boundsRequest, asked []string) {
 			t.Helper()
-			authz := &markAuthorizer{holder: tt.holder}
+			authz := &markAuthorizer{}
+			if tt.holder {
+				authz.allow = question
+			}
 			req.authz = authz
 			judged, refused := policy.review(t, req)
 			if judged == tt.skipped {
@@ -298,6 +303,7 @@ func TestSignatureStampAdmission(t *testing.T) {
 		in, want map[string]string
 	}{
 		{"no annotations", signedNamespace, nil, map[string]string{stampKey: "signed"}},
+		{"an annotations map with no entry", signedNamespace, map[string]string{}, map[string]string{stampKey: "signed"}},
 		{"other annotations are kept", signedNamespace, map[string]string{"example.com/note": "x"}, map[string]string{"example.com/note": "x", stampKey: "signed"}},
 		{"an author's own value is replaced", signedNamespace, map[string]string{stampKey: "none"}, map[string]string{stampKey: "signed"}},
 		{"already stamped", signedNamespace, map[string]string{stampKey: "signed"}, map[string]string{stampKey: "signed"}},
@@ -442,6 +448,7 @@ func TestSignedPodsSelectCapableNodes(t *testing.T) {
 		ids      []string // the rules that refuse the mutated Pod
 	}{
 		{name: "selector added", ns: signedNamespace, want: selector{capableKey: "true"}},
+		{name: "added to a map with no entry", ns: signedNamespace, in: selector{}, want: selector{capableKey: "true"}},
 		{name: "merged with the Pod's own", ns: signedNamespace, in: selector{"disk": "ssd"}, want: selector{"disk": "ssd", capableKey: "true"}},
 		{name: "already selected", ns: signedNamespace, in: selector{capableKey: "true"}, want: selector{capableKey: "true"}},
 		{name: "a conflicting value is kept and refused", ns: signedNamespace, in: selector{capableKey: "false", "disk": "ssd"}, want: selector{capableKey: "false", "disk": "ssd"}, ids: []string{"T5"}},
@@ -633,6 +640,82 @@ func TestBindingAnnotationsRefused(t *testing.T) {
 	}
 }
 
+// TestSignedNamespaceBindingsOnlyFromScheduler evaluates the policy on who sends a
+// Binding, through both resources that take one: in a signed namespace only the scheduler
+// and a holder of the verb on that namespace, granted cluster-wide, may bind a Pod.
+func TestSignedNamespaceBindingsOnlyFromScheduler(t *testing.T) {
+	policy := compileBoundsPolicy(t, ProvisionNamespaceMark, "k3sm-namespace-binding-sender", bindingSenderRules())
+	const (
+		scheduler = "system:kube-scheduler"
+		question  = "bind-signed-pods||namespaces|||work"
+		message   = "this namespace requires signed start programs: only the scheduler, or a holder of the bind-signed-pods verb on this namespace, may bind a pod to a node"
+	)
+	for _, tt := range []struct {
+		name        string
+		ns          map[string]string
+		user        string // "tester" when empty
+		annotations map[string]string
+		allow       string // the one question the authorizer allows
+		allowIn     string // the namespace whose every question it allows
+
+		skipped bool
+		ids     []string
+		asked   []string
+	}{
+		{name: "another client", ns: signedNamespace, ids: []string{"B3"}, asked: []string{question}},
+		{name: "another client with an annotation", ns: signedNamespace, annotations: map[string]string{"example.com/note": "x"}, ids: []string{"B3"}, asked: []string{question}},
+		{name: "a wildcard Role inside the namespace", ns: signedNamespace, allowIn: "work", ids: []string{"B3"}, asked: []string{question}},
+		{name: "the verb on another namespace", ns: signedNamespace, allow: "bind-signed-pods||namespaces|||other", ids: []string{"B3"}, asked: []string{question}},
+		{name: "the verb that relaxes the bounds", ns: signedNamespace, allow: "relax-pod-bounds||namespaces|||work", ids: []string{"B3"}, asked: []string{question}},
+		{name: "a ServiceAccount named like the scheduler", ns: signedNamespace, user: "system:serviceaccount:work:kube-scheduler", ids: []string{"B3"}, asked: []string{question}},
+		{name: "the controller manager", ns: signedNamespace, user: "system:kube-controller-manager", ids: []string{"B3"}, asked: []string{question}},
+
+		{name: "the scheduler", ns: signedNamespace, user: scheduler},
+		{name: "a holder of the verb", ns: signedNamespace, allow: question, asked: []string{question}},
+
+		{name: "another client in a namespace that asks for no signature", ns: markedNamespace, skipped: true},
+		{name: "another client in an unmarked namespace", ns: plainNamespace, skipped: true},
+	} {
+		for _, sub := range []string{"binding", ""} {
+			resource := "bindings"
+			if sub != "" {
+				resource = "pods/" + sub
+			}
+			t.Run(tt.name+"/"+resource, func(t *testing.T) {
+				binding := &corev1.Binding{
+					ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "work", UID: "1", Annotations: tt.annotations},
+					Target:     corev1.ObjectReference{Kind: "Node", Name: "node"},
+				}
+				authz := &markAuthorizer{allow: tt.allow, allowIn: tt.allowIn}
+				judged, refused := policy.review(t, boundsRequest{ns: tt.ns, obj: binding, subResource: sub, user: tt.user, authz: authz})
+				if judged == tt.skipped {
+					t.Fatalf("evaluated = %v, want %v", judged, !tt.skipped)
+				}
+				if ids := refusedIDs(refused); !slices.Equal(ids, tt.ids) {
+					t.Fatalf("refused by %v, want %v", refused, tt.ids)
+				}
+				if len(refused) > 0 && refused[0].message != message {
+					t.Errorf("message = %q,\n     want %q", refused[0].message, message)
+				}
+				if !slices.Equal(authz.asked, tt.asked) {
+					t.Errorf("the authorizer was asked %q, want %q", authz.asked, tt.asked)
+				}
+			})
+		}
+	}
+	// The match rules must name both, or the cases above would be skipped, not refused.
+	if want := []string{"CREATE pods/binding", "CREATE bindings"}; !slices.Equal(policy.arms, want) {
+		t.Errorf("matches %q, want %q", policy.arms, want)
+	}
+
+	// Under another name the scheduler could place no Pod of a signed namespace.
+	t.Run("the executor names the scheduler the same", func(t *testing.T) {
+		if got, ok := stringConstants(t, "../executor/supervised.go")["schedulerCN"]; !ok || got != schedulerUsername {
+			t.Errorf("pkg/executor schedulerCN = %q (declared: %t), want %q", got, ok, schedulerUsername)
+		}
+	})
+}
+
 // selectsSigned holds a binding of the policy name to the namespaces that ask for
 // signatures.
 func selectsSigned(t *testing.T, name string, match *admissionregistrationv1.MatchResources) {
@@ -675,6 +758,7 @@ func TestProvisionNamespaceMark(t *testing.T) {
 			"k3sm-namespace-signature-stamp-required": {"CREATE pods", "UPDATE pods", "UPDATE pods/ephemeralcontainers"},
 			"k3sm-namespace-signature-stamp-check":    {"CREATE pods", "UPDATE pods", "UPDATE pods/status"},
 			"k3sm-namespace-binding-check":            {"CREATE pods/binding", "CREATE bindings"},
+			"k3sm-namespace-binding-sender":           {"CREATE pods/binding", "CREATE bindings"},
 		} {
 			pol, err := api.ValidatingAdmissionPolicies().Get(ctx, name, metav1.GetOptions{})
 			if err != nil {
@@ -693,7 +777,7 @@ func TestProvisionNamespaceMark(t *testing.T) {
 			if binding.Spec.PolicyName != name || !slices.Equal(binding.Spec.ValidationActions, []admissionregistrationv1.ValidationAction{admissionregistrationv1.Deny}) {
 				t.Errorf("%s binding spec = %+v", name, binding.Spec)
 			}
-			if name == "k3sm-namespace-signature-stamp-required" {
+			if name == "k3sm-namespace-signature-stamp-required" || name == "k3sm-namespace-binding-sender" {
 				selectsSigned(t, name, binding.Spec.MatchResources)
 			} else if binding.Spec.MatchResources != nil {
 				t.Errorf("%s does not cover every namespace: %+v", name, binding.Spec.MatchResources)
@@ -740,8 +824,8 @@ func TestProvisionNamespaceMark(t *testing.T) {
 			}
 		}
 		provisionTwice()
-		if len(fakeAPI.objects) != 10 {
-			t.Fatalf("%d objects stored, want 10", len(fakeAPI.objects))
+		if len(fakeAPI.objects) != 12 {
+			t.Fatalf("%d objects stored, want 12", len(fakeAPI.objects))
 		}
 		if len(fakeAPI.updates) != 0 {
 			t.Fatalf("an unchanged set was rewritten: %v", fakeAPI.updates)
@@ -772,7 +856,7 @@ func TestProvisionNamespaceMark(t *testing.T) {
 		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "namespace bounds are not enforced") {
 			t.Fatalf("error = %v, want the seeded one, saying the bounds are not enforced", err)
 		}
-		for _, name := range []string{"k3sm-namespace-bounds-mark-binding", "k3sm-namespace-signature-stamp-required-binding", "k3sm-namespace-signature-stamp-check-binding"} {
+		for _, name := range []string{"k3sm-namespace-bounds-mark-binding", "k3sm-namespace-signature-stamp-required-binding", "k3sm-namespace-signature-stamp-check-binding", "k3sm-namespace-binding-sender-binding"} {
 			if _, err := cs.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Get(ctx, name, metav1.GetOptions{}); err != nil {
 				t.Errorf("%s was not provisioned: %v", name, err)
 			}

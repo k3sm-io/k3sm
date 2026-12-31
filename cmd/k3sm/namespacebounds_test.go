@@ -23,6 +23,7 @@ import "slices"
 func init() {
 	names := []string{
 		"k3sm-namespace-binding-check",
+		"k3sm-namespace-binding-sender",
 		"k3sm-namespace-bounds-mark",
 		"k3sm-namespace-chart-bounds",
 		"k3sm-namespace-ingress-bounds",
@@ -31,6 +32,7 @@ func init() {
 		"k3sm-namespace-service-bounds",
 		"k3sm-namespace-signature-stamp-check",
 		"k3sm-namespace-signature-stamp-required",
+		"k3sm-namespace-token-bounds",
 	}
 	wantExtraClusterPolicyCount += 2
 	wantExtraMutatingPolicyNames = append(wantExtraMutatingPolicyNames, "k3sm-namespace-signature-stamp")

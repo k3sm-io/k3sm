@@ -41,6 +41,18 @@ const (
 	// this one.
 	relaxPodBoundsVerb = "relax-pod-bounds"
 
+	// bindSignedPodsVerb is the verb, on the core namespaces resource and the
+	// namespace's name, that lets a client other than the scheduler bind the Pods of a
+	// namespace that asks for signatures. No role is provisioned for it, as for
+	// relaxPodBoundsVerb.
+	bindSignedPodsVerb = "bind-signed-pods"
+
+	// schedulerUsername is the user the scheduler authenticates as. It is schedulerCN of
+	// pkg/executor/supervised.go, the name in the scheduler's client certificate, written
+	// out again because this package does not import the executor. A test holds the two
+	// equal.
+	schedulerUsername = "system:kube-scheduler"
+
 	// signatureStampAnnotation and signatureStampSigned are the Pod annotation, and
 	// its only value, that tell a node the Pod's start programs must be signed. The
 	// node side reads them as signaturePolicyAnnotation and signaturePolicySigned in
@@ -66,6 +78,8 @@ const (
 	signatureStampCheckBindingName         = "k3sm-namespace-signature-stamp-check-binding"
 	bindingCheckPolicyName                 = "k3sm-namespace-binding-check"
 	bindingCheckBindingName                = "k3sm-namespace-binding-check-binding"
+	bindingSenderPolicyName                = "k3sm-namespace-binding-sender"
+	bindingSenderBindingName               = "k3sm-namespace-binding-sender-binding"
 	bindingCheckRequestCondition           = "carries-annotations"
 	namespaceMarkRequestCondition          = "carries-or-carried-a-mark"
 	signatureStampRequiredRequestCondition = "create-or-new-program"
@@ -316,6 +330,22 @@ func bindingCheckRules() []namespaceBound {
 	}
 }
 
+// bindingSenderRules returns the rule on who may send a Binding. A Binding names a node
+// without a look at the Pod's nodeSelector, and admission cannot read that node's labels,
+// so in a namespace that asks for signatures the rule judges the sender instead. Its
+// binding selects those namespaces.
+//
+// The authorizer is asked with no namespace, as in N4, so a Role inside the namespace does
+// not answer it, not even one that holds every verb on every resource: the verb must come
+// from a ClusterRoleBinding. A cluster with a second scheduler must grant it the verb.
+func bindingSenderRules() []namespaceBound {
+	return []namespaceBound{
+		newNamespaceBound("B3", fmt.Sprintf("request.userInfo.username == '%s' || authorizer.group('').resource('namespaces').name(request.namespace).check('%s').allowed()",
+			schedulerUsername, bindSignedPodsVerb),
+			fmt.Sprintf("this namespace requires signed start programs: only the scheduler, or a holder of the %s verb on this namespace, may bind a pod to a node", bindSignedPodsVerb), ""),
+	}
+}
+
 // ProvisionNamespaceMark idempotently provisions what protects the two namespace
 // labels ProvisionNamespaceBounds reads, and what carries the signature one to a node:
 //
@@ -333,18 +363,31 @@ func bindingCheckRules() []namespaceBound {
 //     change of the stamp, and a new stamped Pod that does not select those nodes or
 //     that names its node itself;
 //   - a ValidatingAdmissionPolicy that refuses a Binding which would write the stamp,
-//     or in a bounded namespace a refused annotation, onto the Pod it assigns.
+//     or in a bounded namespace a refused annotation, onto the Pod it assigns;
+//   - a ValidatingAdmissionPolicy that refuses, in a namespace labelled
+//     k3sm.io/require-signature, a Binding from any client but the scheduler and a holder
+//     of the bind-signed-pods verb.
 //
 // Safe to call on every server start (create-or-update; an unchanged spec is not
 // rewritten). A failure of one policy does not keep the others from being provisioned;
 // the returned error carries them all.
 //
-// A node whose build does not know the stamp ignores it, and does not carry the label, so
-// the scheduler never gives it a stamped Pod: with no node that carries the label the Pod
-// stays Pending. One way past the scheduler remains: a client with the right to create
-// Pod bindings can bind a stamped Pod to any node, because admission cannot read the
-// labels of the node a Binding names. The stamp covers a container's start program, not a
-// library it loads or a process it starts.
+// A node whose build does not know the stamp ignores it, and does not set the label, so the
+// scheduler places no new stamped Pod on it: with no node that carries the label the Pod
+// stays Pending. The label is the node's own statement, not a proof: any node credential
+// can set it on its own Node, and one set by hand on another node is believed too.
+//
+// The label is read when a Pod is placed and not again. A node moved to a build without
+// this feature keeps the stamped Pods already bound to it and runs them with no check, and
+// it carries the old label until its first Node update. Drain the stamped Pods from a node
+// before such a move.
+//
+// The scheduler is not the only way to a node. A client that may create Pod bindings can bind a Pod to any node, whatever
+// the Pod selects. In a namespace that asks for signatures only the scheduler and a holder
+// of the bind-signed-pods verb can do that. A Pod stamped by hand in any other namespace is
+// not covered: whoever may create Pod bindings there can put it on a node that ignores the
+// stamp. The stamp covers a container's start program, not a library it loads or a process
+// it starts.
 func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error {
 	create, update := admissionregistrationv1.Create, admissionregistrationv1.Update
 	err := errors.Join(
@@ -397,6 +440,16 @@ func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error 
 				MatchConditions: bindingCheckMatchConditions(),
 				Variables:       bindingCheckVariables(),
 			}, bindingCheckRules()),
+		provisionNamespaceBoundsPolicy(ctx, cs, bindingSenderPolicyName, bindingSenderBindingName, requireSignatureLabel,
+			admissionregistrationv1.ValidatingAdmissionPolicySpec{
+				MatchConstraints: &admissionregistrationv1.MatchResources{
+					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
+						namespaceBoundsMatch("pods/binding", create),
+						// The older path to the same write.
+						namespaceBoundsMatch("bindings", create),
+					},
+				},
+			}, bindingSenderRules()),
 	)
 	if err != nil {
 		return fmt.Errorf("namespace bounds are not enforced: %w", err)
