@@ -40,6 +40,14 @@ const (
 	Interval = 15 * time.Second
 	// RetryInterval is the time between two attempts to read the cluster ID.
 	RetryInterval = 5 * time.Second
+
+	// FieldManager is the field manager of every write this package makes.
+	FieldManager = "k3sm-clustermember"
+
+	// maxWarnedValues is how many different replaced values of one Node are logged as
+	// warnings before the Node is found right again. It bounds what a node that keeps
+	// writing new values can add to the log and to memory.
+	maxWarnedValues = 8
 )
 
 // Clock is the time source Run waits on.
@@ -80,6 +88,9 @@ type Labeler struct {
 	failure idFailure
 	// lastErr is the last pass's error text, logged at Warn once.
 	lastErr string
+	// warned holds the replaced values, as "<label key>=<value>", that were logged as
+	// warnings since a pass last found the Node right, by Node name.
+	warned map[string]map[string]bool
 }
 
 // Config is the input to New.
@@ -104,7 +115,7 @@ func New(cfg Config) (*Labeler, error) {
 			return nil, fmt.Errorf("clustermember: Config.Name: %w", err)
 		}
 	}
-	l := &Labeler{client: cfg.Client, name: cfg.Name, clock: cfg.Clock, log: cfg.Log}
+	l := &Labeler{client: cfg.Client, name: cfg.Name, clock: cfg.Clock, log: cfg.Log, warned: map[string]map[string]bool{}}
 	if l.clock == nil {
 		l.clock = realClock{}
 	}
@@ -197,10 +208,17 @@ func (l *Labeler) Reconcile(ctx context.Context) error {
 		return fmt.Errorf("list nodes: %w", err)
 	}
 	var errs []error
+	exists := make(map[string]bool, len(nodes.Items))
 	for i := range nodes.Items {
 		n := &nodes.Items[i]
+		exists[n.Name] = true
 		if err := l.label(ctx, n); err != nil {
 			errs = append(errs, fmt.Errorf("node %s: %w", n.Name, err))
+		}
+	}
+	for name := range l.warned {
+		if !exists[name] {
+			delete(l.warned, name)
 		}
 	}
 	return errors.Join(errs...)
@@ -225,6 +243,7 @@ func (l *Labeler) label(ctx context.Context, n *corev1.Node) error {
 		changes[clusterid.LabelMemberCluster] = &name
 	}
 	if len(changes) == 0 {
+		delete(l.warned, n.Name)
 		return nil
 	}
 
@@ -232,7 +251,7 @@ func (l *Labeler) label(ctx context.Context, n *corev1.Node) error {
 	if err != nil {
 		return fmt.Errorf("encode the label patch: %w", err)
 	}
-	_, err = l.client.CoreV1().Nodes().Patch(ctx, n.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	_, err = l.client.CoreV1().Nodes().Patch(ctx, n.Name, types.MergePatchType, patch, metav1.PatchOptions{FieldManager: FieldManager})
 	if apierrors.IsNotFound(err) {
 		return nil // deleted since the list
 	}
@@ -240,10 +259,26 @@ func (l *Labeler) label(ctx context.Context, n *corev1.Node) error {
 		return fmt.Errorf("patch labels: %w", err)
 	}
 	if _, changed := changes[clusterid.LabelMemberClusterID]; changed && hadID {
-		l.log.Warn("node labels: replaced another cluster ID", "node", n.Name, "old", oldID, "new", id)
+		l.replaced(ctx, n.Name, clusterid.LabelMemberClusterID, oldID, id)
 	}
 	if _, changed := changes[clusterid.LabelMemberCluster]; changed && hadName {
-		l.log.Warn("node labels: replaced another member name", "node", n.Name, "old", oldName, "new", name)
+		l.replaced(ctx, n.Name, clusterid.LabelMemberCluster, oldName, name)
 	}
 	return nil
+}
+
+// replaced logs that the label key of a Node was changed from old to value: as a
+// warning when that is new since the Node was last right, and at Debug otherwise.
+func (l *Labeler) replaced(ctx context.Context, node, key, old, value string) {
+	level := slog.LevelDebug
+	seen, entry := l.warned[node], key+"="+old
+	if !seen[entry] && len(seen) < maxWarnedValues {
+		if seen == nil {
+			seen = map[string]bool{}
+			l.warned[node] = seen
+		}
+		seen[entry] = true
+		level = slog.LevelWarn
+	}
+	l.log.Log(ctx, level, "node labels: replaced another value", "label", key, "node", node, "old", old, "new", value)
 }

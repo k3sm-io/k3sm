@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"strings"
@@ -74,7 +75,7 @@ func cluster(uid string, nodes ...*corev1.Node) *fake.Clientset {
 func newLabeler(t *testing.T, cfg Config) (*Labeler, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
-	cfg.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	cfg.Log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	l, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -183,8 +184,11 @@ func TestReconcileLabelsANode(t *testing.T) {
 			}
 			var patches []string
 			for _, a := range cs.Actions() {
-				if p, ok := a.(k8stesting.PatchAction); ok {
+				if p, ok := a.(k8stesting.PatchActionImpl); ok {
 					patches = append(patches, string(p.GetPatch()))
+					if p.PatchOptions.FieldManager != FieldManager {
+						t.Errorf("field manager = %q, want %q", p.PatchOptions.FieldManager, FieldManager)
+					}
 					if p.GetPatchType() != types.MergePatchType {
 						t.Errorf("patch type = %s, want %s", p.GetPatchType(), types.MergePatchType)
 					}
@@ -203,6 +207,76 @@ func TestReconcileLabelsANode(t *testing.T) {
 			for _, w := range tc.warns {
 				if !strings.Contains(logs.String(), w) {
 					t.Errorf("no warning holds %q:\n%s", w, logs)
+				}
+			}
+		})
+	}
+}
+
+// TestRepairWarningsAreBounded holds that a replaced value is one warning per Node until
+// a pass finds the Node right, that a repeat is still logged at Debug, and that a Node
+// with a new value each time stops being warned about.
+func TestRepairWarningsAreBounded(t *testing.T) {
+	const thirdID = "16fd2706-8baf-433b-82eb-8c7fada847da"
+	type step struct {
+		node string
+		have map[string]string // what the node writes before the pass; nil for nothing
+		// warns and debugs are how many replacements the pass logs at each level.
+		warns, debugs int
+	}
+	var flood []step
+	for i := range maxWarnedValues + 3 {
+		s := step{node: "a", have: labels(testID, fmt.Sprintf("attic-%d", i)), warns: 1}
+		if i >= maxWarnedValues {
+			s.warns, s.debugs = 0, 1
+		}
+		flood = append(flood, s)
+	}
+	for _, tc := range []struct {
+		name  string
+		steps []step
+	}{
+		{"the same value again", []step{
+			{node: "a", have: labels(otherID, "studio"), warns: 1},
+			{node: "a", have: labels(otherID, "studio"), debugs: 1},
+			{node: "a", have: labels(otherID, "studio"), debugs: 1},
+		}},
+		{"another value", []step{
+			{node: "a", have: labels(otherID, "studio"), warns: 1},
+			{node: "a", have: labels(thirdID, "studio"), warns: 1},
+			{node: "a", have: labels(otherID, "studio"), debugs: 1},
+			{node: "a", have: labels(otherID, "attic"), warns: 1, debugs: 1},
+		}},
+		{"another Node", []step{
+			{node: "a", have: labels(otherID, "studio"), warns: 1},
+			{node: "b", have: labels(otherID, "studio"), warns: 1},
+		}},
+		{"right in between", []step{
+			{node: "a", have: labels(otherID, "studio"), warns: 1},
+			{node: "a"},
+			{node: "a", have: labels(otherID, "studio"), warns: 1},
+		}},
+		{"a new value each time", flood},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cs := cluster(testID, node("a", labels(testID, "studio")), node("b", labels(testID, "studio")))
+			l, logs := newLabeler(t, Config{Client: cs, Name: "studio"})
+			for i, s := range tc.steps {
+				if s.have != nil {
+					if _, err := cs.CoreV1().Nodes().Update(context.Background(), node(s.node, s.have), metav1.UpdateOptions{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				logs.Reset()
+				if err := l.Reconcile(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				warns, debugs := strings.Count(logs.String(), "level=WARN"), strings.Count(logs.String(), "level=DEBUG")
+				if warns != s.warns || debugs != s.debugs {
+					t.Errorf("step %d: %d warnings and %d debug lines, want %d and %d:\n%s", i, warns, debugs, s.warns, s.debugs, logs)
+				}
+				if got, want := nodeLabels(t, cs, s.node), labels(testID, "studio"); !maps.Equal(got, want) {
+					t.Errorf("step %d: labels = %v, want %v", i, got, want)
 				}
 			}
 		})

@@ -29,11 +29,27 @@ limitations under the License.
 // name is corrected, and with no name chosen a name label is removed. A Node that is
 // already right is not written to. Every other label is left alone.
 //
-// A node may write these labels on its own Node object, and what it writes stands
-// until the next pass. They are for selecting Nodes, and prove nothing.
+// # What the labels are not
+//
+// A node may write both labels on its own Node object, and nothing refuses that. A pass
+// corrects what it finds, but a node that writes again after each pass can hold a false
+// value for as long as it likes, and a Pod that was placed by it stays where it is. The
+// labels are therefore for display and for selecting Nodes. They must not be used for
+// authentication, admission or isolation, nor as the source of the cluster ID: whoever
+// needs the ID reads the UID of the kube-system namespace, as Resolve does.
+//
+// # Several servers
 //
 // Every server runs a Labeler, and there is no election. Servers that were given
-// different names overwrite each other's on every pass, and log it.
+// different names overwrite each other's on every pass.
+//
+// # Logging
+//
+// A value that is replaced is logged as a warning once for each Node, and at Debug
+// while the Labeler keeps finding it. A pass that finds the Node right starts this
+// again. A Node whose value differs every time is warned about a few times only.
+//
+// # Build tag
 //
 // Every file of the package carries the build tag of the cluster_member flag. A build
 // without the tag holds none of it.
