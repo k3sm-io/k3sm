@@ -17,10 +17,12 @@ limitations under the License.
 package updatectl
 
 import (
-	"strconv"
+	"fmt"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"k3sm.io/k3sm/pkg/version"
 )
 
 // nodeVersionMarker separates the Kubernetes version from the k3sm release in
@@ -73,107 +75,21 @@ func fromRelease(n *corev1.Node) string {
 	return n.Status.NodeInfo.KubeletVersion
 }
 
-// semver is a parsed MAJOR.MINOR.PATCH[-PRERELEASE] version.
-type semver struct {
-	num [3]int
-	pre []string
-}
-
-// parseSemver parses a release such as v0.2.0 or 0.2.0-rc.1 (build metadata
-// after a "+" is ignored). ok is false for anything else, a dev build's
-// pseudo-version included.
-func parseSemver(s string) (v semver, ok bool) {
-	s = strings.TrimPrefix(s, "v")
-	if i := strings.IndexByte(s, '+'); i >= 0 {
-		s = s[:i]
-	}
-	core, pre, hasPre := strings.Cut(s, "-")
-	parts := strings.Split(core, ".")
-	if len(parts) != 3 {
-		return semver{}, false
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return semver{}, false
-		}
-		v.num[i] = n
-	}
-	if hasPre {
-		if pre == "" {
-			return semver{}, false
-		}
-		v.pre = strings.Split(pre, ".")
-	}
-	return v, true
-}
-
-// compareSemver orders a and b by semver precedence: -1, 0 or 1.
-func compareSemver(a, b semver) int {
-	for i := range a.num {
-		if a.num[i] != b.num[i] {
-			if a.num[i] < b.num[i] {
-				return -1
-			}
-			return 1
-		}
-	}
+// checkMove reports why n may not be moved to tag, a canonical release tag,
+// without spec.allowDowngrade: n runs a newer release, or a build that has no
+// order against a release. It returns nil when n runs tag or an older release.
+//
+// Only the k3sm part of the kubeletVersion is compared. A node that reports none
+// has no order, although its Kubernetes version alone would read as a release.
+func checkMove(n *corev1.Node, tag string) error {
+	cmp, ok := version.CompareReleases(tag, nodeRelease(n))
 	switch {
-	case len(a.pre) == 0 && len(b.pre) == 0:
-		return 0
-	case len(a.pre) == 0:
-		return 1 // a release outranks its prereleases
-	case len(b.pre) == 0:
-		return -1
+	case !ok:
+		// The node writes its own kubeletVersion, so it is clipped and quoted.
+		return fmt.Errorf("node %s runs %.128q, which is not a k3sm release or release candidate and cannot be compared with %s; set spec.allowDowngrade to move it anyway",
+			n.Name, fromRelease(n), tag)
+	case cmp < 0:
+		return fmt.Errorf("node %s runs %s and %s is older; set spec.allowDowngrade to move it back", n.Name, fromRelease(n), tag)
 	}
-	for i := 0; i < len(a.pre) && i < len(b.pre); i++ {
-		if c := comparePreID(a.pre[i], b.pre[i]); c != 0 {
-			return c
-		}
-	}
-	switch {
-	case len(a.pre) < len(b.pre):
-		return -1
-	case len(a.pre) > len(b.pre):
-		return 1
-	}
-	return 0
-}
-
-// comparePreID orders two prerelease identifiers: numeric ones numerically and
-// below alphanumeric ones, alphanumeric ones lexically.
-func comparePreID(a, b string) int {
-	an, aErr := strconv.Atoi(a)
-	bn, bErr := strconv.Atoi(b)
-	switch {
-	case aErr == nil && bErr == nil:
-		switch {
-		case an < bn:
-			return -1
-		case an > bn:
-			return 1
-		}
-		return 0
-	case aErr == nil:
-		return -1
-	case bErr == nil:
-		return 1
-	}
-	return strings.Compare(a, b)
-}
-
-// isDowngrade reports whether moving a node that runs from to target is a
-// downgrade. A release that does not parse (a dev build) is never called one:
-// the controller cannot order it, and refusing it would wedge every dev
-// cluster.
-func isDowngrade(from, target string) bool {
-	f, ok := parseSemver(from)
-	if !ok {
-		return false
-	}
-	t, ok := parseSemver(target)
-	if !ok {
-		return false
-	}
-	return compareSemver(t, f) < 0
+	return nil
 }

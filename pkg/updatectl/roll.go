@@ -34,6 +34,7 @@ import (
 	updatesv1alpha1 "k3sm.io/apis/updates/v1alpha1"
 	"k3sm.io/k3sm/pkg/certs"
 	"k3sm.io/k3sm/pkg/update"
+	"k3sm.io/k3sm/pkg/version"
 )
 
 // The controller's own Node annotations. They are private to the controller:
@@ -377,12 +378,15 @@ func (c *Controller) transition(u *updatesv1alpha1.Update, e *updatesv1alpha1.Up
 }
 
 // plan records the node order and each node's starting release in status, and
-// refuses a request that cannot start: an unusable tag, too many nodes, a
-// drain with nowhere to move pods, or a downgrade the spec does not allow.
+// refuses a request that cannot start: a target that is not a release or a cut
+// release candidate, too many nodes, a drain with nowhere to move pods, or,
+// unless the spec allows a downgrade, a node that runs a newer release or a build
+// that cannot be compared with the target. spec.allowDowngrade speaks about what
+// a node runs, never about the target.
 func (c *Controller) plan(u *updatesv1alpha1.Update, nodes []corev1.Node) error {
 	tag := u.Spec.Version
-	if !validTag(tag) {
-		return fmt.Errorf("spec.version %q is not a usable release tag", tag)
+	if !version.CanonicalTag(tag) {
+		return fmt.Errorf("spec.version %.128q is not a release tag (vX.Y.Z, or vX.Y.Z-rc.N with N from 1); no setting allows another target", tag)
 	}
 	if len(nodes) == 0 {
 		return errors.New("the cluster has no nodes")
@@ -396,8 +400,8 @@ func (c *Controller) plan(u *updatesv1alpha1.Update, nodes []corev1.Node) error 
 	ordered := c.order(nodes)
 	if !u.Spec.AllowDowngrade {
 		for _, n := range ordered {
-			if from := fromRelease(n); isDowngrade(from, tag) {
-				return fmt.Errorf("node %s runs %s and %s is older; set spec.allowDowngrade to move it back", n.Name, from, tag)
+			if err := checkMove(n, tag); err != nil {
+				return err
 			}
 		}
 	}

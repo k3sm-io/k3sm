@@ -164,7 +164,7 @@ func TestRefusalsBeforeAnyNodeIsTouched(t *testing.T) {
 	}{
 		{name: "downgrade", spec: updatesv1alpha1.UpdateSpec{Version: "v0.0.9"}, want: "spec.allowDowngrade"},
 		{name: "unpublished release", spec: updatesv1alpha1.UpdateSpec{Version: target}, resolve: ErrRelease, want: "cannot be resolved"},
-		{name: "bad tag", spec: updatesv1alpha1.UpdateSpec{Version: "v0.2.0;rm"}, want: "not a usable release tag"},
+		{name: "bad tag", spec: updatesv1alpha1.UpdateSpec{Version: "v0.2.0;rm"}, want: "not a release tag"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, threeNodes()...)
@@ -322,22 +322,6 @@ func TestVersionHelpers(t *testing.T) {
 	}
 	if got := fromRelease(node("n", "v1.34.1", false)); got != "v1.34.1" {
 		t.Fatalf("fromRelease without a k3sm part %q", got)
-	}
-	for _, tc := range []struct {
-		from, to string
-		down     bool
-	}{
-		{"v0.2.0", "v0.1.9", true},
-		{"v0.2.0", "v0.2.0-rc.1", true},
-		{"v0.2.0-rc.2", "v0.2.0-rc.10", false},
-		{"v0.2.0-rc.1", "v0.2.0", false},
-		{"v0.2.0", "v0.10.0", false},
-		{"v0.0.0-20261001-abcdef.dirty", "v0.1.0", false}, // a dev build is never a downgrade
-		{"(devel)", "v0.1.0", false},
-	} {
-		if got := isDowngrade(tc.from, tc.to); got != tc.down {
-			t.Errorf("isDowngrade(%s, %s) = %v", tc.from, tc.to, got)
-		}
 	}
 }
 

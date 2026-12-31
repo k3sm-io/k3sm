@@ -24,6 +24,11 @@ pin, its date, and the tarball's sha256.
 
 ### Changed
 
+- A managed update is now refused, before any node is touched, when a node runs a build that cannot be
+  compared with the target, such as a development build. The refusal names the node, and
+  `k3sm update apply --allow-downgrade` (`spec.allowDowngrade`) moves it anyway. Before, the roll started.
+  The target must be a release or a release candidate (`vX.Y.Z`, or `vX.Y.Z-rc.N` with N from 1). Any other
+  tag is refused, with `--allow-downgrade` too.
 - `k3sm update check` and the `update` row of `k3sm status` now show `unknown` for a node or binary whose
   version is a Go pseudo-version (a build of an untagged commit) or an old `-dev.<commit>` build. Before,
   they ranked it `ahead` or `behind`, and called the first an untagged build. Only releases and release
