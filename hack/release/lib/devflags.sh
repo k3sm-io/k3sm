@@ -12,8 +12,8 @@
 #   release_env_problems     run first inside it: the environment is the scrubbed one,
 #                            its private directories are unused, and the go command's
 #                            effective settings are the verified ones
-#   devflag_problems         a file or tree carries no canary, and no main k3sm owns
-#                            was built with a tag
+#   devflag_problems         a file or tree carries no canary, no binary was built with
+#                            a development-flag tag, and no main k3sm owns with any tag
 #   devflag_config_problems  the goreleaser config sets no tag and keeps both guards
 #
 # Callers: stage.sh, sign.sh, publish.sh, flag-check.sh (all in hack/release) and
@@ -24,10 +24,15 @@
 
 DEVFLAG_CANARY_PREFIX="k3sm-flag-canary:"
 
+# How every development-flag build tag begins; pkg/version's featureFlagTagPrefix. Read
+# from the build info's -tags setting, never searched for in a file's bytes: every k3sm
+# binary holds this text as a constant.
+DEVFLAG_TAG_PREFIX="k3sm_flag_"
+
 # The Go mains a release holds, one import path per line. OWN_MAINS are built from
 # k3sm's own modules and carry no build tag in a release. UPSTREAM_MAINS are built
-# from upstream source and may record tags of their own. stage.sh refuses any main
-# in neither list; the tag check treats such a main as k3sm's.
+# from upstream source and may record tags of their own, but no development-flag tag.
+# stage.sh refuses any main in neither list; the tag check treats such a main as k3sm's.
 # shellcheck disable=SC2034 # read by stage.sh
 OWN_MAINS="k3sm.io/k3sm/cmd/k3sm
 k3sm.io/runtimed/cmd/k3sm-execshim
@@ -162,14 +167,21 @@ release_env_problems() {
 
 # ---- the artifacts ------------------------------------------------------------------
 
+# devflag_tags: the development-flag tags in the `go version -m` output on stdin, one
+# per line; nothing when there are none.
+devflag_tags() {
+	awk -v p="$DEVFLAG_TAG_PREFIX" '$1 == "build" && sub(/^[[:space:]]*build[[:space:]]+-tags=/, "") { n = split($0, t, /[, "]+/); for (i = 1; i <= n; i++) if (index(t[i], p) == 1) print t[i] }'
+}
+
 # devflag_problems <file-or-tree>: every regular file is searched for the canary
 # prefix. For every Mach-O, `go version -m` (read, never executed) must report one main
-# path, and unless UPSTREAM_MAINS names it, no -tags build setting. A Mach-O without
-# readable build info passes only when NON_GO_MACHOS names it, so a missing go command
-# is a refusal. Anything that is neither a file nor a directory is refused, since the
-# scan would pass over it.
+# path and no development-flag tag, whoever's main it is, and unless UPSTREAM_MAINS
+# names that path, no -tags build setting at all. A Mach-O without readable build info
+# passes only when NON_GO_MACHOS names it, so a missing go command is a refusal.
+# Anything that is neither a file nor a directory is refused, since the scan would pass
+# over it.
 devflag_problems() {
-	local root="${1%/}" list f rel kind text main tags bad=0 rc
+	local root="${1%/}" list f rel kind text main tags flags bad=0 rc
 	if ! list="$(find "$root" ! -type f ! -type d 2>&1)"; then
 		echo "    cannot walk $root: $list"; return 1
 	fi
@@ -200,9 +212,13 @@ devflag_problems() {
 		fi
 		tags="$(awk '$1 == "build" && $2 ~ /^-tags(=|$)/ { print $2 }' <<<"$text")"
 		[ -n "$tags" ] || continue
-		# A main path of several lines matches as any of its lines would, so it is
-		# compared whole.
-		case $'\n'"$UPSTREAM_MAINS"$'\n' in *$'\n'"$main"$'\n'*) [ "$(grep -c . <<<"$main")" != 1 ] || continue ;; esac
+		# An upstream main may record tags of its own, but never a development-flag tag.
+		flags="$(devflag_tags <<<"$text")" || flags="unreadable"
+		if [ -z "$flags" ]; then
+			# A main path of several lines matches as any of its lines would, so it is
+			# compared whole.
+			case $'\n'"$UPSTREAM_MAINS"$'\n' in *$'\n'"$main"$'\n'*) [ "$(grep -c . <<<"$main")" != 1 ] || continue ;; esac
+		fi
 		echo "    $rel: main $(paste -sd ' ' - <<<"$main") was built with $(paste -sd ' ' - <<<"$tags")"
 		bad=1
 	done <<<"$list"
