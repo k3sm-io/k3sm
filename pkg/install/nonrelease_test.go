@@ -26,7 +26,7 @@ import (
 	"k3sm.io/apis/buildversion"
 )
 
-// TestClassifyStaged pins which staged builds --allow-non-release admits: the
+// TestClassifyStaged pins which staged builds only --allow-non-release admits: the
 // named forms, and over the shared corpus nothing beyond them.
 func TestClassifyStaged(t *testing.T) {
 	t.Parallel()

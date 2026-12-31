@@ -531,36 +531,6 @@ func TestFromStagingDowngradeRefusal(t *testing.T) {
 	}
 }
 
-// TestReleaseVersionOrder pins the semver precedence the downgrade rule uses.
-func TestReleaseVersionOrder(t *testing.T) {
-	t.Parallel()
-	ordered := []string{"v0.1.0-alpha", "v0.1.0-alpha.1", "v0.1.0-alpha.beta", "v0.1.0-beta.2", "v0.1.0-beta.11", "v0.1.0-rc.1", "v0.1.0", "0.1.1", "v0.2.0+build.5", "v1.0.0", "v10.0.0"}
-	for i := range ordered {
-		for j := range ordered {
-			a, aok := parseReleaseVersion(ordered[i])
-			b, bok := parseReleaseVersion(ordered[j])
-			if !aok || !bok {
-				t.Fatalf("parse %q or %q failed", ordered[i], ordered[j])
-			}
-			want := 0
-			switch {
-			case i < j:
-				want = -1
-			case i > j:
-				want = 1
-			}
-			if got := a.compare(b); got != want {
-				t.Errorf("compare(%s, %s) = %d, want %d", ordered[i], ordered[j], got, want)
-			}
-		}
-	}
-	for _, bad := range []string{"", "dev", "(devel)", "1.2", "v01.2.3", "v1.2.3-", "v1.2.0-0.20261013101010-abcdefabcdef", "v1.2.3-pre.0.20261013101010-abcdefabcdef"} {
-		if _, ok := parseReleaseVersion(bad); ok {
-			t.Errorf("parseReleaseVersion(%q) accepted a non-release version", bad)
-		}
-	}
-}
-
 // devPosture is the developer-mode column of TestDeveloperModeSigningContinuity:
 // what the flag says and what the marker on disk is.
 type devPosture int
@@ -1193,27 +1163,6 @@ func TestRequireTeamSignature(t *testing.T) {
 	})
 }
 
-// TestCompareReleaseVersions pins the exported comparator the managed update
-// uses for its downgrade check.
-func TestCompareReleaseVersions(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		a, b string
-		cmp  int
-		ok   bool
-	}{
-		{"v0.2.0", "0.2.0", 0, true},
-		{"v0.1.9", "v0.2.0", -1, true},
-		{"v0.2.0", "v0.2.0-rc.1", 1, true},
-		{"dev", "v0.2.0", 0, false},
-	} {
-		cmp, ok := CompareReleaseVersions(tc.a, tc.b)
-		if cmp != tc.cmp || ok != tc.ok {
-			t.Errorf("CompareReleaseVersions(%q, %q) = %d, %v; want %d, %v", tc.a, tc.b, cmp, ok, tc.cmp, tc.ok)
-		}
-	}
-}
-
 // TestReadBinaryVersion pins how the installed binary's version is read: the
 // binary's own `version --short` answer wins, so a -trimpath release build
 // (no recorded -ldflags, so the module pseudo-version in its build info)
@@ -1238,8 +1187,8 @@ func TestReadBinaryVersion(t *testing.T) {
 		run  versionRunner
 		want string
 	}{
-		{"the binary's --short answer", answer("0.1.8-rc.0\n", nil), "0.1.8-rc.0"},
-		{"an older binary's full report", answer("k3sm 0.1.8-rc.0\n  commit:        182e77c\n  go:            go1.27.2\n", nil), "0.1.8-rc.0"},
+		{"the binary's --short answer", answer("0.1.8-rc.1\n", nil), "0.1.8-rc.1"},
+		{"an older binary's full report", answer("k3sm 0.1.8-rc.1\n  commit:        182e77c\n  go:            go1.27.2\n", nil), "0.1.8-rc.1"},
 		{"a failed run falls back to the build info", answer("", errors.New("exit status 2")), "v0.1.8-0.20261016044636-182e77c2731a"},
 		{"empty output falls back", answer("", nil), "v0.1.8-0.20261016044636-182e77c2731a"},
 		{"output over the cap falls back", answer(strings.Repeat("a", maxVersionOutput+1), nil), "v0.1.8-0.20261016044636-182e77c2731a"},
@@ -1255,10 +1204,10 @@ func TestReadBinaryVersion(t *testing.T) {
 			t.Errorf("answer %q: err = %v, want ErrMalformedVersion", bad, err)
 		}
 	}
-	if _, ok := parseReleaseVersion("v0.1.8-0.20261016044636-182e77c2731a"); ok {
+	if classifyStaged("v0.1.8-0.20261016044636-182e77c2731a") == stagedRelease {
 		t.Error("the pseudo-version parsed as a release, so the fallback test proves nothing")
 	}
-	if _, ok := parseReleaseVersion("0.1.8-rc.0"); !ok {
+	if classifyStaged("0.1.8-rc.1") != stagedRelease {
 		t.Error("the --short answer is not a release version")
 	}
 	failing := func(string) (*debug.BuildInfo, error) { return nil, errors.New("not a Go binary") }
