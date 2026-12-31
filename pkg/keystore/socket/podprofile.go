@@ -115,8 +115,9 @@ var podProfileDenies = []struct {
 // It reads the text the node's generator rendered, so a k3sm linked against
 // a generator that does not deny the socket for this data root is caught at
 // start, whatever the generator's own tests pin. The reading is lexical,
-// and narrower than Seatbelt's: only top-level (allow|deny ...) forms are
-// read, so a rule inside any other form is not seen; a subpath counts only
+// and narrower than Seatbelt's, so a profile holding a form it does not read
+// is refused, never skipped (checkForm); the baseline import counts as an
+// allow of everything when it comes after a deny; a subpath counts only
 // as an exact (subpath "P") filter, or (remote unix-socket (subpath "P")),
 // so a literal, prefix or regex filter, or one under require-any or
 // require-all, never covers the socket's directory; paths are compared as
@@ -132,23 +133,93 @@ func ProfileDeniesSocket(profile, socketPath string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrPodProfileOpen, err)
 	}
+	for _, f := range forms {
+		if err := checkForm(f); err != nil {
+			return fmt.Errorf("%w: %w", ErrPodProfileOpen, err)
+		}
+	}
 	for _, dir := range socketDirForms(filepath.Dir(socketPath)) {
 		root := filepath.Dir(dir)
 		for _, d := range podProfileDenies {
 			if !deniedLast(forms, d.op, func(fl sexp) bool { return covers(fl, d.unix, dir) }) {
-				return fmt.Errorf("%w: no %s deny covers %s with no allow after it", ErrPodProfileOpen, d.op, dir)
+				return fmt.Errorf("%w: no %s deny covers %s with no allow or import after it", ErrPodProfileOpen, d.op, dir)
 			}
 			if !deniedLast(forms, d.op, func(fl sexp) bool { return foldsPrefix(fl, d.unix, root) }) {
-				return fmt.Errorf("%w: no %s deny carries the case-folding regex of %s names under %s with no allow after it", ErrPodProfileOpen, d.op, keystorepaths.DataRootPrefix, root)
+				return fmt.Errorf("%w: no %s deny carries the case-folding regex of %s names under %s with no allow or import after it", ErrPodProfileOpen, d.op, keystorepaths.DataRootPrefix, root)
 			}
 		}
 	}
 	return nil
 }
 
+// systemImport is the one import the generator writes, the system's own
+// baseline, before every rule.
+const systemImport = "system.sb"
+
+// checkForm refuses a top-level form unless it is one the generator writes
+// and this reader understands whole: (version N), (import "system.sb"), or an
+// allow or deny (checkRule). Anything else, a define or another import among
+// them, could change what the rules mean, or hold a rule deniedLast does not
+// see.
+func checkForm(f sexp) error {
+	switch head := f.head(); head {
+	case "version":
+		if len(f.list) == 2 && !f.list[1].isList && !f.list[1].str {
+			return nil
+		}
+	case "import":
+		if len(f.list) == 2 && f.list[1].str && !f.list[1].regex && f.list[1].atom == systemImport {
+			return nil
+		}
+	case "allow", "deny":
+		return checkRule(f)
+	case "":
+		return errors.New("a top-level form that starts with no name, which this check does not read")
+	default:
+		return fmt.Errorf("a top-level (%s ...) form, which this check does not read", head)
+	}
+	return fmt.Errorf("a (%s ...) form this check does not read", f.head())
+}
+
+// checkRule refuses an allow or deny unless it is one or more operation names
+// and then filters, none of which holds a rule, an import or a definition of
+// its own.
+func checkRule(f sexp) error {
+	head, filters := f.head(), false
+	for i, e := range f.list[1:] {
+		switch {
+		case e.isList && i > 0:
+			filters = true
+			if in := nestedRule(e); in != "" {
+				return fmt.Errorf("a (%s ...) form inside a (%s ...) rule, which this check does not read", in, head)
+			}
+		case e.isList || e.str || filters:
+			return fmt.Errorf("a (%s ...) rule that is not operation names and then filters, which this check does not read", head)
+		}
+	}
+	if len(f.list) < 2 {
+		return fmt.Errorf("a (%s) rule that names no operation", head)
+	}
+	return nil
+}
+
+// nestedRule is the head of the first form in e, itself included, that is a
+// rule, an import or a definition, or "".
+func nestedRule(e sexp) string {
+	if h := e.head(); h == "allow" || h == "deny" || h == "import" || h == "define" {
+		return h
+	}
+	for _, c := range e.list {
+		if h := nestedRule(c); h != "" {
+			return h
+		}
+	}
+	return ""
+}
+
 // deniedLast reports whether a top-level deny of op has a filter matching
-// filter and no top-level allow after the last such deny names an
-// operation overlapping op.
+// filter and, after the last such deny, there is no import and no top-level
+// allow that names an operation overlapping op.
 func deniedLast(forms []sexp, op string, filter func(sexp) bool) bool {
 	last := -1
 	for i, f := range forms {
@@ -161,6 +232,9 @@ func deniedLast(forms []sexp, op string, filter func(sexp) bool) bool {
 		return false
 	}
 	for _, f := range forms[last+1:] {
+		if f.head() == "import" {
+			return false
+		}
 		head, ops, _ := f.rule()
 		if head == "allow" && slices.ContainsFunc(ops, func(a string) bool { return opsOverlap(a, op) }) {
 			return false
@@ -333,13 +407,18 @@ type sexp struct {
 	isList bool
 }
 
+// head is the symbol a list starts with, or "" for anything else.
+func (s sexp) head() string {
+	if !s.isList || len(s.list) == 0 || s.list[0].isList || s.list[0].str {
+		return ""
+	}
+	return s.list[0].atom
+}
+
 // rule splits a top-level (allow|deny op... filter...) into its head, its
 // operation symbols and its filter lists. Anything else has an empty head.
 func (s sexp) rule() (head string, ops []string, filters []sexp) {
-	if !s.isList || len(s.list) == 0 || s.list[0].isList || s.list[0].str {
-		return "", nil, nil
-	}
-	head = s.list[0].atom
+	head = s.head()
 	if head != "allow" && head != "deny" {
 		return "", nil, nil
 	}
@@ -356,8 +435,9 @@ func (s sexp) rule() (head string, ops []string, filters []sexp) {
 
 // parseSBPL reads text as a sequence of top-level SBPL forms. It knows
 // lists, symbols, "strings" and #"regex" literals (a backslash escapes the
-// next character in both) and ; comments; it is a reader for profiles this
-// binary rendered, not a validator of SBPL.
+// next character in both) and ; comments, and refuses any other syntax it
+// meets where a symbol would start or in one (plainSymbol); it is a reader
+// for profiles this binary rendered, not a validator of SBPL.
 func parseSBPL(text string) ([]sexp, error) {
 	p := &sbplReader{s: text}
 	var forms []sexp
@@ -445,6 +525,23 @@ func (p *sbplReader) form() (sexp, error) {
 		for p.i < len(p.s) && !strings.ContainsRune(" \t\r\n();\"", rune(p.s[p.i])) {
 			p.i++
 		}
-		return sexp{atom: p.s[start:p.i]}, nil
+		atom := p.s[start:p.i]
+		if !plainSymbol(atom) {
+			return sexp{}, fmt.Errorf("%q at byte %d, which is not a plain symbol", atom, start)
+		}
+		return sexp{atom: atom}, nil
 	}
+}
+
+// plainSymbol reports whether atom is printable ASCII with none of the
+// characters that start other syntax: # (a #| |# comment, #; and #t), | and
+// the quote marks ', ` and ,. A deny in a block comment is not in force, and
+// Seatbelt may split a symbol where this reader does not.
+func plainSymbol(atom string) bool {
+	for i := 0; i < len(atom); i++ {
+		if c := atom[i]; c <= ' ' || c > '~' || strings.IndexByte("#|'`,", c) >= 0 {
+			return false
+		}
+	}
+	return true
 }

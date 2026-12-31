@@ -27,14 +27,19 @@ pin, its date, and the tarball's sha256.
 - The restore steps in [the keys guide](docs/user/keys.md) can no longer be undone with the wrong
   commands: the undo steps now mark an undo as started, and the way back from a stopped restore
   refuses while that mark is there. Before, it would have deleted the only copy of the keystore the
-  undo was bringing back.
+  undo was bringing back. The way back also refuses unless the floor in place is the one saved with
+  the backup, so it stops for an undo started from an older copy of the guide, which left no mark,
+  unless the keystore held no live system entry. Each block of these steps that moves or removes
+  anything is now one `( ... )` group, so a check that fails ends all of it, in a root shell too, and
+  leaves the shell open.
 - A store directory (`server/keystore`) owned by a user that is neither root nor the service user is
   now to be inspected and moved aside, never deleted, in the server's log and in `k3sm doctor`. The
   message no longer suggests handing it to the service user. It names the command that moves it to
   `keystore.aside` beside it, and how to stop and restart the node for that.
 - The repair commands that `k3sm keys floor merge`, `k3sm keys audit --rotate` and
   `k3sm keys floor --rebuild` print for the wrong mode, flag or ACL of `pre-restore.d`, the audit
-  archives or `keystore-staging` name the full path, quoted, so they work from any directory.
+  archives or `keystore-staging` name the full path, quoted, so they work from any directory. So
+  does the one `sudo k3sm install` prints when `keystore-staging` holds what it cannot remove.
 - A sharded `MLXModel` whose rank Pod the scheduler cannot place no longer reads as a plain `Pending`
   with nothing to say why. After 30 seconds its `Ready` condition carries the reason
   `RankUnschedulable`, naming the rank and quoting the scheduler's message, unless another rank
