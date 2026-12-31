@@ -124,11 +124,11 @@ func TestInstallNonReleaseFlag(t *testing.T) {
 		{name: "an ad-hoc build over a team-signed install", args: []string{flag}, staged: "0.4.0-full.57+" + sha, installed: newer, adHoc: true, want: install.ErrTeamIDMismatch},
 		{name: "an ad-hoc build in developer mode with the flag", args: []string{flag, devMode, "on"}, staged: "0.4.0-full.57+" + sha, installed: newer, adHoc: true, warn: true},
 		{name: "a full build on a first install with the flag", args: []string{flag}, staged: "0.4.0-full.57+" + sha, first: true, warn: true},
-		// Without the flag a non-release build is still ordered as a version.
-		{name: "a full build above the installed version without the flag", staged: "0.4.0-full.57+" + sha, installed: older},
-		{name: "a dirty roll above the installed version without the flag", staged: "0.4.0-rc.0.57+" + sha + ".dirty", installed: older},
-		{name: "a full build on a first install without the flag", staged: "0.4.0-full.57+" + sha, first: true},
-		{name: "a dirty roll below the installed version with --allow-downgrade", args: []string{down}, staged: "0.4.0-rc.0.57+" + sha + ".dirty", installed: newer},
+		// Without the flag no build that is not a release is admitted, whatever is installed.
+		{name: "a full build above the installed version without the flag", staged: "0.4.0-full.57+" + sha, installed: older, want: install.ErrUnversioned},
+		{name: "a dirty roll above the installed version without the flag", staged: "0.4.0-rc.0.57+" + sha + ".dirty", installed: older, want: install.ErrUnversioned},
+		{name: "a full build on a first install without the flag", staged: "0.4.0-full.57+" + sha, first: true, want: install.ErrUnversioned},
+		{name: "a dirty roll below the installed version with --allow-downgrade", args: []string{down}, staged: "0.4.0-rc.0.57+" + sha + ".dirty", installed: newer, want: install.ErrUnversioned},
 	}
 	for _, c := range []struct{ name, staged string }{
 		{"roll", "0.4.0-rc.0.57+" + sha},
@@ -142,9 +142,10 @@ func TestInstallNonReleaseFlag(t *testing.T) {
 		cases = append(cases,
 			nonReleaseCase{name: c.name + " with the flag", args: []string{flag}, staged: c.staged, installed: newer, warn: true},
 			nonReleaseCase{name: c.name + " with both flags", args: []string{flag, down}, staged: c.staged, installed: newer, warn: true},
-			nonReleaseCase{name: c.name + " without the flag", staged: c.staged, installed: newer, want: install.ErrDowngrade},
-			nonReleaseCase{name: c.name + " in developer mode by the flag", args: []string{devMode, "on"}, staged: c.staged, installed: newer, want: install.ErrDowngrade},
-			nonReleaseCase{name: c.name + " in developer mode by the marker", marker: true, staged: c.staged, installed: newer, want: install.ErrDowngrade},
+			nonReleaseCase{name: c.name + " without the flag", staged: c.staged, installed: newer, want: install.ErrUnversioned},
+			nonReleaseCase{name: c.name + " with --allow-downgrade", args: []string{down}, staged: c.staged, installed: newer, want: install.ErrUnversioned},
+			nonReleaseCase{name: c.name + " in developer mode by the flag", args: []string{devMode, "on"}, staged: c.staged, installed: newer, want: install.ErrUnversioned},
+			nonReleaseCase{name: c.name + " in developer mode by the marker", marker: true, staged: c.staged, installed: newer, want: install.ErrUnversioned},
 		)
 	}
 	for _, c := range []struct{ name, staged string }{

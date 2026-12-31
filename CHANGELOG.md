@@ -16,8 +16,6 @@ pin, its date, and the tarball's sha256.
   (`X.Y.Z-rc.0.C`, `X.Y.Z-full.C`, `X.Y.Z-test.C` or `X.Y.Z-dev.<commit>`) without comparing its version with the
   installed one, and logs a warning with both versions. The signature checks still run first and are
   unchanged, an older release still needs `--allow-downgrade`, and developer mode does not turn the flag on.
-  Without the flag, such a build is still compared as a version: it installs when it orders at or above the
-  installed one, on a first install, or with `--allow-downgrade`, a `.dirty` one included.
   See [install](docs/user/install.md).
 - `sudo k3sm image unpin <reference> --platform <os/arch>` drops one image pin that an older release
   recorded on a node, and keeps the others. Before, no command could remove a pin, so
@@ -31,6 +29,10 @@ pin, its date, and the tarball's sha256.
 
 ### Changed
 
+- `k3sm install --from-staging` now refuses a build that is not a release or a release candidate, on a first
+  install and with `--allow-downgrade` too. Before, such a build was compared as a version and could install.
+  Pass `--allow-non-release` to install one of the forms that flag takes; any other build is refused whatever
+  the flags. See [install](docs/user/install.md).
 - A managed update is now refused, before any node is touched, when a node runs a build that cannot be
   compared with the target, such as a development build. The refusal lists every node that refuses, up to
   eight and a count of the rest. `k3sm update apply --allow-downgrade` (`spec.allowDowngrade`) turns the

@@ -168,11 +168,14 @@ type StagingOptions struct {
 	// a staging lock held by the copy-out that started this binary from one
 	// held by anything else.
 	Executable string
-	// StagedVersion is the running binary's release version. Under
-	// --from-staging an unversioned build is refused, and a version lower than
-	// the installed one is refused unless AllowDowngrade.
+	// StagedVersion is the running binary's own version. Under --from-staging
+	// a build that is not a release is refused unless AllowNonRelease admits
+	// it, and a release older than the installed one is refused unless
+	// AllowDowngrade. See checkStagedVersion.
 	StagedVersion string
-	// AllowDowngrade is --allow-downgrade (with --from-staging only).
+	// AllowDowngrade is --allow-downgrade (with --from-staging only): install a
+	// release over a newer version, or over one that cannot be read or
+	// compared. It never admits a staged build that is not a release.
 	AllowDowngrade bool
 	// AllowNonRelease is --allow-non-release (with --from-staging only): admit
 	// a staged build that is not a release, of the forms classifyStaged names.
