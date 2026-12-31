@@ -34,6 +34,10 @@ type corpusTag struct {
 	canonical bool
 }
 
+// zeroCandidate is the tag the corpus leaves out: this repository's readers refuse
+// it, and the app's take it.
+const zeroCandidate = "v0.3.0-rc.0"
+
 // readCorpus reads testdata/release-tags.txt.
 func readCorpus(t *testing.T) []corpusTag {
 	t.Helper()
@@ -76,6 +80,9 @@ func TestReleaseTagReaders(t *testing.T) {
 				t.Errorf("CanonicalTag(%q) = %v, corpus says canonical=%v", c.tag, got, c.canonical)
 			}
 		}
+		if CanonicalTag(zeroCandidate) {
+			t.Errorf("CanonicalTag(%q) = true, want the zero candidate refused", zeroCandidate)
+		}
 	})
 	t.Run("publish.sh", func(t *testing.T) {
 		// What a line-based corpus cannot carry goes first; the shell's $ must not
@@ -85,14 +92,12 @@ func TestReleaseTagReaders(t *testing.T) {
 				t.Errorf("publish.sh --plan %q: err=%v stderr=%q, want the non-canonical-tag refusal", tag, err, stderr)
 			}
 		}
+		if _, stderr, err := publishPlan(t, zeroCandidate); err == nil || !strings.Contains(stderr, "REFUSE: zero-candidate") {
+			t.Errorf("publish.sh --plan %q: err=%v stderr=%q, want the zero-candidate refusal", zeroCandidate, err, stderr)
+		}
 		for _, c := range corpus {
 			stdout, stderr, err := publishPlan(t, c.tag)
 			switch {
-			// publish.sh writes tags: it refuses the zero candidate that readers take.
-			case c.canonical && strings.HasSuffix(c.tag, "-rc.0"):
-				if err == nil || !strings.Contains(stderr, "REFUSE: zero-candidate") {
-					t.Errorf("publish.sh --plan %q: err=%v stderr=%q, want the zero-candidate refusal", c.tag, err, stderr)
-				}
 			case c.canonical && err != nil:
 				t.Errorf("publish.sh --plan %q refused a canonical tag: %v: %s", c.tag, err, stderr)
 			case c.canonical && !strings.HasPrefix(stdout, "tag="+c.tag+"\n"):

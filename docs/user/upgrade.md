@@ -13,11 +13,10 @@ release, or, before the first stable release exists, the newest release of any k
 release tag, when it was published, the Kubernetes version it ships when its release notes say, the
 version of the `k3sm` binary you ran, and every node of the cluster with the version its kubelet
 reports, marked `current`, `behind`, or `ahead` (newer than the latest release, such as a build of
-a tag not yet published). A build of an untagged commit, whose version is a Go pseudo-version such
-as `v0.2.1-0.20261101120000-96fbff948562`, ranks by the release it leads up to: it is `ahead` of
-v0.2.0, `behind` v0.2.1, and is shown as an untagged build, for example `ahead, untagged build of
-0.2.1`. A node whose kubelet reports no k3sm version, a development build, or a build from a
-modified tree is `unknown`. It only reads; it downloads and installs nothing. It exits 0 when the check finished and 1 when it
+a tag not yet published). Only releases and release candidates are compared. Everything else is
+`unknown`: a node whose kubelet reports no k3sm version, a development build, a build from a modified
+tree, and a build of an untagged commit, whose version is a Go pseudo-version such as
+`v0.2.1-0.20261101120000-96fbff948562`. It only reads; it downloads and installs nothing. It exits 0 when the check finished and 1 when it
 could not (GitHub unreachable, for example), with the reason on stderr.
 
 The same check feeds the `update` row of `k3sm status` on a server. The server runs it at most once

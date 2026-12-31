@@ -963,18 +963,18 @@ func TestUpdateNotRecordedWording(t *testing.T) {
 }
 
 // TestRenderUpdateNamesAnUntaggedBuild pins the check's text: an installed
-// binary or node built from an untagged commit keeps its state word and says
-// it is an untagged build; a tagged one and a dirty one say only the word.
+// binary or node built from an untagged commit is plainly unknown, like a dirty
+// one, and a release says its state.
 func TestRenderUpdateNamesAnUntaggedBuild(t *testing.T) {
 	const pseudo = "v0.1.8-0.20261025152241-96fbff948562"
 	node := version.Info{KubeVersion: "v1.37.1", Version: pseudo}.NodeVersion()
 	tagged := version.Info{KubeVersion: "v1.37.1", Version: "v0.1.7"}.NodeVersion()
-	rep := update.Report{Latest: update.Release{Tag: "v0.1.7"}, Installed: pseudo, InstalledState: status.UpdateAhead,
-		Nodes: []update.Node{{Name: "a", Version: node, State: status.UpdateAhead}, {Name: "b", Version: tagged, State: status.UpdateCurrent}}}
+	rep := update.Report{Latest: update.Release{Tag: "v0.1.7"}, Installed: pseudo, InstalledState: status.ReleaseState(pseudo, "v0.1.7"),
+		Nodes: []update.Node{{Name: "a", Version: node, State: status.NodeReleaseState(node, "v0.1.7")}, {Name: "b", Version: tagged, State: status.NodeReleaseState(tagged, "v0.1.7")}}}
 	var b bytes.Buffer
 	renderUpdate(&b, rep)
 	out := b.String()
-	for _, want := range []string{"installed   " + pseudo + " (ahead, untagged build of 0.1.8)", node + "   ahead, untagged build of 0.1.8", " current\n"} {
+	for _, want := range []string{"installed   " + pseudo + " (unknown)\n", node + "   unknown\n", " current\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output does not contain %q:\n%s", want, out)
 		}

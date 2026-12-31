@@ -297,31 +297,16 @@ func renderUpdate(w io.Writer, rep update.Report) {
 	if rep.Latest.KubeVersion != "" {
 		fmt.Fprintf(tw, "kubernetes\t%s\n", rep.Latest.KubeVersion)
 	}
-	installed := rep.InstalledState
-	if !rep.InstalledDirty {
-		installed = withUntagged(installed, rep.Installed, rep.Latest.Tag, status.BuildState)
-	}
-	fmt.Fprintf(tw, "installed\t%s (%s)\n", rep.Installed, installed)
+	fmt.Fprintf(tw, "installed\t%s (%s)\n", rep.Installed, rep.InstalledState)
 	if len(rep.Nodes) > 0 {
 		fmt.Fprintf(tw, "\nNODE\tVERSION\tSTATE\n")
 		// Node names and versions are what each node says of itself, so they
 		// are control-stripped before they reach a terminal.
 		for _, n := range rep.Nodes {
-			fmt.Fprintf(tw, "%s\t%s\t%s\n", status.ClipText(n.Name, 253), status.ClipText(n.Version, 128), withUntagged(n.State, n.Version, rep.Latest.Tag, status.NodeBuildState))
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", status.ClipText(n.Name, 253), status.ClipText(n.Version, 128), n.State)
 		}
 	}
 	_ = tw.Flush()
-}
-
-// withUntagged appends ", untagged build of X.Y.Z" to state when ver is a
-// build of an untagged commit that compares as state (buildState is
-// status.BuildState or status.NodeBuildState), and returns state unchanged
-// otherwise.
-func withUntagged(state, ver, latest string, buildState func(have, latest string) (string, string)) string {
-	if s, of := buildState(ver, latest); of != "" && s == state {
-		return state + ", " + status.UntaggedLabel(of)
-	}
-	return state
 }
 
 // updateNotRecorded is what `k3sm update check` says when it could not write

@@ -3,12 +3,13 @@
 # may offer, `refused` is one it never does, however high it ranks.
 #
 # A refused tag here passes ValidTag and carries a high version on purpose, so a
-# reader that loses the grammar check picks it and the test goes red. rc.0 stays
-# canonical: a release tool may refuse to cut it, but a reader takes it.
+# reader that loses the grammar check picks it and the test goes red.
+#
+# X.Y.Z-rc.0 has no line, because the readers differ on it: CanonicalTag and
+# publish.sh refuse it, and the app's readers take it. Candidates start at rc.1.
 
 canonical v0.0.0
 canonical v0.3.0
-canonical v0.3.0-rc.0
 canonical v0.3.0-rc.1
 canonical v0.3.0-rc.9
 canonical v0.3.0-rc.10
@@ -35,6 +36,11 @@ refused v9.0.0-rc.01
 refused v9.0.0-rc.10000
 refused v9.0.0-rc.1.2
 refused v9.0.0-rc.1+build.5
+
+# A build of a build tier, which is never a release.
+refused v9.0.0-rc.0.57
+refused v9.0.0-full.57
+refused v9.0.0-test.57
 
 # Another prerelease name, and build metadata.
 refused v9.0.0-alpha

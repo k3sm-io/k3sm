@@ -395,8 +395,8 @@ never contacts GitHub. The record is `/var/lib/k3sm/status/update.json` (mode 06
 reads the row. The row takes the latest release and the check time from the record, and compares that
 release with the versions running when the report is taken: the `k3sm` binary, and every node's
 kubelet version from the node list the report reads (the recorded node versions when it cannot list
-nodes). A build of an untagged commit (a Go pseudo-version) ranks by the release it leads up to, and
-`detail` calls it an untagged build, for example `a (untagged build of 0.2.1)`.
+nodes). Only releases and release candidates are compared. A node on any other build, such as a
+development build or a build of an untagged commit (a Go pseudo-version), counts as `unknown`.
 
 `wide.channel` is the update channel that result was computed under, `stable` or `rc`, on the rolling
 row too. A check on `stable` leaves `detail` as described above, and one on `rc` adds a trailing
