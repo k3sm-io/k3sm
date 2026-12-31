@@ -183,6 +183,15 @@ Pass `--allow-downgrade` to install an older version on purpose (or over an inst
 cannot be read). Pass `--require-team-signature` to refuse any program without a Developer ID team
 signature, whatever the installed `k3sm` is signed with.
 
+Pass `--allow-non-release` to install a build that is not a release: `X.Y.Z-rc.0.C`, `X.Y.Z-full.C`,
+`X.Y.Z-test.C` or the older `X.Y.Z-dev.<commit>`. Such a build has no order against a release, so its
+version is not compared with the installed one, and the install logs a warning with both versions. A
+build from a modified source tree (`.dirty`) is taken for the `full`, `test` and `dev` forms, never for
+`X.Y.Z-rc.0.C`. With the flag, a build that is neither a release nor one of these forms is refused.
+The signature checks still run first and are unchanged, and an older release still needs
+`--allow-downgrade`. The flag works only with `--from-staging`, applies to that one run, and is never
+recorded. Developer mode does not turn it on.
+
 Without `--agent`, `--server-join` or `--token-file`, `k3sm install --from-staging <dir>` updates
 whatever is installed, in place. It reads the role from the installed daemon and keeps every
 argument it was configured with. A worker keeps the server it joined and rejoins with its stored

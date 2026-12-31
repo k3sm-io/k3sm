@@ -12,6 +12,11 @@ pin, its date, and the tarball's sha256.
 
 ### Added
 
+- `k3sm install --from-staging` takes `--allow-non-release`, which installs a build that is not a release
+  (`X.Y.Z-rc.0.C`, `X.Y.Z-full.C`, `X.Y.Z-test.C` or `X.Y.Z-dev.<commit>`) without comparing its version with the
+  installed one, and logs a warning with both versions. The signature checks still run first and are
+  unchanged, an older release still needs `--allow-downgrade`, and developer mode does not turn the flag on.
+  See [install](docs/user/install.md).
 - `sudo k3sm image unpin <reference> --platform <os/arch>` drops one image pin that an older release
   recorded on a node, and keeps the others. Before, no command could remove a pin, so
   `k3sm image prune` kept that image. It deletes no image content itself. A pin recorded with an OS

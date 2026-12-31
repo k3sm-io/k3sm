@@ -244,6 +244,7 @@ func (o installFlags) installConfig(self string, volume *datavol.Options, logger
 		StagingOptions: install.StagingOptions{
 			FromStagingDir:       o.fromStaging,
 			AllowDowngrade:       o.allowDowngrade,
+			AllowNonRelease:      o.allowNonRelease,
 			RequireTeamSignature: o.requireTeamSignature,
 			Executable:           self,
 		},
@@ -394,6 +395,9 @@ type installFlags struct {
 	fromStaging string
 	// allowDowngrade is --allow-downgrade, with --from-staging only.
 	allowDowngrade bool
+	// allowNonRelease is --allow-non-release, with --from-staging only
+	// (install.StagingOptions.AllowNonRelease).
+	allowNonRelease bool
 	// requireTeamSignature is --require-team-signature, with --from-staging
 	// only (install.StagingOptions.RequireTeamSignature).
 	requireTeamSignature bool
@@ -423,6 +427,7 @@ func parseInstallFlags(args []string) (installFlags, error) {
 	fs.StringVar(&o.tokenFile, "token-file", "", "with --agent: a file holding the join token (a joined node needs none). With --server-join: required; a file holding the server token `k3sm token create --server` printed on an existing server. Read once by this install and copied for the daemon; it must not be group- or world-readable, and it is yours to delete afterwards")
 	fs.StringVar(&o.fromStaging, "from-staging", "", "install from a k3sm.app staging directory: the directory directly inside "+install.DefaultStagingRoot+" that this k3sm runs from. Every file is installed from that directory, which must be owned by root and writable by nobody else. A --token-file must sit directly inside it, owned by root with mode 600, and is removed once read. Without --agent, --server-join and --token-file it updates whatever is installed in place: the role, the join target and every configured argument are read from the installed daemon, and nothing installed is refused unless --user names a first install. Refuses an older version than the installed one; a build signed by another team than a team-signed install, or ad-hoc over a team-signed install; and a first install without a Developer ID team signature")
 	fs.BoolVar(&o.allowDowngrade, "allow-downgrade", false, "with --from-staging: install even when the installed k3sm is newer, or its version cannot be read")
+	fs.BoolVar(&o.allowNonRelease, "allow-non-release", false, "with --from-staging: install a build that is not a release (X.Y.Z-rc.0.C, X.Y.Z-full.C, X.Y.Z-test.C or X.Y.Z-dev.<commit>) without comparing its version with the installed one. A build of a modified tree is taken only for the full, test and dev forms. The signature checks are unchanged, and an older release still needs --allow-downgrade. It applies to this run only and is not recorded")
 	fs.StringVar(&o.updateReleaseBase, update.ReleaseBaseFlag, "", releaseBaseUsage)
 	fs.BoolVar(&o.requireTeamSignature, "require-team-signature", false, "with --from-staging: refuse the install unless every Mach-O in the staging directory carries a Developer ID team signature, whatever the installed k3sm is signed with")
 	fs.StringVar(&o.developerModeRaw, "developer-mode", "", "on or off. on: developer mode, for a build from source; the signature of the k3sm that runs as root is no longer checked, and an ad-hoc signed build may replace a team-signed one. off: the signature checks are back on. Not passed, the mode stays as it is, except that a signed install turns it off: a plain install whose k3sm carries a Developer ID signature of any team (the other programs it installs are not checked), and with --from-staging every binary in the staging directory signed by the team the signing checks require (the installed build's team, when it has one). Recorded in "+install.DeveloperModeMarkerPath)
@@ -496,13 +501,16 @@ func parseInstallFlags(args []string) (installFlags, error) {
 }
 
 // validateFromStaging is the flag-level half of --from-staging: an absolute,
-// clean directory, and --allow-downgrade and --require-team-signature only
-// beside it. The install package
+// clean directory, and --allow-downgrade, --allow-non-release and
+// --require-team-signature only beside it. The install package
 // judges the directory itself on disk, before anything is written.
 func (o installFlags) validateFromStaging() error {
 	if o.fromStaging == "" {
 		if o.allowDowngrade {
 			return fmt.Errorf("--allow-downgrade needs --from-staging: it relaxes the version check of an install from a k3sm.app staging directory, and a plain install makes none")
+		}
+		if o.allowNonRelease {
+			return fmt.Errorf("--allow-non-release needs --from-staging: it relaxes the version check of an install from a k3sm.app staging directory, and a plain install makes none")
 		}
 		if o.requireTeamSignature {
 			return fmt.Errorf("--require-team-signature needs --from-staging: it tightens the signature check of an install from a staging directory, and a plain install makes none")
