@@ -64,6 +64,9 @@ pin, its date, and the tarball's sha256.
 - `k3sm install --from-staging` now refuses a build that carries a release version but was built with a
   development flag, or whose build information cannot be read, unless you pass `--allow-non-release`. Before,
   it was installed as a release.
+- A build or command that a Pod starts under `time`, `timeout`, `nice`, `nohup`, `script`, `stdbuf` or
+  `caffeinate` now keeps the Pod's view of its paths. A node gets the new copies of these tools at its
+  next `sudo k3sm install`. See [limitations](docs/user/limitations.md#volume-mounts-resolve-for-native-workloads-and-host-shells).
 - A probe (`httpGet` or `tcpSocket`) or an `httpGet` lifecycle hook whose `host` is, or resolves to, a
   loopback, unspecified or link-local address is now refused, and so is one that names a port the Pod
   sandbox denies on the node's own addresses. Before, a Pod could use it to test services on the node
