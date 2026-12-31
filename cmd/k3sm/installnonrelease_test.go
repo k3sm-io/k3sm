@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -178,6 +179,8 @@ func TestInstallNonReleaseFlag(t *testing.T) {
 			}
 			seam := &nonReleaseSeam{installed: tc.installed, adHoc: tc.adHoc, first: tc.first}
 			cfg.StagingFS, cfg.Signer, cfg.StagedVersion = seam, seam, tc.staged
+			// Not the test binary's own, which may be built with any tags.
+			cfg.StagedBuildInfo = func() (*debug.BuildInfo, bool) { return &debug.BuildInfo{}, true }
 			sys := devModeSystem{owners: map[string]install.OwnedEntry{}}
 			if tc.marker {
 				sys.owners["/"] = install.OwnedEntry{Kind: install.EntryDir, Mode: 0o755}
