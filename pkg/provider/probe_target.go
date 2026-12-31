@@ -24,6 +24,8 @@ import (
 	"net/netip"
 	"slices"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
 // A pod author can name a host in an httpGet or tcpSocket probe and in an
@@ -32,7 +34,8 @@ import (
 // into a way to test node services the pod's sandbox keeps it away from. The
 // rule for such a host lives here, with the narrower one for a probe or hook that
 // names no host: that dials the pod's own address, and is refused only for a
-// denied port when the pod shares its address with the node.
+// denied port when the pod shares its address with the node. A refusal is told to
+// the pod's owner once per container, as a Warning Event.
 
 // errProbeTargetRefused is the answer for a host that names this node. The text
 // is fixed: it says nothing about what listens here or how the host resolved.
@@ -129,7 +132,7 @@ func (g probeTargetGuard) resolve(ctx context.Context, host string, port int32) 
 	}
 	targets := make([]netip.AddrPort, 0, len(addrs))
 	for _, a := range addrs {
-		a = a.Unmap() // ::ffff:127.0.0.1 connects to 127.0.0.1
+		a = canonicalAddr(a)
 		if nodeLocalAddr(a) || g.deniedOnHost(a, port) {
 			return nil, errProbeTargetRefused
 		}
@@ -138,8 +141,16 @@ func (g probeTargetGuard) resolve(ctx context.Context, host string, port int32) 
 	return targets, nil
 }
 
-// nodeLocalAddr reports whether a means this node, or one of its links, wherever
-// it is dialed from.
+// canonicalAddr is the one form of a that is checked and dialed: an IPv4-mapped
+// address as IPv4, because ::ffff:127.0.0.1 connects to 127.0.0.1, and no zone,
+// because netip does not count ::%lo0 as unspecified while the kernel may connect
+// it like ::, to this host.
+// Nothing dialable loses by it: only link-local addresses need a zone, and those
+// are refused.
+func canonicalAddr(a netip.Addr) netip.Addr { return a.Unmap().WithZone("") }
+
+// nodeLocalAddr reports whether the canonical address a means this node, or one of
+// its links, wherever it is dialed from.
 func nodeLocalAddr(a netip.Addr) bool {
 	return a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() ||
 		a.IsLinkLocalMulticast() || a.IsInterfaceLocalMulticast()
@@ -154,7 +165,7 @@ func (g probeTargetGuard) deniedOnHost(a netip.Addr, port int32) bool {
 		return false
 	}
 	held, err := g.hostAddrs()
-	return err != nil || slices.ContainsFunc(held, func(h hostAddr) bool { return h.addr == a.WithZone("") })
+	return err != nil || slices.ContainsFunc(held, func(h hostAddr) bool { return h.addr == a })
 }
 
 // deniedOnPodAddr reports whether port is one pods are denied and podIP, the
@@ -170,7 +181,7 @@ func (g probeTargetGuard) deniedOnPodAddr(podIP string, port int32) bool {
 	if err != nil {
 		return true
 	}
-	a = a.Unmap()
+	a = canonicalAddr(a)
 	if a.IsLoopback() || a.IsUnspecified() || a == g.nodeIP {
 		return true
 	}
@@ -262,4 +273,42 @@ func pinnedDial(dial dialFunc) dialFunc {
 		}
 		return nil, firstErr
 	}
+}
+
+// reportRefusal wraps a probe's check so a refused target reaches the pod's owner
+// (recordTargetRefused). The result is passed through unchanged.
+func (r *runtimedRuntime) reportRefusal(podID, container string, check checkFunc) checkFunc {
+	return func(ctx context.Context, timeout time.Duration) error {
+		err := check(ctx, timeout)
+		r.recordTargetRefused(podID, container, err)
+		return err
+	}
+}
+
+// recordTargetRefused records one Warning ProbeTargetRefused Event for a container
+// when err is the refusal of a probe or hook target, and does nothing for any
+// other err. It records once per container for the pod's track, so a probe that is
+// refused every period does not repeat it: a second target of the same container
+// would carry the same fixed message, and a pod's probes and hooks cannot be
+// edited in place. The Event is recorded after targetMu is released.
+func (r *runtimedRuntime) recordTargetRefused(podID, container string, err error) {
+	if !errors.Is(err, errProbeTargetRefused) {
+		return
+	}
+	t, pod := r.trackByID(podID), r.podByID(podID)
+	if t == nil || pod == nil {
+		return // the pod is gone
+	}
+	t.targetMu.Lock()
+	seen := t.targetRefused[container]
+	if t.targetRefused == nil {
+		t.targetRefused = map[string]bool{}
+	}
+	t.targetRefused[container] = true
+	t.targetMu.Unlock()
+	if seen {
+		return
+	}
+	recordContainerEvent(r.recorder, pod, containerEvent{container,
+		podEvent{corev1.EventTypeWarning, reasonProbeTargetRefused, errProbeTargetRefused.Error()}})
 }

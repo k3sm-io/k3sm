@@ -100,6 +100,14 @@ func TestProbeHostTargets(t *testing.T) {
 		{name: "IPv4 link-local", host: "169.254.1.1", port: 8080, wantRefused: true},
 		{name: "IPv6 link-local", host: "fe80::1", port: 8080, wantRefused: true},
 		{name: "IPv6 link-local with a zone", host: "fe80::1%en0", port: 8080, wantRefused: true},
+		{name: "zoned IPv6 link-local, denied port", host: "fe80::1%en0", port: deniedProbePort, wantRefused: true},
+		{name: "zoned IPv6 unspecified on lo0", host: "::%lo0", port: 8080, wantRefused: true},
+		{name: "zoned IPv6 unspecified on lo0, denied port", host: "::%lo0", port: deniedProbePort, wantRefused: true},
+		{name: "zoned IPv6 unspecified on en0", host: "::%en0", port: 8080, wantRefused: true},
+		{name: "zoned IPv6 unspecified on en0, denied port", host: "::%en0", port: deniedProbePort, wantRefused: true},
+		{name: "zoned IPv6 loopback", host: "::1%lo0", port: 8080, wantRefused: true},
+		{name: "zoned IPv6 loopback, denied port", host: "::1%lo0", port: deniedProbePort, wantRefused: true},
+		{name: "zoned global address is dialed without its zone", host: "2001:db8::7%en0", port: 8080, wantDials: []string{"[2001:db8::7]:8080"}},
 		{name: "name resolving to loopback", host: "local.example", port: 8080, wantRefused: true, wantLookups: 1},
 		{name: "name resolving to IPv6 loopback", host: "local6.example", port: 8080, wantRefused: true, wantLookups: 1},
 		{name: "name resolving to mapped loopback", host: "mapped.example", port: 8080, wantRefused: true, wantLookups: 1},
@@ -378,5 +386,61 @@ func TestLifecycleTCPSocketHookIsNotDialed(t *testing.T) {
 	}
 	if got := rec.dialed(); len(got) != 0 {
 		t.Errorf("dialed %v, want no dial", got)
+	}
+}
+
+// TestProbeTargetRefusedEvent pins what the pod's owner sees of a refusal: one
+// Warning Event per container, with the fixed message, however often its probe is
+// retried, and none for a probe that failed for another reason.
+func TestProbeTargetRefusedEvent(t *testing.T) {
+	const want = "Warning ProbeTargetRefused probe target is not allowed: the host is a node-local address"
+	port := intstr.FromInt32(deniedProbePort)
+	refusedHook := &corev1.LifecycleHandler{HTTPGet: &corev1.HTTPGetAction{Host: "127.0.0.1", Port: port}}
+	pod := probePod("refused",
+		corev1.Container{
+			Name:    "c0",
+			Command: []string{"/web"},
+			ReadinessProbe: &corev1.Probe{
+				ProbeHandler:        corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Host: "127.0.0.1", Port: port}},
+				InitialDelaySeconds: 3600, // the clock is never stepped: the loop itself never probes
+			},
+		},
+		corev1.Container{Name: "c1", Command: []string{"/web"}},
+		corev1.Container{Name: "c2", Command: []string{"/web"}},
+	)
+	r, _, _, _, rec := newCrashFake(t, pod)
+	t.Cleanup(func() { _ = r.DeletePod(context.Background(), pod) })
+	id := string(pod.UID)
+	refusals := func() []string { return drainEventsWithReason(rec.Events, reasonProbeTargetRefused) }
+
+	r.mu.Lock()
+	pr := r.probers[id]
+	r.mu.Unlock()
+	if pr == nil {
+		t.Fatal("no prober was started for the pod")
+	}
+	check := pr.monitors["c0"].readiness.check
+	for range 3 {
+		if err := check(context.Background(), time.Second); !errors.Is(err, errProbeTargetRefused) {
+			t.Fatalf("check: err = %v, want the refusal", err)
+		}
+	}
+	if got := refusals(); !slices.Equal(got, []string{want}) {
+		t.Errorf("after three refused probes: events = %q, want one %q", got, want)
+	}
+
+	for range 2 {
+		if err := r.runHook(context.Background(), id, podAliasAddr, "c1", nil, refusedHook, time.Second); !errors.Is(err, errProbeTargetRefused) {
+			t.Fatalf("hook: err = %v, want the refusal", err)
+		}
+	}
+	if got := refusals(); !slices.Equal(got, []string{want}) {
+		t.Errorf("after a second container's hook was refused twice: events = %q, want one %q", got, want)
+	}
+
+	r.recordTargetRefused(id, "c2", errRecordedDial)
+	r.recordTargetRefused("no-such-pod", "c0", errProbeTargetRefused)
+	if got := refusals(); len(got) != 0 {
+		t.Errorf("an ordinary failure or an unknown pod recorded %q, want none", got)
 	}
 }

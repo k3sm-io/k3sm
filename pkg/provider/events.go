@@ -205,6 +205,13 @@ const (
 	// same spec, and a guest's rootfs is shared to it once, at boot. The reason has
 	// no upstream analogue, because upstream the edit always applies.
 	reasonImageEditNotApplied = "ImageEditNotApplied"
+	// reasonProbeTargetRefused is recorded when a probe or an httpGet hook is
+	// refused before it dials, because its target is a node-local address
+	// (probeTargetGuard). Without it the pod's owner sees only a container that is
+	// never ready or keeps restarting. The message is fixed and names no address or
+	// port. Recorded once per container (recordTargetRefused). No upstream analogue:
+	// the kubelet dials any host a probe names.
+	reasonProbeTargetRefused = "ProbeTargetRefused"
 )
 
 // msgImageEditNotApplied is the reasonImageEditNotApplied message. running is

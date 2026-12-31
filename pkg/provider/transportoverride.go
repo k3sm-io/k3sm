@@ -547,6 +547,14 @@ func (r *runtimedRuntime) transportGateFor(pod *corev1.Pod) transportGate {
 // The comparison is against the node's own guest record — the same authority
 // observeTransport keys the override on — so the probe and the proxy translate
 // one identity to one lease.
+//
+// The rewrite happens AFTER probeTargetGuard checked the target, so what is dialed
+// for a vm pod is the lease, an address its guest reported, and not the published
+// address that was checked. That cannot reach a loopback, unspecified or
+// link-local address: runtimed's parseGuestLease accepts a lease only when it is
+// private unicast. It can still name some other private address, the node's own LAN
+// address included, a residual parseGuestLease states; the ports pods are denied
+// belong to listeners on loopback, which a lease cannot name.
 func (r *runtimedRuntime) probeDialFor(podID string, vmBacked bool) dialFunc {
 	if !vmBacked || r.transport == nil {
 		return r.dial

@@ -583,6 +583,12 @@ type podTrack struct {
 	shimMu     sync.Mutex
 	shimWarned map[string]bool
 
+	// targetMu guards targetRefused, the containers a ProbeTargetRefused Event was
+	// already recorded for (recordTargetRefused). Never held with another lock; the
+	// Event is recorded after it is released.
+	targetMu      sync.Mutex
+	targetRefused map[string]bool
+
 	// refreshWarnMu guards refreshWarned, the set of volume × failure-class
 	// pairs already recorded as a ProjectedVolumeRefreshFailed Event for this
 	// pod (projectedrefresh.go), bounded by maxRefreshWarnings. A volume's

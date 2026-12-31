@@ -272,7 +272,7 @@ func (r *runtimedRuntime) startProber(pod *corev1.Pod, podIP string) {
 	vmBacked := err == nil && backend == runtimev1.SandboxBackend_SANDBOX_BACKEND_VM
 	seams := r.probeSeamsFor(id, vmBacked)
 	pr := newPodProber(pod, r.clk, func(c *corev1.Container, p *corev1.Probe) checkFunc {
-		return r.buildCheck(id, podIP, seams, c, p)
+		return r.reportRefusal(id, c.Name, r.buildCheck(id, podIP, seams, c, p))
 	}, r.log)
 	if pr == nil {
 		return // no probes on any container
