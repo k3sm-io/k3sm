@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"k3sm.io/apis/buildversion"
 	"k3sm.io/k3sm/pkg/version"
 )
 
@@ -46,10 +47,25 @@ var (
 // against a tampered install: a tampered binary can lie. It runs only after
 // the signing checks have passed. installedPath is the installed k3sm as
 // preflightFromStaging resolved it, the file the signing checks read.
+//
+// AllowNonRelease admits the builds classifyStaged calls stagedNonRelease,
+// with a warning and no order check, because such a build has no order against
+// a release. A staged release stays under the downgrade rule, and any other
+// staged build is refused.
 func checkStagedVersion(cfg Config, installedPath string) error {
+	if cfg.AllowNonRelease {
+		switch classifyStaged(cfg.StagedVersion) {
+		case stagedNonRelease:
+			warnNonRelease(cfg, installedPath)
+			return nil
+		case stagedRelease:
+		default:
+			return fmt.Errorf("install: %w: %q is neither a release version nor a build that --allow-non-release admits", ErrUnversioned, cfg.StagedVersion)
+		}
+	}
 	staged, ok := parseReleaseVersion(cfg.StagedVersion)
 	if !ok {
-		return fmt.Errorf("install: %w: %q is not a release version, and an install from a staging directory takes only a release build", ErrUnversioned, cfg.StagedVersion)
+		return fmt.Errorf("install: %w: %q is not a version that can be compared with the installed one, and an install from a staging directory needs one", ErrUnversioned, cfg.StagedVersion)
 	}
 	raw, err := cfg.StagingFS.BinaryVersion(installedPath)
 	var reason string
@@ -75,6 +91,66 @@ func checkStagedVersion(cfg Config, installedPath string) error {
 	}
 	return fmt.Errorf("install: %w: %s; pass --allow-downgrade to install it anyway", ErrDowngrade, reason)
 }
+
+// stagedKind says what an install with AllowNonRelease does with a staged build.
+type stagedKind uint8
+
+const (
+	// stagedRefused is a build no flag admits. It is the zero value, so a
+	// version nobody classified is refused.
+	stagedRefused stagedKind = iota
+	// stagedRelease is a release or a cut release candidate. AllowNonRelease
+	// changes nothing for it.
+	stagedRelease
+	// stagedNonRelease is a build AllowNonRelease admits with no order check.
+	stagedNonRelease
+)
+
+// classifyStaged sorts the version of a staged build for an install with
+// AllowNonRelease. It names every form it admits and refuses the rest: a dirty
+// roll, X.Y.Z-rc.0, an unstamped build, a Go pseudo-version, a snapshot, a
+// release with a tail, and anything malformed or over a limit.
+func classifyStaged(raw string) stagedKind {
+	v, err := buildversion.Parse(raw)
+	switch v.Class {
+	case buildversion.ClassRelease, buildversion.ClassCandidate:
+		return stagedRelease
+	case buildversion.ClassRoll, buildversion.ClassFull, buildversion.ClassTest:
+		return stagedNonRelease
+	case buildversion.ClassCandidateZero:
+		return stagedRefused
+	case buildversion.ClassUnknown:
+		switch {
+		case errors.Is(err, buildversion.ErrOldDev):
+			return stagedNonRelease
+		case errors.Is(err, buildversion.ErrDirty) && (v.Tier() == "full" || v.Tier() == "test"):
+			// A dirty build has no class, so the tier word is what tells a
+			// full or test build from a roll.
+			return stagedNonRelease
+		}
+	}
+	return stagedRefused
+}
+
+// warnNonRelease logs the staged and the installed version of an install that
+// AllowNonRelease admitted. An installed version that cannot be read does not
+// refuse: there is no order to check it for.
+func warnNonRelease(cfg Config, installedPath string) {
+	installed, err := cfg.StagingFS.BinaryVersion(installedPath)
+	attrs := []any{"staged", cfg.StagedVersion}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		attrs = append(attrs, "installed", "none")
+	case err != nil:
+		attrs = append(attrs, "installed", "unknown", "err", err)
+	default:
+		attrs = append(attrs, "installed", installed)
+	}
+	cfg.Logger.Warn(nonReleaseWarning, attrs...)
+}
+
+// nonReleaseWarning is the Warn of an install that AllowNonRelease admitted.
+const nonReleaseWarning = "installing a build that is not a release because --allow-non-release was passed; its version was not compared with the installed one"
 
 // CompareReleaseVersions orders the release versions a and b by semver
 // precedence (-1, 0 or 1), the order the --from-staging downgrade check uses.

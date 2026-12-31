@@ -170,7 +170,9 @@ from its own bundle as root: it copies the bundle into a new directory under
 - the running `k3sm` and every file it installs come from that directory;
 - a `--token-file` sits directly inside the directory, owned by `root` with mode `600` and one
   link (it is removed as soon as it is read);
-- the version is a release version no older than the installed one;
+- the version is no older than the installed one. This compares version numbers only: it does not
+  require a release, so a build that is not a release passes it too when it orders at or above the
+  installed one, or when nothing is installed;
 - the programs in the directory are signed the way the installed `k3sm` allows:
   - a first install needs every program signed with a Developer ID Application certificate from one
     team;
@@ -182,6 +184,19 @@ from its own bundle as root: it copies the bundle into a new directory under
 Pass `--allow-downgrade` to install an older version on purpose (or over an install whose version
 cannot be read). Pass `--require-team-signature` to refuse any program without a Developer ID team
 signature, whatever the installed `k3sm` is signed with.
+
+Pass `--allow-non-release` to install a build that is not a release: `X.Y.Z-rc.0.C`, `X.Y.Z-full.C`,
+`X.Y.Z-test.C` or the older `X.Y.Z-dev.<commit>`. Such a build has no order against a release, so its
+version is not compared with the installed one, and the install logs a warning with both versions. A
+build from a modified source tree (`.dirty`) is taken for the `full`, `test` and `dev` forms, never for
+`X.Y.Z-rc.0.C`. With the flag, a build that is neither a release nor one of these forms is refused.
+The signature checks still run first and are unchanged, and an older release still needs
+`--allow-downgrade`. The flag works only with `--from-staging`, applies to that one run, and is never
+recorded. Developer mode does not turn it on.
+
+Without the flag, such a build is still compared as a version: it installs when it orders at or above
+the installed one, on a first install, or with `--allow-downgrade`, a `.dirty` one included, also a
+`.dirty` `X.Y.Z-rc.0.C`. Leaving the flag off does not keep builds that are not releases off a Mac.
 
 Without `--agent`, `--server-join` or `--token-file`, `k3sm install --from-staging <dir>` updates
 whatever is installed, in place. It reads the role from the installed daemon and keeps every

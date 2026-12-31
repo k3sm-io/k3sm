@@ -45,8 +45,12 @@ import (
 //   - a --token-file is a direct child of <dir>, root-owned, mode exactly
 //     0600, a regular file with one link, read once and unlinked at once
 //     (stagingtoken.go);
-//   - the staged version is a release version no lower than the installed one
-//     (unless --allow-downgrade; releaseversion.go);
+//   - the staged version is a semantic version no lower than the installed one
+//     (unless --allow-downgrade; releaseversion.go). It need not be a release:
+//     a non-release build, a dirty one included, passes when it orders at or
+//     above the installed one, on a first install, or with --allow-downgrade.
+//     With --allow-non-release the forms that flag admits skip the order
+//     check, and every other non-release build is refused;
 //   - the tree's signing follows the installed build (checkSigningContinuity):
 //     a team-signed install takes only that team's Developer ID signature on
 //     every Mach-O, an ad-hoc signed install takes an ad-hoc tree or a
@@ -170,6 +174,12 @@ type StagingOptions struct {
 	StagedVersion string
 	// AllowDowngrade is --allow-downgrade (with --from-staging only).
 	AllowDowngrade bool
+	// AllowNonRelease is --allow-non-release (with --from-staging only): admit
+	// a staged build that is not a release, of the forms classifyStaged names.
+	// It relaxes the version check alone, after every signing check has
+	// passed. Only the command line sets it: it is never recorded, never read
+	// from disk, and developer mode does not imply it.
+	AllowNonRelease bool
 	// RequireTeamSignature is --require-team-signature (with --from-staging
 	// only): refuse the tree unless every Mach-O in it carries a Developer ID
 	// Application team signature, whatever the installed build carries. The
@@ -328,6 +338,9 @@ func preflightFromStaging(ctx context.Context, cfg *Config) error {
 	if cfg.FromStagingDir == "" {
 		if cfg.AllowDowngrade {
 			return fmt.Errorf("install: AllowDowngrade applies only to an install from a k3sm.app staging directory")
+		}
+		if cfg.AllowNonRelease {
+			return fmt.Errorf("install: AllowNonRelease applies only to an install from a k3sm.app staging directory")
 		}
 		if cfg.RequireTeamSignature {
 			return fmt.Errorf("install: RequireTeamSignature applies only to an install from a k3sm.app staging directory")
