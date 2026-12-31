@@ -135,10 +135,10 @@ run_test "builder.4c" 1 TestBuilderAbsentControlPlaneIsLegible ./cmd/k3sm/
 # ---- builder.5 — the CLI wiring -------------------------------------------
 run_test "builder.5a" 1 TestBuilderConfigMapping ./cmd/k3sm/
 run_test "builder.5b" 1 TestParseBuilderArgsDefaults ./cmd/k3sm/
-if grep -q 'case "builder"' "$K3SM_ROOT/cmd/k3sm/main.go"; then
-	ladder ok "builder.5c k3sm builder is dispatched from main.go"
+if grep -qF '{name: "builder", mark: verbOpen, run: argsError(runBuilder)}' "$K3SM_ROOT/cmd/k3sm/verbs.go"; then
+	ladder ok "builder.5c k3sm builder is dispatched from the verb table"
 else
-	ladder no "builder.5c k3sm builder is dispatched from main.go"
+	ladder no "builder.5c k3sm builder is dispatched from the verb table"
 fi
 run_test "builder.5d" 1 TestBuilderAcceptsDelete ./cmd/k3sm/
 # The delete verb must reach mgr.Delete in the runBuilderVerb dispatch switch —
