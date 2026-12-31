@@ -16,6 +16,8 @@ pin, its date, and the tarball's sha256.
   (`X.Y.Z-rc.0.C`, `X.Y.Z-full.C`, `X.Y.Z-test.C` or `X.Y.Z-dev.<commit>`) without comparing its version with the
   installed one, and logs a warning with both versions. The signature checks still run first and are
   unchanged, an older release still needs `--allow-downgrade`, and developer mode does not turn the flag on.
+  Without the flag, such a build is still compared as a version: it installs when it orders at or above the
+  installed one, on a first install, or with `--allow-downgrade`, a `.dirty` one included.
   See [install](docs/user/install.md).
 - `sudo k3sm image unpin <reference> --platform <os/arch>` drops one image pin that an older release
   recorded on a node, and keeps the others. Before, no command could remove a pin, so

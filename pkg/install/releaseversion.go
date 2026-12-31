@@ -65,7 +65,7 @@ func checkStagedVersion(cfg Config, installedPath string) error {
 	}
 	staged, ok := parseReleaseVersion(cfg.StagedVersion)
 	if !ok {
-		return fmt.Errorf("install: %w: %q is not a release version, and an install from a staging directory takes only a release build", ErrUnversioned, cfg.StagedVersion)
+		return fmt.Errorf("install: %w: %q is not a version that can be compared with the installed one, and an install from a staging directory needs one", ErrUnversioned, cfg.StagedVersion)
 	}
 	raw, err := cfg.StagingFS.BinaryVersion(installedPath)
 	var reason string

@@ -41,6 +41,7 @@ const (
 type nonReleaseSeam struct {
 	installed string // the installed version, "" for a read that fails
 	adHoc     bool   // the staged k3sm is ad-hoc signed
+	first     bool   // nothing is installed
 	calls     []string
 }
 
@@ -58,6 +59,9 @@ func (s *nonReleaseSeam) RemoveFile(string) error { return nil }
 
 func (s *nonReleaseSeam) BinaryVersion(path string) (string, error) {
 	s.calls = append(s.calls, "BinaryVersion:"+path)
+	if s.first {
+		return "", fmt.Errorf("open %s: %w", path, fs.ErrNotExist)
+	}
 	if s.installed == "" {
 		return "", errors.New("the installed version cannot be read")
 	}
@@ -70,6 +74,9 @@ func (s *nonReleaseSeam) ResolveInstalled(path string) (string, error) { return 
 
 func (s *nonReleaseSeam) TeamID(_ context.Context, path string) (string, error) {
 	s.calls = append(s.calls, "TeamID:"+path)
+	if s.first && path == nonReleaseInstalled {
+		return "", fmt.Errorf("open %s: %w", path, fs.ErrNotExist)
+	}
 	if s.adHoc && path != nonReleaseInstalled {
 		return "", install.ErrNoTeamID
 	}
@@ -100,6 +107,7 @@ func TestInstallNonReleaseFlag(t *testing.T) {
 		staged    string
 		installed string
 		adHoc     bool
+		first     bool  // nothing is installed
 		marker    bool  // a valid developer-mode marker is on disk
 		want      error // nil: admitted
 		warn      bool  // admitted by the flag, with its warning
@@ -115,6 +123,12 @@ func TestInstallNonReleaseFlag(t *testing.T) {
 		{name: "a full build over an unreadable install", args: []string{flag}, staged: "0.4.0-full.57+" + sha, warn: true},
 		{name: "an ad-hoc build over a team-signed install", args: []string{flag}, staged: "0.4.0-full.57+" + sha, installed: newer, adHoc: true, want: install.ErrTeamIDMismatch},
 		{name: "an ad-hoc build in developer mode with the flag", args: []string{flag, devMode, "on"}, staged: "0.4.0-full.57+" + sha, installed: newer, adHoc: true, warn: true},
+		{name: "a full build on a first install with the flag", args: []string{flag}, staged: "0.4.0-full.57+" + sha, first: true, warn: true},
+		// Without the flag a non-release build is still ordered as a version.
+		{name: "a full build above the installed version without the flag", staged: "0.4.0-full.57+" + sha, installed: older},
+		{name: "a dirty roll above the installed version without the flag", staged: "0.4.0-rc.0.57+" + sha + ".dirty", installed: older},
+		{name: "a full build on a first install without the flag", staged: "0.4.0-full.57+" + sha, first: true},
+		{name: "a dirty roll below the installed version with --allow-downgrade", args: []string{down}, staged: "0.4.0-rc.0.57+" + sha + ".dirty", installed: newer},
 	}
 	for _, c := range []struct{ name, staged string }{
 		{"roll", "0.4.0-rc.0.57+" + sha},
@@ -161,7 +175,7 @@ func TestInstallNonReleaseFlag(t *testing.T) {
 			if passed := slices.Contains(tc.args, flag); cfg.AllowNonRelease != passed {
 				t.Fatalf("AllowNonRelease = %v, want %v", cfg.AllowNonRelease, passed)
 			}
-			seam := &nonReleaseSeam{installed: tc.installed, adHoc: tc.adHoc}
+			seam := &nonReleaseSeam{installed: tc.installed, adHoc: tc.adHoc, first: tc.first}
 			cfg.StagingFS, cfg.Signer, cfg.StagedVersion = seam, seam, tc.staged
 			sys := devModeSystem{owners: map[string]install.OwnedEntry{}}
 			if tc.marker {
@@ -188,8 +202,12 @@ func TestInstallNonReleaseFlag(t *testing.T) {
 					}
 				}
 			}
-			if tc.want == install.ErrTeamIDMismatch && slices.Contains(seam.calls, "BinaryVersion:"+nonReleaseInstalled) {
-				t.Errorf("the version was read after a refused signature; calls = %v", seam.calls)
+			if tc.adHoc && tc.want == nil && !strings.Contains(logs.String(), "signature was not compared with the installed one") {
+				t.Errorf("no developer-mode warning for the skipped signature check; logs:\n%s", logs.String())
+			}
+			refusedEarly := tc.want == install.ErrTeamIDMismatch || tc.want == install.ErrUnversioned
+			if refusedEarly && slices.Contains(seam.calls, "BinaryVersion:"+nonReleaseInstalled) {
+				t.Errorf("the installed version was read for a build refused before it; calls = %v", seam.calls)
 			}
 		})
 	}
