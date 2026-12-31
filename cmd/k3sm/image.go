@@ -44,6 +44,7 @@ const imageUsage = `k3sm image — record, name and inspect images in the cluste
 Usage: k3sm image pull <reference> [flags]
        k3sm image tag <reference|digest> <new-tag> [flags]
        k3sm image untag <tag> [flags]
+       k3sm image unpin <reference> --platform <os/arch[/variant]> [flags]
        k3sm image inspect <tag|repository@digest> [flags]
        k3sm image save <reference> -o <file.tar> [flags]
        k3sm image load <docker-save.tar> [flags]
@@ -79,6 +80,14 @@ untag   delete one tag from the cluster registry. It REMOVES A NAME, NOT BYTES:
         collection reclaims what nothing names, and a node that already
         pulled the image keeps its cached copy. --digest refuses the removal
         unless the tag still names that manifest.
+unpin   drop one operator pin from this node: the record an older daemon kept
+        when an operator pulled or tagged an image by name, which makes prune
+        keep that image. Both the exact reference and --platform are required,
+        and every other pin stays. No content is deleted: a later prune
+        reclaims what no pod uses. A pin recorded with an OS version cannot be
+        selected by --platform yet: unpin finds no match and removes nothing.
+        It goes through the daemon's socket, so run it as root (or as the k3sm
+        service user). It does not touch the cluster registry; untag does that.
 inspect report what the cluster registry holds under a tag or a
         <repository>@<digest>: digest, platform, creation time,
         entrypoint/cmd, user, working directory, and each layer's digest and
@@ -171,10 +180,11 @@ type imageOptions struct {
 	archive   string
 	reference string
 	// source is the image the verb NAMES: pull's reference, tag's existing
-	// digest-or-reference, and the reference-or-digest untag, inspect and save
-	// act on. It is kept apart from --reference because that flag names the
-	// entry load/import is about to CREATE, and folding the two would make
-	// `image save app:v1 --reference other:v1` mean something.
+	// digest-or-reference, the reference unpin releases, and the
+	// reference-or-digest untag, inspect and save act on. It is kept apart
+	// from --reference because that flag names the entry load/import is about
+	// to CREATE, and folding the two would make `image save app:v1 --reference
+	// other:v1` mean something.
 	source string
 	// platform is the parsed --platform selector, nil when unset. Unset is not
 	// "every platform": the daemon reads it as its own host platform for a pull
@@ -294,7 +304,7 @@ func parseImageArgs(args []string, errOut io.Writer) (imageOptions, error) {
 	// else — os/arch[/variant] — rather than as three flags nobody would pair
 	// correctly.
 	var platformSpec, policySpec string
-	fs.StringVar(&platformSpec, "platform", "", "os/arch[/variant] this verb acts on, e.g. darwin/arm64 (pull; tag, inspect, save: one platform of an index)")
+	fs.StringVar(&platformSpec, "platform", "", "os/arch[/variant] this verb acts on, e.g. darwin/arm64 (pull; tag, inspect, save: one platform of an index; unpin: the pin's platform, required)")
 	fs.StringVar(&policySpec, "policy", "", "pull policy: always, if-not-present or never (pull only; default is the pull-through behaviour)")
 	fs.BoolVar(&o.noMirror, "no-mirror", false, "pull: do not copy a public image into the cluster registry")
 	fs.StringVar(&o.digest, "digest", "", "refuse the removal unless the name still resolves to this manifest digest; the cluster registry checks it as it deletes, but a cluster registry running v0.2.3 or earlier does not, and against it a tag re-pointed after the first check is still removed (untag only)")
@@ -361,8 +371,8 @@ func parseImageArgs(args []string, errOut io.Writer) (imageOptions, error) {
 		if flagWasSet(fs, "reference") {
 			return o, errors.New("push takes its reference as the second argument, not --reference")
 		}
-	case "pull", "untag", "inspect", "save":
-		if len(positional) == 0 {
+	case "pull", "untag", "unpin", "inspect", "save":
+		if len(positional) == 0 || (o.subcommand == "unpin" && positional[0] == "") {
 			return o, fmt.Errorf("%s requires the reference%s to act on", o.subcommand, digestAlso(o.subcommand))
 		}
 		if len(positional) > 1 {
@@ -385,9 +395,9 @@ func parseImageArgs(args []string, errOut io.Writer) (imageOptions, error) {
 	// Every flag below belongs to a subset of the verbs. Refusing a flag the
 	// verb cannot honour beats ignoring it: an ignored --platform on a prune
 	// reads as "that platform was pruned" until someone re-reads the store.
-	platformVerbs := map[string]bool{"pull": true, "tag": true, "inspect": true, "save": true}
+	platformVerbs := map[string]bool{"pull": true, "tag": true, "unpin": true, "inspect": true, "save": true}
 	if flagWasSet(fs, "platform") && !platformVerbs[o.subcommand] {
-		return o, fmt.Errorf("%s does not take --platform (it selects the platform pull fetches, or the child of an index tag, inspect and save act on; a tag names the whole index, so untag takes none)", o.subcommand)
+		return o, fmt.Errorf("%s does not take --platform (it selects the platform pull fetches, or the child of an index tag, inspect and save act on, or the pin unpin drops; a tag names the whole index, so untag takes none)", o.subcommand)
 	}
 	if o.force && o.subcommand != "prune" && o.subcommand != "tag" {
 		return o, fmt.Errorf("%s does not take --force (it unlinks for prune and re-points a tag for tag)", o.subcommand)
@@ -395,6 +405,9 @@ func parseImageArgs(args []string, errOut io.Writer) (imageOptions, error) {
 	var err error
 	if o.platform, err = parsePlatform(platformSpec); err != nil {
 		return o, err
+	}
+	if o.subcommand == "unpin" && o.platform == nil {
+		return o, errors.New("unpin requires --platform os/arch[/variant]: a pin is one reference on one platform, and unpin does not guess which")
 	}
 	if flagWasSet(fs, "policy") && o.subcommand != "pull" {
 		return o, fmt.Errorf("%s does not take --policy (only pull performs a registry round trip)", o.subcommand)
@@ -444,7 +457,7 @@ func parseImageArgs(args []string, errOut io.Writer) (imageOptions, error) {
 
 // imageSubcommands is the verb list an argument error names, kept in one place
 // so a new verb cannot be advertised in the usage and forgotten in the errors.
-const imageSubcommands = "pull, tag, untag, inspect, save, load, import, push, prune, ls, df, migrate"
+const imageSubcommands = "pull, tag, untag, unpin, inspect, save, load, import, push, prune, ls, df, migrate"
 
 // streamingSubcommands are the verbs that move image content rather than
 // metadata: they carry no overall deadline unless the operator chose one, and
@@ -458,7 +471,7 @@ var streamingSubcommands = map[string]bool{
 // digestAlso names the alternative target spelling in an argument error, for
 // the verbs that accept a digest as well as a reference.
 func digestAlso(subcommand string) string {
-	if subcommand == "pull" || subcommand == "untag" {
+	if subcommand == "pull" || subcommand == "untag" || subcommand == "unpin" {
 		return ""
 	}
 	return " (or digest)"
@@ -542,6 +555,11 @@ func imageCommandWith(ctx context.Context, o imageOptions, out io.Writer, dial i
 	case "save":
 		return imageSave(ctx, o, out)
 	}
+	if o.subcommand == "unpin" {
+		if err := imageUnpinAccess(o.socket); err != nil {
+			return err
+		}
+	}
 	cc, closer, err := dial(ctx, o.socket)
 	if err != nil {
 		return err
@@ -564,6 +582,8 @@ func imageCommandWith(ctx context.Context, o imageOptions, out io.Writer, dial i
 			mirrorPulled(ctx, o, img, out, warn, pullMirrorer)
 		}
 		return nil
+	case "unpin":
+		return imageUnpin(ctx, client, o, out)
 	case "prune":
 		return imagePrune(ctx, client, o, out, del, collect, time.Now())
 	}
