@@ -12,6 +12,18 @@ number written into prose can go stale. Always read the live values:
 k3sm version    # prints the k3sm build version + the embedded Kubernetes control-plane pin
 ```
 
+Line 1 is `k3sm <version>`. The `build tier:` line below it says what kind of build the binary is:
+
+| build tier | the binary is |
+|---|---|
+| `release` | a release, `X.Y.Z` |
+| `rc` | a release candidate, or an uncut build on the way to one (`X.Y.Z-rc.0.C`) |
+| `full` | a build with a development flag compiled in, or an `X.Y.Z-full.C` build |
+| `test` | an `X.Y.Z-test.C` build |
+| `unknown` | anything else, such as a development build or a build from a modified tree |
+
+The build tier is a label for people, not proof of what the binary is. Nothing in k3sm decides by it.
+
 The **machine-authoritative** Kubernetes pin is the shipped control-plane pin
 (`executor.DefaultKubeVersion`), which release tooling compares against the version the project has
 triaged its conformance notes against. When a pin bump lands, that tooling

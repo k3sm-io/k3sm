@@ -206,7 +206,7 @@ The server row's alert repeats both keys in its `evidence`.
   "summary": "1/1 nodes ready",
   "rows": [ { "name": "install", "state": "ok", "severity": "ok", "detail": "..." } ],
   "next": [ "k3sm kubectl get pods -A" ],
-  "version": { "version": "v0.3.1", "commit": "...", "dirty": false, "date": "...", "goVersion": "go1.26.1", "platform": "darwin/arm64", "kubeVersion": "v1.37.3", "kineVersion": "v0.17.2", "modules": [ { "path": "k3sm.io/k3sm", "sha": "..." } ] },
+  "version": { "version": "v0.3.1", "buildTier": "release", "commit": "...", "dirty": false, "date": "...", "goVersion": "go1.26.1", "platform": "darwin/arm64", "kubeVersion": "v1.37.3", "kineVersion": "v0.17.2", "modules": [ { "path": "k3sm.io/k3sm", "sha": "..." } ] },
   "host": "26.1",
   "timestamp": "2026-10-01T09:30:00Z"
 }
@@ -228,7 +228,7 @@ The server row's alert repeats both keys in its `evidence`.
 | `workers` | array | on a server, the cluster's other nodes and their versions (see [Workers and join target](#workers-and-join-target)); omitted when unknown |
 | `joinTarget` | string | on a worker, the server endpoint it joined (see [Workers and join target](#workers-and-join-target)); omitted when unknown |
 | `budget` | object | this node's budget: pressure level, admission and headroom (see [Budget](#budget)); omitted when unknown |
-| `version` | object | the build that produced the report; `modules` is omitted when unknown |
+| `version` | object | the build that produced the report; `buildTier` is `release`, `rc`, `full`, `test` or `unknown`, a label for display and not proof of what the build is, and is absent in reports from older releases; `modules` is omitted when unknown |
 | `host` | string | the macOS version, empty when it could not be read |
 | `timestamp` | string | RFC 3339 |
 
