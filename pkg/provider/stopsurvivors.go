@@ -36,13 +36,37 @@ var errStopSurvivors = errors.New("the pod's stop ended with something of the po
 // podStops is what the provider knows of the runtime DeletePod calls in flight for one
 // pod id. Guarded by runtimedRuntime.mu.
 type podStops struct {
-	// calls are the calls in flight, in the order they began. Each channel is closed once
-	// its call has answered and what it said of survivors is recorded.
-	calls []chan struct{}
+	// calls are the calls the runtime has not answered yet.
+	calls []*stopCall
+	// open counts the calls that have not ended: those in calls, and those answered that
+	// still wait for others.
+	open int
 	// held is the last status the runtime reported during the calls that reads as a
 	// stopped pod (readsStopped). It is published once the calls have all succeeded.
 	held *runtimev1.PodStatus
 }
+
+// stopCall is one runtime DeletePod in flight.
+type stopCall struct {
+	// answered is closed once the runtime has answered and what it said of survivors is
+	// recorded, before the call waits for any other.
+	answered chan struct{}
+	// nodeSide is the track a node-side stop (a deadline's or an eviction's) is of, else
+	// nil.
+	nodeSide *podTrack
+}
+
+// stopCaller says which stop a runtime DeletePod serves (stopRuntimePod).
+type stopCaller int
+
+const (
+	// teardownStop is a delete's stop, or the orphan reaper's (teardownPod).
+	teardownStop stopCaller = iota
+	// nodeStop is a node-side stop: an active deadline's or an eviction's.
+	nodeStop
+	// lateStop is the delete of what a late create built (compensatingStop).
+	lateStop
+)
 
 // stopRuntimePod is the provider's one call of the runtime's DeletePod. Nil means the
 // runtime stopped the pod and nothing of it is left.
@@ -59,53 +83,74 @@ type podStops struct {
 // Kubelet removes a pod being deleted from the apiserver as soon as its status has no
 // running container, without asking the provider. So until the reply a status that reads
 // as stopped is held back (emit), and the readers report the status taken here, before the
-// call (holdLiveStatus). A success publishes what was held; any other end drops it.
+// call (holdLiveStatus). A success publishes what was held; any other end drops it. A stop
+// that failed without a definite refusal may have happened, so the status stays then too,
+// until the runtime reports the pod again (observedLive).
 //
-// A call takes no success for a stop before every call of the id that began earlier has
-// answered: the runtime tells one caller of the survivors, and answers a call that comes
-// just behind that one with success. late is the delete of what a late create built. It
-// neither waits, as the delete it is behind can outlast it and nothing is released while it
-// is counted (inFlightLocked), nor takes a status first, as its guest was never reported.
+// A call takes no success for a stop before every other call of the id in flight has
+// answered, whichever began first: the runtime tells one caller of the survivors and
+// answers any that reaches it behind that one with success. Each call records what it was
+// told and counts as answered BEFORE it waits, so two calls never wait for each other. Two kinds
+// of call do not wait here:
+//
+//   - A teardown leaves a node-side stop of its own track to awaitNodeStop, which can cut
+//     that stop's grace, and then asks stopSurvivorsLeft again (teardownPod).
+//   - A lateStop waits for none, as the delete it is behind can outlast it and nothing is
+//     released while it is counted (inFlightLocked). It takes no status first either, as
+//     its guest was never reported.
 //
 // An older runtime words the survivors reply with the reason INTERNAL and the code
 // Internal, and has no other use for either in this reply. Any other error in the reply is
 // returned as the gRPC error it embeds.
-func (r *runtimedRuntime) stopRuntimePod(ctx context.Context, pod *corev1.Pod, grace int64, late bool) error {
+func (r *runtimedRuntime) stopRuntimePod(ctx context.Context, pod *corev1.Pod, grace int64, caller stopCaller) error {
 	id := string(pod.UID)
-	answered, earlier := r.beginStopCall(id)
 	t := r.trackByID(id)
-	var live *corev1.PodStatus
-	if !late {
-		live = r.holdLiveStatus(ctx, pod, t)
+	call := &stopCall{answered: make(chan struct{})}
+	if caller == nodeStop {
+		call.nodeSide = t
+	}
+	r.beginStopCall(id, call)
+	if caller != lateStop {
+		r.holdLiveStatus(ctx, pod, t)
 	}
 
 	err := r.askRuntimeStop(ctx, id, grace)
-	if !late {
-		for _, ch := range earlier {
-			if err != nil {
-				break
-			}
-			select {
-			case <-ch:
-			case <-ctx.Done():
-				err = status.FromContextError(ctx.Err()).Err()
-			}
-		}
-	}
-	if err == nil {
-		err = r.stopSurvivorsLeft(id)
-	}
-	survivors := errors.Is(err, errStopSurvivors)
-	if survivors {
+	if errors.Is(err, errStopSurvivors) {
 		r.noteStopSurvivors(pod, t)
 	}
-	if !late {
-		t.releaseLiveStatus(live, survivors)
+	others := r.answerStopCall(id, call)
+	if err == nil && caller != lateStop {
+		err = awaitStopCalls(ctx, others, caller, t)
 	}
-	if held := r.endStopCall(id, answered, err); held != nil {
+	if err == nil {
+		// Another call may have been the one told of the survivors.
+		if err = r.stopSurvivorsLeft(id); err != nil {
+			r.noteStopSurvivors(pod, t)
+		}
+	}
+	if caller != lateStop {
+		t.releaseLiveStatus(err != nil && !stopNotIssued(err))
+	}
+	if held := r.endStopCall(id, err); held != nil {
 		r.emit(held)
 	}
 	return err
+}
+
+// awaitStopCalls waits until the runtime has answered others, the calls in flight beside
+// one that caller made of t, or ctx ends. A teardown skips the node-side stop of t.
+func awaitStopCalls(ctx context.Context, others []*stopCall, caller stopCaller, t *podTrack) error {
+	for _, other := range others {
+		if caller == teardownStop && t != nil && other.nodeSide == t {
+			continue
+		}
+		select {
+		case <-other.answered:
+		case <-ctx.Done():
+			return status.FromContextError(ctx.Err()).Err()
+		}
+	}
+	return nil
 }
 
 // askRuntimeStop makes the RPC and reads its first reply.
@@ -126,9 +171,8 @@ func (r *runtimedRuntime) askRuntimeStop(ctx context.Context, id string, grace i
 	return nil
 }
 
-// beginStopCall counts a runtime DeletePod of pod id about to be made. It returns the
-// call's own channel, for endStopCall, and those of the calls already in flight.
-func (r *runtimedRuntime) beginStopCall(id string) (answered chan struct{}, earlier []chan struct{}) {
+// beginStopCall counts call, a runtime DeletePod of pod id about to be made.
+func (r *runtimedRuntime) beginStopCall(id string, call *stopCall) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	stops := r.stopCalls[id]
@@ -139,24 +183,33 @@ func (r *runtimedRuntime) beginStopCall(id string) (answered chan struct{}, earl
 		stops = &podStops{}
 		r.stopCalls[id] = stops
 	}
-	earlier = slices.Clone(stops.calls)
-	answered = make(chan struct{})
-	stops.calls = append(stops.calls, answered)
-	return answered, earlier
+	stops.calls = append(stops.calls, call)
+	stops.open++
 }
 
-// endStopCall ends the count of a call that ended with err, and returns the held status to
-// publish, if this was the last call in flight and none failed since it was held.
-func (r *runtimedRuntime) endStopCall(id string, answered chan struct{}, err error) *runtimev1.PodStatus {
+// answerStopCall marks call answered, once what the runtime said of survivors is recorded,
+// and returns the calls the runtime has still to answer. One that begins later cannot have
+// made this one's answer untrue: it reaches the runtime behind it.
+func (r *runtimedRuntime) answerStopCall(id string, call *stopCall) []*stopCall {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer close(answered)
 	stops := r.stopCalls[id]
-	stops.calls = slices.DeleteFunc(stops.calls, func(ch chan struct{}) bool { return ch == answered })
+	stops.calls = slices.DeleteFunc(stops.calls, func(c *stopCall) bool { return c == call })
+	close(call.answered)
+	return slices.Clone(stops.calls)
+}
+
+// endStopCall ends the count of an answered call that ended with err, and returns the held
+// status to publish, if this was the last call open and none failed since it was held.
+func (r *runtimedRuntime) endStopCall(id string, err error) *runtimev1.PodStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	stops := r.stopCalls[id]
+	stops.open--
 	if err != nil {
 		stops.held = nil
 	}
-	if len(stops.calls) != 0 {
+	if stops.open != 0 {
 		return nil
 	}
 	delete(r.stopCalls, id)
@@ -192,21 +245,21 @@ func readsStopped(rs *runtimev1.PodStatus) bool {
 }
 
 // holdLiveStatus makes t report the status it has now for as long as a stop of it is in
-// flight, and returns that status for releaseLiveStatus. It returns nil when there is
-// nothing to take: t is nil or terminal, or it already keeps one, its node-side stop's.
+// flight, until the releaseLiveStatus each call pairs with it. It takes none when t is nil
+// or terminal, or already keeps one: another call's, its node-side stop's or a failed one's.
 //
 // The status is assembled without the observations of buildStatus: the pod's workers were
 // just cancelled, and an exit seen here must not schedule a restart.
-func (r *runtimedRuntime) holdLiveStatus(ctx context.Context, pod *corev1.Pod, t *podTrack) *corev1.PodStatus {
+func (r *runtimedRuntime) holdLiveStatus(ctx context.Context, pod *corev1.Pod, t *podTrack) {
 	if t == nil {
-		return nil
+		return
 	}
 	t.restartMu.Lock()
 	t.liveHolds++
 	taken := t.evicted != nil || t.stoppingLive != nil
 	t.restartMu.Unlock()
 	if taken {
-		return nil
+		return
 	}
 
 	live := pod.Status.DeepCopy()
@@ -221,21 +274,22 @@ func (r *runtimedRuntime) holdLiveStatus(ctx context.Context, pod *corev1.Pod, t
 		live = &st
 	}
 	if live.Phase == "" {
-		return nil
+		return
 	}
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
 	if t.evicted != nil || t.stoppingLive != nil {
-		return nil
+		return
 	}
 	t.stoppingLive = live
-	return live
+	t.heldLive = live
 }
 
-// releaseLiveStatus ends holdLiveStatus. The status goes unless keep is set or a node-side
-// stop has put its own in its place. The epoch moves so that a runtime read issued before
-// the stop cannot drop one that stays (observedLive). t may be nil.
-func (t *podTrack) releaseLiveStatus(live *corev1.PodStatus, keep bool) {
+// releaseLiveStatus ends one holdLiveStatus. The status holdLiveStatus took goes with the
+// last hold, unless a call set keep or a node-side stop has put its own in its place. The
+// epoch moves so that a runtime read issued before the stop cannot drop one that stays
+// (observedLive). t may be nil.
+func (t *podTrack) releaseLiveStatus(keep bool) {
 	if t == nil {
 		return
 	}
@@ -243,8 +297,28 @@ func (t *podTrack) releaseLiveStatus(live *corev1.PodStatus, keep bool) {
 	defer t.restartMu.Unlock()
 	t.liveHolds--
 	t.stopEpoch++
-	if !keep && live != nil && t.stoppingLive == live {
+	if keep {
+		t.heldLive = nil
+	}
+	if t.liveHolds != 0 {
+		return
+	}
+	if t.heldLive != nil && t.stoppingLive == t.heldLive {
 		t.stoppingLive = nil
+	}
+	t.heldLive = nil
+}
+
+// observeForgotten takes down the transport override of a vm pod that the runtime no longer
+// knows though its stop failed. The pod keeps its last status then, so the read that found
+// it gone does not reach buildStatus, which would. While a stop is in flight the guest may
+// still be in its grace, so the override stays.
+func (r *runtimedRuntime) observeForgotten(pod *corev1.Pod, t *podTrack) {
+	t.restartMu.Lock()
+	inFlight := t.stopping || t.liveHolds != 0
+	t.restartMu.Unlock()
+	if !inFlight {
+		r.observeTransport(pod, nil)
 	}
 }
 
@@ -263,7 +337,7 @@ func (r *runtimedRuntime) noteStopSurvivors(pod *corev1.Pod, t *podTrack) {
 	}
 	r.stopSurvivors[id] = struct{}{}
 	r.mu.Unlock()
-	t.keepSurvivorStatus(pod.Status)
+	t.keepSurvivorStatus(pod)
 	if known {
 		return
 	}
@@ -292,9 +366,10 @@ func (r *runtimedRuntime) stopSurvivorsLeftLocked(id string) bool {
 // keepSurvivorStatus makes t report its last live status, with a message that says why,
 // after a stop that left survivors: the runtime has forgotten the pod, which would
 // otherwise read as one being created. The status is the one taken before the stop, else
-// last, the one the caller's pod carries, else a bare Running, since something of the pod
-// may be. A terminal status stands. t may be nil.
-func (t *podTrack) keepSurvivorStatus(last corev1.PodStatus) {
+// the one pod, the caller's, carries, else a bare Running, since something of the pod may
+// be. One container of it reads as running (keepOneRunning). A terminal status stands. t
+// may be nil.
+func (t *podTrack) keepSurvivorStatus(pod *corev1.Pod) {
 	if t == nil {
 		return
 	}
@@ -304,11 +379,53 @@ func (t *podTrack) keepSurvivorStatus(last corev1.PodStatus) {
 		return
 	}
 	if t.stoppingLive == nil {
-		t.stoppingLive = last.DeepCopy()
+		t.stoppingLive = pod.Status.DeepCopy()
 		if t.stoppingLive.Phase == "" {
 			t.stoppingLive.Phase = corev1.PodRunning
 		}
 	}
+	keepOneRunning(t.stoppingLive, pod)
 	t.stoppingLive.Message = msgStopSurvivorsOnNode
 	t.stopEpoch++
+}
+
+// keepOneRunning makes st, the status of a pod whose stop left survivors, report one
+// container Running and not ready when it reports none running, as after an exit in a
+// preStop hook. Virtual Kubelet would remove such a pod from the apiserver, if it is being
+// deleted, while something of it may still run.
+//
+// It passes over a container that pod's own status, the apiserver's, reports exited for
+// good: the apiserver refuses a status that takes such an exit back. With no other
+// container st stays as it is.
+func keepOneRunning(st *corev1.PodStatus, pod *corev1.Pod) {
+	if slices.ContainsFunc(st.ContainerStatuses, func(cs corev1.ContainerStatus) bool {
+		return cs.State.Terminated == nil && cs.State.Waiting == nil
+	}) {
+		return
+	}
+	named := func(css []corev1.ContainerStatus, name string) int {
+		return slices.IndexFunc(css, func(cs corev1.ContainerStatus) bool { return cs.Name == name })
+	}
+	for _, c := range pod.Spec.Containers {
+		if i := named(pod.Status.ContainerStatuses, c.Name); i >= 0 {
+			exit := pod.Status.ContainerStatuses[i].State.Terminated
+			if exit != nil && !shouldRestartOnExit(effectivePodRestartPolicy(pod), c.RestartPolicy, exit) {
+				continue
+			}
+		}
+		i := named(st.ContainerStatuses, c.Name)
+		if i < 0 {
+			i = len(st.ContainerStatuses)
+			st.ContainerStatuses = append(st.ContainerStatuses, corev1.ContainerStatus{Name: c.Name, Image: c.Image})
+		}
+		cs := &st.ContainerStatuses[i]
+		running := &corev1.ContainerStateRunning{}
+		if exit := cs.State.Terminated; exit != nil {
+			running.StartedAt = exit.StartedAt
+		}
+		cs.State = corev1.ContainerState{Running: running}
+		cs.Ready = false
+		st.Phase = corev1.PodRunning
+		return
+	}
 }

@@ -342,7 +342,7 @@ func (r *runtimedRuntime) failPastDeadline(ctx context.Context, tracked *corev1.
 	id := string(tracked.UID)
 	t.quiesceForEviction()
 	intent := r.recordStopIntent(tracked, "")
-	err := r.stopRuntimePod(ctx, tracked, deadlineStopGrace(tracked), false)
+	err := r.stopRuntimePod(ctx, tracked, deadlineStopGrace(tracked), nodeStop)
 	if err != nil && status.Code(err) != codes.NotFound {
 		if stopNotIssued(err) {
 			r.history.dropIntent(intent)

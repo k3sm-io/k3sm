@@ -234,7 +234,8 @@ func (r *runtimedRuntime) awaitNodeStop(ctx context.Context, pod *corev1.Pod, t 
 }
 
 // stoppingStatus returns a copy of the last live status the stopping mark
-// recorded for t's node-side stop (a deadline's or an eviction's), or nil. It is
+// recorded for t's node-side stop (a deadline's or an eviction's), or the one a delete's
+// stop took (holdLiveStatus), or nil. It is
 // kept while the stop is in flight and, after a failed stop, until a runtime
 // read issued after that stop began succeeds (observedLive) or a stop succeeds
 // (finishStopping).
@@ -250,7 +251,9 @@ func (t *podTrack) stoppingStatus() *corev1.PodStatus {
 // stopOwed reports whether a node-side stop of t failed and the last live status it kept
 // says the pod had something running: the pod still has to be stopped, even when the
 // runtime no longer knows it, since the runtime forgets a pod as its stop begins. A pod
-// that had started nothing (parked, or still being created) holds nothing to free.
+// that had started nothing (parked, or still being created) holds nothing to free. A
+// delete's failed stop can keep a status too, but its track is marked deleting, which
+// evictionCandidates passes over first: Virtual Kubelet or the orphan reaper retries it.
 func (t *podTrack) stopOwed() bool {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
@@ -277,7 +280,7 @@ func (t *podTrack) liveReadEpoch() uint64 {
 	return t.stopEpoch
 }
 
-// observedLive drops the live status a failed node-side stop kept, once the
+// observedLive drops the live status a failed stop kept, once the
 // runtime reports the pod again: its own status is the truth from then on.
 // epoch is t's stop epoch the reader captured (liveReadEpoch) before its
 // runtime call. The status is dropped only when no stop is in flight and no

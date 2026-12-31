@@ -1781,7 +1781,7 @@ func (r *runtimedRuntime) compensatingStop(pod *corev1.Pod, cause string) error 
 		ctx, cancel = context.WithTimeout(ctx, bound)
 		defer cancel()
 	}
-	return r.stopRuntimePod(ctx, pod, grace, true)
+	return r.stopRuntimePod(ctx, pod, grace, lateStop)
 }
 
 // compensatingDeleteLeftSurvivors decides, in one r.mu section with the late creates that

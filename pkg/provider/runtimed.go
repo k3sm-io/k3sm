@@ -543,7 +543,8 @@ type podTrack struct {
 	// "issued after": every reader captures stopEpoch (liveReadEpoch) before
 	// its runtime GetPodStatus and passes it to observedLive, which drops the
 	// snapshot only when no stop is in flight and the epoch is unchanged. A delete's
-	// stop keeps one here too, for as long as it is in flight (holdLiveStatus). A
+	// stop keeps one here too, while it is in flight and after it failed without a
+	// definite refusal (holdLiveStatus, releaseLiveStatus). A
 	// read issued before a stop that completes after the stop failed saw the
 	// pod before the runtime forgot it; letting it drop the snapshot made the
 	// next read synthesize Pending. Guarded by restartMu.
@@ -561,6 +562,9 @@ type podTrack struct {
 	// liveHolds counts the runtime stops of t in flight (holdLiveStatus), during which
 	// no read drops stoppingLive. Guarded by restartMu.
 	liveHolds int
+	// heldLive is the stoppingLive that holdLiveStatus took, which the last hold clears,
+	// or nil when there is none or it is to stay. Guarded by restartMu.
+	heldLive *corev1.PodStatus
 	// unpersisted holds the terminal status of a pod failed past its active
 	// deadline (failPastDeadline) whose apiserver write has not yet succeeded;
 	// enforceActiveDeadlines retries the write on each resync until it lands, the
@@ -3505,7 +3509,7 @@ func (r *runtimedRuntime) evictPod(ctx context.Context, pod *corev1.Pod, n evict
 	// The intent write is time-boxed: a stalled disk must not hold back the
 	// kill that keeps the node from running out of memory.
 	intent := r.recordStopIntentWithin(tracked, "", budgetIntentWriteBound)
-	if err := r.stopRuntimePod(ctx, tracked, 0, false); err != nil {
+	if err := r.stopRuntimePod(ctx, tracked, 0, nodeStop); err != nil {
 		// Only a definitive refusal proves the kill did not happen; after a
 		// deadline or a lost transport it may have, so the intent stays.
 		if stopNotIssued(err) {
@@ -3617,7 +3621,7 @@ func (r *runtimedRuntime) teardownPod(ctx context.Context, pod *corev1.Pod, grac
 	r.mu.Lock()
 	r.beginDeleteRPCLocked(id)
 	r.mu.Unlock()
-	err := r.stopRuntimePod(ctx, pod, grace, false)
+	err := r.stopRuntimePod(ctx, pod, grace, teardownStop)
 	if err == nil {
 		err = r.awaitNodeStop(ctx, pod, t)
 	}
@@ -3796,6 +3800,7 @@ func (r *runtimedRuntime) GetPodStatus(ctx context.Context, namespace, name stri
 		// being created: the runtime forgot it as its DeletePod began. It reports
 		// its last live status until a stop succeeds and records Failed.
 		if st := t.stoppingStatus(); st != nil {
+			r.observeForgotten(pod, t)
 			return st, nil
 		}
 		// The provider tracks this pod but the runtime does not know it: either the
@@ -3864,6 +3869,9 @@ func (r *runtimedRuntime) podWithStatus(ctx context.Context, tracked *corev1.Pod
 		// its last live status: the runtime forgets the pod as its DeletePod
 		// begins, and the stop is not a create (see podTrack.stoppingLive).
 		if st := t.stoppingStatus(); st != nil {
+			if err == nil {
+				r.observeForgotten(pod, t)
+			}
 			pod.Status = *st
 			return pod
 		}

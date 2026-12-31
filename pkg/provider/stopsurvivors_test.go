@@ -160,6 +160,9 @@ func (x *stopReplyFixture) assertSurvivorStatus(t *testing.T) {
 	if st.Phase != corev1.PodRunning || st.Message != msgStopSurvivorsOnNode {
 		t.Errorf("status = %s %q, want Running %q", st.Phase, st.Message, msgStopSurvivorsOnNode)
 	}
+	if !hasRunningContainer(*st) {
+		t.Errorf("container statuses = %+v, want one running", st.ContainerStatuses)
+	}
 }
 
 func newStopReplyFixture(t *testing.T, rt *stopReplyRuntime) *stopReplyFixture {
@@ -511,6 +514,15 @@ func TestStopPublishesNoStoppedStatusBeforeTheReply(t *testing.T) {
 					x.r.resync(ctx)
 					x.assertSurvivorStatus(t)
 				}
+				if reply.err != nil {
+					// The stop may have happened: the pod keeps its last status, though
+					// the runtime no longer knows it.
+					_, before := stoppedOnes()
+					x.r.resync(ctx)
+					if _, after := stoppedOnes(); after <= before {
+						t.Error("the resync after the failed stop published nothing, so it proves nothing")
+					}
+				}
 				stopped, _ := stoppedOnes()
 				if !reply.stopped {
 					if len(stopped) != 0 {
@@ -577,4 +589,202 @@ func TestOrphanWithNoStatusShowsTheSurvivorSentence(t *testing.T) {
 	x.r.reapOrphan(context.Background(), x.pod.DeepCopy(), x.tr)
 	x.assertKept(t, true)
 	x.assertSurvivorStatus(t)
+}
+
+// TestStopSurvivorsOfAnExitedPodKeepItInTheAPI: every container had exited when the stop
+// was asked for, as after a preStop hook that ends them, and the stop left survivors.
+// Virtual Kubelet removes a pod being deleted whose status has no running container, so
+// the kept status reports one running and not ready.
+//
+// Fails-before: the kept status reported every container exited.
+func TestStopSurvivorsOfAnExitedPodKeepItInTheAPI(t *testing.T) {
+	rt := &stopReplyRuntime{fakeRuntimeServer: newFakeRuntimeServer(), first: survivorsReply()}
+	x := newStopReplyFixture(t, rt)
+	if _, err := rt.StopContainer(context.Background(), &runtimev1.StopContainerRequest{PodId: string(x.pod.UID), Container: "c0"}); err != nil {
+		t.Fatalf("StopContainer: %v", err)
+	}
+	if err := x.r.DeletePod(context.Background(), x.pod.DeepCopy()); err == nil || !strings.HasSuffix(err.Error(), msgStopSurvivorsOnNode) {
+		t.Fatalf("DeletePod = %v, want the sentence %q", err, msgStopSurvivorsOnNode)
+	}
+	x.assertKept(t, true)
+	x.assertSurvivorStatus(t)
+	st, err := x.r.GetPodStatus(context.Background(), x.pod.Namespace, x.pod.Name)
+	if err != nil {
+		t.Fatalf("GetPodStatus: %v", err)
+	}
+	for _, cs := range st.ContainerStatuses {
+		if cs.Ready {
+			t.Errorf("container %s is ready, want not ready", cs.Name)
+		}
+	}
+}
+
+// TestKeepSurvivorStatusReportsOneContainerRunning pins which container a kept status
+// reports running when none is.
+func TestKeepSurvivorStatusReportsOneContainerRunning(t *testing.T) {
+	exited := func(name string) corev1.ContainerStatus {
+		return corev1.ContainerStatus{Name: name, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}}
+	}
+	running := func(name string) corev1.ContainerStatus {
+		return corev1.ContainerStatus{Name: name, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	}
+	waiting := func(name string) corev1.ContainerStatus {
+		return corev1.ContainerStatus{Name: name, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}}
+	}
+	for _, tc := range []struct {
+		name   string
+		policy corev1.RestartPolicy
+		// kept is taken before the stop, reported is what the apiserver holds.
+		kept, reported []corev1.ContainerStatus
+		want           string // the container that reads running, "" for none
+		wantReady      bool
+	}{
+		{name: "one still running", policy: corev1.RestartPolicyAlways, kept: []corev1.ContainerStatus{exited("a"), running("b")}, want: "b", wantReady: true},
+		{name: "all in back-off", policy: corev1.RestartPolicyAlways, kept: []corev1.ContainerStatus{waiting("a"), waiting("b")}, want: "a"},
+		{name: "no container statuses", policy: corev1.RestartPolicyAlways, want: "a"},
+		{name: "exited since the last report", policy: corev1.RestartPolicyNever, kept: []corev1.ContainerStatus{exited("a"), exited("b")}, reported: []corev1.ContainerStatus{exited("a"), running("b")}, want: "b"},
+		{name: "reported exited, and restarted by policy", policy: corev1.RestartPolicyAlways, kept: []corev1.ContainerStatus{exited("a"), exited("b")}, reported: []corev1.ContainerStatus{exited("a"), exited("b")}, want: "a"},
+		// The apiserver refuses to take these exits back.
+		{name: "all reported exited for good", policy: corev1.RestartPolicyNever, kept: []corev1.ContainerStatus{exited("a"), exited("b")}, reported: []corev1.ContainerStatus{exited("a"), exited("b")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := &corev1.Pod{
+				Spec: corev1.PodSpec{
+					RestartPolicy: tc.policy,
+					Containers:    []corev1.Container{{Name: "a"}, {Name: "b"}},
+				},
+				Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: tc.reported},
+			}
+			tr := &podTrack{stoppingLive: &corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: tc.kept}}
+			tr.keepSurvivorStatus(pod)
+			st := tr.stoppingStatus()
+			if st.Message != msgStopSurvivorsOnNode {
+				t.Errorf("message = %q, want %q", st.Message, msgStopSurvivorsOnNode)
+			}
+			got, ready := "", false
+			for _, cs := range st.ContainerStatuses {
+				if cs.State.Running != nil {
+					got += cs.Name
+					ready = ready || cs.Ready
+				}
+			}
+			if got != tc.want || ready != tc.wantReady {
+				t.Errorf("running = %q ready %v, want %q ready %v", got, ready, tc.want, tc.wantReady)
+			}
+		})
+	}
+}
+
+// overtakenStopRuntime answers the first DeletePod with success only once firstGate is
+// closed, and the second with survivors once secondGate is: the first was delayed on its
+// way, so the second did the whole teardown. Both forget the pod.
+type overtakenStopRuntime struct {
+	*fakeRuntimeServer
+	firstEntered, firstGate   chan struct{}
+	secondEntered, secondGate chan struct{}
+
+	mu    sync.Mutex
+	calls int
+}
+
+func (o *overtakenStopRuntime) DeletePod(ctx context.Context, req *runtimev1.DeletePodRequest) (*runtimev1.DeletePodResponse, error) {
+	o.mu.Lock()
+	o.calls++
+	n := o.calls
+	o.mu.Unlock()
+	switch n {
+	case 1:
+		close(o.firstEntered)
+		<-o.firstGate
+		return o.fakeRuntimeServer.DeletePod(ctx, req)
+	case 2:
+		_, _ = o.fakeRuntimeServer.DeletePod(ctx, req)
+		close(o.secondEntered)
+		<-o.secondGate
+		return survivorsReply(), nil
+	}
+	return o.fakeRuntimeServer.DeletePod(ctx, req)
+}
+
+// TestDeleteOvertakenByAStopWithSurvivors is the reverse order of the overlap: the delete's
+// call begins first, but reaches the runtime behind the orphan reaper's whole teardown and
+// is answered with success before the reaper hears of the survivors. The delete waits for
+// that reply, though its call began later, and releases nothing.
+//
+// Fails-before: the delete waited only for calls that began before its own, so it released
+// the pod's address and removed its object.
+func TestDeleteOvertakenByAStopWithSurvivors(t *testing.T) {
+	ctx := context.Background()
+	rt := &stopReplyRuntime{fakeRuntimeServer: newFakeRuntimeServer()}
+	x := newStopReplyFixture(t, rt)
+	id := string(x.pod.UID)
+	o := &overtakenStopRuntime{
+		fakeRuntimeServer: rt.fakeRuntimeServer,
+		firstEntered:      make(chan struct{}), firstGate: make(chan struct{}),
+		secondEntered: make(chan struct{}), secondGate: make(chan struct{}),
+	}
+	x.r.rt = o
+	releaseFirst := sync.OnceFunc(func() { close(o.firstGate) })
+	releaseSecond := sync.OnceFunc(func() { close(o.secondGate) })
+	defer releaseSecond()
+	defer releaseFirst()
+
+	deleted := make(chan error, 1)
+	go func() { deleted <- x.r.DeletePod(ctx, x.pod.DeepCopy()) }()
+	awaitClosed(t, o.firstEntered, "the delete to reach the runtime")
+	reaped := make(chan struct{})
+	go func() {
+		defer close(reaped)
+		x.r.reapOrphan(ctx, x.pod.DeepCopy(), x.tr)
+	}()
+	awaitClosed(t, o.secondEntered, "the reaper to reach the runtime")
+
+	releaseFirst()
+	waitRestart(t, "the delete's stop to be answered", func() bool {
+		x.r.mu.Lock()
+		defer x.r.mu.Unlock()
+		stops := x.r.stopCalls[id]
+		return stops != nil && len(stops.calls) == 1
+	})
+	x.assertKept(t, true)
+
+	releaseSecond()
+	if err := awaitErr(t, deleted, "the delete"); err == nil || !strings.HasSuffix(err.Error(), msgStopSurvivorsOnNode) {
+		t.Errorf("DeletePod = %v, want the sentence %q", err, msgStopSurvivorsOnNode)
+	}
+	awaitClosed(t, reaped, "the reaper")
+	x.assertKept(t, true)
+	x.assertSurvivorStatus(t)
+	if n := countEvents(recordedEvents(x.rec.Events), reasonPodStopIncomplete); n != 1 {
+		t.Errorf("%s Events = %d, want 1", reasonPodStopIncomplete, n)
+	}
+}
+
+// TestLiveStatusOutlastsOverlappingStops: the status taken before the stops of a pod stays
+// until the last of them ends, and past that when one of them may have happened.
+func TestLiveStatusOutlastsOverlappingStops(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		first, last bool // what each release asks to keep
+		want        bool
+	}{
+		{name: "neither keeps it"},
+		{name: "the first keeps it", first: true, want: true},
+		{name: "the last keeps it", last: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			x := newStopReplyFixture(t, &stopReplyRuntime{fakeRuntimeServer: newFakeRuntimeServer()})
+			x.r.holdLiveStatus(ctx, x.pod, x.tr)
+			x.r.holdLiveStatus(ctx, x.pod, x.tr)
+			x.tr.releaseLiveStatus(tc.first)
+			if x.tr.stoppingStatus() == nil {
+				t.Error("the status went with a stop still in flight")
+			}
+			x.tr.releaseLiveStatus(tc.last)
+			if got := x.tr.stoppingStatus() != nil; got != tc.want {
+				t.Errorf("status kept after both stops = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
