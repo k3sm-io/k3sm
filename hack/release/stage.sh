@@ -1368,7 +1368,8 @@ DEVFLAG_TAG_PREFIX="k3sm_flag_"
 #     into a main of its own module shows (build info lists modules, not
 #     packages; the function and file names in the pclntab survive -s -w and
 #     -trimpath), and how a text file naming one shows.
-# For every Mach-O, `go version -m` (read, never executed) must also report
+# For every Mach-O, `go version -m` (read, never executed; the go on PATH, as in
+# refuse_dev_flags, so a caller's GO cannot hide a setting) must also report
 # exactly one main path, in SHIPPED_MAINS; no path, mod, dep or => module path
 # may name a hack package of a k3sm module; no => replacement target may have a path
 # element named hack; and no tag in the -tags build setting may begin with
@@ -1416,7 +1417,7 @@ buildinfo_set_problems() {
 			esac
 			echo "    $rel: a non-Mach-O file NON_MACHO_FILES does not permit ($desc)"; bad=1; continue ;;
 		esac
-		if ! text="$("$GO" version -m "$f" 2>/dev/null)" || ! grep_text "$text" -Eq '^[[:space:]]+path[[:space:]]'; then
+		if ! text="$(GOENV=off GOFLAGS='' GOTOOLCHAIN=local go version -m "$f" 2>/dev/null)" || ! grep_text "$text" -Eq '^[[:space:]]+path[[:space:]]'; then
 			grep_text "$NON_GO_MACHOS" -qxF -- "$rel" || { echo "    $rel: a Mach-O with no Go build info that NON_GO_MACHOS does not name"; bad=1; }
 			continue
 		fi
@@ -1457,7 +1458,7 @@ dev_flag_set_cases() {
 	d="$F/clean"
 	devflag_fixture_set "$d"
 	manifest_write "$d" "fixture" || bad "the clean fixture's manifest was not written"
-	if out="$(GO="$bin/go" buildinfo_set_problems "$d")"; then ok "a clean set passes, its upstream binary recording tags of its own"; else bad "a clean set was refused: $out"; fi
+	if out="$(PATH="$bin:$PATH" buildinfo_set_problems "$d")"; then ok "a clean set passes, its upstream binary recording tags of its own"; else bad "a clean set was refused: $out"; fi
 	if out="$(dev_verify "$d" --verify-only)"; then ok "control: --verify-only passes the clean set"; else bad "--verify-only refused the clean set: $out"; fi
 	if out="$(dev_verify "$d" --verify-release ABCDE12345)"; then ok "control: --verify-release passes the clean set"; else bad "--verify-release refused the clean set: $out"; fi
 
@@ -1466,7 +1467,7 @@ dev_flag_set_cases() {
 		devflag_fixture_set "$d" "$rel" "$tag"
 		manifest_write "$d" "fixture" || bad "the fixture manifest of a flagged $rel was not written"
 		for mode in "" stub archive; do
-			if out="$(GO="$bin/go" buildinfo_set_problems "$d" "$mode")"; then
+			if out="$(PATH="$bin:$PATH" buildinfo_set_problems "$d" "$mode")"; then
 				bad "a flagged $rel passed (mode '${mode:-staged}')"
 			elif [ "$out" = "    $rel: build info carries a development-flag tag: $tag" ]; then
 				ok "a flagged $rel is refused, and only it (mode '${mode:-staged}')"
