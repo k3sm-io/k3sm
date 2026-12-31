@@ -372,9 +372,17 @@ func bindingSenderRules() []namespaceBound {
 // rewritten). A failure of one policy does not keep the others from being provisioned;
 // the returned error carries them all.
 //
-// A node whose build does not know the stamp ignores it, and does not carry the label, so
-// the scheduler never gives it a stamped Pod: with no node that carries the label the Pod
-// stays Pending. A client that may create Pod bindings can bind a Pod to any node, whatever
+// A node whose build does not know the stamp ignores it, and does not set the label, so the
+// scheduler places no new stamped Pod on it: with no node that carries the label the Pod
+// stays Pending. The label is the node's own statement, not a proof: any node credential
+// can set it on its own Node, and one set by hand on another node is believed too.
+//
+// The label is read when a Pod is placed and not again. A node moved to a build without
+// this feature keeps the stamped Pods already bound to it and runs them with no check, and
+// it carries the old label until its first Node update. Drain the stamped Pods from a node
+// before such a move.
+//
+// The scheduler is not the only way to a node. A client that may create Pod bindings can bind a Pod to any node, whatever
 // the Pod selects. In a namespace that asks for signatures only the scheduler and a holder
 // of the bind-signed-pods verb can do that. A Pod stamped by hand in any other namespace is
 // not covered: whoever may create Pod bindings there can put it on a node that ignores the
