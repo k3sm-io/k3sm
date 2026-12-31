@@ -26,6 +26,8 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"k3sm.io/apis/clusterid"
 )
 
@@ -41,10 +43,18 @@ func systemNamespace(uid string) []byte {
 func memberKube(raw []byte, name string) fakeKube {
 	k := healthyKube()
 	k.raw[systemNamespacePath] = raw
+	k.nodes[0].Name = "k3sm-my-mac"
 	if name != "" {
 		k.nodes[0].Labels = map[string]string{clusterid.LabelMemberCluster: name}
 	}
 	return k
+}
+
+// otherNode is a list of one Node with the given name and member name label.
+func otherNode(name, member string) []corev1.Node {
+	n := readyNode(name)
+	n.Labels = map[string]string{clusterid.LabelMemberCluster: member}
+	return []corev1.Node{n}
 }
 
 // TestStatusReportsMemberClusterInfo holds when the report carries the object, and
@@ -62,18 +72,47 @@ func TestStatusReportsMemberClusterInfo(t *testing.T) {
 	down := downKube()
 	down.raw = map[string][]byte{systemNamespacePath: systemNamespace(testClusterID)}
 	otherMac := memberKube(systemNamespace(testClusterID), "studio")
-	otherMac.nodes[0].Name = "node-a"
+	otherMac.nodes[0].Name = "a-my-mac" // ends in this Mac's host name
+	bareHost := memberKube(systemNamespace(testClusterID), "studio")
+	bareHost.nodes[0].Name = "my-mac"
+	both := memberKube(systemNamespace(testClusterID), "studio")
+	both.nodes = append(otherNode("a-my-mac", "attic"), both.nodes...)
+	renamed := memberKube(systemNamespace(testClusterID), "attic")
+	renamed.nodes = append(renamed.nodes, otherNode("rack-4", "studio")...)
+	host := func(collector func(*testing.T) Collector, hostname string) func(*testing.T) Collector {
+		return func(t *testing.T) Collector {
+			c := collector(t)
+			c.Hostname = hostname
+			return c
+		}
+	}
+	nodeName := func(collector func(*testing.T) Collector, name string) func(*testing.T) Collector {
+		return func(t *testing.T) Collector {
+			c := collector(t)
+			fsys := c.FS.(fakeFS)
+			fsys.contents = map[string][]byte{c.plistPath(c.Paths.ServerLabel): []byte("--node-name " + name)}
+			c.FS, c.ServerArgs = fsys, fakeServerArgs
+			return c
+		}
+	}
 
 	idOnly := map[string]any{"clusterID": testClusterID}
+	named := map[string]any{"clusterID": testClusterID, "memberName": "studio"}
 	for _, tc := range []struct {
 		name      string
 		collector func(*testing.T) Collector
 		want      map[string]any // nil when the object is absent
 	}{
-		{"a server with a name", server(memberKube(systemNamespace(testClusterID), "studio")), map[string]any{"clusterID": testClusterID, "memberName": "studio"}},
+		{"a server with a name", server(memberKube(systemNamespace(testClusterID), "studio")), named},
 		{"no name label", server(memberKube(systemNamespace(testClusterID), "")), idOnly},
 		{"an invalid name label", server(memberKube(systemNamespace(testClusterID), "Not_A_Label")), idOnly},
-		{"only another Mac's Node", server(otherMac), idOnly},
+		{"only a Node whose name ends in the host name", server(otherMac), idOnly},
+		{"only a Node named as the bare host name", server(bareHost), idOnly},
+		{"a Node whose name ends in the host name comes first", server(both), named},
+		{"a full host name", host(server(both), "My-Mac.local"), named},
+		{"no host name", host(server(both), ""), idOnly},
+		{"a configured node name", nodeName(server(renamed), "rack-4"), named},
+		{"a configured node name that is not listed", nodeName(server(both), "rack-4"), idOnly},
 		{"the node list fails", server(nodesErrKube{fakeKube: memberKube(systemNamespace(testClusterID), "studio"), err: errors.New("forbidden")}), idOnly},
 		{"the namespace read fails", server(unreadable), nil},
 		{"the answer is not JSON", server(memberKube([]byte("ok"), "studio")), nil},

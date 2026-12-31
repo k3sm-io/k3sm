@@ -21,11 +21,13 @@ package status
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 
 	"k3sm.io/apis/clusterid"
 	"k3sm.io/k3sm/pkg/dataroot"
+	"k3sm.io/k3sm/pkg/install"
 )
 
 // systemNamespacePath is the namespace whose UID is the cluster's ID.
@@ -49,8 +51,8 @@ type MemberClusterInfo struct {
 
 // member reads the cluster ID and takes the member name from nodes, the node list the
 // report already read. read is whether the apiserver was asked for that list. Whatever
-// cannot be read is left out, and no row changes. Like workers, it finds this Mac's
-// Node by name alone, so that it never reports another Mac's label.
+// cannot be read is left out, and no row changes. The name comes from the Node called
+// exactly what this Mac's server registers (ownNodeName), and from no other.
 func (c Collector) member(ctx context.Context, role dataroot.Role, read bool, nodes []corev1.Node) memberBlock {
 	if role != dataroot.RoleServer || !read {
 		return memberBlock{}
@@ -68,10 +70,31 @@ func (c Collector) member(ctx context.Context, role dataroot.Role, read bool, no
 		return memberBlock{}
 	}
 	info := &MemberClusterInfo{ClusterID: id}
-	if mine, ok := matchNodeByName(nodes, c.Hostname); ok {
-		if name, err := clusterid.ParseMemberName(mine.Labels[clusterid.LabelMemberCluster]); err == nil {
+	own := c.ownNodeName()
+	for i := range nodes {
+		if own == "" || nodes[i].Name != own {
+			continue
+		}
+		if name, err := clusterid.ParseMemberName(nodes[i].Labels[clusterid.LabelMemberCluster]); err == nil {
 			info.MemberName = name
 		}
 	}
 	return memberBlock{MemberClusterInfo: info}
+}
+
+// ownNodeName returns the name this Mac's server registers its Node under: the
+// --node-name of the installed server, or else the default, "k3sm-" and the host name
+// in lower case without ".local". It is empty when the host name is not known. A host
+// name that the server has to rewrite to make it valid matches no Node here, which
+// leaves the member name out. Unlike matchNodeByName it takes no name that only ends in
+// the host name, since that can be another Mac's.
+func (c Collector) ownNodeName() string {
+	if name := install.ServerArgValue(c.installedServerArgs(), "node-name"); name != "" {
+		return strings.ToLower(name)
+	}
+	host := strings.TrimSuffix(strings.TrimRight(strings.ToLower(strings.TrimSpace(c.Hostname)), "."), ".local")
+	if host == "" {
+		return ""
+	}
+	return "k3sm-" + host
 }
