@@ -327,6 +327,12 @@ type runtimedRuntime struct {
 	// one (createIsStale). Unlike tombstones it leaves out a refused pod's delete, which
 	// tore nothing down. Guarded by mu; usable at its zero value.
 	tornDown uidTombstones
+	// stopSurvivors is the set of pod ids whose stop ended with something of the pod
+	// possibly still running (stopRuntimePod). An entry stays for the provider's life:
+	// the runtime has forgotten the pod, so nothing it answers later clears it, and the
+	// pod keeps its track, address and apiserver object. The runtime's sweep at the next
+	// daemon start decides what is left. Guarded by mu; created on first use.
+	stopSurvivors map[string]struct{}
 	// admittedHook, when set, runs in CreatePod right after admission let the
 	// create through, before anything is registered: the seam a test uses to hold
 	// one create inside the admission window. Nil in production; set before any
@@ -3361,6 +3367,11 @@ func (r *runtimedRuntime) DeletePod(ctx context.Context, pod *corev1.Pod) error 
 	if err := r.awaitNodeStop(ctx, pod, t); err != nil {
 		return fmt.Errorf("delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
 	}
+	// An earlier stop, the node's own or a delete's, left survivors. The runtime would
+	// answer another with success, so the delete fails again without asking it.
+	if err := r.stopSurvivorsLeft(id); err != nil {
+		return r.deleteError(pod, err)
+	}
 	// The runtime has already finished stopping an evicted pod (evictPod) or one past
 	// its deadline (failPastDeadline), so there is nothing for a preStop hook to
 	// run in: finish the teardown it left for this call (the /32, the log tree, the
@@ -3400,7 +3411,11 @@ func (r *runtimedRuntime) deleteError(pod *corev1.Pod, err error) error {
 		return nil
 	}
 	r.log.Error("DeletePod: teardown", "namespace", pod.Namespace, "name", pod.Name, "err", err)
-	return fmt.Errorf("delete pod %s/%s: %w", pod.Namespace, pod.Name, &nodeError{sentence: msgDeleteFailedOnNode, cause: err})
+	sentence := msgDeleteFailedOnNode
+	if errors.Is(err, errStopSurvivors) {
+		sentence = msgStopSurvivorsOnNode
+	}
+	return fmt.Errorf("delete pod %s/%s: %w", pod.Namespace, pod.Name, &nodeError{sentence: sentence, cause: err})
 }
 
 // evictPod is the node-pressure eviction manager's termination path (the
@@ -3429,7 +3444,9 @@ func (r *runtimedRuntime) deleteError(pod *corev1.Pod, err error) error {
 //     still running, so the pod reports its live status and stays a
 //     candidate), and the error is returned; the manager does not count it.
 //     Only once it succeeds is the evicted status recorded (finishStopping),
-//     so a failed stop never reads Failed and then Running.
+//     so a failed stop never reads Failed and then Running. A stop that left
+//     survivors is a failed one too, but the pod is no candidate again, since
+//     a second stop would prove nothing (stopRuntimePod).
 //  5. Record the budget eviction, stop the prober and drop the pod's
 //     transport override (a stopped guest's lease must not keep routing).
 //  6. Persist the status to the apiserver (synchronously, UID-checked, retried
@@ -3460,6 +3477,9 @@ func (r *runtimedRuntime) evictPod(ctx context.Context, pod *corev1.Pod, n evict
 	if t == nil {
 		return fmt.Errorf("evict pod %s/%s: not tracked on this node", pod.Namespace, pod.Name)
 	}
+	if r.stopSurvivorsLeft(id) != nil {
+		return errEvictionNotIssued
+	}
 	r.mu.Lock()
 	tracked := t.pod
 	r.mu.Unlock()
@@ -3477,11 +3497,14 @@ func (r *runtimedRuntime) evictPod(ctx context.Context, pod *corev1.Pod, n evict
 	// The intent write is time-boxed: a stalled disk must not hold back the
 	// kill that keeps the node from running out of memory.
 	intent := r.recordStopIntentWithin(tracked, "", budgetIntentWriteBound)
-	if _, err := r.rt.DeletePod(ctx, &runtimev1.DeletePodRequest{PodId: id, GracePeriodSeconds: 0}); err != nil {
+	if err := r.stopRuntimePod(ctx, id, 0); err != nil {
 		// Only a definitive refusal proves the kill did not happen; after a
 		// deadline or a lost transport it may have, so the intent stays.
 		if stopNotIssued(err) {
 			r.history.dropIntent(intent)
+		}
+		if errors.Is(err, errStopSurvivors) {
+			t.keepSurvivorStatus(prior.Status)
 		}
 		t.clearStopping()
 		return fmt.Errorf("runtimed delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
@@ -3570,10 +3593,11 @@ func (t *podTrack) quiesce() {
 // pod's claim worker. An update stops at its next check, and a create at its fence,
 // since owing the delete is what they read.
 //
-// Success from the RPC means the runtime accepted the stop and finished it. It is not proof
-// that nothing is left: a vm helper it could not stop, or a process that survived its
-// sweep, is logged and still ends in success. A node-side stop of the pod is waited for
-// apart from the RPC, so that its outcome is recorded before anything is released.
+// A stop the runtime finished with a process or the guest possibly still running is a
+// failure of the third kind (errStopSurvivors), and one no retry settles: the pod keeps its
+// address, logs, track and apiserver object, and reports its last status with a message
+// that says so. A node-side stop of the pod is waited for apart from the RPC, so that its
+// outcome is recorded before anything is released.
 // DeletePod waits such a stop out first (awaitNodeStop) and the orphan reaper skips
 // the pod until it is over; an eviction, an immediate kill, can still begin after that, so
 // it is waited for here, and a wait that gives up is a failed
@@ -3588,12 +3612,20 @@ func (r *runtimedRuntime) teardownPod(ctx context.Context, pod *corev1.Pod, grac
 	r.mu.Lock()
 	r.beginDeleteRPCLocked(id)
 	r.mu.Unlock()
-	_, err := r.rt.DeletePod(ctx, &runtimev1.DeletePodRequest{PodId: id, GracePeriodSeconds: grace})
+	err := r.stopRuntimePod(ctx, id, grace)
 	if err == nil {
 		err = r.awaitNodeStop(ctx, pod, t)
 	}
+	if err == nil {
+		// Asked again: the node-side stop just waited for may have been the one the
+		// runtime told of the survivors.
+		err = r.stopSurvivorsLeft(id)
+	}
 	t.endRuntimeStop(err)
 	if err != nil {
+		if errors.Is(err, errStopSurvivors) {
+			t.keepSurvivorStatus(pod.Status)
+		}
 		r.mu.Lock()
 		r.endDeleteRPCLocked(id)
 		r.mu.Unlock()
@@ -4136,12 +4168,18 @@ func (r *runtimedRuntime) emit(rs *runtimev1.PodStatus) {
 	t, ok := r.track[id]
 	cb := r.notify
 	pr := r.probers[id]
+	survivors := r.stopSurvivorsLeftLocked(id)
 	var pod *corev1.Pod
 	if ok {
 		pod = t.pod.DeepCopy()
 	}
 	r.mu.Unlock()
 	if !ok || cb == nil {
+		return
+	}
+	// The runtime has forgotten a pod whose stop left survivors, so an event of it that
+	// arrives now is the stop's, and says the pod succeeded.
+	if survivors {
 		return
 	}
 	// A pod whose node-side stop (deadline or eviction) is in flight publishes

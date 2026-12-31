@@ -337,7 +337,8 @@ func (m *evictionManager) cycle(ctx context.Context) {
 			"sample_age_seconds", int64(m.monitor.sampleAge()/time.Second))
 		// Only a SUCCESSFUL eviction counts: toward evictions_total, and toward the
 		// cascade cap. A failed one was rolled back by the runtime (the pod is still
-		// running and still a candidate), so the next cycle simply tries again.
+		// running and still a candidate), so the next cycle simply tries again. One
+		// that left survivors is no candidate again: the next cycle takes another pod.
 		// An eviction that lost the pod to another stop issued no kill: it is not
 		// counted and opens no relief wait; the Info line explains the Warn above
 		// at the default level, and the manager moves on to the next candidate.
@@ -351,7 +352,7 @@ func (m *evictionManager) cycle(ctx context.Context) {
 			cands = slices.DeleteFunc(cands, func(c evictionCandidate) bool { return c.pod.UID == victim.pod.UID })
 			continue
 		}
-		m.log.Error("eviction manager: evicting the pod failed; it stays a candidate",
+		m.log.Error("eviction manager: evicting the pod failed",
 			"pod", victim.pod.Namespace+"/"+victim.pod.Name, "err", err)
 		return
 	}

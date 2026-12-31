@@ -416,7 +416,8 @@ func isEvictedPod(pod *corev1.Pod) bool {
 // reports as still active (not Succeeded or Failed, not unknown to the runtime
 // unless an earlier stop of it failed, stopOwed),
 // minus pods rejected at admission, already evicted, being stopped (a
-// deadline's or an eviction's stop in flight) or being deleted, each with its
+// deadline's or an eviction's stop in flight), being deleted, or left with
+// survivors by an earlier stop (another would free nothing), each with its
 // memory stats. A rejected track is excluded on its own mark, not only through
 // its evicted status, because beginStopLocked refuses every rejected track: one
 // listed would be ranked, refused, and ranked again every cycle.
@@ -434,6 +435,9 @@ func (r *runtimedRuntime) evictionCandidates(ctx context.Context) []evictionCand
 	}
 	all := make([]tracked, 0, len(r.track))
 	for id, t := range r.track {
+		if r.stopSurvivorsLeftLocked(id) {
+			continue
+		}
 		all = append(all, tracked{id: id, pod: t.pod, t: t})
 	}
 	r.mu.Unlock()

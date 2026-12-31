@@ -27,8 +27,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
-	runtimev1 "k3sm.io/apis/runtime/v1"
 )
 
 // The kubelet's spec.activeDeadlineSeconds enforcement for a bare Pod
@@ -104,12 +102,17 @@ func (r *runtimedRuntime) enforceActiveDeadlines(ctx context.Context) {
 	}
 	r.mu.Lock()
 	var due, owed []tracked
-	for _, t := range r.track {
+	for id, t := range r.track {
 		if t == nil || t.pod == nil {
 			continue
 		}
 		if t.unpersistedStatus() != nil {
 			owed = append(owed, tracked{pod: t.pod, t: t})
+			continue
+		}
+		if r.stopSurvivorsLeftLocked(id) {
+			// An earlier stop left survivors: another would answer success and
+			// prove nothing (stopRuntimePod).
 			continue
 		}
 		start := deadlineStart(t)
@@ -206,6 +209,9 @@ func (r *runtimedRuntime) startDeadlineStop(ctx context.Context, tracked *corev1
 			msg := "active deadline: could not stop the pod; retrying on the next resync"
 			if timedOut {
 				msg = "active deadline: the pod's stop timed out; retrying on the next resync"
+			}
+			if errors.Is(err, errStopSurvivors) {
+				msg = "active deadline: the pod's stop left something that may still be running; not failing the pod and not stopping it again"
 			}
 			log(msg, "pod", podKey(tracked.Namespace, tracked.Name), "uid", string(tracked.UID),
 				"timeout", bound, "err", err)
@@ -325,10 +331,9 @@ func (r *runtimedRuntime) persistDeadlineStatusOnce(ctx context.Context, pod *co
 // its park record cleared, and a create of it still in flight is deleted when it
 // lands after st is recorded (commitParkedCreate).
 //
-// A stop that succeeded is one the runtime accepted and finished, not proof that
-// nothing of the pod is left: the runtime logs a vm helper it could not stop, or a
-// process that survived its sweep, and answers success all the same. In that rare case
-// the pod reads Failed with a guest or a process still running.
+// A stop the runtime finished with a process or the guest possibly still running is a
+// failed one (errStopSurvivors), but no tick retries it: the pod goes on reporting its
+// last live status, with a message that says so (keepSurvivorStatus).
 //
 // The stop's grace is deadlineStopGrace, with no preStop hook, through
 // runtimed's DeletePod by pod id (wire 0 stays evictPod's alone). This runs off
@@ -337,10 +342,13 @@ func (r *runtimedRuntime) failPastDeadline(ctx context.Context, tracked *corev1.
 	id := string(tracked.UID)
 	t.quiesceForEviction()
 	intent := r.recordStopIntent(tracked, "")
-	_, err := r.rt.DeletePod(ctx, &runtimev1.DeletePodRequest{PodId: id, GracePeriodSeconds: deadlineStopGrace(tracked)})
+	err := r.stopRuntimePod(ctx, id, deadlineStopGrace(tracked))
 	if err != nil && status.Code(err) != codes.NotFound {
 		if stopNotIssued(err) {
 			r.history.dropIntent(intent)
+		}
+		if errors.Is(err, errStopSurvivors) {
+			t.keepSurvivorStatus(tracked.Status)
 		}
 		t.clearStopping()
 		return fmt.Errorf("runtimed delete pod %s/%s: %w", tracked.Namespace, tracked.Name, err)
