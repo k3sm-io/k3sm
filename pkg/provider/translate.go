@@ -298,6 +298,16 @@ func toPodBox(pod *corev1.Pod, podIP, nodeIP, rootfsRoot, dyldShim, clusterRegis
 				"namespace", pod.Namespace, "name", pod.Name, "fqdnLen", names.fqdnLen)
 		}
 	}
+	// Last, so a registered handler sees the finished request (see handlerSeam).
+	handler := podHandler(pod)
+	if seam, ok := registeredSeam(handler); ok {
+		if err := seam(pod, box); err != nil {
+			return nil, fmt.Errorf("runtimeClassName %q: %w", handler, err)
+		}
+		if box.SandboxProfile == nil || box.SandboxProfile.Backend != backend {
+			return nil, fmt.Errorf("runtimeClassName %q: %w", handler, errSeamChangedBackend)
+		}
+	}
 	return box, nil
 }
 
@@ -645,14 +655,15 @@ func dnsPolicyNoneConfig(c *corev1.PodDNSConfig) (netv1.DNSConfig, dnsNoneFormin
 // handler→backend table (runtimev1.DefaultHandlerConfig). The empty/absent
 // RuntimeClass resolves to SANDBOX_BACKEND_UNSPECIFIED — the host-process default
 // that defers the rung choice to runtimed's host-OS-version-gated SelectBackend —
-// and "vm" resolves to SANDBOX_BACKEND_VM. A non-empty handler with no mapping
+// and "vm" resolves to SANDBOX_BACKEND_VM. A handler registered in handlerSeams
+// resolves as the empty one does. A non-empty handler with no mapping
 // returns an error wrapping runtimev1.ErrUnknownHandler: k3sm fails closed (the
 // pod's CreatePod is refused) rather than running a pod that requested stronger
 // isolation on a weaker backend.
 func podSandboxBackend(pod *corev1.Pod) (runtimev1.SandboxBackend, error) {
-	var handler runtimev1.HandlerName
-	if pod.Spec.RuntimeClassName != nil {
-		handler = runtimev1.HandlerName(*pod.Spec.RuntimeClassName)
+	handler := podHandler(pod)
+	if _, ok := registeredSeam(handler); ok {
+		return runtimev1.SandboxBackend_SANDBOX_BACKEND_UNSPECIFIED, nil
 	}
 	backend, err := runtimev1.DefaultHandlerConfig().Backend(handler)
 	if err != nil {
@@ -1201,7 +1212,10 @@ func toVolumes(pod *corev1.Pod, clusterRegistry string) ([]*runtimev1.Volume, er
 		return nil, nil
 	}
 	mounted := mountedVolumes(pod)
-	native := pod.Spec.RuntimeClassName == nil || *pod.Spec.RuntimeClassName == ""
+	// Native means the host-process backend. A handler that does not resolve is
+	// not native; toPodBox refuses it after this.
+	backend, err := podSandboxBackend(pod)
+	native := err == nil && backend == runtimev1.SandboxBackend_SANDBOX_BACKEND_UNSPECIFIED
 	out := make([]*runtimev1.Volume, 0, len(vols))
 	for i := range vols {
 		v, err := toVolume(&vols[i], mounted[vols[i].Name], native, clusterRegistry)
