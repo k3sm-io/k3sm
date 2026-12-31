@@ -351,13 +351,18 @@ func (m *maintenance) writeMarker() error {
 	return nil
 }
 
-// stagingRepair is the end of a refusal of keystore-staging/: remove it as
-// root, by its absolute path, so root may run it from any directory. The
-// flags go first, since rm fails on a flagged file. The change may be
-// recursive: only root can make the directory, in the root-owned data root,
-// and a verb makes it root's at 0700.
+// stagingRepair is stagingDirRepair for the store's own data root.
 func (s *FileStore) stagingRepair() string {
-	return logRepair("remove it, which the rerun makes afresh", filepath.Join(s.dataRoot, stagingDirName), "chflags -R 0", "rm -rf")
+	return stagingDirRepair(filepath.Join(s.dataRoot, stagingDirName))
+}
+
+// stagingDirRepair is the end of a refusal of keystore-staging/, which is at
+// the absolute path dir: remove it as root, by that path, so root may run it
+// from any directory. The flags go first, since rm fails on a flagged file.
+// The change may be recursive: only root can make the directory, in the
+// root-owned data root, and a verb makes it root's at 0700.
+func stagingDirRepair(dir string) string {
+	return logRepair("remove it, which the rerun makes afresh", dir, "chflags -R 0", "rm -rf")
 }
 
 // openStagingDir creates the staging directory in the data root, root's
@@ -688,12 +693,13 @@ func cleanStaging(sfd int, attrs FileAttrWriter) error {
 // and names the repair (stagingRepair). It matches errLogUntrusted.
 var errStagingStuck = fmt.Errorf("%w: keystore-staging/ holds what the keystore never puts there", errLogUntrusted)
 
-// CleanStagingDir is cleanStaging for install, on its descriptor of
-// keystore-staging/. With no path to name, it names no command.
-func CleanStagingDir(sfd int, attrs FileAttrWriter) error {
+// CleanStagingDir is cleanStaging for install, on its descriptor sfd of
+// keystore-staging/, which is at the absolute path dir. dir is only named, in
+// the repair of a refusal (stagingDirRepair), and never opened.
+func CleanStagingDir(sfd int, dir string, attrs FileAttrWriter) error {
 	err := cleanStaging(sfd, attrs)
 	if errors.Is(err, errStagingStuck) {
-		return fmt.Errorf("%w; as root, clear the file flags in keystore-staging/ in the data root and remove it, then run the install again", err)
+		return fmt.Errorf("%w%s", err, stagingDirRepair(dir))
 	}
 	return err
 }

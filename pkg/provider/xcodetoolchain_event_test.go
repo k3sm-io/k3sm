@@ -48,9 +48,9 @@ func TestXcodeToolchainUngrantedEvent(t *testing.T) {
 		wantInEvent []string
 	}{
 		{
-			name:    "command line tools node warns and names what the node has",
+			name:    "command line tools node warns and says the directory is not accepted",
 			nodeDir: clt, annotated: true, wantEvent: true,
-			wantInEvent: []string{runtimev1.AnnotationXcodeToolchain, clt, "xcode-select -s"},
+			wantInEvent: []string{runtimev1.AnnotationXcodeToolchain, "developer directory is not one", "xcode-select -s"},
 		},
 		{
 			name:    "node with no toolchain warns",

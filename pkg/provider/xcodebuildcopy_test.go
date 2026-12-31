@@ -43,16 +43,18 @@ func withXcodebuildCopy(t *testing.T, problem string) {
 	t.Helper()
 	prev := xcodebuildCopyProblem
 	t.Cleanup(func() { xcodebuildCopyProblem = prev })
-	xcodebuildCopyProblem = func(context.Context, string, string) string { return problem }
+	xcodebuildCopyProblem = func(context.Context, string, string) xcodeCopyProblem {
+		return xcodeCopyProblem{public: problem, detail: problem}
+	}
 }
 
 // TestMsgXcodebuildCopyUnavailableGolden pins the Event text byte for byte: it
 // is what an operator reads in `kubectl describe pod`, and the remedy it names
 // is the one the docs page names.
 func TestMsgXcodebuildCopyUnavailableGolden(t *testing.T) {
-	got := msgXcodebuildCopyUnavailable("the node's shadow binary set /x/shadow has no xcodebuild copy")
+	got := msgXcodebuildCopyUnavailable("the shadow binary set has no xcodebuild copy")
 	const want = "Pod has the Xcode toolchain, but an xcodebuild build cannot run in it: " +
-		"the node's shadow binary set /x/shadow has no xcodebuild copy. " +
+		"the shadow binary set has no xcodebuild copy. " +
 		"Run `sudo k3sm install` on this node (again after every Xcode update); " +
 		"clang, swiftc and swift build are unaffected."
 	if got != want {
@@ -136,7 +138,7 @@ func TestDiagnoseXcodebuildCopy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := diagnoseXcodebuildCopy(tc.shadowDir, tc.devDir, tc.h)
+			got := diagnoseXcodebuildCopy(tc.shadowDir, tc.devDir, tc.h).detail
 			if tc.want == "" {
 				if got != "" {
 					t.Fatalf("want healthy, got %q", got)

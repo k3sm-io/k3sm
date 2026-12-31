@@ -662,6 +662,9 @@ func TestWatchParent(t *testing.T) {
 // TestCloseInheritedDescriptors plants a descriptor without FD_CLOEXEC, which is
 // what a leak through an exec looks like, beside one with it.
 func TestCloseInheritedDescriptors(t *testing.T) {
+	if _, err := os.ReadDir("/dev/fd"); errors.Is(err, unix.EPERM) {
+		t.Skipf("the sandbox (a pod's profile) denies listing /dev/fd: %v", err)
+	}
 	f, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
@@ -710,6 +713,12 @@ func TestCheckDataVolume(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.volume == "/dev" && tc.want == nil {
+				var st unix.Stat_t
+				if err := unix.Stat(tc.volume, &st); errors.Is(err, unix.EPERM) {
+					t.Skipf("the sandbox (a pod's profile) denies stat of %s: %v", tc.volume, err)
+				}
+			}
 			if err := checkDataVolume(tc.volume, tc.root); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}

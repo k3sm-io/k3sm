@@ -406,6 +406,43 @@ func TestKeystoreFilesRefuseDuringMaintenance(t *testing.T) {
 	}
 }
 
+// What install cannot clean out of keystore-staging/ is refused with the
+// command that removes it, by its full path as one shell word, and is left as
+// found.
+func TestKeystoreStagingRefusalNamesItsPath(t *testing.T) {
+	for _, tt := range []struct{ name, dir string }{
+		{"a plain data root", "k3sm"},
+		{"a data root with a space and a quote", "it's k3sm"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), tt.dir)
+			if err := os.Mkdir(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			staging := filepath.Join(root, keystore.StagingDirName)
+			deep := filepath.Join(staging, "a", "b", "c", "d") // deeper than any verb builds
+			if err := os.MkdirAll(deep, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			rec := &attrRecorder{}
+			setSeam(t, &euidSeam, func() int { return 0 })
+			setSeam[fileAttrWriter](t, &fileAttrSeam, rec)
+			setSeam(t, &keystoreFstatSeam, rec.fakeStat(271))
+			err := ensureKeystoreFiles(root, 271, 20, os.Getuid())
+			want := "(sudo chflags -R 0 " + ShellQuote(staging) + " && sudo rm -rf " + ShellQuote(staging) + "), then rerun"
+			if err == nil || strings.Count(err.Error(), want) != 1 {
+				t.Fatalf("%v, want a refusal naming %q once", err, want)
+			}
+			if _, err := os.Lstat(deep); err != nil {
+				t.Errorf("what was refused is gone: %v", err)
+			}
+		})
+	}
+}
+
 // The keystore step judges the data root's flags and ACL as the keystore
 // does (keystore.JudgeDirFlagsACL): a data root carrying a file flag beside
 // SF_APPEND is refused, changing nothing.

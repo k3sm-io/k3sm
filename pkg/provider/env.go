@@ -201,7 +201,7 @@ func expandEnvValue(name, val string, ordered []*runtimev1.EnvVar) (string, erro
 	limit := max(maxContainerEnvBytes-used-len(name)-2, len(val))
 	out, ok := image.ExpandVarsLimit(val, lookup, limit)
 	if !ok {
-		return "", fmt.Errorf("env %s: expanding its $(VAR) references takes the container's environment past %d bytes", name, maxContainerEnvBytes)
+		return "", &publicError{fmt.Errorf("env %s: expanding its $(VAR) references takes the container's environment past %d bytes", name, maxContainerEnvBytes)}
 	}
 	return out, nil
 }
@@ -278,7 +278,7 @@ func resolveKeyRef(ctx context.Context, r mount.Resolver, kind, ns, name, key st
 		if optional {
 			return "", true, nil
 		}
-		return "", false, fmt.Errorf("%s %s/%s key %q not found", kind, ns, name, key)
+		return "", false, &publicError{fmt.Errorf("%s %s/%s key %q not found", kind, ns, name, key)}
 	}
 	return string(v), false, nil
 }
@@ -312,7 +312,13 @@ func fetchData(ctx context.Context, r mount.Resolver, kind, ns, name string, opt
 		if optional && errors.Is(err, os.ErrNotExist) {
 			return nil, true, nil
 		}
-		return nil, false, fmt.Errorf("%s %s/%s: %w", kind, ns, name, err)
+		wrapped := fmt.Errorf("%s %s/%s: %w", kind, ns, name, err)
+		if err == os.ErrNotExist {
+			// The bare sentinel is notFoundAware's word for an object the apiserver does
+			// not have. errors.Is would also match a file of the node, path included.
+			return nil, false, &publicError{wrapped}
+		}
+		return nil, false, wrapped
 	}
 	return src.Data, false, nil
 }
@@ -346,7 +352,7 @@ func resolveDownwardEnv(box *runtimev1.PodBox, facts podFacts, fieldPath string)
 	case "status.hostIP", "status.hostIPs":
 		return facts.nodeIP, nil
 	default:
-		return "", fmt.Errorf("unsupported downward-API field path %q", fieldPath)
+		return "", &publicError{fmt.Errorf("unsupported downward-API field path %q", fieldPath)}
 	}
 }
 

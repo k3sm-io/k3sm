@@ -180,7 +180,8 @@ func (r *runtimedRuntime) refreshPod(ctx context.Context, cache *refreshCache, c
 }
 
 // reportRefreshFailure logs a failed volume refresh and records one Warning
-// Event per volume per failure class. The volume keeps its previous contents.
+// Event per volume per failure class. The volume keeps its previous contents. The error
+// can name paths of this node, so only the log has it.
 func (r *runtimedRuntime) reportRefreshFailure(c refreshCandidate, v mount.VolumeRefresh) {
 	class := refreshFailureClass(v.Err)
 	r.log.Warn("projected volume refresh failed; the volume keeps its previous contents",
@@ -188,7 +189,7 @@ func (r *runtimedRuntime) reportRefreshFailure(c refreshCandidate, v mount.Volum
 	if !c.t.markRefreshWarned(v.Name, warnKindFailed, class) {
 		return
 	}
-	msg := fmt.Sprintf("refresh of volume %q failed (%s); it keeps its previous contents: %v", v.Name, class, v.Err)
+	msg := fmt.Sprintf("refresh of volume %q failed (%s); it keeps its previous contents", v.Name, class) + nodeLogTail
 	r.recorder.Event(c.pod, corev1.EventTypeWarning, reasonProjectedVolumeRefreshFailed, stripControl(msg))
 }
 
@@ -203,7 +204,7 @@ func (r *runtimedRuntime) reportRefreshWarning(c refreshCandidate, v mount.Volum
 	if !c.t.markRefreshWarned(v.Name, warnKindHousekeeping, class) {
 		return
 	}
-	msg := fmt.Sprintf("volume %q was refreshed, but cleanup after the swap failed (%s): %v", v.Name, class, v.Err)
+	msg := fmt.Sprintf("volume %q was refreshed, but cleanup after the swap failed (%s)", v.Name, class) + nodeLogTail
 	r.recorder.Event(c.pod, corev1.EventTypeWarning, reasonProjectedVolumeRefreshWarning, stripControl(msg))
 }
 

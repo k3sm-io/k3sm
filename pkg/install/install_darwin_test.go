@@ -954,6 +954,19 @@ func TestEnsureDirOwnedRefusesSwappedSymlink(t *testing.T) {
 			}},
 		{name: "setgid bit lands on the directory", mode: fs.ModeSetgid | 0o2750,
 			setup: func(t *testing.T, root, _ string) (string, string) {
+				probe := filepath.Join(root, "probe")
+				mkdir(t, probe, 0o700)
+				if err := os.Chown(probe, -1, os.Getgid()); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(probe, fs.ModeSetgid|0o700); err != nil {
+					t.Fatal(err)
+				}
+				if fi, err := os.Lstat(probe); err != nil {
+					t.Fatal(err)
+				} else if fi.Mode()&fs.ModeSetgid == 0 {
+					t.Skip("a plain chmod does not keep the setgid bit here, as in a k3sm pod's sandbox")
+				}
 				dir := filepath.Join(root, "setgid")
 				mkdir(t, dir, 0o700)
 				return dir, dir

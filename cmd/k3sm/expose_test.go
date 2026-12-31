@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"k3sm.io/k3sm/internal/testenv"
 	"k3sm.io/runtimed/pkg/hostshare"
 )
 
@@ -229,6 +230,10 @@ func TestExposeRevoke(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newExposeFixture(t, seed)
 			layout(t, f)
+			if tc.revoked != nil {
+				// The sweep opens the exposure tree from / down.
+				testenv.SkipIfAncestorDenied(t, f.dataRoot)
+			}
 			f.euid = tc.euid
 			f.revokeErr = tc.revokeErr
 			if code := f.run(append([]string{"revoke"}, tc.args...)...); code != tc.code {
@@ -248,6 +253,7 @@ func TestExposeRevoke(t *testing.T) {
 	t.Run("removed_account_by_recorded_name", func(t *testing.T) {
 		f := newExposeFixture(t, "expose uid=503 user=gone namespaces=apps access=read\n")
 		f.mkdir(t, "expose/apps/web-0/sockets")
+		testenv.SkipIfAncestorDenied(t, f.dataRoot)
 		if code := f.run("revoke", "--user", "gone"); code != 0 {
 			t.Fatalf("exit = %d; stderr %q", code, f.stderr.String())
 		}

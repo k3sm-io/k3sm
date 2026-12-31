@@ -627,7 +627,8 @@ ConfigMap and a Pod that mounts it sees the new value within roughly a minute, w
   underneath a running Pod, a permission error), the volume keeps its last good copy and the Pod
   gets a `ProjectedVolumeRefreshFailed` Warning Event naming the volume. If the new contents went
   live but the cleanup after the swap failed, the Pod reads the new data and gets a
-  `ProjectedVolumeRefreshWarning` Warning Event naming the volume and the cleanup error instead.
+  `ProjectedVolumeRefreshWarning` Warning Event naming the volume and the kind of failure instead.
+  The error itself is in the node's k3sm log.
   Each Event is recorded once per volume per kind of failure, and again if the volume recovers and
   then fails.
 - **`clusterTrustBundle` and `podCertificate` sources are refused.** On every runtime, a Pod whose

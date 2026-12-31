@@ -371,7 +371,10 @@ func (a *interconnectAttacher) tryAttach(ctx context.Context, pod *corev1.Pod, n
 	}
 	if err != nil {
 		a.release(slot)
-		return nil, &attachFailure{helperReason(err), fmt.Sprintf("the root helper refused slot %d: %v", slot, err), fallback}, nil
+		// The message reaches the pod's Event, condition and status; the helper's error
+		// can name a path of this node.
+		a.log.Error("interconnect attach: the root helper refused the slot", "namespace", pod.Namespace, "name", pod.Name, "slot", slot, "err", err)
+		return nil, &attachFailure{helperReason(err), fmt.Sprintf("the root helper refused slot %d", slot) + nodeLogTail, fallback}, nil
 	}
 	a.log.Info("interconnect attached", "namespace", pod.Namespace, "name", pod.Name,
 		"interconnect", desired.Interconnect, "slot", slot, "address", addr.String())

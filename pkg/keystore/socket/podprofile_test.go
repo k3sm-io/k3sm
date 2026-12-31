@@ -144,3 +144,56 @@ func TestProfileDeniesSocket(t *testing.T) {
 		t.Fatalf("a relative socket path: %v", err)
 	}
 }
+
+// A profile that denies the socket in every form the check reads is still
+// refused when it holds one the check does not read, since that form could
+// re-open the socket or take the deny out of force.
+func TestProfileCheckRefusesUnreadShapes(t *testing.T) {
+	const (
+		base = "(version 1)\n(deny default)\n(import \"system.sb\")\n(allow file-read* (subpath \"/\"))\n"
+		open = "(allow file-read* (subpath \"/var/lib/k3sm\"))"
+	)
+	deny := stanzaFor(allForms...)
+	for _, tt := range []struct {
+		name    string
+		profile string
+		want    string // "" when the profile passes
+	}{
+		{"the generator's own shape", base + deny, ""},
+		{"operations with no filter", base + "(allow process-fork)\n" + deny, ""},
+		{"nested filters", base + "(allow file-read* (require-all (subpath \"/x\") (require-not (literal \"/x/y\"))))\n" + deny, ""},
+		{"the baseline import after the deny", base + deny + "(import \"system.sb\")\n", "no allow or import after it"},
+		{"another import before the deny", "(import \"other.sb\")\n" + base + deny, "a (import ...) form"},
+		{"another import after the deny", base + deny + "(import \"/tmp/x.sb\")\n", "a (import ...) form"},
+		{"an allow inside another form", base + deny + "(begin " + open + ")\n", "a top-level (begin ...) form"},
+		{"an allow inside a conditional", base + deny + "(if #t " + open + ")\n", "not a plain symbol"},
+		{"an allow inside a filter", base + deny + "(allow process-exec (require-any " + open + "))\n", "a (allow ...) form inside"},
+		{"a definition", base + "(define (deny . x) 1)\n" + deny, "a top-level (define ...) form"},
+		{"a definition inside a filter", base + "(allow process-exec (define x 1))\n" + deny, "a (define ...) form inside"},
+		{"a version that is a form", "(version (begin 1))\n" + deny, "a (version ...) form"},
+		{"a bare symbol", base + deny + "allow\n", "starts with no name"},
+		{"a form that starts with a form", base + deny + "((car x) file-read*)\n", "starts with no name"},
+		{"a rule with no operation", base + deny + "(allow)\n", "names no operation"},
+		{"a rule that starts with a filter", base + deny + "(allow (with report) file-read*)\n", "operation names and then filters"},
+		{"an operation after a filter", base + deny + "(allow process-exec (literal \"/x\") file-read*)\n", "operation names and then filters"},
+		{"an operation in a string", base + deny + "(allow \"file-read*\")\n", "operation names and then filters"},
+		{"the deny in a block comment", base + "#|\n" + deny + "|#\n", "not a plain symbol"},
+		{"a datum comment", base + "#;" + deny, "not a plain symbol"},
+		{"a symbol between bars", base + deny + "(|allow| file-read*)\n", "not a plain symbol"},
+		{"a quoted form", base + deny + "'" + open + "\n", "not a plain symbol"},
+		{"a form feed in a symbol", base + deny + "(allow process-exec\ffile-read*)\n", "not a plain symbol"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ProfileDeniesSocket(tt.profile, sock)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("got %v, want the socket denied", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrPodProfileOpen) || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("got %v, want ErrPodProfileOpen naming %q", err, tt.want)
+			}
+		})
+	}
+}

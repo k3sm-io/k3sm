@@ -27,14 +27,19 @@ pin, its date, and the tarball's sha256.
 - The restore steps in [the keys guide](docs/user/keys.md) can no longer be undone with the wrong
   commands: the undo steps now mark an undo as started, and the way back from a stopped restore
   refuses while that mark is there. Before, it would have deleted the only copy of the keystore the
-  undo was bringing back.
+  undo was bringing back. The way back also refuses unless the floor in place is the one saved with
+  the backup, so it stops for an undo started from an older copy of the guide, which left no mark,
+  unless the keystore held no live system entry. Each block of these steps that moves or removes
+  anything is now one `( ... )` group, so a check that fails ends all of it, in a root shell too, and
+  leaves the shell open.
 - A store directory (`server/keystore`) owned by a user that is neither root nor the service user is
   now to be inspected and moved aside, never deleted, in the server's log and in `k3sm doctor`. The
   message no longer suggests handing it to the service user. It names the command that moves it to
   `keystore.aside` beside it, and how to stop and restart the node for that.
 - The repair commands that `k3sm keys floor merge`, `k3sm keys audit --rotate` and
   `k3sm keys floor --rebuild` print for the wrong mode, flag or ACL of `pre-restore.d`, the audit
-  archives or `keystore-staging` name the full path, quoted, so they work from any directory.
+  archives or `keystore-staging` name the full path, quoted, so they work from any directory. So
+  does the one `sudo k3sm install` prints when `keystore-staging` holds what it cannot remove.
 - A sharded `MLXModel` whose rank Pod the scheduler cannot place no longer reads as a plain `Pending`
   with nothing to say why. After 30 seconds its `Ready` condition carries the reason
   `RankUnschedulable`, naming the rank and quoting the scheduler's message, unless another rank
@@ -51,6 +56,15 @@ pin, its date, and the tarball's sha256.
 - A Pod whose eviction failed after the runtime had already let go of it is now evicted again in the next round, instead of showing `Running` with no further attempt.
 - A repeated create of a Pod that is still being created no longer makes the node drop the Pod or report it as failed.
 - When the runtime cannot create a Pod because of an error on the node, the Pod's status and Event no longer include that error's text, which could name paths on the node. They point to the node's k3sm log, which has the full error.
+- More of the node daemon's own errors are now a fixed sentence in the Pod's status and Events, with
+  the full error in the node's k3sm log: a volume claim it cannot mount (`FailedMount`), a Pod it
+  cannot translate, an address it cannot allocate, a host-share or exposure file it cannot read, a
+  failed update, delete or container restart, a failed ConfigMap or Secret refresh, a refused
+  interconnect attach, a termination message it cannot read, the Xcode toolchain warnings, and start
+  errors under `--runtime hostprocess`. Reasons are unchanged, and an error in the Pod's own spec
+  still shows in full. Messages the container runtime writes are not part of this change.
+- The `ExposureGranted` Event no longer names the account's uid, and names the host directory only
+  when it is under the default `/var/lib/k3sm`. The node's k3sm log has the whole grant.
 - A Pod whose previous run left processes alive now waits in `ContainerCreating` until they exit, instead of starting beside them.
 - The node daemon and `k3sm install` no longer follow a symlink or read a FIFO or other non-regular
   file in place of the crash-loop record, and both read at most 1 MiB of it. The daemon treats such

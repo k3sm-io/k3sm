@@ -365,8 +365,7 @@ func msgStoppingContainer(name string) string { return "Stopping container " + n
 // not be started. It deliberately does NOT interpolate the raw start error: Events
 // flow to a namespace-readable sink (often gated looser than pod spec/status), and
 // a future wider error source could fold env/args into the string. The concrete
-// error is preserved where it belongs — the container's StartError waiting status
-// (see startPod) and the node log — not this broadcast message.
+// error can name a path of the node, so only the node log has it.
 func msgFailedStart(name string) string {
 	return "Error: failed to start container " + name
 }
@@ -528,11 +527,8 @@ func gpuFitGiB(bytes int64) string {
 // developerDir is what the node's `xcode-select -p` printed at daemon start, or
 // empty when it printed nothing.
 //
-// It DOES carry that path, and the reasoning is the same one that lets
-// msgFailedImagePlatform carry its error: the value is authored by the node
-// itself (a developer-directory selection), not by pod env, args, or a registry
-// response, and naming it is the whole point — an operator cannot act on "the
-// grant is empty" without knowing which directory the node is pointed at.
+// It never carries that path: it is a path of the node, and the pod's owner reads
+// the Event. warnXcodeToolchainUngranted logs it for the operator.
 //
 // The remediation line is stated once and identically in both branches, and it
 // names the restart: the directory is read once, at daemon construction, so an
@@ -546,15 +542,15 @@ func msgXcodeToolchainUngranted(developerDir string) string {
 			"so the annotation grants nothing here. %s",
 			runtimev1.AnnotationXcodeToolchain, remedy)
 	}
-	return fmt.Sprintf("Pod requests %s, but this node's developer directory %s is not one the "+
+	return fmt.Sprintf("Pod requests %s, but this node's developer directory is not one the "+
 		"toolchain grant accepts — it grants a full Xcode developer directory, and a Command Line "+
 		"Tools root needs no grant because a pod already reads that tree. %s",
-		runtimev1.AnnotationXcodeToolchain, developerDir, remedy)
+		runtimev1.AnnotationXcodeToolchain, remedy)
 }
 
 // msgXcodebuildCopyUnavailable is the XcodebuildCopyUnavailable-event message.
-// problem is diagnoseXcodebuildCopy's sentence: authored by the node from its
-// own paths and manifest, never by the pod, so it is safe to carry.
+// problem is the public half of diagnoseXcodebuildCopy's verdict, which names no
+// path of the node and quotes nothing from its manifest.
 func msgXcodebuildCopyUnavailable(problem string) string {
 	return "Pod has the Xcode toolchain, but an xcodebuild build cannot run in it: " + problem +
 		". Run `sudo k3sm install` on this node (again after every Xcode update); " +
