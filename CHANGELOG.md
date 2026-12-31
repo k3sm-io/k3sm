@@ -12,6 +12,10 @@ pin, its date, and the tarball's sha256.
 
 ### Added
 
+- `sudo k3sm image unpin <reference> --platform <os/arch>` drops one image pin that an older release
+  recorded on a node, and keeps the others. Before, no command could remove a pin, so
+  `k3sm image prune` kept that image. It deletes no image content itself. A pin recorded with an OS
+  version cannot be selected by `--platform` yet. See [the images guide](docs/user/images.md#releasing-an-old-pin-k3sm-image-unpin).
 - `k3sm status` tells a control plane that is waiting between slow start attempts on a loaded Mac from
   one that keeps failing: the server row's `wide` gains `crash-loop-phase` (`backing-off` or
   `attempting`) and `crash-loop-next-attempt`, and the alert names the next attempt and

@@ -345,7 +345,9 @@ fi
 
 # ---- image-cli.12 — untag removes the name, not the bytes -----------------
 b12=ok
-"${K3SM_IMAGE[@]}" untag "$TAG_REF" --platform "$PULL_PLATFORM" --digest "$PULLED_DIGEST" >"$LIVE_OUT" 2>&1 || b12=no
+# untag deletes a cluster-registry tag: it takes no --socket and no --platform,
+# and reads the server's push credential from the work dir.
+"$K3SM_BIN" image --work-dir "${K3SM_WORK_DIR:-/var/lib/k3sm/server}" untag "$TAG_REF" --digest "$PULLED_DIGEST" >"$LIVE_OUT" 2>&1 || b12=no
 [ "$b12" = ok ] || tail -10 "$LIVE_OUT" || true
 ladder "$b12" "image-cli.12a \`k3sm image untag\` removed $TAG_REF"
 if "${K3SM_IMAGE[@]}" inspect "$TAG_REF" --platform "$PULL_PLATFORM" >"$LIVE_OUT" 2>&1; then
@@ -369,7 +371,7 @@ else
 fi
 # The pulled name itself is left in place: it is the operator's, and this gate
 # does not decide when an operator's warm image stops being wanted.
-echo "      note: $PULL_REF is still warmed on this node — \`k3sm image untag $PULL_REF --platform $PULL_PLATFORM\` releases it."
+echo "      note: $PULL_REF is still cached on this node; \`sudo k3sm image prune --force\` reclaims it, with everything else no pod uses."
 
 echo "----------------------------------------"
 echo "image-cli: $PASS passed, $FAIL failed, $SKIP skipped"
