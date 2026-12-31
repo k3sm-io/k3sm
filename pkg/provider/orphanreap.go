@@ -315,6 +315,9 @@ func (r *runtimedRuntime) pruneOrphanGauges(tracked map[string]orphanCandidate) 
 // (awaitNodeStop): this loop reaps every orphan of the node, and one pod's grace must
 // not hold the others up. The quiesce comes first, so that no further deadline stop
 // begins and a later tick finds the pod stopped.
+//
+// A stop that left survivors is not retried (stopRuntimePod): the track and all the pod
+// holds stay.
 func (r *runtimedRuntime) reapOrphan(ctx context.Context, pod *corev1.Pod, t *podTrack) {
 	id := string(pod.UID)
 	r.mu.Lock()
@@ -337,6 +340,11 @@ func (r *runtimedRuntime) reapOrphan(ctx context.Context, pod *corev1.Pod, t *po
 	t.quiesce()
 	if t.isStopping() {
 		r.log.Debug("orphan reaper: the node is still stopping a pod the apiserver no longer holds; retrying next tick",
+			"namespace", pod.Namespace, "name", pod.Name, "uid", id)
+		return
+	}
+	if r.stopSurvivorsLeft(id) != nil {
+		r.log.Debug("orphan reaper: a stop of the pod left something that may still be running; keeping what the pod holds",
 			"namespace", pod.Namespace, "name", pod.Name, "uid", id)
 		return
 	}

@@ -234,7 +234,8 @@ func (r *runtimedRuntime) awaitNodeStop(ctx context.Context, pod *corev1.Pod, t 
 }
 
 // stoppingStatus returns a copy of the last live status the stopping mark
-// recorded for t's node-side stop (a deadline's or an eviction's), or nil. It is
+// recorded for t's node-side stop (a deadline's or an eviction's), or the one a delete's
+// stop took (holdLiveStatus), or nil. It is
 // kept while the stop is in flight and, after a failed stop, until a runtime
 // read issued after that stop began succeeds (observedLive) or a stop succeeds
 // (finishStopping).
@@ -250,7 +251,9 @@ func (t *podTrack) stoppingStatus() *corev1.PodStatus {
 // stopOwed reports whether a node-side stop of t failed and the last live status it kept
 // says the pod had something running: the pod still has to be stopped, even when the
 // runtime no longer knows it, since the runtime forgets a pod as its stop begins. A pod
-// that had started nothing (parked, or still being created) holds nothing to free.
+// that had started nothing (parked, or still being created) holds nothing to free. A
+// delete's failed stop can keep a status too, but its track is marked deleting, which
+// evictionCandidates passes over first: Virtual Kubelet or the orphan reaper retries it.
 func (t *podTrack) stopOwed() bool {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
@@ -277,7 +280,7 @@ func (t *podTrack) liveReadEpoch() uint64 {
 	return t.stopEpoch
 }
 
-// observedLive drops the live status a failed node-side stop kept, once the
+// observedLive drops the live status a failed stop kept, once the
 // runtime reports the pod again: its own status is the truth from then on.
 // epoch is t's stop epoch the reader captured (liveReadEpoch) before its
 // runtime call. The status is dropped only when no stop is in flight and no
@@ -287,7 +290,7 @@ func (t *podTrack) liveReadEpoch() uint64 {
 func (t *podTrack) observedLive(epoch uint64) {
 	t.restartMu.Lock()
 	defer t.restartMu.Unlock()
-	if !t.stopping && t.stopEpoch == epoch {
+	if !t.stopping && t.liveHolds == 0 && t.stopEpoch == epoch {
 		t.stoppingLive = nil
 	}
 }
@@ -416,7 +419,8 @@ func isEvictedPod(pod *corev1.Pod) bool {
 // reports as still active (not Succeeded or Failed, not unknown to the runtime
 // unless an earlier stop of it failed, stopOwed),
 // minus pods rejected at admission, already evicted, being stopped (a
-// deadline's or an eviction's stop in flight) or being deleted, each with its
+// deadline's or an eviction's stop in flight), being deleted, or left with
+// survivors by an earlier stop (another would free nothing), each with its
 // memory stats. A rejected track is excluded on its own mark, not only through
 // its evicted status, because beginStopLocked refuses every rejected track: one
 // listed would be ranked, refused, and ranked again every cycle.
@@ -434,6 +438,9 @@ func (r *runtimedRuntime) evictionCandidates(ctx context.Context) []evictionCand
 	}
 	all := make([]tracked, 0, len(r.track))
 	for id, t := range r.track {
+		if r.stopSurvivorsLeftLocked(id) {
+			continue
+		}
 		all = append(all, tracked{id: id, pod: t.pod, t: t})
 	}
 	r.mu.Unlock()

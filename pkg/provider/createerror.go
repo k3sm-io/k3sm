@@ -33,6 +33,7 @@ const (
 	msgCreateFailedOnNode       = "the node could not create the pod" + nodeLogTail
 	msgUpdateFailedOnNode       = "the node could not update the pod" + nodeLogTail
 	msgDeleteFailedOnNode       = "the node could not delete the pod" + nodeLogTail
+	msgStopSurvivorsOnNode      = "the node could not confirm that every process of the pod has stopped" + nodeLogTail
 	msgTranslateFailedOnNode    = "the node could not prepare the pod's configuration" + nodeLogTail
 	msgAddressFailedOnNode      = "the node could not allocate the pod's address" + nodeLogTail
 	msgRestartFailedOnNode      = "the node could not restart the container" + nodeLogTail

@@ -198,6 +198,12 @@ const (
 	// instances, and a container whose shim died loses its exit status and
 	// exec.
 	reasonPodReattached = "PodReattached"
+	// reasonPodStopIncomplete (Warning) marks a pod whose stop, a delete's, an
+	// eviction's or a deadline's, ended with a process or the guest of the pod
+	// possibly still running (stopRuntimePod). It is recorded once per pod, with
+	// msgStopSurvivorsOnNode. It has no upstream analogue: a kubelet retries the stop
+	// until nothing is left.
+	reasonPodStopIncomplete = "PodStopIncomplete"
 	// reasonImageEditNotApplied is recorded when spec.containers[].image changes
 	// on a vm pod the runtime holds. The kubelet would restart the container on the
 	// new image. Here the container stays on the old one: the runtime's UpdatePod
