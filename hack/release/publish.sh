@@ -1311,6 +1311,10 @@ selftest_phase_repo() {
 # mk_sealed <dir>: what --through-verify leaves: <dir>/tree, its assets and seal
 mk_sealed() {
 	mk_payload "$1/tree"
+	seal_tree "$1"
+}
+# seal_tree <dir>: the assets and the seal of the tree at <dir>/tree
+seal_tree() {
 	(PATH="$FPATH" package_assets "$1/tree" "$tag" "$1/tree.assets") >/dev/null 2>&1
 	write_seal "$1/tree.seal" "$tag" "$head2" "$1/tree/PAYLOAD-SHA256" "$1/tree.assets/$(asset_base "$tag").tar.gz" "$TEAM"
 }
@@ -1362,6 +1366,27 @@ up_candidate_promoted() {
 		grep -qx -- "gh release edit $tag --repo $repo --draft=false --latest=false" "$log"; then ok "$1"; else
 		bad "$1 (rc=$rc, log: $(tr '\n' ';' <"$log"))"; printf '%s\n' "$out" | sed 's/^/       /'
 	fi
+}
+# flagged_upload_cases: --upload runs stage.sh's own --verify-release, so a set with one
+# binary built with a development-flag tag stops before any gh call, a helper or an
+# upstream binary like k3sm itself, and the same set without the tag is promoted. The
+# binaries and tools are fixtures (lib/devflags.sh); no signature is made or read.
+flagged_upload_cases() {
+	local dtag="k3sm_""flag_upload_selftest" tools="$T/upload-flag-tools" rel
+	devflag_fixture_tools "$tools" "$HERE/testdata/codesign-devid-synthetic.txt"
+	local FPATH="$tools:$FPATH" GO=go CODESIGN=codesign
+	export GO CODESIGN
+	n=$((n + 1)); W="$T/ph$n"
+	devflag_fixture_set "$W/tree"; mk_manifest "$W/tree"; seal_tree "$W"
+	vr=real run_up "$W/tree"
+	up_promoted "control: --upload promotes a set stage.sh --verify-release passes" 3
+	for rel in k3sm k3sm-execshim k3sm-vmhost cp-payload/kubectl; do
+		n=$((n + 1)); W="$T/ph$n"
+		devflag_fixture_set "$W/tree" "$rel" "$dtag"; mk_manifest "$W/tree"; seal_tree "$W"
+		vr=real run_up "$W/tree"
+		if ! grep -F "    $rel: " <<<"$out" | grep -F "$dtag" >/dev/null; then out="$out"$'\n'"(the tag of $rel is not named)"; rc=0; fi
+		up_refuses "--upload refuses a set whose $rel is flagged, before any gh call" verify-release
+	done
 }
 # fresh <var>: a new sealed fixture directory in <var>
 fresh() { n=$((n + 1)); W="$T/ph$n"; mk_sealed "$W"; }
@@ -2396,6 +2421,7 @@ self_test() {
 	fresh
 	vr=real run_up "$W/tree"
 	up_refuses "an unsigned tree fails the re-run of stage.sh --verify-release" verify-release
+	flagged_upload_cases
 	fresh; printf 'dirty\n' >"$G2/untracked"
 	run_up "$W/tree"
 	up_refuses "a dirty worktree fails the re-run of the tag binding" tag-binding

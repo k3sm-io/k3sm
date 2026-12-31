@@ -241,6 +241,35 @@ devflag_fixture_bin() {
 	chmod 0755 "$1"
 }
 
+# devflag_fixture_set <tree> [flagged-path tag]: the three Go binaries k3sm builds and
+# one upstream binary with tags of its own, one of which only contains the prefix of a
+# development-flag tag. The file at flagged-path is built with the given tag as well,
+# last in its list.
+devflag_fixture_set() {
+	local rel main tags
+	while read -r rel main tags; do
+		[ "$rel" != "${2:-}" ] || tags="${tags:-netgo},$3"
+		devflag_fixture_bin "$1/$rel" "$main" "$tags"
+	done <<-'EOT'
+		k3sm k3sm.io/k3sm/cmd/k3sm
+		k3sm-execshim k3sm.io/runtimed/cmd/k3sm-execshim
+		k3sm-vmhost k3sm.io/runtimed/cmd/k3sm-vmhost
+		cp-payload/kubectl k8s.io/kubernetes/cmd/kubectl providerless,not_k3sm_flag_x
+	EOT
+}
+
+# devflag_fixture_tools <dir> <codesign-text>: a go, a codesign and an otool for the
+# front of PATH that take a devflag_fixture_set through every check of stage.sh's verify
+# modes but the build info: codesign accepts everything, displays the captured text and
+# reads back the virtualization entitlement; otool reports minimum macOS 26.0.
+devflag_fixture_tools() {
+	devflag_fixture_go "$1/go"
+	# shellcheck disable=SC2016 # the fake's own text
+	printf '#!/usr/bin/env bash\ncat %q >&2\necho com.apple.security.virtualization\n' "$2" >"$1/codesign"
+	printf '#!/usr/bin/env bash\nprintf "      cmd LC_BUILD_VERSION\\n platform 1\\n    minos 26.0\\n"\n' >"$1/otool"
+	chmod 0755 "$1/codesign" "$1/otool"
+}
+
 # devflag_fixture_go <file> [env-log]: `version -m`, and `env` answering as the go
 # command does when no file changes a default. With a log, each `env` call appends the
 # environment it was given, but for the two asked in the caller's own environment.
