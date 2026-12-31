@@ -303,6 +303,7 @@ func TestSignatureStampAdmission(t *testing.T) {
 		in, want map[string]string
 	}{
 		{"no annotations", signedNamespace, nil, map[string]string{stampKey: "signed"}},
+		{"an annotations map with no entry", signedNamespace, map[string]string{}, map[string]string{stampKey: "signed"}},
 		{"other annotations are kept", signedNamespace, map[string]string{"example.com/note": "x"}, map[string]string{"example.com/note": "x", stampKey: "signed"}},
 		{"an author's own value is replaced", signedNamespace, map[string]string{stampKey: "none"}, map[string]string{stampKey: "signed"}},
 		{"already stamped", signedNamespace, map[string]string{stampKey: "signed"}, map[string]string{stampKey: "signed"}},
@@ -447,6 +448,7 @@ func TestSignedPodsSelectCapableNodes(t *testing.T) {
 		ids      []string // the rules that refuse the mutated Pod
 	}{
 		{name: "selector added", ns: signedNamespace, want: selector{capableKey: "true"}},
+		{name: "added to a map with no entry", ns: signedNamespace, in: selector{}, want: selector{capableKey: "true"}},
 		{name: "merged with the Pod's own", ns: signedNamespace, in: selector{"disk": "ssd"}, want: selector{"disk": "ssd", capableKey: "true"}},
 		{name: "already selected", ns: signedNamespace, in: selector{capableKey: "true"}, want: selector{capableKey: "true"}},
 		{name: "a conflicting value is kept and refused", ns: signedNamespace, in: selector{capableKey: "false", "disk": "ssd"}, want: selector{capableKey: "false", "disk": "ssd"}, ids: []string{"T5"}},
