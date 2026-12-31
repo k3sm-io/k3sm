@@ -548,6 +548,10 @@ func TestWatcherBuildTiers(t *testing.T) {
 		{name: "equal release", target: "v0.2.0", running: "0.2.0", refuse: done, allow: done},
 		{name: "equal candidate", target: "v0.2.0-rc.1", running: "v0.2.0-rc.1", refuse: done, allow: done},
 
+		// A node already on the requested build installs nothing, whatever the
+		// version is.
+		{name: "equal full build", target: "v0.2.0-full.57", running: "0.2.0-full.57", refuse: done, allow: done},
+
 		{name: "older release", target: "v0.2.0", running: "0.3.0", refuse: older, allow: installs},
 		{name: "older than a candidate", target: "v0.2.0", running: "0.2.1-rc.1", refuse: older, allow: installs},
 		{name: "candidate under its release", target: "v0.2.0-rc.1", running: "0.2.0", refuse: older, allow: installs},
@@ -564,6 +568,10 @@ func TestWatcherBuildTiers(t *testing.T) {
 		{name: "over a release with a tail", target: "v0.2.0", running: "0.1.0+build.5", refuse: unordered, allow: installs},
 		{name: "over an unstamped build", target: "v0.2.0", running: "dev", refuse: unordered, allow: installs},
 		{name: "over a build with no version", target: "v0.2.0", running: "", refuse: unordered, allow: installs},
+		{name: "over a snapshot build", target: "v0.2.0", running: "0.1.0-snapshot-2eda966", refuse: unordered, allow: installs},
+		{name: "over a number past the limit", target: "v0.2.0", running: "1000000000.0.0", refuse: unordered, allow: installs},
+		{name: "over a version past the length limit", target: "v0.2.0", running: "0.1.0-" + strings.Repeat("a", 200), refuse: unordered, allow: installs},
+		{name: "over a version that names a modified tree", target: "v0.2.0", running: "0.2.0+dirty", refuse: unordered, allow: installs},
 		{name: "over an older release from a modified tree", target: "v0.2.0", running: "0.1.0", dirty: true, refuse: unordered, allow: installs},
 		{name: "over the same release from a modified tree", target: "v0.2.0", running: "0.2.0", dirty: true, refuse: unordered, allow: installs},
 
