@@ -17,6 +17,7 @@ limitations under the License.
 package updatectl
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -75,21 +76,62 @@ func fromRelease(n *corev1.Node) string {
 	return n.Status.NodeInfo.KubeletVersion
 }
 
-// checkMove reports why n may not be moved to tag, a canonical release tag,
-// without spec.allowDowngrade: n runs a newer release, or a build that has no
-// order against a release. It returns nil when n runs tag or an older release.
+// checkMove says why n may not be moved to tag, a canonical release tag, without
+// spec.allowDowngrade: n runs a newer release, runs a build that has no order
+// against a release, or reports no k3sm version. It returns "" when n runs tag or
+// an older release. overridable is false for a node with no k3sm version: the flag
+// would let it into the roll, but nothing says that k3sm there could apply it.
 //
 // Only the k3sm part of the kubeletVersion is compared. A node that reports none
 // has no order, although its Kubernetes version alone would read as a release.
-func checkMove(n *corev1.Node, tag string) error {
-	cmp, ok := version.CompareReleases(tag, nodeRelease(n))
+func checkMove(n *corev1.Node, tag string) (refusal string, overridable bool) {
+	rel := nodeRelease(n)
+	if rel == "" {
+		return fmt.Sprintf("node %s reports no k3sm version (kubeletVersion %.128q): wait for k3sm to register it, or remove it, then create a new Update",
+			n.Name, n.Status.NodeInfo.KubeletVersion), false
+	}
+	cmp, ok := version.CompareReleases(tag, rel)
 	switch {
 	case !ok:
 		// The node writes its own kubeletVersion, so it is clipped and quoted.
-		return fmt.Errorf("node %s runs %.128q, which is not a k3sm release or release candidate and cannot be compared with %s; set spec.allowDowngrade to move it anyway",
-			n.Name, fromRelease(n), tag)
+		return fmt.Sprintf("node %s runs %.128q, which is not a k3sm release or release candidate and cannot be compared with %s",
+			n.Name, fromRelease(n), tag), true
 	case cmp < 0:
-		return fmt.Errorf("node %s runs %s and %s is older; set spec.allowDowngrade to move it back", n.Name, fromRelease(n), tag)
+		return fmt.Sprintf("node %s runs %s and %s is older", n.Name, fromRelease(n), tag), true
 	}
-	return nil
+	return "", true
+}
+
+// checkMoves refuses a roll of nodes to tag that spec.allowDowngrade does not
+// permit, naming every node that refuses it: the flag covers them all, so whoever
+// sets it has to know them all.
+func checkMoves(nodes []*corev1.Node, tag string) error {
+	var refusals []string
+	anyOverridable := false
+	for _, n := range nodes {
+		if r, overridable := checkMove(n, tag); r != "" {
+			refusals = append(refusals, r)
+			anyOverridable = anyOverridable || overridable
+		}
+	}
+	if len(refusals) == 0 {
+		return nil
+	}
+	msg := joinCapped(refusals, "; ")
+	if anyOverridable {
+		msg += "; spec.allowDowngrade turns this check off for every node"
+	}
+	return errors.New(msg)
+}
+
+// maxListed is how many nodes a condition message lists. With the longest names
+// and versions a list stays under half of the 32768 bytes a condition holds.
+const maxListed = 8
+
+// joinCapped joins the first maxListed items and counts the rest.
+func joinCapped(items []string, sep string) string {
+	if len(items) <= maxListed {
+		return strings.Join(items, sep)
+	}
+	return fmt.Sprintf("%s%sand %d more", strings.Join(items[:maxListed], sep), sep, len(items)-maxListed)
 }

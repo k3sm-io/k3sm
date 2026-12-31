@@ -241,6 +241,14 @@ func (c *Controller) roll(ctx context.Context, u *updatesv1alpha1.Update, newest
 	for i := range list.Items {
 		byName[list.Items[i].Name] = &list.Items[i]
 	}
+	// Every pass, not only the one that plans: an Update planned by an older
+	// controller, or with a status written by hand, resumes past the plan, and
+	// the handover below signs whatever the spec names.
+	if !version.CanonicalTag(u.Spec.Version) {
+		NoteAdminTokenRotations(u, list.Items, c.log)
+		c.refuseTarget(u, byName, now)
+		return idleResync
+	}
 	if len(st.Nodes) == 0 {
 		if err := c.plan(u, list.Items); err != nil {
 			c.fail(u, err.Error())
@@ -378,16 +386,12 @@ func (c *Controller) transition(u *updatesv1alpha1.Update, e *updatesv1alpha1.Up
 }
 
 // plan records the node order and each node's starting release in status, and
-// refuses a request that cannot start: a target that is not a release or a cut
-// release candidate, too many nodes, a drain with nowhere to move pods, or,
-// unless the spec allows a downgrade, a node that runs a newer release or a build
-// that cannot be compared with the target. spec.allowDowngrade speaks about what
-// a node runs, never about the target.
+// refuses a request that cannot start: too many nodes, a drain with nowhere to
+// move pods, or, unless the spec allows a downgrade, any node that runs a newer
+// release or a build that cannot be compared with the target. roll has already
+// refused a target that is not canonical, which spec.allowDowngrade never permits.
 func (c *Controller) plan(u *updatesv1alpha1.Update, nodes []corev1.Node) error {
 	tag := u.Spec.Version
-	if !version.CanonicalTag(tag) {
-		return fmt.Errorf("spec.version %.128q is not a release tag (vX.Y.Z, or vX.Y.Z-rc.N with N from 1); no setting allows another target", tag)
-	}
 	if len(nodes) == 0 {
 		return errors.New("the cluster has no nodes")
 	}
@@ -399,10 +403,8 @@ func (c *Controller) plan(u *updatesv1alpha1.Update, nodes []corev1.Node) error 
 	}
 	ordered := c.order(nodes)
 	if !u.Spec.AllowDowngrade {
-		for _, n := range ordered {
-			if err := checkMove(n, tag); err != nil {
-				return err
-			}
+		if err := checkMoves(ordered, tag); err != nil {
+			return err
 		}
 	}
 	u.Status.Nodes = make([]updatesv1alpha1.UpdateNodeStatus, 0, len(ordered))
@@ -413,6 +415,61 @@ func (c *Controller) plan(u *updatesv1alpha1.Update, nodes []corev1.Node) error 
 	}
 	u.Status.Phase = updatesv1alpha1.UpdatePhasePending
 	return nil
+}
+
+// refuseTarget ends the roll Failed because spec.version is not a release or a cut
+// release candidate. No node is handed the target from here on, and none is left
+// held without a word:
+//
+//   - A node not started stays Pending.
+//   - A node cordoned but not handed over is Cancelled, and releaseOrphans lifts
+//     the controller's cordon once this status is written.
+//   - A node handed over may be installing already, and that cannot be taken back.
+//     It is Failed, which keeps its cordon and annotations for the operator until
+//     `k3sm update abort`, and the Failed condition names it and says so.
+//
+// The node's own annotations decide whether it was handed over as well as its
+// entry, because an entry is only as new as the last status write.
+func (c *Controller) refuseTarget(u *updatesv1alpha1.Update, nodes map[string]*corev1.Node, now time.Time) {
+	tag := u.Spec.Version
+	at := metav1.NewTime(now)
+	var held []string
+	for i := range u.Status.Nodes {
+		e := &u.Status.Nodes[i]
+		n := nodes[e.Name]
+		handed := nodeSidePhase(e.Phase)
+		if n != nil && n.Annotations[updatesv1alpha1.AnnotationUpdateVersion] == tag {
+			_, marked := n.Annotations[HandedOverAnnotation]
+			handed = handed || marked
+		}
+		from := e.Phase
+		var msg string
+		switch {
+		case from == updatesv1alpha1.UpdateNodePhaseDone, from == updatesv1alpha1.UpdateNodePhaseSkipped, from == updatesv1alpha1.UpdateNodePhaseCancelled:
+			continue
+		case from == updatesv1alpha1.UpdateNodePhaseFailed:
+			held = append(held, e.Name)
+			continue
+		case handed && n == nil:
+			e.Phase, msg = updatesv1alpha1.UpdateNodePhaseFailed, "the node was deleted during its update"
+		case handed:
+			held = append(held, e.Name)
+			e.Phase, msg = updatesv1alpha1.UpdateNodePhaseFailed, "handed over before the target was refused, and may still install it; held until `k3sm update abort`"
+		case from == "", from == updatesv1alpha1.UpdateNodePhasePending:
+			continue
+		default:
+			e.Phase, msg = updatesv1alpha1.UpdateNodePhaseCancelled, "the target was refused before the node was handed over"
+		}
+		e.FinishedAt = &at
+		e.Message = withProgress(withRotation(e, msg), now.Format(time.RFC3339))
+		c.transition(u, e, from, n)
+	}
+	msg := fmt.Sprintf("spec.version %.128q is not a release tag (vX.Y.Z, or vX.Y.Z-rc.N with N from 1); no setting allows another target", tag)
+	if len(held) > 0 {
+		msg += "; held with their cordon, and may still install it: " + joinCapped(held, ", ") +
+			"; check what they run, then `k3sm update abort` releases them"
+	}
+	c.fail(u, msg)
 }
 
 // order is workers-then-server: every node that is not a server by name, then
