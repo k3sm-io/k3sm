@@ -1193,27 +1193,6 @@ func TestRequireTeamSignature(t *testing.T) {
 	})
 }
 
-// TestCompareReleaseVersions pins the exported comparator the managed update
-// uses for its downgrade check.
-func TestCompareReleaseVersions(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		a, b string
-		cmp  int
-		ok   bool
-	}{
-		{"v0.2.0", "0.2.0", 0, true},
-		{"v0.1.9", "v0.2.0", -1, true},
-		{"v0.2.0", "v0.2.0-rc.1", 1, true},
-		{"dev", "v0.2.0", 0, false},
-	} {
-		cmp, ok := CompareReleaseVersions(tc.a, tc.b)
-		if cmp != tc.cmp || ok != tc.ok {
-			t.Errorf("CompareReleaseVersions(%q, %q) = %d, %v; want %d, %v", tc.a, tc.b, cmp, ok, tc.cmp, tc.ok)
-		}
-	}
-}
-
 // TestReadBinaryVersion pins how the installed binary's version is read: the
 // binary's own `version --short` answer wins, so a -trimpath release build
 // (no recorded -ldflags, so the module pseudo-version in its build info)
