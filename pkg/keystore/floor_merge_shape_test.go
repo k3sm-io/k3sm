@@ -124,6 +124,11 @@ func TestChownStagedRefusesShape(t *testing.T) {
 			if err := os.Chmod(p, 0o600|os.ModeSetuid); err != nil {
 				t.Fatal(err)
 			}
+			if fi, err := os.Lstat(p); err != nil {
+				t.Fatal(err)
+			} else if fi.Mode()&os.ModeSetuid == 0 {
+				t.Skip("chmod does not keep the setuid bit here, as in a k3sm pod's sandbox")
+			}
 		}, "k/v9"},
 		{"a sticky directory", func(t *testing.T, s *FileStore) {
 			if err := os.Chmod(stagePath(s, stagedTreeName, "k"), 0o700|os.ModeSticky); err != nil {

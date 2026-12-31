@@ -23,18 +23,16 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"k3sm.io/k3sm/internal/testenv"
 )
 
 // shortSocketPath is a socket path inside a fresh directory short enough for
 // darwin's 104-byte sun_path, which t.TempDir() can exceed.
 func shortSocketPath(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "bc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return filepath.Join(dir, "aaaaaaaaaaaa.sock")
+	const name = "aaaaaaaaaaaa.sock"
+	return filepath.Join(testenv.SocketDir(t, name), name)
 }
 
 // waitAlive polls until a build listens at path.

@@ -27,6 +27,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"k3sm.io/k3sm/internal/testenv"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/keystore/socket"
 	"k3sm.io/k3sm/pkg/provider"
@@ -92,6 +93,9 @@ func TestServerPodPostureMatchesRuntime(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.dataRoot == install.DefaultDataRoot {
+				testenv.SkipIfLstatDenied(t, tt.opts.workDir)
+			}
 			got, err := serverPodPosture(tt.opts)
 			if err != nil {
 				t.Fatalf("serverPodPosture: %v", err)
