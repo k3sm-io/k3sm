@@ -462,9 +462,13 @@ The shim loads into ordinary **native workloads** (Go/C binaries such as your ap
 
 macOS strips `DYLD_INSERT_LIBRARIES` from a **SIP platform binary**, so on an installed node the
 runtime runs re-signed copies that `sudo k3sm install` makes under `/Library/k3sm/shadow` in place of
-the host binaries. The set covers the shells (`/bin/sh`, `bash`, `zsh`, `dash`, `env`), `tar`, and
+the host binaries. The set covers the shells (`/bin/sh`, `bash`, `zsh`, `dash`, `env`), `tar`,
 the common file utilities: `cat`, `cp`, `mv`, `ls`, `mkdir`, `rm`, `chmod`, `ln`, `sed`, `grep`,
-`awk`, `head`, `tail`, `find`, `xargs`, `sort`, `gzip` and the rest of the usual set. Those copies
+`awk`, `head`, `tail`, `find`, `xargs`, `sort`, `gzip` and the rest of the usual set, and the launcher
+tools: `time`, `timeout`, `nice`, `nohup`, `script`, `stdbuf` and `caffeinate`. A build or command
+started under one of these launchers keeps the pod's view of its paths; `timeout` exists only on
+macOS 27 and later, and `arch` is not covered. `caffeinate` runs its command in a pod but does not
+keep the Mac awake, because a pod cannot hold a power assertion. The re-signed copies
 keep the path-rebase and DNS shims, so a script's `cat /mnt/x` sees the mounted file, `kubectl cp`
 into or out of a mounted path works, and so does any binary from your image that the script execs.
 
