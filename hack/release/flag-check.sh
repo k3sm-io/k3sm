@@ -64,6 +64,8 @@ self_test() {
 	refuses "one binary is checked like a tree" "was built with -tags=$tag" check "$T/tagged/k3sm"
 	f="$T/up-canary"; mk_tree "$f"; devflag_fixture_bin "$f/cp-payload/kubectl" "$up" "" "$canary"
 	refuses "a canary in an upstream binary is refused" "cp-payload/kubectl: carries" check "$f"
+	f="$T/up-tagged"; mk_tree "$f"; devflag_fixture_bin "$f/cp-payload/kubectl" "$up" "providerless,$tag"
+	refuses "an upstream binary built with a development-flag tag is refused" "cp-payload/kubectl: main $up was built with -tags=providerless,$tag" check "$f"
 	f="$T/text-canary"; mk_tree "$f"; printf '%s\n' "$canary" >"$f/cp-payload/kube.version"
 	refuses "a canary in a text file is refused" "cp-payload/kube.version: carries" check "$f"
 	f="$T/unlisted"; mk_tree "$f"; devflag_fixture_bin "$f/k3sm" command-line-arguments "$tag"

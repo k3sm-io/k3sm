@@ -13,8 +13,9 @@
 #                carries the PAYLOAD-SHA256 manifest naming every file in it.
 #
 # Before any of the steps below it refuses (dev-flag, exit 2) a tree in which any
-# file carries a development flag's canary string, or a main k3sm owns was built
-# with a build tag, or a Mach-O's build info cannot be read (it needs go on PATH
+# file carries a development flag's canary string, or any binary, an upstream one
+# included, was built with a development-flag tag, or a main k3sm owns was built
+# with any build tag, or a Mach-O's build info cannot be read (it needs go on PATH
 # for that): hack/release/lib/devflags.sh. The staging checks are not relied on,
 # because this script can be run by hand on any staged tree.
 #

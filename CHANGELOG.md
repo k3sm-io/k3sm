@@ -156,6 +156,7 @@ pin, its date, and the tarball's sha256.
   gets a Warning `PodStopIncomplete` Event and keeps its last status, and its name and address stay
   held until k3sm restarts on that node.
   [Troubleshooting](docs/user/troubleshooting.md#stuck-or-crash-looping-pods) says what to do.
+- `hack/release/sign.sh` now refuses a tree in which any binary, an upstream one such as `kubectl` included, was built with a development-flag tag, before it signs anything.
 
 ## v0.3.1 — 2026-12-15
 

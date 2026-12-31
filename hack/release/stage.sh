@@ -133,7 +133,8 @@
 # operator's HOME back, for the gh login it downloads with; GOENV=off and the private
 # Go caches still apply to it. Before the first signature, and again under
 # --verify-release, a tree is refused when any file holds a development flag's canary
-# string or a main k3sm owns was built with a tag.
+# string, any binary was built with a development-flag tag, or a main k3sm owns was
+# built with any tag.
 # Every mode, a lab stage and --verify-only included, refuses a Mach-O, a helper or an
 # upstream binary too, whose build info carries a development-flag tag
 # (buildinfo_set_problems). A lab stage does not refuse a caller's GOFLAGS; it clears
@@ -212,7 +213,7 @@ die() { echo "stage: $*" >&2; exit 1; }
 # is the one on PATH, as in sign.sh and publish.sh, never the caller's GO.
 refuse_dev_flags() {
 	local problems
-	echo "==> verify no development flag: no canary string, no tag on a main k3sm owns"
+	echo "==> verify no development flag: no canary string, no ${DEVFLAG_TAG_PREFIX}* tag on any binary, no tag on a main k3sm owns"
 	if ! problems="$(GO=go devflag_problems "$1")"; then
 		printf '%s\n' "$problems" >&2
 		die "development flag: $1 is not a release build, or cannot be checked for one (above)"
@@ -1348,11 +1349,6 @@ sha256sums"
 # ^k3sm.io/<module>(/v<n>)?/hack(/|$).
 HACK_BYTES_RE='k3sm\.io/[A-Za-z0-9._-]+(/v[0-9]+)?/hack[/.]'
 
-# How every development-flag build tag begins; pkg/version's featureFlagTagPrefix. Read
-# from the build info's -tags setting, never searched for in a file's bytes: every k3sm
-# binary holds this text as a constant.
-DEVFLAG_TAG_PREFIX="k3sm_flag_"
-
 # buildinfo_set_problems <tree> [stub|archive]: the artifact check that nothing staged was built
 # from, or links, a hack package of a k3sm module (test tooling such as the OCI
 # conformance launcher, which is never shipped). Reads the artifacts rather than
@@ -1373,9 +1369,9 @@ DEVFLAG_TAG_PREFIX="k3sm_flag_"
 # exactly one main path, in SHIPPED_MAINS; no path, mod, dep or => module path
 # may name a hack package of a k3sm module; no => replacement target may have a path
 # element named hack; and no tag in the -tags build setting may begin with
-# DEVFLAG_TAG_PREFIX, whoever's main it is and in every mode. A Mach-O without
-# readable build info passes only when NON_GO_MACHOS names it. Prints one line per
-# problem; returns 0 only when there are none.
+# DEVFLAG_TAG_PREFIX (lib/devflags.sh), whoever's main it is and in every mode. A
+# Mach-O without readable build info passes only when NON_GO_MACHOS names it. Prints
+# one line per problem; returns 0 only when there are none.
 buildinfo_set_problems() {
 	local tree="$1" mode="${2:-}" f rel desc text mains bad=0 hits rc perm
 	while IFS= read -r f; do
@@ -1431,16 +1427,16 @@ buildinfo_set_problems() {
 		[ -z "$hits" ] || { echo "    $rel: build info names a k3sm hack package: $(paste -sd ';' - <<<"$hits")"; bad=1; }
 		hits="$(printf '%s\n' "$text" | awk '$1 == "=>" { n = split($2, e, "/"); for (i = 1; i <= n; i++) if (e[i] == "hack") { print $2; break } }')"
 		[ -z "$hits" ] || { echo "    $rel: a module is replaced by a hack path: $(paste -sd ';' - <<<"$hits")"; bad=1; }
-		hits="$(awk -v p="$DEVFLAG_TAG_PREFIX" '$1 == "build" && sub(/^[[:space:]]*build[[:space:]]+-tags=/, "") { n = split($0, t, /[, "]+/); for (i = 1; i <= n; i++) if (index(t[i], p) == 1) print t[i] }' <<<"$text")"
+		hits="$(devflag_tags <<<"$text")"
 		[ -z "$hits" ] || { echo "    $rel: build info carries a development-flag tag: $(paste -sd ';' - <<<"$hits")"; bad=1; }
 	done < <(find "$tree" -type f | LC_ALL=C sort)
 	return "$bad"
 }
 
 # dev_flag_set_cases <tmp>: a development-flag tag in any Mach-O of a set refuses the
-# set, in the check itself and in both verify modes, and no Go flag of the caller's
-# reaches a build. Uses self_test's ok and bad. No compiler and no real signature: the
-# binaries and tools are lib/devflags.sh's fixtures.
+# set, in the check itself and in both verify modes, and neither an exported nor a
+# stored Go flag or toolchain choice reaches a build. Uses self_test's ok and bad. No
+# compiler and no real signature: the binaries and tools are lib/devflags.sh's fixtures.
 dev_flag_set_cases() {
 	local F="$1/dev-flags" me tag rel mode out d bin blog
 	me="$HERE/$(basename "$0")"
@@ -1482,8 +1478,7 @@ dev_flag_set_cases() {
 		else
 			bad "--verify-only, flagged $rel: the tag is not named: $out"
 		fi
-		# A main k3sm owns is stopped by refuse_dev_flags, which runs first; an upstream
-		# one, whose own tags that check allows, by the build-info check.
+		# refuse_dev_flags, which runs first, stops these, the upstream binary included.
 		if out="$(dev_verify "$d" --verify-release ABCDE12345)"; then
 			bad "--verify-release passed a flagged $rel"
 		elif grep_text "$out" -F "    $rel: " | grep -F "$tag" >/dev/null; then
@@ -1495,16 +1490,17 @@ dev_flag_set_cases() {
 	unset -f dev_verify
 
 	# A lab stage as far as its second Go build, where the fake go stops it. Both the
-	# exported and the stored GOFLAGS name a tag.
+	# exported and the stored GOFLAGS name a tag, and both toolchain settings allow a
+	# download.
 	mkdir -p "$F/buildbin" "$F/home/Library/Application Support/go"
-	printf 'GOFLAGS=-tags=%s\n' "$tag" >"$F/home/Library/Application Support/go/env"
+	printf 'GOFLAGS=-tags=%s\nGOTOOLCHAIN=auto\n' "$tag" >"$F/home/Library/Application Support/go/env"
 	# shellcheck disable=SC2016 # the fake's own text
-	printf '#!/usr/bin/env bash\n[ "$1" = build ] || exit 0\nprintf "%%s|%%s|%%s\\n" "${GOFLAGS-unset}" "${GOENV-unset}" "${!#}" >>%q\ncase "${!#}" in *k3sm-execshim) exit 3 ;; esac\n' "$blog" >"$F/buildbin/go"
+	printf '#!/usr/bin/env bash\n[ "$1" = build ] || exit 0\nprintf "%%s|%%s|%%s|%%s\\n" "${GOFLAGS-unset}" "${GOENV-unset}" "${GOTOOLCHAIN-unset}" "${!#}" >>%q\ncase "${!#}" in *k3sm-execshim) exit 3 ;; esac\n' "$blog" >"$F/buildbin/go"
 	chmod 0755 "$F/buildbin/go"
-	if out="$(env -u GOENV "PATH=$F/buildbin:$PATH" "HOME=$F/home" "GOFLAGS=-tags=$tag" "$me" "$F/lab-out" --stub-payload 2>&1)"; then
+	if out="$(env -u GOENV "PATH=$F/buildbin:$PATH" "HOME=$F/home" "GOFLAGS=-tags=$tag" GOTOOLCHAIN=auto "$me" "$F/lab-out" --stub-payload 2>&1)"; then
 		bad "the fake go did not stop the lab stage: $out"
-	elif [ "$(cat "$blog" 2>/dev/null)" = $'|off|./cmd/k3sm\n|off|k3sm.io/runtimed/cmd/k3sm-execshim' ]; then
-		ok "a lab stage's Go builds see neither an exported nor a stored GOFLAGS"
+	elif [ "$(cat "$blog" 2>/dev/null)" = $'|off|local|./cmd/k3sm\n|off|local|k3sm.io/runtimed/cmd/k3sm-execshim' ]; then
+		ok "a lab stage's Go builds see neither an exported nor a stored GOFLAGS, and GOTOOLCHAIN=local"
 	else
 		bad "the Go settings of a lab stage's builds: $(cat "$blog" 2>/dev/null); $out"
 	fi
@@ -1703,6 +1699,35 @@ cat "%s" >&2
 	bgo() { (cd "$1" && shift && GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$GO" build -trimpath -ldflags='-s -w' "$@") >/dev/null 2>&1; }
 	# bt <name>: a fresh tree holding the two allowed clang dylibs.
 	bt() { rm -rf "$tmp/bi-$1"; mkdir -p "$tmp/bi-$1"; cp "$tree/k3sm" "$tmp/bi-$1/libk3sm_pathrebase_shim.dylib"; cp "$tree/k3sm" "$tmp/bi-$1/libk3sm_getaddrinfo_shim.dylib"; }
+	# One real build with a development-flag tag, so both checks are proven against the
+	# record the go command writes, not only the fixtures' copy of it. Its main is an
+	# upstream one, which may record any other tag. The checks read it with the go on PATH.
+	local bf="$tmp/bi-flag-src" bftag="${DEVFLAG_TAG_PREFIX}selftest"
+	if ! command -v go >/dev/null 2>&1; then
+		echo "  skip  a real build with a development-flag tag: go is not on PATH"
+	else
+		mkdir -p "$bf/cmd/kubectl" "$tmp/bi-flag/cp-payload"
+		printf 'module k8s.io/kubernetes\n\ngo 1.26\n' >"$bf/go.mod"
+		printf 'package main\n\nfunc main() {}\n' >"$bf/cmd/kubectl/main.go"
+		if ! GO=go bgo "$bf" -tags "$bftag" -o "$tmp/bi-flag/cp-payload/kubectl" ./cmd/kubectl; then
+			bad "the real build with a development-flag tag did not build"
+		else
+			if out="$(buildinfo_set_problems "$tmp/bi-flag")"; then
+				bad "a real build with a development-flag tag passed the build-info check"
+			elif [ "$out" = "    cp-payload/kubectl: build info carries a development-flag tag: $bftag" ]; then
+				ok "a real build with a development-flag tag is refused by the build-info check"
+			else
+				bad "a real build with a development-flag tag, build-info check: wrong refusal: $out"
+			fi
+			if out="$(GO=go devflag_problems "$tmp/bi-flag")"; then
+				bad "a real build with a development-flag tag passed the check sign.sh runs"
+			elif [ "$out" = "    cp-payload/kubectl: main k8s.io/kubernetes/cmd/kubectl was built with -tags=$bftag" ]; then
+				ok "a real build with a development-flag tag is refused by the check sign.sh runs"
+			else
+				bad "a real build with a development-flag tag, sign.sh's check: wrong refusal: $out"
+			fi
+		fi
+	fi
 	bt ok
 	if bgo "$bm" -o "$tmp/bi-ok/k3sm" ./cmd/k3sm && bgo "$bm" -o "$tmp/bi-serve" ./hack/plant/serve &&
 		bgo "$bm" -tags planthack -o "$tmp/bi-linked" ./cmd/k3sm && bgo "$bm" -o "$tmp/bi-extra" ./cmd/k3sm-extra &&
@@ -2588,10 +2613,14 @@ PAYLOAD_DIR="$OUT/cp-payload"
 export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=26.0
 export CGO_CFLAGS="${CGO_CFLAGS:+$CGO_CFLAGS }-mmacosx-version-min=26.0"
 export CGO_LDFLAGS="${CGO_LDFLAGS:+$CGO_LDFLAGS }-mmacosx-version-min=26.0"
-# No Go flag of the caller's reaches any of those builds, `k3sm payload`'s included.
-# GOENV=off is part of clearing GOFLAGS: the go command falls back to a value stored with
-# `go env -w` when the variable is empty. Release staging has refused both by now.
-export GOFLAGS='' GOENV=off
+# No GOFLAGS the caller exports or stored with `go env -w` reaches any of those builds,
+# `k3sm payload`'s included. GOENV=off is part of clearing it: the go command falls back
+# to a stored value when the variable is empty. Neither turns off the toolchain's own
+# go.env file, so a GOFLAGS set there still applies to a lab build; release staging has
+# refused all three by now, and verify_tree refuses a development-flag tag from any
+# source. GOENV=off also drops a stored GOTOOLCHAIN, whose default may download a
+# toolchain, so the go on PATH is pinned here.
+export GOFLAGS='' GOENV=off GOTOOLCHAIN=local
 read_pins
 
 # The per-pod VM host helper is the ONLY k3sm binary that carries
