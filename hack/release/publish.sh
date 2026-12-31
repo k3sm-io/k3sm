@@ -31,7 +31,8 @@
 #
 #   --version     the release tag, which must already exist on the repo and be
 #                 canonical by pkg/version/testdata/release-tags.txt (vMAJOR.MINOR.PATCH
-#                 or ...-rc.N, no leading zeros); this script never creates one
+#                 or ...-rc.N, no leading zeros), with N from 1 (zero-candidate);
+#                 this script never creates one
 #   --stage-dir   where stage.sh assembles the tree (must not exist yet, and
 #                 must sit outside the k3sm worktree, which has to stay clean);
 #                 the upload assets are written beside it, in <stage-dir>.assets.
@@ -58,7 +59,8 @@
 #   --plan        print what a release of this tag would publish, key=value, and
 #                 stop: the flag it is promoted with, whether it may carry a stable
 #                 index, and the aliases. Refuses a non-canonical tag
-#                 (non-canonical-tag). It reads only its argument and runs no tool,
+#                 (non-canonical-tag) and an rc.0 candidate (zero-candidate). It
+#                 reads only its argument and runs no tool,
 #                 so a pre-tag check can ask, and it answers before the refusal below.
 #   --self-test   hermetic test of the refusals and the promote check, with
 #                 every signing, notary, keychain and GitHub tool replaced by a
@@ -237,6 +239,9 @@ valid_version() { [[ "$1" =~ ^v(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}(-rc
 require_canonical_version() {
 	valid_version "$1" ||
 		refuse non-canonical-tag "'$1' is not canonical by pkg/version/testdata/release-tags.txt: vMAJOR.MINOR.PATCH[-rc.N], no leading zeros; nothing was uploaded."
+	# Readers take rc.0; only this writer refuses to publish it.
+	[[ "$1" != *-rc.0 ]] ||
+		refuse zero-candidate "'$1': candidates are numbered from 1, because a zero candidate would sort below every later development build of the same version; nothing was uploaded."
 }
 is_rc() { [[ "$1" =~ -rc\.[0-9]+$ ]]; }
 # latest_flag <tag>: how a release is promoted. A release candidate must never become
@@ -2483,6 +2488,11 @@ EOF
 	# automation guard still in front of the parser itself.
 	rc=0; out="$( (require_canonical_version v0.3.0-rc.01) 2>&1)" || rc=$?
 	expect_refusal "--version rc.01 refuses as non-canonical" non-canonical-tag "$out" "$rc"
+	rc=0; out="$( (require_canonical_version v0.3.0-rc.0) 2>&1)" || rc=$?
+	if grep -q "candidates are numbered from 1" <<<"$out"; then ok "the rc.0 refusal says candidates are numbered from 1"; else bad "rc.0 message: $out"; fi
+	expect_refusal "--version rc.0 refuses" zero-candidate "$out" "$rc"
+	rc=0; out="$( (require_canonical_version v0.3.0-rc.1) 2>&1)" || rc=$?
+	if [ "$rc" -eq 0 ]; then ok "--version rc.1 is accepted"; else bad "rc.1 (rc=$rc: $out)"; fi
 	rc=0; out="$( (require_canonical_version "$rctag") 2>&1)" || rc=$?
 	if [ "$rc" -eq 0 ]; then ok "the self-test's own candidate tag is canonical"; else bad "canonical rc tag (rc=$rc: $out)"; fi
 	# The plan answers from the functions the upload runs; promote_case and the index

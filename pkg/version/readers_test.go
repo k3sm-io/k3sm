@@ -88,6 +88,11 @@ func TestReleaseTagReaders(t *testing.T) {
 		for _, c := range corpus {
 			stdout, stderr, err := publishPlan(t, c.tag)
 			switch {
+			// publish.sh writes tags: it refuses the zero candidate that readers take.
+			case c.canonical && strings.HasSuffix(c.tag, "-rc.0"):
+				if err == nil || !strings.Contains(stderr, "REFUSE: zero-candidate") {
+					t.Errorf("publish.sh --plan %q: err=%v stderr=%q, want the zero-candidate refusal", c.tag, err, stderr)
+				}
 			case c.canonical && err != nil:
 				t.Errorf("publish.sh --plan %q refused a canonical tag: %v: %s", c.tag, err, stderr)
 			case c.canonical && !strings.HasPrefix(stdout, "tag="+c.tag+"\n"):
