@@ -32,6 +32,8 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/client-go/kubernetes"
+
 	runtimev1 "k3sm.io/apis/runtime/v1"
 	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/install"
@@ -41,6 +43,11 @@ import (
 	"k3sm.io/k3sm/pkg/version"
 	"k3sm.io/runtimed/pkg/sandbox"
 )
+
+// extraDoctorChecks holds the checks that only a build with a development flag has. It
+// is empty in every other build: a file under a flag's build tag appends to it from an
+// init function.
+var extraDoctorChecks []doctorCheck
 
 // supportedMacOSFloor is the minimum supported macOS major version (macOS 26).
 // k3sm targets darwin/arm64 on macOS 26+; below the floor the runtime SPI it
@@ -172,6 +179,10 @@ type doctorEnv struct {
 	// `k3sm files orphans` (findOrphans). errFilesNeedRoot is an account
 	// that cannot read the data root. A nil seam leaves the row unprobed.
 	filesOrphans func(context.Context) (orphanReport, error)
+	// clusterClient returns a client of the installed server's apiserver, for the
+	// checks that read the cluster. errFilesNeedRoot is an account that cannot
+	// read the server's credential. A nil seam leaves their rows unprobed.
+	clusterClient func() (kubernetes.Interface, error)
 	// interconnect is the interconnect section's seams (doctorinterconnect.go).
 	// Nil leaves the section out of the report.
 	interconnect *interconnectEnv
@@ -184,10 +195,11 @@ type doctorCheck struct {
 	fn   func(doctorEnv) checkResult
 }
 
-// doctorChecks is the declarative registry of preflight checks, run in order. Each
-// fn returns a checkResult whose name matches the entry name (asserted by the gate).
+// doctorChecks is the declarative registry of preflight checks, run in order, with
+// extraDoctorChecks at its end. Each fn returns a checkResult whose name matches the
+// entry name (asserted by the gate).
 func doctorChecks() []doctorCheck {
-	return []doctorCheck{
+	return append([]doctorCheck{
 		{"arch", checkArch},
 		{"macos", checkMacOS},
 		{"sip", checkSIP},
@@ -201,7 +213,7 @@ func doctorChecks() []doctorCheck {
 		{"keystore-maintenance-runs", checkKeystoreLossyRuns},
 		{"keystore-user-scope", checkKeystoreUserScope},
 		{"files-orphans", checkFilesOrphans},
-	}
+	}, extraDoctorChecks...)
 }
 
 // doctorFilesTimeout bounds the orphans row: the scan's own time bound and
@@ -1278,6 +1290,14 @@ func realDoctorEnv(workDir string) doctorEnv {
 			o := defaultFilesOptions()
 			o.maxTime = doctorFilesTimeout / 2
 			return findOrphans(ctx, env, o)
+		},
+		clusterClient: func() (kubernetes.Interface, error) {
+			cfg, err := filesServerConfig(rootKubeSourcesFromEnv())
+			if err != nil {
+				return nil, err
+			}
+			cfg.Timeout = filesAPITimeout
+			return kubernetes.NewForConfig(cfg)
 		},
 		interconnect: realInterconnectEnv(),
 	}
