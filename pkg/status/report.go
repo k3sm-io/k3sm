@@ -19,6 +19,7 @@ package status
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -190,9 +191,10 @@ type Report struct {
 	// daemon, a record older than BudgetRecordMaxAge, an unusable one, or a
 	// k3sm older than the block. It adds no verdict or state word.
 	Budget *budgetv1alpha1.NodeBudgetStatus `json:"budget,omitempty"`
-	// extra is a further block of the JSON encoding, placed by MarshalJSON. It
-	// is nil, and adds nothing, unless collectExtra returned one.
-	extra reportExtra
+	// extras are further blocks of the JSON encoding, placed by MarshalJSON, and of
+	// the text screen. There are none unless a file of this build adds one
+	// (extraCollectors).
+	extras []reportExtra
 	// ImageMigration is the image migration row (ImageMigrationRow), for the
 	// text screen only. It is deliberately not in Rows and not in the JSON
 	// encoding: the -o json contract is unchanged, and the verdict and the
@@ -206,35 +208,89 @@ type Report struct {
 // reportFields is Report without its methods, so that it encodes field by field.
 type reportFields Report
 
-// reportExtra is a block that a build can add to the JSON encoding of a report.
+// reportExtra is a block that a build can add to a report: a key of the JSON encoding
+// and, if it has one, a row of the text screen. The row is in neither Report.Rows nor
+// the JSON, and the verdict does not read it.
 type reportExtra interface {
-	// encodeWith returns the value to encode for a report with the fields f: f
-	// and the block together.
-	encodeWith(f reportFields) any
+	// key is the block's top-level JSON key. No field of Report and no other block
+	// has it.
+	key() string
+	// value is what the key holds.
+	value() any
+	// row is the block's line on the text screen, and whether it has one.
+	row() (Row, bool)
 }
 
-// collectExtra reads the extra block of a report, and returns nil when there is
-// none. A file that adds a block sets it from init, and nothing changes it after
-// that. It is nil in a build with no such file. read is whether the apiserver was
-// asked for nodes, the node list the report already read.
-var collectExtra func(ctx context.Context, c Collector, role dataroot.Role, read bool, nodes []corev1.Node) reportExtra
+// extraCollector reads one extra block of a report, and returns nil when there is
+// none. read is whether the apiserver was asked for nodes, the node list the report
+// already read.
+type extraCollector func(ctx context.Context, c Collector, role dataroot.Role, read bool, nodes []corev1.Node) reportExtra
 
-// extra returns the report's extra block, or nil in a build that adds none.
-func (c Collector) extra(ctx context.Context, role dataroot.Role, read bool, nodes []corev1.Node) reportExtra {
-	if collectExtra == nil {
-		return nil
+// extraCollectors holds the collector of every block this build adds. A file that adds
+// a block appends to it from init, and nothing changes it after that. It is empty in a
+// build with no such file.
+var extraCollectors []extraCollector
+
+// extras returns the report's extra blocks, or nil when there are none.
+func (c Collector) extras(ctx context.Context, role dataroot.Role, read bool, nodes []corev1.Node) []reportExtra {
+	var extras []reportExtra
+	for _, collect := range extraCollectors {
+		if x := collect(ctx, c, role, read, nodes); x != nil {
+			extras = append(extras, x)
+		}
 	}
-	return collectExtra(ctx, c, role, read, nodes)
+	return extras
+}
+
+// extraRows returns the text rows of the report's extra blocks.
+func (r Report) extraRows() []Row {
+	var rows []Row
+	for _, x := range r.extras {
+		if row, ok := x.row(); ok {
+			rows = append(rows, row)
+		}
+	}
+	return rows
 }
 
 // MarshalJSON encodes the report's fields in the order they are declared, and the
-// extra block, when there is one, where that block places itself. A type that
+// extra blocks, when there are any, between the budget and the version. A type that
 // embeds Report inherits this method, and with it loses its own fields from JSON.
 func (r Report) MarshalJSON() ([]byte, error) {
-	if r.extra == nil {
+	if len(r.extras) == 0 {
 		return json.Marshal(reportFields(r))
 	}
-	return json.Marshal(r.extra.encodeWith(reportFields(r)))
+	// The fields declared here hide the embedded ones of the same name, and are
+	// themselves left out, so this encodes what comes before the version. A field that
+	// Report declares after its version has to be added here and to the tail below.
+	out, err := json.Marshal(struct {
+		reportFields
+		Version   *struct{} `json:"version,omitempty"`
+		Host      *struct{} `json:"host,omitempty"`
+		Timestamp *struct{} `json:"timestamp,omitempty"`
+	}{reportFields: reportFields(r)})
+	if err != nil {
+		return nil, err
+	}
+	out = out[:len(out)-1] // the closing brace
+	for _, x := range r.extras {
+		value, err := json.Marshal(x.value())
+		if err != nil {
+			return nil, fmt.Errorf("encode the %s block: %w", x.key(), err)
+		}
+		out = append(out, `,"`+x.key()+`":`...)
+		out = append(out, value...)
+	}
+	tail, err := json.Marshal(struct {
+		Version   version.Info `json:"version"`
+		Host      string       `json:"host"`
+		Timestamp time.Time    `json:"timestamp"`
+	}{r.Version, r.Host, r.Timestamp})
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, ',')
+	return append(out, tail[1:]...), nil
 }
 
 // CapabilityWatchJSON is the capability word for the NDJSON stream: on a

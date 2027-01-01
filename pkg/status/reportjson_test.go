@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	budgetv1alpha1 "k3sm.io/apis/budget/v1alpha1"
@@ -92,5 +93,35 @@ func TestReportJSONUnchangedWithoutExtras(t *testing.T) {
 				t.Errorf("encodes as\n%s\nwant\n%s", got, tc.want)
 			}
 		})
+	}
+}
+
+// fakeExtra is an extra block with a text row.
+type fakeExtra struct{ name string }
+
+func (x fakeExtra) key() string      { return x.name }
+func (x fakeExtra) value() any       { return map[string]string{"a": "<b>"} }
+func (x fakeExtra) row() (Row, bool) { return Row{Name: x.name, State: StateOK}, true }
+
+// TestReportExtrasCompose holds that several extra blocks sit between the budget and the
+// version in order, with every other byte of the report as it is without them, and that
+// each has its line on the text screen.
+func TestReportExtrasCompose(t *testing.T) {
+	t.Parallel()
+	rep := plainReport()
+	plain := marshal(t, rep)
+	const version = `"version":{`
+	if n := strings.Count(plain, version); n != 1 {
+		t.Fatalf("the report carries %d version objects, want 1:\n%s", n, plain)
+	}
+	rep.extras = []reportExtra{fakeExtra{"firstBlock"}, fakeExtra{"secondBlock"}}
+	want := strings.Replace(plain, version, `"firstBlock":{"a":"\u003cb\u003e"},"secondBlock":{"a":"\u003cb\u003e"},`+version, 1)
+	if got := marshal(t, rep); got != want {
+		t.Errorf("the report encodes as\n%s\nwant\n%s", got, want)
+	}
+	screen := Render(rep, Style{})
+	first, second := strings.Index(screen, "firstBlock"), strings.Index(screen, "secondBlock")
+	if first < 0 || second < first {
+		t.Errorf("the screen does not show both blocks in order:\n%s", screen)
 	}
 }

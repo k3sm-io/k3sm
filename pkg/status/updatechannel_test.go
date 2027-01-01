@@ -417,7 +417,9 @@ func TestUpdateRowNamesChannelAndKeepsStableDetail(t *testing.T) {
 				if !known {
 					t.Fatalf("%s: no contract scenario", base)
 				}
-				report = sc.collector(t).Collect(context.Background())
+				rep := sc.collector(t).Collect(context.Background())
+				rep.extras = nil // the goldens are of a build that adds no block
+				report = rep
 			} else {
 				t.Fatalf("%s: not a status fixture", base)
 			}
