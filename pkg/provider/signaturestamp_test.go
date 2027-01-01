@@ -39,6 +39,8 @@ import (
 	"k3sm.io/runtimed/pkg/sandbox"
 )
 
+func init() { wantSignatureStampHooks = true }
+
 // fakeSignature is a SignatureInspector that reports one fixed signature.
 type fakeSignature struct{ signed, adhoc bool }
 

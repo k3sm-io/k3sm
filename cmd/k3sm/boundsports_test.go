@@ -40,6 +40,8 @@ import (
 	"k3sm.io/k3sm/pkg/registrysvc"
 )
 
+func init() { wantBoundedPortsHooks = true }
+
 // movedServerPorts are flags that move every port a server can move. None is a default,
 // so a number written twice in the code shows.
 var movedServerPorts = []string{
