@@ -132,7 +132,9 @@ func defaultNetworkEnv(stdout, stderr io.Writer) networkEnv {
 		HostAddrs:   nodePortHostAddrs,
 		NodeArgs:    func(role install.Role) ([]string, error) { return install.InstalledNodeArgs(sys, role) },
 		Restart: func(ctx context.Context) error {
-			return install.Restart(ctx, sys, lifecycleConfig(sys, nil, stderr), install.ActorUser, "k3sm network lan")
+			cfg := lifecycleConfig(sys, nil, stderr)
+			cfg.Verdict = nil // the markers are `k3sm restart`'s; here the daemon's report decides
+			return install.Restart(ctx, sys, cfg, install.ActorUser, "k3sm network lan")
 		},
 		Wait:   lanApplyTimeout + 10*time.Second,
 		Poll:   200 * time.Millisecond,

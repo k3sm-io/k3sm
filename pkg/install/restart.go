@@ -292,10 +292,10 @@ func restartDaemon(ctx context.Context, sys System, cfg Config, label string, on
 	logger := cfg.Logger
 	b := restartBudgetFor(label)
 	if err := sys.LaunchctlBootout(label); err != nil {
-		return time.Time{}, stopFailure{fmt.Errorf("bootout stale %s before (re)bootstrap: %w", label, err)}
+		return time.Time{}, fmt.Errorf("bootout stale %s before (re)bootstrap: %w", label, err)
 	}
 	if err := awaitUnloaded(ctx, sys, label, b); err != nil {
-		return time.Time{}, stopFailure{err}
+		return time.Time{}, err
 	}
 	// Enable before bootstrap, every time. restartDaemons, the only caller, has
 	// already refused to come here for a label a user stop disabled (unless

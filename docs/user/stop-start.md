@@ -138,6 +138,10 @@ API server has not answered within the 150 seconds, and no failure has been reco
 restart. In the second case stderr carries a line that begins with the fixed token
 `k3sm: server is still starting`. Do not restart again. Check `k3sm status` and the server log.
 
+The line appears as soon as the 150 seconds are over, which can be before the command ends: it may
+still be [holding the Mac awake](#when-the-mac-sleeps). If the API server answers by the end of that,
+the restart has succeeded and exits 0. So read the line together with the exit code.
+
 ## Starting a Node an Older k3sm Does Not Know About
 
 Releases before `k3sm stop` do not read the stop record, and they have no `start` verb. If you

@@ -87,6 +87,7 @@ func runInstall(args []string) error {
 	ctx := context.Background()
 	sys := install.NewDarwinSystem()
 	cfg := opts.installConfig(self, volume, logger)
+	cfg.Verdict = func(err error) { reportStillCordoned(err, os.Stderr) }
 	if cfg.TLSSANs, err = opts.resolveTLSSANs(os.ReadFile, installedPlistPath(install.ServerLabel), dataroot.DefaultServerArgsRecordPath); err != nil {
 		return err
 	}

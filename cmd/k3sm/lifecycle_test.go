@@ -421,6 +421,13 @@ func TestStopThenStartCommandsStayAwake(t *testing.T) {
 	if cfg.APIServing == nil {
 		t.Error("the lifecycle verbs carry no APIServing: a restart would not check the API server")
 	}
+	cfg.Verdict(install.ErrServerStillStarting)
+	cfg.Verdict(install.ErrNodeStillCordoned)
+	for _, marker := range []string{install.StillStartingMarker, install.StillCordonedMarker} {
+		if !strings.Contains(stderr.String(), marker) {
+			t.Errorf("an early verdict does not print %q:\n%s", marker, stderr.String())
+		}
+	}
 	if (installFlags{}).installConfig("", nil, nil).StayAwake == nil {
 		t.Error("k3sm install carries no StayAwake: this Mac can sleep during an upgrade")
 	}
@@ -471,8 +478,8 @@ func TestAPIServing(t *testing.T) {
 		asRoot(t)
 		withClusterAnchor(t, absentFile)
 		err := apiServing(newLANFakeSys(), t.TempDir())(context.Background())
-		if !errors.Is(err, install.ErrNodeIdentity) || !strings.Contains(err.Error(), clusterAnchorRemedy) {
-			t.Errorf("err = %v, want ErrNodeIdentity with the remedy", err)
+		if !errors.Is(err, install.ErrNodeIdentity) || errors.Is(err, install.ErrForeignCA) || !strings.Contains(err.Error(), clusterAnchorRemedy) {
+			t.Errorf("err = %v, want ErrNodeIdentity alone, with the remedy", err)
 		}
 	})
 	otherCA := &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}
@@ -506,8 +513,8 @@ func TestAPIServing(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = askReadyz(context.Background(), cs)
-			if (err != nil) != tc.wantErr || errors.Is(err, install.ErrNodeIdentity) != tc.wantIdentity {
-				t.Errorf("err = %v; want an error %t, ErrNodeIdentity %t", err, tc.wantErr, tc.wantIdentity)
+			if (err != nil) != tc.wantErr || errors.Is(err, install.ErrNodeIdentity) != tc.wantIdentity || errors.Is(err, install.ErrForeignCA) != tc.wantIdentity {
+				t.Errorf("err = %v; want an error %t, ErrNodeIdentity and ErrForeignCA %t", err, tc.wantErr, tc.wantIdentity)
 			}
 			if tc.wantIdentity && !strings.Contains(err.Error(), clusterAnchorRemedy) {
 				t.Errorf("err names no remedy: %v", err)

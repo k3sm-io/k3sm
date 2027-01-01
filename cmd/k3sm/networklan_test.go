@@ -570,6 +570,7 @@ func TestNetworkLanToggle(t *testing.T) {
 		}{
 			{"API server slow, change applied", unverified, true, true},
 			{"API server slow, no report", unverified, false, false},
+			{"the server parked during the wait", fmt.Errorf("restart: %w", install.ErrServerParked), true, false},
 			{"the daemons did not restart", errors.New("restart: bootstrap refused"), false, false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

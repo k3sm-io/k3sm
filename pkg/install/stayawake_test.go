@@ -17,9 +17,11 @@ limitations under the License.
 package install
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -147,6 +149,7 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 	old := executor.CrashRecord{Crashes: []executor.Crash{{At: pinned.Add(-time.Hour), Origin: executor.CrashOriginBringUp, Component: "kine"}}}
 	// Every API check of a wait that runs out, and the one before the stop.
 	allAsks := 1 + int(APIServingBound/apiServingPoll) + 1
+	foreign := fmt.Errorf("%w: %w", ErrNodeIdentity, ErrForeignCA)
 	for _, tc := range []struct {
 		name string
 		// api answers the ask-th API check, counted from 1; the first is before
@@ -155,13 +158,20 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 		daemonAfter int
 		before      *executor.CrashRecord // the crash record there before the restart
 		during      *executor.CrashRecord // the one that appears at the third API check
+		handingOver *executor.CrashRecord // the one that appears once the hand-over waits
 		stopErr     error
-		wantErr     []error
-		notErr      []error
-		wantInErr   []string
-		wantLog     string
-		wantAsks    int
-		want        handOver
+		// stopUnloads makes the failed stop unload the server all the same, so the
+		// recovery loads it again; stuck makes it stay loaded after its bootout.
+		stopUnloads, stuck bool
+		wantErr            []error
+		notErr             []error
+		wantInErr          []string
+		wantFailure        bool  // an error with no sentinel of its own
+		wantVerdict        error // what Config.Verdict gets before the wait; nil means it is not called
+		wantLog            string
+		notLog             string
+		wantAsks           int
+		want               handOver
 	}{
 		{
 			name: "success", daemonAfter: 2, wantAsks: 4, want: handOver{no: 2, yes: 1},
@@ -177,17 +187,37 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 			wantLog: "has not taken its own stay-awake hold yet", want: timedOut(handOverAfterAPIBound),
 		},
 		{
-			name: "the API server is still starting", daemonAfter: 3, before: &old,
-			api:       func(int) error { return errDown },
-			wantErr:   []error{ErrServerStillStarting, ErrRestartUnverified},
-			notErr:    []error{ErrAPINotServing},
-			wantInErr: []string{"no failure has been recorded", "do not restart it again", "k3sm status", errDown.Error(), APIServingBound.String(), ServerLogPath()},
-			wantAsks:  allAsks, want: handOver{no: 3, yes: 1},
+			name: "the API server comes up during the hand-over", daemonAfter: 3, before: &old,
+			api: func(ask int) error {
+				if ask <= allAsks {
+					return errDown
+				}
+				return nil
+			},
+			wantLog: "came up late", wantVerdict: ErrServerStillStarting,
+			wantAsks: allAsks + 1, want: handOver{no: 3, yes: 1},
+		},
+		{
+			name: "still not ready after the hand-over", daemonAfter: 3, before: &old,
+			api:         func(int) error { return errDown },
+			wantVerdict: ErrServerStillStarting,
+			wantErr:     []error{ErrServerStillStarting, ErrRestartUnverified},
+			notErr:      []error{ErrAPINotServing},
+			wantInErr:   []string{"no failure has been recorded", "do not restart it again", "k3sm status", errDown.Error(), APIServingBound.String(), ServerLogPath()},
+			wantAsks:    allAsks + 1, want: handOver{no: 3, yes: 1},
 		},
 		{
 			name: "still starting, and the daemon never takes its own hold", daemonAfter: -1,
 			api:     func(int) error { return errDown },
-			wantErr: []error{ErrServerStillStarting}, wantAsks: allAsks, want: timedOut(handOverBound),
+			wantErr: []error{ErrServerStillStarting}, wantVerdict: ErrServerStillStarting,
+			wantAsks: allAsks, want: timedOut(handOverBound),
+		},
+		{
+			name: "the server parks during the hand-over", daemonAfter: -1, handingOver: &parked,
+			api:         func(int) error { return errDown },
+			wantVerdict: ErrServerStillStarting,
+			wantErr:     []error{ErrServerParked}, notErr: []error{ErrServerStillStarting, ErrRestartUnverified},
+			wantAsks: allAsks, want: handOver{no: 1},
 		},
 		{
 			name: "a bring-up failure is recorded during the wait", during: &failing,
@@ -208,7 +238,7 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 		{
 			name: "the server parks during the wait", during: &parked,
 			api:     func(int) error { return errDown },
-			wantErr: []error{ErrServerParked, ErrRestartUnverified}, notErr: []error{ErrServerStillStarting},
+			wantErr: []error{ErrServerParked}, notErr: []error{ErrServerStillStarting, ErrRestartUnverified},
 			wantInErr: []string{"Clear it and restart again"}, wantAsks: 3,
 		},
 		{
@@ -217,14 +247,22 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 			wantLog: "checks only the daemons", want: handOver{yes: 1},
 		},
 		{
-			name: "the API server cannot be asked, known at its first answer",
+			name: "another CA's certificate, before and after the stop",
+			api:  func(int) error { return foreign }, wantAsks: 2,
+			wantLog: "checks only the daemons", want: handOver{yes: 1},
+		},
+		{
+			name: "another CA's certificate from the old process only",
 			api: func(ask int) error {
-				if ask == 1 {
+				switch ask {
+				case 1:
+					return foreign
+				case 2:
 					return errDown
 				}
-				return ErrNodeIdentity
+				return nil
 			},
-			wantAsks: 2, wantLog: "checks only the daemons", want: handOver{yes: 1},
+			wantAsks: 3, wantLog: "the API server answers", notLog: "checks only the daemons", want: handOver{yes: 1},
 		},
 		{
 			name: "the server is parked", before: &parked, wantAsks: 1,
@@ -232,9 +270,19 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 			wantInErr: []string{"Clear it and restart again"},
 		},
 		{
-			name: "the stop fails", stopErr: errDown, wantAsks: 1,
+			name: "the stop fails and the old daemon runs on", stopErr: errDown, wantAsks: 1,
 			wantErr: []error{errDown}, notErr: []error{ErrRestartUnverified},
-			wantInErr: []string{"bootout", ServerLabel},
+			wantInErr: []string{"bootout", ServerLabel}, want: handOver{yes: 1},
+		},
+		{
+			name: "the stop fails and the recovery loads the daemon again", stopErr: errDown, stopUnloads: true,
+			daemonAfter: 2, wantAsks: 1,
+			wantErr: []error{errDown}, notErr: []error{ErrRestartUnverified}, wantVerdict: errDown,
+			wantInErr: []string{"re-bootstrapped after the failure: " + ServerLabel}, want: handOver{no: 2, yes: 1},
+		},
+		{
+			name: "the old daemon never unloads", stuck: true, wantAsks: 1, wantFailure: true,
+			notErr: []error{ErrRestartUnverified}, wantInErr: []string{"was still loaded"}, want: handOver{yes: 1},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,6 +295,21 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 			}
 			if tc.stopErr != nil {
 				f.purge.bootoutErrs = map[string]error{ServerLabel: tc.stopErr}
+				f.purge.unloadDespiteErr = map[string]bool{ServerLabel: tc.stopUnloads}
+			}
+			if tc.stuck {
+				f.purge.stuck = map[string]bool{ServerLabel: true}
+			}
+			var verdicts []error
+			cfg.Verdict = func(err error) {
+				awake.mustBeHeld("giving the verdict")
+				verdicts = append(verdicts, err)
+				if polls := countCalls(f, "DaemonHolds:false"); polls != 1 {
+					t.Errorf("the verdict came after %d polls of the hand-over, want it at the first", polls)
+				}
+				if tc.handingOver != nil {
+					seedCrashRecord(t, f, cfg.withDefaults(), *tc.handingOver)
+				}
 			}
 			asks := 0
 			cfg.APIServing = func(context.Context) error {
@@ -266,8 +329,14 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 			logs.Reset()
 
 			err := Restart(context.Background(), f, cfg, ActorUser, "test")
-			if len(tc.wantErr) == 0 && err != nil {
-				t.Fatalf("Restart = %v, want success", err)
+			if wantErr := len(tc.wantErr) > 0 || tc.wantFailure; (err != nil) != wantErr {
+				t.Fatalf("Restart = %v, want an error %t", err, wantErr)
+			}
+			switch {
+			case tc.wantVerdict == nil && len(verdicts) != 0:
+				t.Errorf("verdicts %v, want none", verdicts)
+			case tc.wantVerdict != nil && (len(verdicts) != 1 || !errors.Is(verdicts[0], tc.wantVerdict)):
+				t.Errorf("verdicts %v, want one that wraps %q", verdicts, tc.wantVerdict)
 			}
 			for _, want := range tc.wantErr {
 				if !errors.Is(err, want) {
@@ -287,6 +356,9 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 			if !strings.Contains(logs.String(), tc.wantLog) {
 				t.Errorf("the log lacks %q:\n%s", tc.wantLog, logs)
 			}
+			if tc.notLog != "" && strings.Contains(logs.String(), tc.notLog) {
+				t.Errorf("the log has %q:\n%s", tc.notLog, logs)
+			}
 			if asks != tc.wantAsks {
 				t.Errorf("asked the API server %d times, want %d", asks, tc.wantAsks)
 			}
@@ -297,7 +369,7 @@ func TestRestartHoldsTheMacAwakeAcrossTheGap(t *testing.T) {
 				t.Errorf("the hold was not taken before the first stop: %q", f.calls)
 			}
 			last := "Bootstrap:" + ServerLabel
-			if tc.stopErr != nil {
+			if tc.stuck || (tc.stopErr != nil && !tc.stopUnloads) {
 				last = "Bootout:" + ServerLabel
 			}
 			if at := lastCall(f, last); at < 0 || at > idx(f.calls, "Release") {
@@ -318,6 +390,56 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// flakyPIDs is a fakeSystem whose launchd reads fail as scripted: fail[i] is the
+// i-th read, and every read past the end succeeds.
+type flakyPIDs struct {
+	*fakeSystem
+	fail []bool
+}
+
+func (s *flakyPIDs) LaunchctlServicePID(label string) (int, error) {
+	if len(s.fail) > 0 {
+		failed := s.fail[0]
+		s.fail = s.fail[1:]
+		if failed {
+			return 0, errors.New("launchctl print: signal: killed")
+		}
+	}
+	return s.fakeSystem.LaunchctlServicePID(label)
+}
+
+// TestHandOverToleratesAShortReadFailure pins that only three failed launchd
+// reads in a row end the hand-over early, and that the log then says why.
+func TestHandOverToleratesAShortReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		fail        []bool
+		daemonAfter int
+		handedOver  bool
+		want        handOver
+	}{
+		{"two failures", []bool{true, true}, 0, true, handOver{yes: 1}},
+		{"two, an answer, then two more", []bool{true, true, false, true, true}, 1, true, handOver{no: 1, yes: 1}},
+		{"three failures", []bool{true, true, true}, 0, false, handOver{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := reinstallFake(t)
+			var logs bytes.Buffer
+			awake := &fakeStayAwake{t: t, f: f, daemonAfter: tc.daemonAfter}
+			cfg := Config{StayAwake: awake, clock: pollClock(), Logger: slog.New(slog.NewTextHandler(&logs, nil))}.withDefaults()
+			hold := holdAwake(cfg)
+			if got := hold.handOver(context.Background(), &flakyPIDs{fakeSystem: f, fail: tc.fail}, ServerLabel, handOverBound, nil); got != tc.handedOver {
+				t.Errorf("handOver = %t, want %t", got, tc.handedOver)
+			}
+			hold.release()
+			awake.check(tc.want)
+			if got := strings.Contains(logs.String(), "launchd does not report it as loaded"); got == tc.handedOver {
+				t.Errorf("the log gives the reason for stopping early: %t, want %t:\n%s", got, !tc.handedOver, logs.String())
+			}
+		})
+	}
 }
 
 // TestRestartWarnsOnBattery pins that a restart never claims a protection macOS
@@ -418,8 +540,13 @@ func TestStartHoldsTheMacAwake(t *testing.T) {
 			if tc.bootErr != nil {
 				f.putBootstrapAlways(label, tc.bootErr)
 			}
+			var verdicts []error
+			cfg.Verdict = func(err error) { verdicts = append(verdicts, err) }
 			if err := Start(context.Background(), f, cfg, ActorUser, "test"); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("Start = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr == nil && len(verdicts) != 0 || tc.wantErr != nil && (len(verdicts) != 1 || !errors.Is(verdicts[0], tc.wantErr)) {
+				t.Errorf("verdicts before the wait = %v, want %v", verdicts, tc.wantErr)
 			}
 			awake.check(tc.want)
 			before(t, f.calls, "Hold", "Bootstrap:"+label, "Release")
@@ -485,7 +612,12 @@ func TestInstallHoldsTheMacAwakeOverARunningNode(t *testing.T) {
 		awake := &fakeStayAwake{t: t, f: f, daemonAfter: 2}
 		cfg.StayAwake = awake
 		cfg.clock = pollClock()
+		var verdicts []error
+		cfg.Verdict = func(err error) { verdicts = append(verdicts, err) }
 		err := Install(context.Background(), f, cfg)
+		if len(verdicts) != 1 || !errors.Is(verdicts[0], errRefused) {
+			t.Errorf("verdicts before the wait = %v, want the refusal", verdicts)
+		}
 		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "restarted the daemons on it") {
 			t.Fatalf("Install = %v, want the refusal and a completed rollback", err)
 		}

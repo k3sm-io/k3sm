@@ -122,9 +122,7 @@ func Start(ctx context.Context, sys System, cfg Config, actor, reason string) (e
 	// that fails with the daemon up (a node still cordoned) waits for it too.
 	hold := holdAwake(cfg)
 	defer func() {
-		if !isStopFailure(err) {
-			hold.handOver(ctx, sys, daemonLabel(d.role), handOverBound)
-		}
+		hold.handOver(ctx, sys, daemonLabel(d.role), handOverBound, err)
 		hold.release()
 	}()
 	lifecycleLog(ctx, sys, cfg, slog.LevelInfo, "k3sm start: starting", "actor", actor, "reason", reason)
@@ -155,7 +153,7 @@ func Start(ctx context.Context, sys System, cfg Config, actor, reason string) (e
 	if d.role == RoleServer && cfg.MarkNode != nil {
 		bound = handOverAfterAPIBound // the uncordon reached this Mac's API server
 	}
-	hold.handOver(ctx, sys, daemonLabel(d.role), bound)
+	hold.handOver(ctx, sys, daemonLabel(d.role), bound, nil)
 	hold.release()
 	lifecycleLog(ctx, sys, cfg, slog.LevelInfo, "k3sm start: started", "actor", actor, "reason", reason, "result", "started")
 	launchApp(ctx, cfg, "start")
@@ -227,9 +225,9 @@ func uncordonInstalledNode(ctx context.Context, sys System, cfg Config) error {
 // It succeeds only once the daemons are verified the way an install verifies
 // them and, on a server, the API server answers (awaitAPIServing). On a worker
 // that is the daemons and netd's socket: whether the node joins is not checked.
-// A failure of the API server wait alone wraps ErrRestartUnverified. An API
-// server that cannot be asked because of a local file (ErrNodeIdentity) is
-// looked for before the stop, and is a warning.
+// A failure of the API server wait alone wraps ErrRestartUnverified, unless the
+// server parked. An API server that cannot be asked because of a local file
+// (ErrNodeIdentity) is looked for before the stop, and is a warning.
 //
 // From before the first stop until the new node daemon holds this Mac awake
 // itself, Restart holds it awake (cfg.StayAwake, stayawake.go).
@@ -262,30 +260,32 @@ func Restart(ctx context.Context, sys System, cfg Config, actor, reason string) 
 	label, bound := daemonLabel(d.role), handOverBound
 	askAPI := cfg.APIServing != nil && slices.Contains(d.node, ServerLabel)
 	if askAPI {
-		// Asked once before the stop, only to learn whether it can be asked at
-		// all. Any other failure is no news: a server being repaired is down.
-		if err := cfg.APIServing(ctx); errors.Is(err, ErrNodeIdentity) {
+		// Asked once before the stop, only to learn whether this Mac holds what it
+		// takes to ask at all. Any other failure is no news: a server being
+		// repaired is down, or serves a certificate the restart replaces.
+		if err := cfg.APIServing(ctx); errors.Is(err, ErrNodeIdentity) && !errors.Is(err, ErrForeignCA) {
 			warnAPINotAsked(cfg, err)
 			askAPI = false
 		}
 	}
 	if window.fences, err = restartDaemons(ctx, sys, cfg, m); err != nil {
-		if !isStopFailure(err) {
-			hold.handOver(ctx, sys, label, bound)
-		}
-		return fmt.Errorf("restart: %w", err)
+		// Also after a failed stop: the recovery may have loaded the daemon
+		// again, and an old one still running answers at the first poll.
+		err = fmt.Errorf("restart: %w", err)
+		hold.handOver(ctx, sys, label, bound, err)
+		return err
 	}
 	err = verifyDaemons(ctx, sys, cfg, m, window)
 	if err == nil && askAPI {
 		var answered bool
-		if answered, err = awaitAPIServing(ctx, sys, cfg, m, window.since(ServerLabel)); err != nil {
-			err = fmt.Errorf("%w: %w", ErrRestartUnverified, err)
-		}
-		if answered {
+		if answered, err = awaitAPIServing(ctx, sys, cfg, m, window.since(ServerLabel)); answered {
 			bound = handOverAfterAPIBound
 		}
 	}
-	hold.handOver(ctx, sys, label, bound)
+	handedOver := hold.handOver(ctx, sys, label, bound, err)
+	if errors.Is(err, ErrServerStillStarting) {
+		err = settleStillStarting(ctx, sys, cfg, m, window.since(ServerLabel), handedOver, err)
+	}
 	hold.release()
 	if err != nil {
 		return fmt.Errorf("restart: %w", err)
@@ -343,7 +343,9 @@ func UncordonBound() time.Duration { return uncordonBudget.running }
 // interrupted stop left loaded, that stop's workload teardown, then the
 // restart sequence for netd (await unloaded, retrying bootstrap, await
 // running, then answering) and for the node daemon, and the uncordon's whole
-// retry window (uncordonBudget, which bounds every attempt inside it).
+// retry window (uncordonBudget, which bounds every attempt inside it). The wait
+// for the new daemon's own stay-awake hold (awakeHold.handOver) is not counted:
+// StartCutoff cuts it short with a warning, and the start's result stands.
 func StartTimeBound() time.Duration {
 	precondition := serverRestartBudget.unload + netdRestartBudget.unload + podGroupStopGrace + vmHelperStopBound + vmHostKillWait
 	netd := 2*netdRestartBudget.unload + 2*netdRestartBudget.running

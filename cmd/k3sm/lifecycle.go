@@ -211,6 +211,11 @@ func lifecycleConfig(sys install.System, stdout, stderr io.Writer) install.Confi
 		JoinedWorkers: joinedWorkers(sys, install.DefaultDataRoot),
 		StayAwake:     provider.SleepBlocker{},
 		APIServing:    apiServing(sys, install.DefaultDataRoot),
+		// The marker lines at once; lifecycleExit prints them again at the end.
+		Verdict: func(err error) {
+			reportStillCordoned(err, stderr)
+			reportStillStarting(err, stderr)
+		},
 	}
 }
 
@@ -235,8 +240,9 @@ func apiServing(sys install.System, dataRoot string) func(ctx context.Context) e
 }
 
 // askReadyz makes one bounded readyz request through cs. A server certificate
-// that another CA issued is install.ErrNodeIdentity, like a missing CA copy:
-// what is wrong is this Mac's copy, and asking again cannot fix it. Every other
+// that another CA issued is install.ErrNodeIdentity, like a missing CA copy, and
+// install.ErrForeignCA: once the server has restarted, what is wrong is this
+// Mac's copy, and asking again cannot fix it. Every other
 // certificate failure (an expired leaf, say, which a restart replaces) is an
 // ordinary one.
 func askReadyz(ctx context.Context, cs kubernetes.Interface) error {
@@ -248,7 +254,7 @@ func askReadyz(ctx context.Context, cs kubernetes.Interface) error {
 	case err == nil:
 		return nil
 	case errors.As(err, &otherCA):
-		return fmt.Errorf("%w: the API server's certificate does not chain to this node's root-only cluster CA copy %s: %w; %s", install.ErrNodeIdentity, install.AgentClusterCAPath, err, clusterAnchorRemedy)
+		return fmt.Errorf("%w: %w (%s): %w; %s", install.ErrNodeIdentity, install.ErrForeignCA, install.AgentClusterCAPath, err, clusterAnchorRemedy)
 	}
 	return fmt.Errorf("readyz: %w", err)
 }

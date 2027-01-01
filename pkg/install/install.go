@@ -1505,9 +1505,14 @@ type Config struct {
 	// whether it is ready. Restart on a server makes one before the stop and
 	// then retries it until it succeeds or APIServingBound runs out. An error
 	// wrapping ErrNodeIdentity means this Mac holds nothing it can check the API
-	// server with; Restart then warns and checks only the daemons. Nil skips the
-	// check.
+	// server with; Restart then warns and checks only the daemons. One that also
+	// wraps ErrForeignCA counts only after the restart. Nil skips the check.
 	APIServing func(ctx context.Context) error
+	// Verdict is given the error a command is about to return, when it first waits
+	// for the new daemon's own stay-awake hold, so its caller can show it at once.
+	// The command may still succeed (a server that came up late). Nil shows
+	// nothing beyond the log.
+	Verdict func(err error)
 	// AppLauncher opens the menu bar app, with its window hidden, for the user
 	// at the screen once Install, Start or Restart with Start has brought the
 	// node up (see launchApp). Best effort: an error is logged and never fails
@@ -2036,7 +2041,7 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	hold := holdAwakeOverRunning(sys, cfg, longRunningDaemonLabels(m))
 	defer func() {
 		if restartOwned && !cfg.stayStopped {
-			hold.handOver(ctx, sys, daemonLabel(cfg.Role), handOverBound)
+			hold.handOver(ctx, sys, daemonLabel(cfg.Role), handOverBound, err)
 		}
 		hold.release()
 	}()
@@ -2569,7 +2574,7 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 		return errors.Join(kubeconfigErr, cordonErr, dropErr)
 	}
 	if !cfg.stayStopped {
-		hold.handOver(ctx, sys, daemonLabel(cfg.Role), handOverBound)
+		hold.handOver(ctx, sys, daemonLabel(cfg.Role), handOverBound, nil)
 	}
 	hold.release()
 	cfg.Logger.Info("k3sm installed", "install-dir", cfg.InstallDir, "link", cfg.installedLink(), "kubeconfig-owner", cfg.TargetUser)
