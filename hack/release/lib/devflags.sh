@@ -78,6 +78,8 @@ release_caller_problems() {
 # the caller's GOPATH/bin is appended last, where govulncheck may be installed.
 # K3SM_RELEASE_ENV_ROOT names <work>, so release_env_problems can check the four
 # directories against it.
+# The second env is there because a node may put DIRHELPER_USER_DIR_SUFFIX back into a
+# cleared environment, and release_env_problems refuses it.
 release_scrubbed() {
 	local work="$1" path="$PATH" gopath
 	shift
@@ -94,7 +96,7 @@ release_scrubbed() {
 		"K3SM_RELEASE_ENV_ROOT=$work" \
 		GOENV=off \
 		GOTOOLCHAIN=local \
-		"$@"
+		/usr/bin/env -u DIRHELPER_USER_DIR_SUFFIX -- "$@"
 }
 
 # release_dirs_problems: non-zero, naming each problem, unless HOME, GOCACHE, GOPATH
