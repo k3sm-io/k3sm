@@ -173,7 +173,7 @@ func restartDaemons(ctx context.Context, sys System, cfg Config, m []artifact) (
 		// does, so a failure anywhere in the sequence — including in the bootout
 		// itself — can have left this label down.
 		touched = append(touched, a.label)
-		fence, err := restartDaemon(ctx, sys, a.label, a.oneshot, logger)
+		fence, err := restartDaemon(ctx, sys, cfg, a.label, a.oneshot)
 		if err != nil {
 			return nil, stateHonestly(err)
 		}
@@ -286,7 +286,10 @@ func awaitNetdServing(ctx context.Context, sys System, socket, label string, b r
 // immediately before the first bootstrap attempt. The old process is gone by then
 // and the new one does not exist yet, so a crash-record entry dated before the
 // fence cannot be the new daemon's (bringUpWindow).
-func restartDaemon(ctx context.Context, sys System, label string, oneshot bool, logger *slog.Logger) (fence time.Time, err error) {
+//
+// cfg supplies the logger and the verb the log lines name (Config.verb).
+func restartDaemon(ctx context.Context, sys System, cfg Config, label string, oneshot bool) (fence time.Time, err error) {
+	logger := cfg.Logger
 	b := restartBudgetFor(label)
 	if err := sys.LaunchctlBootout(label); err != nil {
 		return time.Time{}, fmt.Errorf("bootout stale %s before (re)bootstrap: %w", label, err)
@@ -302,11 +305,15 @@ func restartDaemon(ctx context.Context, sys System, label string, oneshot bool, 
 	// would spend its whole budget on a refusal that never clears. Enabling first
 	// removes that case instead of reclassifying the errno. It is a no-op on an
 	// enabled label; on a disabled one it overrides an earlier operator disable,
-	// because running k3sm install is the newer statement of intent.
+	// because running this command is the newer statement of intent.
 	if err := sys.LaunchctlEnable(label); err != nil {
 		return time.Time{}, fmt.Errorf("enable %s in the system domain before bootstrapping it (to clear it by hand, run: sudo launchctl enable system/%s): %w", label, label, err)
 	}
-	logger.Info("ensured the label is enabled in the system domain before bootstrap (an earlier operator disable, if any, is overridden: k3sm install is the newer intent)", "label", label)
+	if cfg.verb != "" {
+		logger.Info("enabled the daemon in launchd before loading it again (this overrides an earlier launchctl disable, if any)", "label", label)
+	} else {
+		logger.Info("ensured the label is enabled in the system domain before bootstrap (an earlier operator disable, if any, is overridden: k3sm install is the newer intent)", "label", label)
+	}
 	fence = sys.Now()
 	if err := bootstrapWithRetry(ctx, sys, label, b); err != nil {
 		return time.Time{}, err
@@ -322,7 +329,11 @@ func restartDaemon(ctx context.Context, sys System, label string, oneshot bool, 
 	if err != nil {
 		return time.Time{}, err
 	}
-	logger.Info("daemon restarted on the freshly installed binary", "label", label, "pid", pid)
+	if cfg.verb != "" {
+		logger.Info("daemon "+cfg.verb+"ed", "label", label, "pid", pid)
+	} else {
+		logger.Info("daemon restarted on the freshly installed binary", "label", label, "pid", pid)
+	}
 	return fence, nil
 }
 
@@ -689,12 +700,24 @@ var ErrServerNotComingUp = errors.New("the k3sm server daemon did not bring the 
 // the record's place, and passing over it would hide a parked daemon. So does
 // a record that exists but cannot be read for any other reason; this is a
 // single read, so unlike the agent's polled one it is not retried.
+//
+// A restart asks the same question (Config.verb), and the errors then name the
+// restart instead of an install.
 func verifyServerNotParked(sys System, cfg Config, m []artifact, since time.Time) error {
 	if !slices.Contains(longRunningDaemonLabels(m), ServerLabel) {
 		return nil // an agent-only install runs no control plane of its own
 	}
 	path := executor.CrashLoopPath(cfg.serverWorkDir())
+	command, again := "install", "reinstall"
+	if cfg.verb != "" {
+		command, again = cfg.verb, cfg.verb+" again"
+	}
 	raw, ok, err := readCrashRecordFile(sys, "server", path)
+	var unread *crashRecordReadError
+	if cfg.verb != "" && errors.As(err, &unread) {
+		return fmt.Errorf("the server's crash-loop record %s could not be read, so this %s cannot tell whether the daemon is parked (%w); remove the record and %s: sudo rm -r -- %s",
+			path, command, errors.Unwrap(unread.err), again, shellQuote(path))
+	}
 	if err != nil || !ok {
 		return err
 	}
@@ -705,8 +728,8 @@ func verifyServerNotParked(sys System, cfg Config, m []artifact, since time.Time
 	}
 	if rec.Tripped() {
 		last, _ := rec.Last()
-		return fmt.Errorf("%w: %s, so it is resident and serving nothing (tripped at %s; %s: %s; record: %s). Clear it and reinstall: sudo k3sm server --clear-crashloop",
-			ErrServerParked, parkedSummary(last), rec.TrippedAt.Format(time.RFC3339), crashOrigin(last.Origin), termsafe.Component(last.Component), path)
+		return fmt.Errorf("%w: %s, so it is resident and serving nothing (tripped at %s; %s: %s; record: %s). Clear it and %s: sudo k3sm server --clear-crashloop",
+			ErrServerParked, parkedSummary(last), rec.TrippedAt.Format(time.RFC3339), crashOrigin(last.Origin), termsafe.Component(last.Component), path, again)
 	}
 	// The daemon and this process read the same machine's clock, so comparing
 	// the record's timestamps with the bootstrap fence compares a clock with
@@ -715,8 +738,8 @@ func verifyServerNotParked(sys System, cfg Config, m []artifact, since time.Time
 	if fresh == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: the control plane failed to come up %d times since this install began (last: %s at %s); launchd keeps respawning it into the same fault and the breaker parks the daemon after %d. The reason is the last lines of %s, with the redacted tails in %s; fix it and reinstall (clear a parked daemon first: sudo k3sm server --clear-crashloop)",
-		ErrServerNotComingUp, fresh, termsafe.Component(last.Component), last.At.Format(time.RFC3339), executor.CrashLoopThreshold, ServerLogPath(), path)
+	return fmt.Errorf("%w: the control plane failed to come up %d times since this %s began (last: %s at %s); launchd keeps respawning it into the same fault and the breaker parks the daemon after %d. The reason is the last lines of %s, with the redacted tails in %s; fix it and %s (clear a parked daemon first: sudo k3sm server --clear-crashloop)",
+		ErrServerNotComingUp, fresh, command, termsafe.Component(last.Component), last.At.Format(time.RFC3339), executor.CrashLoopThreshold, ServerLogPath(), path, again)
 }
 
 // freshBringUpFailures counts the bring-up failures dated at or after since, and

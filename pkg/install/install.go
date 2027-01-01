@@ -1498,6 +1498,14 @@ type Config struct {
 	// stopping the control plane cuts them off. Nil skips it; an error is a
 	// warning that the count is unknown.
 	JoinedWorkers func(ctx context.Context) (int, error)
+	// StayAwake holds this Mac awake while a command stops the node daemon and
+	// starts it again (stayawake.go). Nil holds nothing.
+	StayAwake StayAwake
+	// APIServing makes one bounded attempt to ask this server's own API server
+	// whether it is ready. Restart on a server retries it until it succeeds or
+	// apiServingBudget runs out. An error wrapping ErrNodeIdentity is not
+	// retried. Nil skips the check.
+	APIServing func(ctx context.Context) error
 	// AppLauncher opens the menu bar app, with its window hidden, for the user
 	// at the screen once Install, Start or Restart with Start has brought the
 	// node up (see launchApp). Best effort: an error is logged and never fails
@@ -1525,6 +1533,12 @@ type Config struct {
 	// could not and how to finish by hand. The CLI hands it stdout; Logger
 	// (stderr) carries the progress and diagnostics. Nil discards.
 	Out io.Writer
+	// clock is the time the waits in stayawake.go read and block on; a test
+	// steps its own. withDefaults fills in the wall clock.
+	clock agentJoinClock
+	// verb is the lifecycle verb that is bringing the daemons up ("start" or
+	// "restart"), so what it prints names it. Empty is an install.
+	verb string
 	// dataVolumeDeclared reports that this Mac has a data volume to manage --
 	// either a record already declares one, or --data-volume asked for one. It
 	// is what puts the io.k3sm.datavol daemon and the record into the artifact
@@ -1588,6 +1602,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Out == nil {
 		c.Out = io.Discard
+	}
+	if c.clock.now == nil {
+		c.clock = wallClock()
 	}
 	if c.DataRootFS == nil {
 		c.DataRootFS = dataroot.OSFS{}
@@ -2007,6 +2024,12 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	// AFTER the declaration above, because the datavol daemon and the record are
 	// in it only when there is a data volume to manage.
 	m := artifactManifest(cfg)
+
+	// Before the first thing that can stop a running daemon (the data-root
+	// migration here, or step 0c): an upgrade keeps this Mac awake until the new
+	// daemon does, or until the install gives up.
+	hold := holdAwakeOverRunning(sys, cfg, longRunningDaemonLabels(m))
+	defer hold.release()
 
 	if cfg.DataVolume != nil {
 		if err := ensureDataVolume(ctx, sys, cfg, m, st); err != nil {
@@ -2535,6 +2558,9 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	if kubeconfigErr != nil || cordonErr != nil {
 		// A marker removal or read that failed at 2f′ is reported beside them.
 		return errors.Join(kubeconfigErr, cordonErr, dropErr)
+	}
+	if !cfg.stayStopped {
+		hold.handOver(ctx, sys, daemonLabel(cfg.Role))
 	}
 	cfg.Logger.Info("k3sm installed", "install-dir", cfg.InstallDir, "link", cfg.installedLink(), "kubeconfig-owner", cfg.TargetUser)
 	// The marker removal that failed at 2f′, now that the install is done.

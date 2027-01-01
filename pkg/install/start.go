@@ -116,6 +116,11 @@ func Start(ctx context.Context, sys System, cfg Config, actor, reason string) er
 		launchApp(ctx, cfg, "start")
 		return nil
 	}
+	cfg.verb = "start"
+	// A start may first stop what an interrupted stop left running, and the
+	// daemon it brings up holds this Mac awake only once its node runs.
+	hold := holdAwake(cfg)
+	defer hold.release()
 	lifecycleLog(ctx, sys, cfg, slog.LevelInfo, "k3sm start: starting", "actor", actor, "reason", reason)
 	if present {
 		if merr != nil {
@@ -139,6 +144,9 @@ func Start(ctx context.Context, sys System, cfg Config, actor, reason string) er
 	}
 	if err := uncordonAfterStart(ctx, sys, cfg, actor, reason, true); err != nil {
 		return fmt.Errorf("start: %w", err)
+	}
+	if len(d.node) > 0 {
+		hold.handOver(ctx, sys, daemonLabel(d.role))
 	}
 	lifecycleLog(ctx, sys, cfg, slog.LevelInfo, "k3sm start: started", "actor", actor, "reason", reason, "result", "started")
 	launchApp(ctx, cfg, "start")
@@ -205,7 +213,14 @@ func uncordonInstalledNode(ctx context.Context, sys System, cfg Config) error {
 // Restart is `k3sm restart`: the daemons are restarted through the restart
 // sequence and pods keep running (a node daemon restart re-attaches to them).
 // On a node the user stopped it refuses with ErrUserStopped, unless cfg.Start,
-// in which case it is Start. With cfg.Start it also opens the app
+// in which case it is Start.
+//
+// It succeeds only once the daemons are verified the way an install verifies
+// them and, on a server, the API server answers (awaitAPIServing). From before
+// the first stop until then, and until the new node daemon holds this Mac awake
+// itself, it holds the Mac awake (cfg.StayAwake); a failure releases the hold.
+//
+// With cfg.Start it also opens the app
 // (Config.AppLauncher) once the daemons are back; a plain restart does not.
 func Restart(ctx context.Context, sys System, cfg Config, actor, reason string) error {
 	cfg = cfg.withDefaults()
@@ -225,8 +240,24 @@ func Restart(ctx context.Context, sys System, cfg Config, actor, reason string) 
 		return fmt.Errorf("restart: %w", err)
 	}
 	cfg.Role = d.role
-	if _, err := restartDaemons(ctx, sys, cfg, d.manifest(cfg)); err != nil {
+	cfg.verb = "restart"
+	m := d.manifest(cfg)
+	window := bringUpWindow{startedAt: sys.Now()}
+	hold := holdAwake(cfg)
+	defer hold.release()
+	if window.fences, err = restartDaemons(ctx, sys, cfg, m); err != nil {
 		return fmt.Errorf("restart: %w", err)
+	}
+	if err := verifyDaemons(ctx, sys, cfg, m, window); err != nil {
+		return fmt.Errorf("restart: %w", err)
+	}
+	if slices.Contains(d.node, ServerLabel) {
+		if err := awaitAPIServing(ctx, sys, cfg, m, window.since(ServerLabel)); err != nil {
+			return fmt.Errorf("restart: %w", err)
+		}
+	}
+	if len(d.node) > 0 {
+		hold.handOver(ctx, sys, daemonLabel(d.role))
 	}
 	// Only `restart --start` asks for the app: a plain restart is a repair,
 	// not a start, and opens nothing.

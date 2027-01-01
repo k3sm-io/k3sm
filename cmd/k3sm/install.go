@@ -38,6 +38,7 @@ import (
 	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/netdsvc"
+	"k3sm.io/k3sm/pkg/provider"
 	"k3sm.io/k3sm/pkg/update"
 	"k3sm.io/k3sm/pkg/version"
 )
@@ -239,6 +240,7 @@ func (o installFlags) installConfig(self string, volume *datavol.Options, logger
 		UpdateReleaseBase:    o.updateReleaseBase,
 		EtcdSnapshots:        o.etcdSnapshotFlags(),
 		Start:                o.start,
+		StayAwake:            provider.SleepBlocker{},
 		Logger:               logger,
 		DeveloperModeOptions: install.DeveloperModeOptions{DeveloperMode: o.developerMode},
 		StagingOptions: install.StagingOptions{

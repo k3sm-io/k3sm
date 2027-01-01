@@ -44,6 +44,7 @@ import (
 	"k3sm.io/k3sm/pkg/dataroot"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/kubeclient"
+	"k3sm.io/k3sm/pkg/provider"
 )
 
 // The lifecycle verbs: `k3sm stop`, `k3sm start`, `k3sm restart`. The
@@ -198,6 +199,33 @@ func lifecycleConfig(sys install.System, stdout, stderr io.Writer) install.Confi
 		MarkNode:      nodeMarker(sys, install.DefaultDataRoot),
 		RemoveMesh:    netdRemoveMesh(install.DefaultNetdSocket),
 		JoinedWorkers: joinedWorkers(sys, install.DefaultDataRoot),
+		StayAwake:     provider.SleepBlocker{},
+		APIServing:    apiServing(sys, install.DefaultDataRoot),
+	}
+}
+
+// apiServingTimeout bounds one readyz request of apiServing.
+const apiServingTimeout = 5 * time.Second
+
+// apiServing returns the Config.APIServing call a server restart makes: one
+// readyz request through the credential and trust a stop's cordon uses. Each
+// call reads the kubeconfig again, because the restarted server rewrites it.
+func apiServing(sys install.System, dataRoot string) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		kubeconfig, _, err := lifecycleNodeIdentity(sys, dataRoot)
+		if err != nil {
+			return fmt.Errorf("%w: %w", install.ErrNodeIdentity, err)
+		}
+		_, cs, err := lifecycleClient(dataRoot, kubeconfig)
+		if err != nil {
+			return fmt.Errorf("load kubeconfig %s: %w", kubeconfig, err)
+		}
+		ctx, cancel := context.WithTimeout(ctx, apiServingTimeout)
+		defer cancel()
+		if _, err := cs.Discovery().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx); err != nil {
+			return fmt.Errorf("readyz: %w", err)
+		}
+		return nil
 	}
 }
 
@@ -484,10 +512,12 @@ re-run 'sudo k3sm start' to uncordon it); 2 usage; 3 not run as root.
 // restartUsage is `k3sm restart --help`.
 const restartUsage = `Usage: sudo k3sm restart [--start] [--reason TEXT] [--actor user|auto]
 
-Restart the k3sm daemons; pods keep running. On a node stopped with 'k3sm stop'
-it refuses, unless --start is given, which starts the node instead.
+Restart the k3sm daemons and wait until they are healthy and, on a server, the
+API server answers; pods keep running. The Mac is kept awake meanwhile. On a
+node stopped with 'k3sm stop' it refuses, unless --start is given, which starts
+the node instead.
 
-Exit codes: 0 restarted; 1 failed or refused; 2 usage; 3 not run as root.
+Exit codes: 0 restarted; 1 failed, refused or not healthy in time; 2 usage; 3 not run as root.
 `
 
 // startTimeBoundSeconds is what `k3sm start --print-time-bound` prints:

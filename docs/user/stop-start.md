@@ -140,7 +140,8 @@ A running node holds a `PreventSystemSleep` power assertion, so a Mac on AC powe
 idle-sleep under its Pods, and releases it when the node leaves or stops. When the Mac sleeps
 anyway, on battery or by a forced sleep, the node publishes a `Sleeping` condition and a
 `SystemSleep` Event before it sleeps, and a `SystemWake` Event with the sleep length when it wakes,
-so a node that goes NotReady while asleep says why.
+so a node that goes NotReady while asleep says why. `sudo k3sm restart` holds the same assertion
+itself until the server is back, so a Mac on AC power stays awake across the restart.
 
 ## Next
 

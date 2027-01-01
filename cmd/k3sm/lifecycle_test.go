@@ -403,3 +403,20 @@ func TestLifecycleConfigCarriesStdout(t *testing.T) {
 		t.Errorf("a verb with no result lines got Out = %v, want nil (discarded)", got)
 	}
 }
+
+// TestStopThenStartCommandsStayAwake pins the wiring: every command that stops
+// the node daemon and starts it again hands the install package a stay-awake
+// seam, and the lifecycle verbs also hand it the API server check.
+func TestStopThenStartCommandsStayAwake(t *testing.T) {
+	var stderr bytes.Buffer
+	cfg := lifecycleConfig(install.NewDarwinSystem(), nil, &stderr)
+	if cfg.StayAwake == nil {
+		t.Error("the lifecycle verbs carry no StayAwake: this Mac can sleep while the daemon is down")
+	}
+	if cfg.APIServing == nil {
+		t.Error("the lifecycle verbs carry no APIServing: a restart would not check the API server")
+	}
+	if (installFlags{}).installConfig("", nil, nil).StayAwake == nil {
+		t.Error("k3sm install carries no StayAwake: this Mac can sleep during an upgrade")
+	}
+}

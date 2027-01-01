@@ -37,6 +37,9 @@ func (unsupportedPowerHost) PreventSleep(string) (func() error, error) {
 	return nil, errPowerUnsupported
 }
 
+// processHoldsPreventSleep always fails.
+func processHoldsPreventSleep(int) (bool, error) { return false, errPowerUnsupported }
+
 // PowerSource implements PowerHost; the source is unknown.
 func (unsupportedPowerHost) PowerSource() PowerSource { return PowerSourceUnknown }
 
