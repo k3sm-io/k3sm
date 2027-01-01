@@ -51,6 +51,10 @@ const rowBoundsPolicies = "namespace bounds policies"
 // because only the names are compared.
 const statePresent RowState = "present"
 
+// boundsMissingHint ends the line's detail when an object is missing: where to look, and
+// when the server provisions it again.
+const boundsMissingHint = "check the server log; the server retries a failed step about once a minute, and provisions a deleted object again at its next start"
+
 func init() { extraCollectors = append(extraCollectors, collectBounds) }
 
 // ObjectPresence says whether the API has an object.
@@ -156,6 +160,7 @@ func (b boundsBlock) row() (Row, bool) {
 		if unknown > 0 {
 			row.Detail += " · " + unread
 		}
+		row.Detail += " · " + boundsMissingHint
 	case unknown > 0:
 		row.State, row.Severity, row.Detail = StateUnknown, SeverityUnknown, unread
 	default:

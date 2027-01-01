@@ -158,6 +158,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 	t.Parallel()
 	total := len(policy.NamespaceBoundsPolicies())
 	refused := forbiddenRead("denied")
+	const hint = " · check the server log; the server retries a failed step about once a minute, and provisions a deleted object again at its next start"
 	allUnknown := func(policy.BoundsPolicy) (ObjectPresence, ObjectPresence) { return ObjectUnknown, ObjectUnknown }
 
 	for _, tc := range []struct {
@@ -183,7 +184,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 		{
 			name:  "one policy missing",
 			edit:  func(t *testing.T, k boundsKube) { dropPolicy(t, k, "pod rules") },
-			state: "missing: 1", severity: SeverityWarn, detail: "pod rules (policy)",
+			state: "missing: 1", severity: SeverityWarn, detail: "pod rules (policy)" + hint,
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				if p.Label == "pod rules" {
 					return ObjectMissing, ObjectPresent
@@ -194,7 +195,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 		{
 			name:  "the binding of a mutating policy missing",
 			edit:  func(t *testing.T, k boundsKube) { dropBinding(t, k, "bounds stamp") },
-			state: "missing: 1", severity: SeverityWarn, detail: "bounds stamp (binding)",
+			state: "missing: 1", severity: SeverityWarn, detail: "bounds stamp (binding)" + hint,
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				if p.Label == "bounds stamp" {
 					return ObjectPresent, ObjectMissing
@@ -209,7 +210,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				dropBinding(t, k, "Service port rules")
 				dropBinding(t, k, "pod rules")
 			},
-			state: "missing: 2", severity: SeverityWarn, detail: "pod rules (binding), Service port rules",
+			state: "missing: 2", severity: SeverityWarn, detail: "pod rules (binding), Service port rules" + hint,
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				switch p.Label {
 				case "Service port rules":
@@ -252,7 +253,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				k.fail[mutatingPoliciesPath] = refused
 			},
 			state: "missing: 1", severity: SeverityWarn,
-			detail: fmt.Sprintf("pod rules (policy) · 2 of %d could not be read (forbidden)", total),
+			detail: fmt.Sprintf("pod rules (policy) · 2 of %d could not be read (forbidden)", total) + hint,
 			reason: "forbidden",
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				switch {
@@ -272,7 +273,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				k.fail[mutatingPolicyBindingsPath] = refused
 			},
 			state: "missing: 2", severity: SeverityWarn,
-			detail: fmt.Sprintf("signature stamp (policy), bounds stamp (policy) · 2 of %d could not be read (forbidden)", total),
+			detail: fmt.Sprintf("signature stamp (policy), bounds stamp (policy) · 2 of %d could not be read (forbidden)", total) + hint,
 			reason: "forbidden",
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				if p.Mutating {
