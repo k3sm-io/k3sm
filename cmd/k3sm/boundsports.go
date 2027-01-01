@@ -21,6 +21,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 
@@ -83,16 +84,18 @@ func boundedServicePorts(opts serverOptions) []int {
 }
 
 // provisionServicePortPolicy provisions the admission policy that keeps the Services of
-// a bounded namespace off boundedServicePorts. The node's own deny does not reach them,
-// because the Service proxy dials from outside the pod's sandbox. It makes a bounded
-// number of attempts, then logs the failure and returns, as provisionClusterPolicies does
-// for its own steps. It is not an entry of extraClusterPolicies, which are handed no
-// server options.
-func provisionServicePortPolicy(ctx context.Context, cs kubernetes.Interface, opts serverOptions, logger *slog.Logger) {
+// a bounded namespace off boundedServicePorts, and returns it if that failed. The node's
+// own deny does not reach them, because the Service proxy dials from outside the pod's
+// sandbox. It is not an entry of extraClusterPolicies, which are handed no server options.
+func provisionServicePortPolicy(ctx context.Context, cs kubernetes.Interface, opts serverOptions, logger *slog.Logger) (failed []clusterPolicy) {
 	bounded := boundedServicePorts(opts)
-	if err := provisionWithRetry(ctx, cs, func(ctx context.Context, cs kubernetes.Interface) error {
-		return policy.ProvisionNamespaceServicePorts(ctx, cs, bounded)
-	}); err != nil {
-		logger.Error("provision the Service port policy: a Service of a namespace with pod bounds may now lead to a control-plane port", "err", err)
-	}
+	return provisionPolicies(ctx, cs, []clusterPolicy{{
+		control: "the namespace bounds control (the ports a Service may lead to)",
+		provision: func(ctx context.Context, cs kubernetes.Interface) error {
+			if err := policy.ProvisionNamespaceServicePorts(ctx, cs, bounded); err != nil {
+				return fmt.Errorf("a Service of a namespace with pod bounds may lead to a control-plane port: %w", err)
+			}
+			return nil
+		},
+	}}, logger)
 }

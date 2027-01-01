@@ -64,6 +64,7 @@ var expectedServerTeardown = []expectedTeardownStep{
 	{"manifest directory stop (context drain)", 0, expectNodeLane},
 	{"helm controller stop (context drain)", 0, expectNodeLane},
 	{"add-on regate stop (context drain)", 0, expectNodeLane},
+	{"policy retry stop (context drain)", 0, expectNodeLane},
 
 	{"node drain (nodeDrainGrace)", 5, expectControlPlaneLane},
 	{"ingest registry advertisement retract (registryRetractGrace)", 5, expectControlPlaneLane},

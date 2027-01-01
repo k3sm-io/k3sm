@@ -38,9 +38,10 @@ import (
 //
 // No limiter is safe here because the request count is bounded by the set this
 // package provisions (a handful of objects, each a create-or-update with a
-// bounded conflict retry), it runs once at server start, and the apiserver's own
-// priority-and-fairness still governs the requests. A QPS of -1 is client-go's
-// spelling of "no limiter"; a zero QPS would bring the default back.
+// bounded conflict retry), it is sent at server start and afterwards only for what
+// failed then, at a bounded pace, and the apiserver's own priority-and-fairness still
+// governs the requests. A QPS of -1 is client-go's spelling of "no limiter"; a zero QPS
+// would bring the default back.
 //
 // cfg is copied, never modified: the caller's other clients keep their budget.
 func NewClient(cfg *rest.Config) (*kubernetes.Clientset, error) {

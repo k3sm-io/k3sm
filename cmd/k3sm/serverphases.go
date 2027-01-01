@@ -71,21 +71,26 @@ func noStop() {}
 // The admission policies go through policy.NewClient, built from restCfg: cs keeps
 // client-go's default 5 QPS limiter, which paced the policy reconcile at about a
 // second per drifted object.
-func provisionServerCluster(ctx context.Context, plan serverPlan, restCfg *rest.Config, cs kubernetes.Interface, logger *slog.Logger) error {
+//
+// A policy that only a build with a development flag has, and that failed here, is tried
+// again in the background (startPolicyRetry): a passing API error must not keep a server
+// down, nor leave such a control off until the next start. The returned stop ends that
+// and waits for it. It is never nil, and there is nothing to stop after an error.
+func provisionServerCluster(ctx context.Context, plan serverPlan, restCfg *rest.Config, cs kubernetes.Interface, logger *slog.Logger) (stop func(), err error) {
 	opts := plan.opts
 	pcs, err := policy.NewClient(restCfg)
 	if err != nil {
-		return err
+		return noStop, err
 	}
 	// 3. Provision the cluster-scoped admission policies + the vm RuntimeClass.
 	// Extracted so the SET is testable against a fake clientset: what this
 	// binary provisions is a posture-INDEPENDENT product decision, and a silently
 	// absent policy is otherwise invisible until a real cluster admits something it
 	// should have rejected.
-	provisionClusterPolicies(ctx, pcs, plan.mode, os.Geteuid(), opts.deniedLocalPorts(), logger)
+	failed := provisionClusterPolicies(ctx, pcs, plan.mode, os.Geteuid(), opts.deniedLocalPorts(), logger)
 	// The one policy that is built from more of the server's options. A build without
 	// namespace bounds provisions nothing here.
-	provisionBoundedServicePorts(ctx, pcs, opts, logger)
+	failed = append(failed, provisionBoundedServicePorts(ctx, pcs, opts, logger)...)
 
 	// 3b. Provision the RBAC graph BEFORE the VK node (step 5) and the
 	// worker-join supervisor (step 4d) start, so a joining worker's system:node
@@ -97,10 +102,10 @@ func provisionServerCluster(ctx context.Context, plan serverPlan, restCfg *rest.
 	// retained system:masters admin client (RBAC-exempt) with a bounded retry, so it
 	// succeeds even though the authorizer is already on (no two-phase restart).
 	if err := rbac.Provision(ctx, cs); err != nil {
-		return fmt.Errorf("provision rbac graph: %w", err)
+		return noStop, fmt.Errorf("provision rbac graph: %w", err)
 	}
 	logger.Info("provisioned RBAC graph (node-datapath + in-pod reader + registry-advertisement reader); authorizer is Node,RBAC")
-	return nil
+	return startPolicyRetry(ctx, pcs, failed, logger), nil
 }
 
 // startEmbeddedAddons is step 3c: converge the embedded add-on set, then start

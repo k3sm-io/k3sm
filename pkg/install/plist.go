@@ -453,6 +453,7 @@ var serverTeardownSteps = []teardownStep{
 	{"manifest directory stop (context drain)", 0, laneNode},
 	{"helm controller stop (context drain)", 0, laneNode},
 	{"add-on regate stop (context drain)", 0, laneNode},
+	{"policy retry stop (context drain)", 0, laneNode},
 
 	{"node drain (nodeDrainGrace)", teardownNodeDrain, laneControlPlane},
 	{"ingest registry advertisement retract (registryRetractGrace)", teardownRegistryAdvertRetract, laneControlPlane},
