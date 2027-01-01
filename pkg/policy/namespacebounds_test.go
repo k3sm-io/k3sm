@@ -19,6 +19,7 @@ limitations under the License.
 package policy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -27,6 +28,7 @@ import (
 
 	celtypes "github.com/google/cel-go/common/types"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,13 +56,17 @@ var (
 )
 
 // boundsRequest is an admission request for a Pod, a Service, a Secret, an Ingress, a Helm
-// chart object or a Binding in a namespace with the labels ns, or for a Namespace, which has no
-// ns. It is a CREATE unless old is set. A Binding goes to pods/binding, or to bindings when subResource is empty.
-// authz is what the policy's authorizer variable asks.
+// chart object, a Binding or a TokenRequest in a namespace with the labels ns, or for a
+// Namespace, which has no ns. It is a CREATE unless old is set. A Binding goes to
+// pods/binding, or to bindings when subResource is empty.
+// user is who sends it, "tester" when empty, groups are that user's, and authz is what the policy's authorizer
+// variable asks.
 type boundsRequest struct {
 	ns          map[string]string
 	obj, old    runtime.Object
 	subResource string
+	user        string
+	groups      []string
 	authz       authorizer.UnconditionalAuthorizer
 }
 
@@ -199,6 +205,11 @@ func (p *boundsPolicy) review(t *testing.T, req boundsRequest) (judged bool, ref
 			gvr = vmFitPodGVR
 		}
 		meta = o
+	case *authenticationv1.TokenRequest:
+		// The kind and the resource it is sent to are in different API groups.
+		gvk = schema.GroupVersionKind{Group: "authentication.k8s.io", Version: "v1", Kind: "TokenRequest"}
+		gvr = schema.GroupVersionResource{Version: "v1", Resource: "serviceaccounts"}
+		meta = o
 	default:
 		t.Fatalf("no request for a %T", req.obj)
 	}
@@ -214,12 +225,12 @@ func (p *boundsPolicy) review(t *testing.T, req boundsRequest) (judged bool, ref
 		return false, nil
 	}
 	scheme := runtime.NewScheme()
-	if err := errors.Join(corev1.AddToScheme(scheme), networkingv1.AddToScheme(scheme)); err != nil {
+	if err := errors.Join(corev1.AddToScheme(scheme), networkingv1.AddToScheme(scheme), authenticationv1.AddToScheme(scheme)); err != nil {
 		t.Fatal(err)
 	}
 	attrs, err := admission.NewVersionedAttributes(
 		admission.NewAttributesRecord(req.obj, req.old, gvk, meta.GetNamespace(), meta.GetName(), gvr,
-			req.subResource, op, options, false, &user.DefaultInfo{Name: "tester"}),
+			req.subResource, op, options, false, &user.DefaultInfo{Name: cmp.Or(req.user, "tester"), Groups: req.groups}),
 		gvk, admission.NewObjectInterfacesFromScheme(scheme))
 	if err != nil {
 		t.Fatalf("versioned attributes: %v", err)
@@ -752,6 +763,87 @@ func TestBoundedNamespaceRefusesTokenSecrets(t *testing.T) {
 	}
 }
 
+// TestBoundedNamespaceCapsTokenLifetime evaluates the policy on token requests: a bounded
+// namespace takes none for a ServiceAccount token of more than a day, and none that the
+// apiserver would extend to a year, but from a node.
+func TestBoundedNamespaceCapsTokenLifetime(t *testing.T) {
+	policy := compileBoundsPolicy(t, ProvisionNamespaceBounds, "k3sm-namespace-token-bounds", namespaceTokenBounds())
+	const (
+		msgLong     = "this namespace has pod bounds: a ServiceAccount token may be requested for at most 86400 seconds"
+		msgExtended = "this namespace has pod bounds: a ServiceAccount token bound to a Pod cannot be requested for exactly 3607 seconds, which the apiserver extends to a year"
+	)
+	request := func(expirationSeconds *int64) *authenticationv1.TokenRequest {
+		return &authenticationv1.TokenRequest{
+			ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "work"},
+			Spec:       authenticationv1.TokenRequestSpec{ExpirationSeconds: expirationSeconds},
+		}
+	}
+	lifetime := func(seconds int64) *authenticationv1.TokenRequest { return request(&seconds) }
+	boundTo := func(kind string, seconds int64) *authenticationv1.TokenRequest {
+		r := lifetime(seconds)
+		r.Spec.BoundObjectRef = &authenticationv1.BoundObjectReference{Kind: kind, APIVersion: "v1", Name: "p", UID: "1"}
+		return r
+	}
+	nodes := []string{"system:nodes", "system:authenticated"}
+	// noField is a request whose spec has no expirationSeconds. A typed request always
+	// has the field, which is null when it is not set.
+	noField := map[string]any{"spec": map[string]any{}}
+
+	for _, tt := range []struct {
+		name    string
+		ns      map[string]string
+		obj     *authenticationv1.TokenRequest
+		user    string   // "tester" when empty
+		groups  []string // the user's
+		skipped bool
+		ids     []string
+		message string
+	}{
+		{name: "one second over a day", ns: markedNamespace, obj: lifetime(86401), ids: []string{"K3"}, message: msgLong},
+		{name: "a year", ns: markedNamespace, obj: lifetime(365 * 86400), ids: []string{"K3"}, message: msgLong},
+		{name: "the longest the API takes", ns: markedNamespace, obj: lifetime(1 << 32), ids: []string{"K3"}, message: msgLong},
+		{name: "a year in a signed namespace", ns: signedNamespace, obj: lifetime(365 * 86400), ids: []string{"K3"}, message: msgLong},
+		{name: "a year bound to a Pod, from a node", ns: markedNamespace, obj: boundTo("Pod", 365*86400), user: "system:node:mac-0", groups: nodes, ids: []string{"K3"}, message: msgLong},
+		{name: "3607 seconds bound to a Pod", ns: markedNamespace, obj: boundTo("Pod", 3607), ids: []string{"K4"}, message: msgExtended},
+		{name: "3607 seconds bound to a Pod, from a user in another group", ns: markedNamespace, obj: boundTo("Pod", 3607), groups: []string{"system:authenticated"}, ids: []string{"K4"}, message: msgExtended},
+		{name: "3607 seconds bound to a Pod, from a user only named like a node", ns: markedNamespace, obj: boundTo("Pod", 3607), user: "system:node:mac-0", ids: []string{"K4"}, message: msgExtended},
+
+		{name: "a day", ns: markedNamespace, obj: lifetime(86400)},
+		{name: "an hour", ns: markedNamespace, obj: lifetime(3600)},
+		{name: "no lifetime", ns: markedNamespace, obj: request(nil)},
+		{name: "3607 seconds bound to a Pod, from a node", ns: markedNamespace, obj: boundTo("Pod", 3607), user: "system:node:mac-0", groups: nodes},
+		{name: "3606 seconds bound to a Pod", ns: markedNamespace, obj: boundTo("Pod", 3606)},
+		{name: "3608 seconds bound to a Pod", ns: markedNamespace, obj: boundTo("Pod", 3608)},
+		{name: "3607 seconds, not bound", ns: markedNamespace, obj: lifetime(3607)},
+		{name: "3607 seconds bound to a Secret", ns: markedNamespace, obj: boundTo("Secret", 3607)},
+
+		{name: "a year in an unmarked namespace", ns: plainNamespace, obj: lifetime(365 * 86400), skipped: true},
+		{name: "3607 seconds bound to a Pod in an unmarked namespace", ns: plainNamespace, obj: boundTo("Pod", 3607), skipped: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			judged, refused := policy.review(t, boundsRequest{ns: tt.ns, obj: tt.obj, subResource: "token", user: tt.user, groups: tt.groups})
+			if judged == tt.skipped {
+				t.Fatalf("evaluated = %v, want %v", judged, !tt.skipped)
+			}
+			if ids := refusedIDs(refused); !slices.Equal(ids, tt.ids) {
+				t.Fatalf("refused by %v, want %v", refused, tt.ids)
+			}
+			if len(refused) > 0 && refused[0].message != tt.message {
+				t.Errorf("message = %q,\n     want %q", refused[0].message, tt.message)
+			}
+		})
+	}
+	t.Run("no lifetime field", func(t *testing.T) {
+		out, _, err := celProgram(t, namespaceTokenBounds()[0].validation.Expression).Eval(map[string]any{"object": noField})
+		if err != nil {
+			t.Fatalf("eval: %v", err)
+		}
+		if got := out.Value(); got != true {
+			t.Errorf("admitted = %v, want true", got)
+		}
+	})
+}
+
 // TestProvisionNamespaceBounds holds the provisioned objects to their shape, and the
 // provisioning to create-or-update.
 func TestProvisionNamespaceBounds(t *testing.T) {
@@ -767,6 +859,7 @@ func TestProvisionNamespaceBounds(t *testing.T) {
 			"k3sm-namespace-service-bounds": {"CREATE services", "UPDATE services"},
 			"k3sm-namespace-ingress-bounds": {"CREATE ingresses.networking.k8s.io", "UPDATE ingresses.networking.k8s.io"},
 			"k3sm-namespace-secret-bounds":  {"CREATE secrets", "UPDATE secrets"},
+			"k3sm-namespace-token-bounds":   {"CREATE serviceaccounts/token"},
 			"k3sm-namespace-chart-bounds":   {"CREATE helmcharts.helm.k3sm.io", "CREATE helmchartconfigs.helm.k3sm.io"},
 		} {
 			pol, err := cs.AdmissionregistrationV1().ValidatingAdmissionPolicies().Get(ctx, name, metav1.GetOptions{})
@@ -811,8 +904,8 @@ func TestProvisionNamespaceBounds(t *testing.T) {
 				t.Fatalf("ProvisionNamespaceBounds: %v", err)
 			}
 		}
-		if len(fakeAPI.objects) != 10 {
-			t.Fatalf("%d objects stored, want 10", len(fakeAPI.objects))
+		if len(fakeAPI.objects) != 12 {
+			t.Fatalf("%d objects stored, want 12", len(fakeAPI.objects))
 		}
 		if len(fakeAPI.updates) != 0 {
 			t.Fatalf("an unchanged set was rewritten: %v", fakeAPI.updates)
@@ -826,7 +919,9 @@ func TestProvisionNamespaceBounds(t *testing.T) {
 			"validatingadmissionpolicies/k3sm-namespace-ingress-bounds":               {"failurePolicy", "Ignore"},
 			"validatingadmissionpolicies/k3sm-namespace-chart-bounds":                 {"failurePolicy", "Ignore"},
 			"validatingadmissionpolicies/k3sm-namespace-secret-bounds":                {"failurePolicy", "Ignore"},
+			"validatingadmissionpolicies/k3sm-namespace-token-bounds":                 {"failurePolicy", "Ignore"},
 			"validatingadmissionpolicybindings/k3sm-namespace-secret-bounds-binding":  {"matchResources", map[string]any{}},
+			"validatingadmissionpolicybindings/k3sm-namespace-token-bounds-binding":   {"matchResources", map[string]any{}},
 			"validatingadmissionpolicybindings/k3sm-namespace-pod-bounds-binding":     {"matchResources", map[string]any{}},
 			"validatingadmissionpolicybindings/k3sm-namespace-ingress-bounds-binding": {"matchResources", map[string]any{}},
 			"validatingadmissionpolicybindings/k3sm-namespace-chart-bounds-binding":   {"validationActions", []any{"Warn"}},
@@ -865,7 +960,7 @@ func TestProvisionNamespaceBounds(t *testing.T) {
 		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "namespace bounds are not enforced") {
 			t.Fatalf("error = %v, want the seeded one, saying the bounds are not enforced", err)
 		}
-		for _, name := range []string{"k3sm-namespace-service-bounds-binding", "k3sm-namespace-ingress-bounds-binding", "k3sm-namespace-chart-bounds-binding", "k3sm-namespace-secret-bounds-binding"} {
+		for _, name := range []string{"k3sm-namespace-service-bounds-binding", "k3sm-namespace-ingress-bounds-binding", "k3sm-namespace-chart-bounds-binding", "k3sm-namespace-secret-bounds-binding", "k3sm-namespace-token-bounds-binding"} {
 			if _, err := cs.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Get(ctx, name, metav1.GetOptions{}); err != nil {
 				t.Errorf("%s was not provisioned: %v", name, err)
 			}
