@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"k3sm.io/k3sm/pkg/executor"
+	"k3sm.io/k3sm/pkg/ports"
 	"k3sm.io/k3sm/pkg/registrysvc"
 	"k3sm.io/runtimed/pkg/sandbox"
 )
@@ -223,7 +224,7 @@ func TestRegistryStoreDeniedForCustomWorkDir(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		opts := serverOptions{workDir: "./x/../server", nodeName: "server-a"}
+		opts := serverOptions{workDir: "./x/../server", nodeName: "server-a", kubeletPort: ports.KubeletAPIPort}
 		if err := validateServerOptions(&opts, nil, slog.New(slog.DiscardHandler)); err != nil {
 			t.Fatalf("validateServerOptions: %v", err)
 		}

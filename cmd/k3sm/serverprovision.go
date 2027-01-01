@@ -157,6 +157,11 @@ func validateServerOptions(opts *serverOptions, workDirErr error, logger *slog.L
 		return err
 	}
 
+	// 0 is refused too: the node reads a zero kubelet port as "no derived address"
+	// and would fail on an empty listen address once the control plane is up.
+	if opts.kubeletPort < 1 || opts.kubeletPort > 65535 {
+		return fmt.Errorf("--kubelet-port must be between 1 and 65535, got %d", opts.kubeletPort)
+	}
 	if opts.ingressHTTPPort < 0 || opts.ingressHTTPPort > 65535 {
 		return fmt.Errorf("--ingress-http-port %d out of range 0-65535", opts.ingressHTTPPort)
 	}
