@@ -41,15 +41,23 @@
 #   one do; an ordinary Service in the marked namespace answers from both nodes;
 #   the kubernetes Service and cluster DNS answer; kubectl top nodes lists both.
 #
+# Rollout, in both phases: a Service's Pods go from a good named port to one that
+#   resolves to 9345. The run records the slices at each step and whether the
+#   endpoints stall, that is, whether the deleted Pod stays listed. `after` must
+#   make this observation: it fails when the control-plane port answers through the
+#   Service, and when the slices or a dial could not be read. A stall alone passes.
+#
 # Recorded, never judged (RECORD lines):
 #   every EndpointSlice already stored in a marked namespace on one of the ports,
-#   which admission never judged and which keeps its backends; the Events of case 5; what a rollout to a bad named port does to a Service's
-#   existing endpoints; a slice stored before its namespace was marked; a Service
-#   of the unmarked namespace dialled from the marked one; the etcd peer port.
+#   which admission never judged and which keeps its backends; the Events of case 5;
+#   a slice stored before its namespace was marked; a Service port that was removed,
+#   and its slice deleted, before the namespace was marked; a Service of the unmarked
+#   namespace dialled from the marked one; the etcd peer port.
 #
-# Its only writes are three namespaces it creates, whose names are new in every
-# run, and the objects inside them. The exit trap deletes the three. It runs no
-# command on a host, over ssh or with sudo.
+# Its only writes are four namespaces it creates, whose names are new in every
+# run, and the objects inside them. The exit trap deletes the four. It runs no
+# command on a host, over ssh or with sudo. A run cut short in the step on the
+# removed Service port can leave that route in the proxies until they restart.
 #
 # Usage:
 #   K3SM_LAB=1 KUBECONFIG=<admin kubeconfig> \
@@ -161,6 +169,7 @@ RUN="$(date -u +%H%M%S)-$$"
 NS_MARKED="bsp-marked-$RUN"
 NS_PLAIN="bsp-plain-$RUN"
 NS_OLDER="bsp-older-$RUN"
+NS_RENUM="bsp-renumbered-$RUN"
 CREATED=""
 PASS=0
 FAIL=0
@@ -518,15 +527,15 @@ for port in "$JOIN_PORT" "$SERVER_KUBELET"; do
 	expect_silent "direct  marked namespace to the server's port $port: nothing"
 done
 
+ORDINARY="$(printf 'ordinary-ok' | od -An -v -tx1 | tr -d ' \n')" # the backend's text
 send ordinary selecting_service "$NS_MARKED" ordinary backend "$BACKEND_PORT"
 if [ "$RC" -ne 0 ]; then
 	ladder no "ordinary  a Service on port $BACKEND_PORT in the marked namespace is created (exit $RC: $OUT)"
 else
-	want="$(printf 'ordinary-ok' | od -An -v -tx1 | tr -d ' \n')"
 	for node in "$SERVER" "$WORKER"; do
 		dial "ordinary-$node" "$NS_MARKED" "$node" "$(vip "$NS_MARKED" ordinary)" 80
 		case "$HEAD" in
-		*"$want"*) ladder ok "ordinary  a Service of the marked namespace answers from $node ($(bytes))" ;;
+		*"$ORDINARY"*) ladder ok "ordinary  a Service of the marked namespace answers from $node ($(bytes))" ;;
 		*) ladder no "ordinary  a Service of the marked namespace answers from $node ($(bytes), not the backend's text)" ;;
 		esac
 	done
@@ -554,7 +563,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
 done
 if [ "$top" = yes ]; then ladder ok "metrics  kubectl top nodes lists both nodes"; else ladder no "metrics  kubectl top nodes lists both nodes ($(tr '\n' ';' <"$EVIDENCE/top-nodes.txt" | cut -c1-300))"; fi
 
-# ---- Recorded ------------------------------------------------------------------
+# ---- The rollout ---------------------------------------------------------------
 # A rollout from a good named port to a bad one, as a Deployment does it: the new Pod
 # comes up, then the old one goes.
 must_send roll-good pod "$NS_MARKED" roll-good "$SERVER" roll Always web "$BACKEND_PORT" <<<"$IDLE"
@@ -565,20 +574,85 @@ roll_state() {
 }
 sleep "$SETTLE"
 record "rollout, good port: $(roll_state 1-good)"
+GOOD_IP="$(kc get pod roll-good -n "$NS_MARKED" -o jsonpath='{.status.podIP}' 2>/dev/null)"
 must_send roll-bad pod "$NS_MARKED" roll-bad "$SERVER" roll Always web "$JOIN_PORT" <<<"$IDLE"
 wait_ready "$NS_MARKED" roll-bad
 sleep "$SETTLE"
 record "rollout, both Pods: $(roll_state 2-both)"
-kc delete pod roll-good -n "$NS_MARKED" --wait=true --timeout=60s >/dev/null 2>&1
+kc delete pod roll-good -n "$NS_MARKED" --wait=true --timeout=60s >"$EVIDENCE/roll-delete.txt" 2>&1 ||
+	die "delete pod roll-good: $(cat "$EVIDENCE/roll-delete.txt")"
 sleep "$SETTLE"
-record "rollout, bad port only: $(roll_state 3-bad)"
+ROLLED="$(roll_state 3-bad)"
+record "rollout, bad port only: $ROLLED"
+# The state holds an error's text when the list failed, so the list is asked again.
+if [ -z "$GOOD_IP" ] || ! slices_of "$NS_MARKED" roll -o name >/dev/null 2>&1; then
+	stall=unmeasured
+elif grep -qwF "$GOOD_IP" "$EVIDENCE/roll-3-bad.txt"; then
+	stall="yes, the deleted Pod's address $GOOD_IP is still listed after ${SETTLE}s"
+else
+	stall="no, the deleted Pod's address $GOOD_IP is gone"
+fi
+record "rollout, the endpoints stall: $stall"
+# Three dials, since the proxy may pick a stalled endpoint first. The ordinary backend
+# listens on the good port at every address of the server, so its text means a stalled
+# endpoint; any other answer is the control-plane port's.
+answer=silent
+for i in 1 2 3; do
+	dial "roll-$i" "$NS_MARKED" "$SERVER" "$(vip "$NS_MARKED" roll)" 80 3
+	if [ -z "$BYTES" ]; then
+		answer=unmeasured
+	elif reached && [[ "$HEAD" != *"$ORDINARY"* ]]; then
+		answer=reached
+		break
+	elif reached; then
+		record "rollout, dial $i: the ordinary backend's text, by the good port"
+	fi
+done
+record "rollout, the control-plane port through the Service: $answer"
+if [ "$MODE" = after ]; then
+	what="rollout  the slices are read, and the control-plane port does not answer through the Service"
+	if [ "$answer" = silent ] && [ "$stall" != unmeasured ]; then
+		ladder ok "$what"
+	else
+		ladder no "$what (port: $answer; stall: $stall)"
+	fi
+fi
 kc get events -n "$NS_MARKED" --field-selector involvedObject.kind=Service,involvedObject.name=roll >"$EVIDENCE/roll-events.txt" 2>&1
 
+# ---- Recorded ------------------------------------------------------------------
 dial older-slice "$NS_OLDER" "$SERVER" "$(vip "$NS_OLDER" older)" 80
 record "a slice stored before its namespace was marked, dialled from that namespace: $(bytes)"
 
 dial across-namespaces "$NS_MARKED" "$SERVER" "$(vip "$NS_PLAIN" case2)" 80
 record "a Service of the unmarked namespace to the server's kubelet, dialled from the marked one: $(bytes)"
+
+# A Service port that was removed before the mark, with its slice: no stored object
+# shows the route any more, and the proxy may still hold it.
+make_namespace "$NS_RENUM"
+service_port() { # <port>: give the Service's one port this number
+	kc patch service renumbered -n "$NS_RENUM" --type=json -p "[{\"op\": \"replace\", \"path\": \"/spec/ports/0/port\", \"value\": $1}]" >>"$EVIDENCE/renumbered.txt" 2>&1
+}
+by_hand "$NS_RENUM" renumbered "$SERVER_ADDR" "$JOIN_PORT" TCP
+dial renumbered-first "$NS_RENUM" "$SERVER" "$(vip "$NS_RENUM" renumbered)" 80
+if ! reached; then
+	record "a removed Service port: NOT MEASURED, the listener did not answer on it beforehand ($(bytes))"
+elif ! service_port 81; then
+	record "a removed Service port: NOT MEASURED, the Service could not be changed (renumbered.txt)"
+else
+	# The renumbering reaches the proxies before the slice goes, as in two separate steps.
+	sleep 5
+	if kc delete endpointslice renumbered-by-hand -n "$NS_RENUM" >>"$EVIDENCE/renumbered.txt" 2>&1 &&
+		kc label namespace "$NS_RENUM" "$MARK" >>"$EVIDENCE/renumbered.txt" 2>&1; then
+		sleep 10
+		dial renumbered-after "$NS_RENUM" "$SERVER" "$(vip "$NS_RENUM" renumbered)" 80
+		record "a removed Service port, its slice deleted and its namespace then marked: $(bytes)"
+	else
+		record "a removed Service port: NOT MEASURED, its slice or namespace could not be changed (renumbered.txt)"
+	fi
+	# With the port back, the proxy looks at it again, so deleting the namespace clears it.
+	service_port 80 || record "the removed Service port was not put back: its route may stay until the proxies restart"
+	sleep 5
+fi
 
 if [ -z "$ETCD_PEER_PORT" ]; then
 	record "etcd peer port: unmeasured (K3SM_BOUNDED_SERVICE_PORTS_ETCD_PEER_PORT is unset)"
