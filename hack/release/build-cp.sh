@@ -226,7 +226,8 @@ go_dir() {
 # the caches and TMPDIR live in the build's own work dir, so no go env file or
 # cache of the caller's is read either; GOENV=off makes that explicit. GOWORK
 # names the source's own workspace file (k/k builds as a workspace over its
-# staging modules); without one, workspace mode is off.
+# staging modules); without one, workspace mode is off. A second env then drops
+# DIRHELPER_USER_DIR_SUFFIX, which a node may put back into a cleared environment.
 build_env() {
 	local src="$1" work="$2" godir="$3" gowork="off"
 	# The go command's cwd is the resolved path, so GOWORK must name the same
@@ -268,11 +269,12 @@ build_argv() {
 }
 
 # plan_line <src> <work> <godir> <out> <name>: the exact command for one binary:
-# env -i, the environment, the argv.
+# env -i, the environment, the second env, the argv.
 plan_line() {
 	local src="$1" work="$2" godir="$3" out="$4" name="$5" w
 	printf 'env -i'
 	while IFS= read -r w; do printf ' %q' "$w"; done < <(build_env "$src" "$work" "$godir")
+	printf ' /usr/bin/env -u DIRHELPER_USER_DIR_SUFFIX'
 	while IFS= read -r w; do printf ' %q' "$w"; done < <(build_argv "$godir" "$out" "$name")
 	echo
 }
@@ -559,7 +561,7 @@ assert_toolchain() {
 	local -a envv=()
 	[ -x "$godir/go" ] || { echo "build-cp: no go toolchain found on PATH" >&2; return 1; }
 	while IFS= read -r e; do envv+=("$e"); done < <(build_env "$src" "$work" "$godir")
-	got="$(cd "$src" && env -i "${envv[@]}" "$godir/go" env GOVERSION)" || { echo "build-cp: go env GOVERSION failed" >&2; return 1; }
+	got="$(cd "$src" && env -i "${envv[@]}" /usr/bin/env -u DIRHELPER_USER_DIR_SUFFIX "$godir/go" env GOVERSION)" || { echo "build-cp: go env GOVERSION failed" >&2; return 1; }
 	[ "$got" = "$want" ] || { echo "build-cp: toolchain is $got, the payload pins $want (PAYLOAD_GO_VERSION); install $want and put it first on PATH" >&2; return 1; }
 	srcgo="go$(tr -d '[:space:]' <"$src/.go-version")"
 	[ "$(printf '%s\n%s\n' "${srcgo#go}" "${want#go}" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "${want#go}" ] ||
@@ -576,7 +578,7 @@ go_in() {
 	shift 3
 	local -a envv=()
 	while IFS= read -r e; do envv+=("$e"); done < <(build_env "$src" "$work" "$godir")
-	(cd "$src" && env -i "${envv[@]}" LC_ALL=C "$godir/go" "$@")
+	(cd "$src" && env -i "${envv[@]}" LC_ALL=C /usr/bin/env -u DIRHELPER_USER_DIR_SUFFIX "$godir/go" "$@")
 }
 
 # apply_raises <src> <work> <godir>: pin every raise (root go.mod always, as
@@ -696,7 +698,7 @@ build() {
 		while IFS= read -r e; do envv+=("$e"); done < <(build_env "$src" "$work" "$godir")
 		argv=()
 		while IFS= read -r w; do argv+=("$w"); done < <(build_argv "$godir" "$out" "$name")
-		(cd "$src" && env -i "${envv[@]}" "${argv[@]}") || die "go build $name failed"
+		(cd "$src" && env -i "${envv[@]}" /usr/bin/env -u DIRHELPER_USER_DIR_SUFFIX "${argv[@]}") || die "go build $name failed"
 	done
 	write_stamp "$out" "$src" "$work" || die "could not write $out/$STAMP_NAME"
 	echo "==> built from $KUBE_TAG (sha512 $KUBE_SRC_SHA512) with $PAYLOAD_GO_VERSION:"

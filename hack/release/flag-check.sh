@@ -106,6 +106,19 @@ self_test() {
 	hostile_path="$T/fixture:$PATH"
 	passes "the scrubbed environment passes its own check" \
 		hostile bash -c "$inner" _ "$HERE/lib/devflags.sh" "$T/w1" bash -c "$probe" _ "$HERE/lib/devflags.sh"
+	# The caller exports the directory suffix, and the first env on PATH puts it back into
+	# a cleared environment, as a node may.
+	mkdir -p "$T/node-env"
+	cat >"$T/node-env/env" <<-'EOT'
+		#!/bin/bash
+		if [ "${1:-}" = -i ]; then shift; set -- -i DIRHELPER_USER_DIR_SUFFIX=x "$@"; fi
+		exec /usr/bin/env "$@"
+	EOT
+	chmod 0755 "$T/node-env/env"
+	out="$(hostile_path="$T/node-env:$hostile_path" hostile DIRHELPER_USER_DIR_SUFFIX=x bash -c "$inner" _ "$HERE/lib/devflags.sh" "$T/w1" /usr/bin/env 2>&1)" || true
+	if grep -qx GOENV=off <<<"$out" && ! grep -q '^DIRHELPER_USER_DIR_SUFFIX=' <<<"$out"; then
+		ok "a directory suffix the caller or the node sets does not reach a scrubbed command"
+	else bad "the directory suffix in the scrubbed environment"; fi
 	refuses "the caller's environment does not" "the environment carries GOFLAGS" \
 		hostile bash -c "$probe" _ "$HERE/lib/devflags.sh"
 	refuses "a GOFLAGS the go command still applies is named" "the go command's GOFLAGS is '-tags=$tag'" \
@@ -136,7 +149,7 @@ self_test() {
 		local r="$1"; shift
 		env -i "PATH=$hostile_path" "HOME=$r/home" "GOCACHE=$r/gocache" "GOPATH=$r/gopath" "GOMODCACHE=$r/gopath/pkg/mod" \
 			"TMPDIR=$T" GOENV=off GOTOOLCHAIN=local K3SM_STAGE_SCRUBBED=1 "K3SM_RELEASE_ENV_ROOT=$r" "$@" \
-			"$HERE/stage.sh" "$T/stage-out" --release
+			/usr/bin/env -u DIRHELPER_USER_DIR_SUFFIX "$HERE/stage.sh" "$T/stage-out" --release
 	}
 	mk_root() { mkdir -p "$1/home" "$1/gocache" "$1/gopath"; chmod 700 "$1"; }
 	local cc="$T/caller-cache" r="$T/preset"
