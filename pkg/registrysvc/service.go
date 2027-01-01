@@ -123,11 +123,11 @@ type Service struct {
 	// lookupProc re-reads one process before each reclaim signal (a seam for
 	// tests).
 	lookupProc func(pid int) (procEntry, bool)
-	// preflight checks that the registry's port is free, bind takes one of the
-	// service's addresses, share listens on a duplicate of a held socket, dial
-	// connects a mirror to 127.0.0.1, launch starts a child and ready probes it
-	// (seams for tests).
-	preflight func(address string, port int) error
+	// preflight takes the registry's own address or reports ErrPortHeld, bind
+	// takes one of the addresses beside it, share listens on a duplicate of a
+	// held socket, dial connects a mirror to 127.0.0.1, launch starts a child and
+	// ready probes it (seams for tests).
+	preflight func(address string, port int) (heldListener, error)
 	bind      func(addr string) (heldListener, error)
 	share     func(f *os.File) (net.Listener, error)
 	dial      func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -207,7 +207,7 @@ func New(cfg Config) (*Service, error) {
 	exe, exeErr := cfg.Executable()
 	return &Service{
 		cfg: cfg, exe: exe, exeErr: exeErr, geteuid: os.Geteuid, lookupProc: lookupOwnProcess,
-		preflight: preflightPort, bind: bindListener, share: net.FileListener,
+		preflight: holdRegistryPort, bind: bindListener, share: net.FileListener,
 		dial: (&tcpseg.Dialer{}).DialContext, launch: launchChild, ready: registryReady,
 		gateHeld: make(chan struct{}),
 	}, nil
@@ -241,19 +241,18 @@ func validateBind(address string, port int) error {
 	return nil
 }
 
-// preflightPort reports ErrPortHeld when something already holds the bind. The
-// probe is a real net.Listen on the exact address the service is about to hold:
-// nothing weaker distinguishes "free" from "free for somebody else". The listener
-// is closed immediately, so the window between the probe and the service's own
-// bind is the call between them.
-func preflightPort(address string, port int) error {
+// preflightPort takes the registry's port, or reports ErrPortHeld when something
+// already holds it. It is a real net.Listen on the exact address: nothing weaker
+// distinguishes "free" from "free for somebody else". The caller keeps the
+// listener, so no other process can take the port after the answer.
+func preflightPort(address string, port int) (net.Listener, error) {
 	addr := net.JoinHostPort(address, strconv.Itoa(port))
 	ln, err := net.Listen("tcp", addr)
-	if err == nil {
-		return ln.Close()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s is already in use, so the registry would serve nothing while something else answered on its port (bind: %v)",
+			ErrPortHeld, addr, err)
 	}
-	return fmt.Errorf("%w: %s is already in use, so the registry would serve nothing while something else answered on its port (probe: %v)",
-		ErrPortHeld, addr, err)
+	return ln, nil
 }
 
 // Addr returns the host:port the registry serves on. It is derived from the

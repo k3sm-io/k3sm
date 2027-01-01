@@ -70,6 +70,31 @@ type clampedListener struct {
 
 func (l clampedListener) File() (*os.File, error) { return l.socket.File() }
 
+// tcpSocket is ln as the TCP socket it is. It closes a listener that is none.
+func tcpSocket(ln net.Listener) (*net.TCPListener, error) {
+	socket, ok := ln.(*net.TCPListener)
+	if !ok {
+		_ = ln.Close() // it is of no use; the error below says why
+		return nil, fmt.Errorf("the listener on %s is a %T, which has no socket to share", ln.Addr(), ln)
+	}
+	return socket, nil
+}
+
+// holdRegistryPort is the production Service.preflight. The listener that showed
+// the port to be free is the one that is held, so the port is never let go
+// between the two.
+func holdRegistryPort(address string, port int) (heldListener, error) {
+	ln, err := preflightPort(address, port)
+	if err != nil {
+		return nil, err
+	}
+	socket, err := tcpSocket(ln)
+	if err != nil {
+		return nil, err
+	}
+	return clampedListener{tcpseg.WrapListener(socket), socket}, nil
+}
+
 // bindListener is the production Service.bind. Go's listener sets SO_REUSEADDR,
 // so a process that holds the port's wildcard address does not keep this exact
 // one from being bound. It does not let a second socket bind an address a socket
@@ -79,10 +104,9 @@ func bindListener(addr string) (heldListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	socket, ok := ln.(*net.TCPListener)
-	if !ok {
-		_ = ln.Close() // it is of no use; the error below says why
-		return nil, fmt.Errorf("the listener on %s is a %T, which has no socket to share", addr, ln)
+	socket, err := tcpSocket(ln)
+	if err != nil {
+		return nil, err
 	}
 	return clampedListener{tcpseg.WrapListener(socket), socket}, nil
 }
@@ -113,16 +137,10 @@ func (s *Service) claimPort(ctx context.Context) error {
 	if err := s.reclaimOrphans(ctx); err != nil {
 		return err
 	}
-	// The check comes after the reclaim, which may be what frees the port, and
-	// only while this service does not hold it. It decides nothing alone: a port
-	// taken between the check and the bind is refused by the bind.
-	if err := s.preflight(s.cfg.BindAddress, s.cfg.Port); err != nil {
-		return err
-	}
-	ln, err := s.bind(s.Addr())
+	// After the reclaim, which may be what frees the port.
+	ln, err := s.preflight(s.cfg.BindAddress, s.cfg.Port)
 	if err != nil {
-		return fmt.Errorf("%w: %s is already in use, so the registry would serve nothing while something else answered on its port (bind: %v)",
-			ErrPortHeld, s.Addr(), err)
+		return err
 	}
 	s.mu.Lock()
 	s.held = ln

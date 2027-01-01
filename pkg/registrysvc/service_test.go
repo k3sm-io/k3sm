@@ -152,7 +152,10 @@ func TestPreflightPortRefusesAHeldPort(t *testing.T) {
 	held := ln.Addr().(*net.TCPAddr).Port
 
 	t.Run("held", func(t *testing.T) {
-		err := preflightPort("127.0.0.1", held)
+		ln, err := preflightPort("127.0.0.1", held)
+		if err == nil {
+			_ = ln.Close()
+		}
 		if !errors.Is(err, ErrPortHeld) {
 			t.Fatalf("preflightPort(held) = %v, want ErrPortHeld", err)
 		}
@@ -163,8 +166,17 @@ func TestPreflightPortRefusesAHeldPort(t *testing.T) {
 
 	t.Run("free", func(t *testing.T) {
 		free := freePort(t)
-		if err := preflightPort("127.0.0.1", free); err != nil {
-			t.Fatalf("preflightPort(free) = %v, want nil", err)
+		ln, err := preflightPort("127.0.0.1", free)
+		if err != nil {
+			t.Fatalf("preflightPort(free) = %v, want the port", err)
+		}
+		defer func() { _ = ln.Close() }()
+		// The listener it returns holds the port.
+		if again, err := preflightPort("127.0.0.1", free); !errors.Is(err, ErrPortHeld) {
+			if err == nil {
+				_ = again.Close()
+			}
+			t.Errorf("preflightPort(taken) = %v, want ErrPortHeld", err)
 		}
 	})
 }
