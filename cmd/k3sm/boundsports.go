@@ -20,8 +20,15 @@ package main
 
 import (
 	"cmp"
+	"context"
+	"log/slog"
+	"slices"
+
+	"k8s.io/client-go/kubernetes"
 
 	"k3sm.io/k3sm/pkg/executor"
+	"k3sm.io/k3sm/pkg/policy"
+	"k3sm.io/k3sm/pkg/ports"
 )
 
 // serverBoundedLocalPorts returns the control-plane ports of a server's own node that
@@ -55,4 +62,29 @@ func agentBoundedLocalPorts(kubeletPort int) []int {
 		return nil
 	}
 	return []int{kubeletPort}
+}
+
+// boundedServicePorts returns the ports that a Service of a bounded namespace may not
+// lead to, sorted and each of them once: the server's own (serverBoundedLocalPorts) and
+// the kubelet API port of every worker, which stays when the server's own is moved. It is
+// never empty.
+func boundedServicePorts(opts serverOptions) []int {
+	bounded := append(serverBoundedLocalPorts(opts), ports.KubeletAPIPort)
+	slices.Sort(bounded)
+	return slices.Compact(bounded)
+}
+
+// provisionBoundedServicePorts provisions the admission policy that keeps the Services of
+// a bounded namespace off boundedServicePorts. The node's own deny does not reach them,
+// because the Service proxy dials from outside the pod's sandbox. It makes a bounded
+// number of attempts, then logs the failure and returns, as provisionClusterPolicies does
+// for its own steps. It is not an entry of extraClusterPolicies, which are handed no
+// server options.
+func provisionBoundedServicePorts(ctx context.Context, cs kubernetes.Interface, opts serverOptions, logger *slog.Logger) {
+	bounded := boundedServicePorts(opts)
+	if err := provisionWithRetry(ctx, cs, func(ctx context.Context, cs kubernetes.Interface) error {
+		return policy.ProvisionNamespaceServicePorts(ctx, cs, bounded)
+	}); err != nil {
+		logger.Error("provision the Service port policy: a Service of a namespace with pod bounds may now lead to a control-plane port", "err", err)
+	}
 }

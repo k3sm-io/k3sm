@@ -67,7 +67,11 @@ func (r *runtimedRuntime) boundsStampNodeLabels() map[string]string {
 // ports by boundedPortsOf, so a stamped pod that itself listens on one of those numbers
 // cannot be probed, hooked or port-forwarded there, even at its own address. Not covered:
 //   - the same ports on another node;
-//   - a connection the Service proxy makes, which runs outside the pod's sandbox;
+//   - a connection the Service proxy makes, which runs outside the pod's sandbox.
+//     Admission refuses a Service or an EndpointSlice that leads to one of the ports in a
+//     namespace with bounds, but not in any other namespace, whose Services the pod can
+//     dial too, and an EndpointSlice stored before its namespace had bounds keeps its
+//     backends;
 //   - a connection the API server's own proxy makes to a pod or a node, for a client with
 //     the right to use that proxy;
 //   - a pod of the vm class, whose guest does not run under this profile;

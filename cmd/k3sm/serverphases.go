@@ -83,6 +83,9 @@ func provisionServerCluster(ctx context.Context, plan serverPlan, restCfg *rest.
 	// absent policy is otherwise invisible until a real cluster admits something it
 	// should have rejected.
 	provisionClusterPolicies(ctx, pcs, plan.mode, os.Geteuid(), opts.deniedLocalPorts(), logger)
+	// The one policy that is built from more of the server's options. A build without
+	// namespace bounds provisions nothing here.
+	provisionBoundedServicePorts(ctx, pcs, opts, logger)
 
 	// 3b. Provision the RBAC graph BEFORE the VK node (step 5) and the
 	// worker-join supervisor (step 4d) start, so a joining worker's system:node
