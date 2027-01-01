@@ -250,9 +250,11 @@ func TestBoundedServicePortsWiring(t *testing.T) {
 			api := &createRecorder{}
 			cfg := stubServer(t, api)
 			cfg.ContentType = "application/json"
-			if err := provisionServerCluster(context.Background(), serverPlan{opts: opts, mode: mode}, cfg, fake.NewClientset(), slog.New(slog.DiscardHandler)); err != nil {
+			stop, err := provisionServerCluster(context.Background(), serverPlan{opts: opts, mode: mode}, cfg, fake.NewClientset(), slog.New(slog.DiscardHandler))
+			if err != nil {
 				t.Fatalf("provisionServerCluster: %v", err)
 			}
+			defer stop()
 			// It comes after the whole of provisionClusterPolicies. The RBAC graph goes
 			// through the other client.
 			var names []string

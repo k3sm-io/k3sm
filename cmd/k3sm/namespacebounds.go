@@ -22,5 +22,7 @@ import "k3sm.io/k3sm/pkg/policy"
 
 func init() {
 	extraClusterPolicies = append(extraClusterPolicies,
-		policy.ProvisionNamespaceBounds, policy.ProvisionNamespaceMark, policy.ProvisionNamespaceBoundsStamp)
+		clusterPolicy{"the namespace bounds control (the rules for a marked namespace)", policy.ProvisionNamespaceBounds},
+		clusterPolicy{"the namespace bounds control (who may mark a namespace, and the signature stamp)", policy.ProvisionNamespaceMark},
+		clusterPolicy{"the namespace bounds control (the stamp on a marked namespace's pods)", policy.ProvisionNamespaceBoundsStamp})
 }

@@ -30,8 +30,9 @@ type boundedPortsHookSet struct {
 	// denied, on a server's own node and on a worker.
 	server func(serverOptions) []int
 	agent  func(kubeletPort int) []int
-	// provisionServicePorts provisions the policy for the namespace's Services.
-	provisionServicePorts func(context.Context, kubernetes.Interface, serverOptions, *slog.Logger)
+	// provisionServicePorts provisions the policy for the namespace's Services, and
+	// returns it if that failed.
+	provisionServicePorts func(context.Context, kubernetes.Interface, serverOptions, *slog.Logger) []clusterPolicy
 }
 
 // boundedPortsHooks is empty in a build without the flag: a file under the flag's build
@@ -56,9 +57,11 @@ func agentBoundedLocalPorts(kubeletPort int) []int {
 }
 
 // provisionBoundedServicePorts provisions the policy that keeps the Services of a bounded
-// namespace off the control-plane ports. Without the hook it sends nothing.
-func provisionBoundedServicePorts(ctx context.Context, cs kubernetes.Interface, opts serverOptions, logger *slog.Logger) {
-	if boundedPortsHooks.provisionServicePorts != nil {
-		boundedPortsHooks.provisionServicePorts(ctx, cs, opts, logger)
+// namespace off the control-plane ports, and returns it if that failed. Without the hook
+// it sends nothing.
+func provisionBoundedServicePorts(ctx context.Context, cs kubernetes.Interface, opts serverOptions, logger *slog.Logger) (failed []clusterPolicy) {
+	if boundedPortsHooks.provisionServicePorts == nil {
+		return nil
 	}
+	return boundedPortsHooks.provisionServicePorts(ctx, cs, opts, logger)
 }

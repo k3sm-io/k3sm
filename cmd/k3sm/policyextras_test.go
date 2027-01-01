@@ -84,21 +84,25 @@ func TestExtraClusterPoliciesLogAndContinue(t *testing.T) {
 	t.Cleanup(func() { extraClusterPolicies = saved })
 
 	var ran []string
-	extraClusterPolicies = []func(context.Context, kubernetes.Interface) error{
-		func(context.Context, kubernetes.Interface) error {
+	extraClusterPolicies = []clusterPolicy{
+		{"the first control", func(context.Context, kubernetes.Interface) error {
 			ran = append(ran, "first")
 			return errors.New("the first bound is not enforced")
-		},
-		func(context.Context, kubernetes.Interface) error {
+		}},
+		{"the second control", func(context.Context, kubernetes.Interface) error {
 			ran = append(ran, "second")
 			return nil
-		},
+		}},
 	}
+	var failed []clusterPolicy
 	var logged bytes.Buffer
 	cs := fake.NewClientset()
 	synctest.Test(t, func(t *testing.T) {
-		provisionExtraClusterPolicies(t.Context(), cs, slog.New(slog.NewTextHandler(&logged, nil)))
+		failed = provisionExtraClusterPolicies(t.Context(), cs, slog.New(slog.NewTextHandler(&logged, nil)))
 	})
+	if len(failed) != 1 || failed[0].control != "the first control" {
+		t.Errorf("returned %d failed entries, want the first one alone", len(failed))
+	}
 	if want := []string{"first", "first", "first", "first", "second"}; !slices.Equal(ran, want) {
 		t.Errorf("ran %q, want %q", ran, want)
 	}
@@ -138,15 +142,13 @@ func TestExtraClusterPoliciesRetry(t *testing.T) {
 					defer cancel()
 				}
 				attempts := 0
-				extraClusterPolicies = []func(context.Context, kubernetes.Interface) error{
-					func(context.Context, kubernetes.Interface) error {
-						attempts++
-						if attempts <= tt.failures {
-							return errors.New("the bound is not enforced")
-						}
-						return nil
-					},
-				}
+				extraClusterPolicies = []clusterPolicy{{"the control", func(context.Context, kubernetes.Interface) error {
+					attempts++
+					if attempts <= tt.failures {
+						return errors.New("the bound is not enforced")
+					}
+					return nil
+				}}}
 				var logged bytes.Buffer
 				start := time.Now()
 				provisionExtraClusterPolicies(ctx, nil, slog.New(slog.NewTextHandler(&logged, nil)))

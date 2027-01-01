@@ -628,11 +628,12 @@ func runServer(args []string) (err error) {
 		return err
 	}
 	// 3–3c. Admission policies, the fail-closed RBAC graph, the embedded add-ons.
-	if err = provisionServerCluster(ctx, plan, restCfg, cs, logger); err != nil {
+	stopPolicyRetry, err := provisionServerCluster(ctx, plan, restCfg, cs, logger)
+	if err != nil {
 		return err
 	}
-	stopAddons := startEmbeddedAddons(ctx, plan, restCfg, cs, logger)
-	defer timedTeardownStep(logger, "add-on-regate", stopAddons)
+	defer timedTeardownStep(logger, "policy-retry", stopPolicyRetry)
+	defer timedTeardownStep(logger, "add-on-regate", startEmbeddedAddons(ctx, plan, restCfg, cs, logger))
 	// Helm controller, manifest dir, keystore delivery; each starts now (defer args run now) and stops before exec.Stop (LIFO). This release does not serve the keystore's user socket (startKeystoreSocket stays unwired).
 	stopHelm := startHelmController(ctx, plan, restCfg, cs, logger)
 	defer timedTeardownStep(logger, "helm-controller", stopHelm)
@@ -1281,7 +1282,9 @@ func writeAPIServerServingCert(workDir string, clusterCA *certs.CA, meshIP, node
 // euid is the effective uid of this process; the foreign-user policy's allowed
 // identity is derived from it by provider.PodExecutionUID, which answers "what uid
 // do pods here actually execute as" rather than "what uid is the server".
-func provisionClusterPolicies(ctx context.Context, cs kubernetes.Interface, mode hostnet.Mode, euid int, deniedLocalPorts []int, logger *slog.Logger) {
+//
+// It returns the extraClusterPolicies that failed, which the caller tries again.
+func provisionClusterPolicies(ctx context.Context, cs kubernetes.Interface, mode hostnet.Mode, euid int, deniedLocalPorts []int, logger *slog.Logger) (failed []clusterPolicy) {
 	allowedUID := provider.PodExecutionUID(euid)
 	logger.Info("provisioning cluster admission policies",
 		"network-backend", mode.Backend.String(), "pod-execution-uid", allowedUID)
@@ -1387,7 +1390,7 @@ func provisionClusterPolicies(ctx context.Context, cs kubernetes.Interface, mode
 	if err := runtimeclass.Provision(ctx, cs); err != nil {
 		logger.Error("provision vm runtime class", "err", err)
 	}
-	provisionExtraClusterPolicies(ctx, cs, logger)
+	return provisionExtraClusterPolicies(ctx, cs, logger)
 }
 
 // canonicalServerNodeName checks the server's --node-name. A name with no
