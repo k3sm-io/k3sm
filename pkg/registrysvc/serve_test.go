@@ -332,6 +332,19 @@ func TestServeRefusesBeforeTheStoreOpens(t *testing.T) {
 			edit: func(c *ServeConfig) { c.Listen = "192.0.2.1:6450" },
 			want: ErrNonLoopbackBind,
 		},
+		{
+			name: "a listener to inherit that is not there",
+			edit: func(c *ServeConfig) { c.ListenFD = inheritedListenFD },
+			want: errInheritedListener,
+		},
+		{
+			name: "an inherited listener on another address",
+			edit: func(c *ServeConfig) { c.ListenFD = inheritedListenFD },
+			deps: func(d *serveDeps) {
+				d.inherited = func() (net.Listener, error) { return newMemListener(), nil }
+			},
+			want: errInheritedListener,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -677,7 +690,7 @@ func TestCloseInheritedDescriptors(t *testing.T) {
 	if flags, err := unix.FcntlInt(uintptr(leaked), unix.F_GETFD, 0); err != nil || flags&unix.FD_CLOEXEC != 0 {
 		t.Fatalf("the planted descriptor: flags %d, err %v", flags, err)
 	}
-	if err := closeInheritedDescriptors(); err != nil {
+	if _, err := closeInheritedDescriptors(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := unix.FcntlInt(uintptr(leaked), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
@@ -691,6 +704,44 @@ func TestCloseInheritedDescriptors(t *testing.T) {
 		if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil {
 			t.Errorf("stdio descriptor %d was closed: %v", fd, err)
 		}
+	}
+}
+
+// TestInheritedListenerDescriptor pins which descriptor a config may name and
+// that one which is no listening socket is not taken for one.
+func TestInheritedListenerDescriptor(t *testing.T) {
+	for _, tc := range []struct {
+		fd int
+		ok bool
+	}{{0, true}, {3, true}, {1, false}, {2, false}, {4, false}, {-1, false}} {
+		err := ServeConfig{Listen: "127.0.0.1:6450", ListenFD: tc.fd}.validateForServing()
+		if (err == nil) != tc.ok {
+			t.Errorf("listen descriptor %d: %v, want accepted = %v", tc.fd, err, tc.ok)
+		}
+	}
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if isListeningSocket(int(f.Fd())) {
+		t.Error("/dev/null counts as a listening socket")
+	}
+	// A listener the config does not name is closed, and the server binds its own.
+	stray, own := newMemListener(), newMemListener()
+	cfg := ServeConfig{Listen: "127.0.0.1:6450"}
+	listen, err := serveListen(cfg, serveDeps{
+		listen:    func(string) (net.Listener, error) { return own, nil },
+		inherited: func() (net.Listener, error) { return stray, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := listen(cfg.Listen); err != nil || got != net.Listener(own) {
+		t.Errorf("the server listens on %v, %v; want its own bind", got, err)
+	}
+	if _, err := stray.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("the stray listener is open: %v", err)
 	}
 }
 

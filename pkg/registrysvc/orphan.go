@@ -36,17 +36,17 @@ import (
 // parent and exits by itself, but that is a promise of the child's, and the
 // child an earlier release left is zot, which makes no such promise and stays
 // LISTENING on the registry port. Every later server would then find the port
-// held, preflightPort would refuse, and the registry would stay disabled until
+// held, the bind would be refused, and the registry would stay disabled until
 // a human killed the survivor.
 //
-// So before the preflight, Start reclaims exactly such a survivor: a process of
+// So before it binds, Start reclaims exactly such a survivor: a process of
 // this uid whose parent is gone (ppid 1) and whose argv is, byte for byte, the
 // one spawn gives this service's child or the one the previous release gave its
 // zot child. Both name a config path under this server's own work dir, so a
 // match is a previous instance of this service and nothing else. The match is
 // read again before each signal, because a pid can be reused during the wait. A
 // child whose parent is alive is somebody's live child and is never touched, and
-// any other holder still gets preflightPort's fail-closed refusal.
+// any other holder still gets claimPort's fail-closed refusal (hold.go).
 
 // reclaimKillWait bounds the wait for the kernel to reap a survivor after the
 // SIGKILL escalation. A SIGKILLed process exits at once; the bound only stops a
@@ -93,22 +93,12 @@ func (s *Service) legacyChildArgv() []string {
 	return []string{ZotPath(s.cfg.BinDir), "serve", ConfigPath(s.cfg.WorkDir)}
 }
 
-// claimPort makes the registry port this service's to bind: it reclaims a
-// previous server's orphaned child, then runs the fail-closed preflight.
-func (s *Service) claimPort(ctx context.Context) error {
-	if err := s.reclaimOrphans(ctx); err != nil {
-		return err
-	}
-	return preflightPort(s.cfg.BindAddress, s.cfg.Port)
-}
-
 // reclaimOrphans stops every orphaned child of this service (isOrphanedChild):
 // SIGTERM to its process group, drainGrace for it to close its storage, then
 // SIGKILL, and a wait until it is gone, so the port is free when it returns.
 //
-// A process list that cannot be read is logged and skipped: the preflight
-// after it still refuses a held port, so the failure mode is today's refusal,
-// never a bind over a live holder.
+// A process list that cannot be read is logged and skipped: the bind after it
+// still fails on a held port, so the failure mode is that refusal.
 func (s *Service) reclaimOrphans(ctx context.Context) error {
 	procs, err := listOwnProcesses()
 	if err != nil {
@@ -148,8 +138,8 @@ func (s *Service) signalTarget(pid int) (int, bool) {
 }
 
 // reclaim stops p and waits for it to be gone. A pid that stops matching between
-// two signals has been reused or re-parented, so it is left alone, and the
-// preflight decides about the port.
+// two signals has been reused or re-parented, so it is left alone, and the bind
+// decides about the port.
 func (s *Service) reclaim(ctx context.Context, p procEntry) error {
 	target, ok := s.signalTarget(p.pid)
 	if !ok {

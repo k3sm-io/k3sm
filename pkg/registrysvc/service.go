@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -121,15 +122,30 @@ type Service struct {
 	// lookupProc re-reads one process before each reclaim signal (a seam for
 	// tests).
 	lookupProc func(pid int) (procEntry, bool)
+	// bind takes the registry's address, reserve a port on the IPv6 loopback
+	// address, launch starts a child and ready probes it (seams for tests).
+	bind    func(addr string) (heldListener, error)
+	reserve func(port int) (io.Closer, error)
+	launch  func(*exec.Cmd) (*childProcess, error)
+	ready   func(ctx context.Context, addr string) error
 
 	// mu guards every field below it. It is held across the process-state
 	// mutations (start, stop) and released before any wait, so a Shutdown racing
 	// a Start observes a consistent view without either blocking the other for
 	// the length of a bring-up.
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	log    *os.File
-	exited chan struct{}
+	mu    sync.Mutex
+	child *childProcess
+	log   *os.File
+	// held is the registry's listening socket and reserved the IPv6 loopback
+	// ports beside it, both from the first claimPort to Shutdown (hold.go).
+	held     heldListener
+	reserved []io.Closer
+	// serving is whether a child is up and ready.
+	serving bool
+	// stopSupervisor ends the goroutine that restarts the child, which closes
+	// supervised as it returns. Both are nil when none was started.
+	stopSupervisor context.CancelFunc
+	supervised     <-chan struct{}
 	// reclaimedPID is the orphaned child the current Start reclaimed, or 0. It
 	// is reset at the top of every Start and decides whether the serving
 	// record says StateServing or StateReclaimed.
@@ -171,7 +187,10 @@ func New(cfg Config) (*Service, error) {
 		cfg.Executable = resolvedExecutable
 	}
 	exe, exeErr := cfg.Executable()
-	return &Service{cfg: cfg, exe: exe, exeErr: exeErr, geteuid: os.Geteuid, lookupProc: lookupOwnProcess}, nil
+	return &Service{
+		cfg: cfg, exe: exe, exeErr: exeErr, geteuid: os.Geteuid, lookupProc: lookupOwnProcess,
+		bind: bindListener, reserve: reserveIPv6Loopback, launch: launchChild, ready: registryReady,
+	}, nil
 }
 
 // resolvedExecutable is os.Executable through symlinks. On Darwin os.Executable
@@ -221,8 +240,10 @@ func (s *Service) GateCredential() Credential {
 // every "localhost:<port>" reference are built from.
 func (s *Service) Port() int { return s.cfg.Port }
 
-// Start provisions the registry's state and brings the child up, retrying a
-// bounded number of times.
+// Start binds the registry's port, provisions its state and brings the child up,
+// retrying a bounded number of times. Once the child serves, it is restarted
+// whenever it exits, until Shutdown. The port stays held until Shutdown too, also
+// when Start fails after binding it.
 //
 // It NEVER kills the control plane: the caller logs a returned error and carries
 // on, because a cluster without an ingest registry is a cluster that cannot
@@ -231,8 +252,14 @@ func (s *Service) Port() int { return s.cfg.Port }
 // backoff and the give-up point are the same in every posture.
 func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
-	s.reclaimedPID = 0
+	running := s.supervised != nil
+	if !running {
+		s.reclaimedPID = 0
+	}
 	s.mu.Unlock()
+	if running {
+		return errors.New("the ingest registry is already started")
+	}
 	// A root daemon is not retried: the child refuses root, and the state a root
 	// daemon writes is root's own, which a child dropped to the service user
 	// could not open. An installed server runs as the service user.
@@ -243,7 +270,8 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	var err error
 	for attempt := 1; attempt <= startAttempts; attempt++ {
-		err = s.startOnce(ctx)
+		var c *childProcess
+		c, err = s.startOnce(ctx)
 		if err == nil {
 			s.cfg.Logger.Info("ingest registry serving",
 				"addr", s.Addr(), "storage", StateDir(s.cfg.WorkDir), "credential", CredentialPath(s.cfg.WorkDir))
@@ -255,6 +283,8 @@ func (s *Service) Start(ctx context.Context) error {
 			} else {
 				s.record(StateServing, "", 0)
 			}
+			s.setServing(true)
+			s.startSupervisor(ctx, c)
 			return nil
 		}
 		if ctx.Err() != nil {
@@ -278,29 +308,35 @@ func (s *Service) Start(ctx context.Context) error {
 	return err
 }
 
-// startOnce is one bring-up attempt: write the state, preflight the port, spawn,
-// and wait for the registry to answer.
-func (s *Service) startOnce(ctx context.Context) error {
-	if err := s.provision(); err != nil {
-		return err
-	}
-	// Fail closed BEFORE the spawn if the port is already held: the readiness wait
-	// below would be satisfied by the incumbent's listener, so a child that lost
-	// its bind would leave the registry reporting itself up while every push went
-	// to somebody else's registry. The one holder that is reclaimed first is a
-	// previous server's orphaned child (orphan.go), which nothing else ever stops.
+// startOnce is one bring-up attempt: take the port, write the state, spawn, and
+// wait for the registry to answer.
+//
+// The port comes first and the attempt fails closed without it: a port somebody
+// else holds is refused before a credential for it is written or a child spawned.
+// The one holder that is reclaimed first is a previous server's orphaned child
+// (orphan.go), which nothing else ever stops.
+func (s *Service) startOnce(ctx context.Context) (*childProcess, error) {
 	if err := s.claimPort(ctx); err != nil {
-		return err
+		return nil, err
 	}
+	if err := s.provision(); err != nil {
+		return nil, err
+	}
+	return s.bringUp(ctx)
+}
+
+// bringUp starts a child on the held listener and waits for it to answer. A child
+// that does not is stopped.
+func (s *Service) bringUp(ctx context.Context) (*childProcess, error) {
 	c, err := s.spawn()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := s.await(ctx, c); err != nil {
+	if err := s.await(ctx, c.exited); err != nil {
 		s.stop(context.WithoutCancel(ctx))
-		return err
+		return nil, err
 	}
-	return nil
+	return c, nil
 }
 
 // provision creates the state dir and writes the per-boot credential and the
@@ -336,6 +372,7 @@ func (s *Service) provision() error {
 	// credentials on every attempt so the two never disagree.
 	serve, err := renderServeConfig(cred, gate, ServeConfig{
 		Listen:     addr,
+		ListenFD:   inheritedListenFD,
 		DataVolume: s.cfg.DataVolume,
 		UID:        s.geteuid(),
 		GID:        os.Getegid(),
@@ -347,26 +384,12 @@ func (s *Service) provision() error {
 	return writeServeConfig(s.cfg.WorkDir, serve)
 }
 
-// preflightPort reports ErrPortHeld when something already holds the bind. The
-// probe is a real net.Listen on the exact address the child will bind — nothing
-// weaker distinguishes "free" from "free for somebody else", and the listener is
-// closed immediately, so the window between the probe and the child's own bind is
-// the spawn itself.
-func preflightPort(address string, port int) error {
-	addr := net.JoinHostPort(address, strconv.Itoa(port))
-	ln, err := net.Listen("tcp", addr)
-	if err == nil {
-		return ln.Close()
-	}
-	return fmt.Errorf("%w: %s is already in use, so the registry would serve nothing while something else answered on its port (probe: %v)",
-		ErrPortHeld, addr, err)
-}
-
 // childCommand builds the child: exactly <exe> registry serve --config
 // <work-dir>/registry-state/serve.json, with the executable resolved again and
 // compared with the one New recorded, an empty environment, and no descriptor
-// beyond stdio (exec.Cmd passes only what ExtraFiles names).
-func (s *Service) childCommand() (*exec.Cmd, error) {
+// beyond stdio but listener, which it finds at inheritedListenFD (exec.Cmd passes
+// only what ExtraFiles names).
+func (s *Service) childCommand(listener *os.File) (*exec.Cmd, error) {
 	if s.exeErr != nil {
 		return nil, fmt.Errorf("locate this binary: %w", s.exeErr)
 	}
@@ -380,6 +403,7 @@ func (s *Service) childCommand() (*exec.Cmd, error) {
 	argv := s.childArgv()
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = []string{}
+	cmd.ExtraFiles = []*os.File{listener}
 	// Its own process group, so teardown signals the child and anything it started
 	// rather than this process's whole group.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -391,10 +415,8 @@ func (s *Service) childArgv() []string {
 	return []string{s.exe, "registry", "serve", "--config", ServeConfigPath(s.cfg.WorkDir)}
 }
 
-// spawn starts the child in its own process group with its output redirected to
-// the 0600 registry log, and starts the single reaper goroutine that closes the
-// exited channel when the child dies. The reaper's lifetime is the child's; it
-// parks in wait4 and ends exactly when the child does.
+// spawn starts the child in its own process group, on the held listener, with its
+// output redirected to the 0600 registry log.
 //
 // The log is opened O_APPEND because the child opens it too, for its slog
 // records; its own stderr keeps the refusals it makes before that open and any
@@ -404,8 +426,13 @@ func (s *Service) childArgv() []string {
 // CommandContext): its lifetime is owned by Shutdown, which tears it down in the
 // signal order a registry holding a port needs, and a context kill would race
 // that with a bare SIGKILL and leave the log file open.
-func (s *Service) spawn() (chan struct{}, error) {
-	cmd, err := s.childCommand()
+func (s *Service) spawn() (*childProcess, error) {
+	ln, err := s.listenerFile()
+	if err != nil {
+		return nil, err
+	}
+	defer ln.Close() // the child has its own copy once it is started
+	cmd, err := s.childCommand(ln)
 	if err != nil {
 		return nil, err
 	}
@@ -414,23 +441,19 @@ func (s *Service) spawn() (chan struct{}, error) {
 		return nil, fmt.Errorf("create the registry log: %w", err)
 	}
 	cmd.Stdout, cmd.Stderr = lf, lf
-	if err := cmd.Start(); err != nil {
+	c, err := s.launch(cmd)
+	if err != nil {
 		_ = lf.Close()
 		return nil, fmt.Errorf("start the registry: %w", err)
 	}
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
 
 	s.mu.Lock()
-	s.cmd, s.log, s.exited = cmd, lf, exited
+	s.child, s.log = c, lf
 	s.mu.Unlock()
 
 	s.cfg.Logger.Info("started the ingest registry child",
-		"pid", cmd.Process.Pid, "exe", s.exe, "log", LogPath(s.cfg.WorkDir))
-	return exited, nil
+		"pid", c.pid, "exe", s.exe, "log", LogPath(s.cfg.WorkDir))
+	return c, nil
 }
 
 // registryReady reports whether the registry at addr answers GET /v2/ with 200.
@@ -461,8 +484,7 @@ func registryReady(ctx context.Context, addr string) error {
 
 // await blocks until the child answers /v2/ with 200, the child exits, the
 // deadline passes, or ctx is cancelled. A closed exited channel WINS over a
-// concurrent answer: a dead child is never "serving", and the incumbent that
-// would answer instead is exactly the confusion preflightPort exists to stop.
+// concurrent answer: a dead child is never "serving".
 func (s *Service) await(ctx context.Context, exited <-chan struct{}) error {
 	addr := net.JoinHostPort(s.cfg.BindAddress, strconv.Itoa(s.cfg.Port))
 	deadline := time.Now().Add(readyTimeout)
@@ -472,7 +494,7 @@ func (s *Service) await(ctx context.Context, exited <-chan struct{}) error {
 			return fmt.Errorf("the registry exited during bring-up: %s", s.logTail())
 		default:
 		}
-		err := registryReady(ctx, addr)
+		err := s.ready(ctx, addr)
 		if err == nil {
 			return nil
 		}
@@ -507,46 +529,72 @@ func (s *Service) logTail() string {
 	return strings.Join(lines, "\n")
 }
 
-// Shutdown SIGTERMs the child's process group, waits drainGrace for the reaper to
-// observe the exit, then SIGKILLs if it has not, and closes the log. It is
-// idempotent and safe on a service that never started. Stopping a running child
-// records StateStopped.
+// Shutdown stops restarting the child, SIGTERMs its process group, waits
+// drainGrace for the exit, then SIGKILLs if it has not come, closes the log, and
+// releases the port last, so the port is this server's until no child runs. It is
+// idempotent and safe on a service that never started. Stopping a registry that
+// was started records StateStopped.
 func (s *Service) Shutdown(ctx context.Context) error {
-	if s.stop(ctx) {
+	s.mu.Lock()
+	cancel, supervised := s.stopSupervisor, s.supervised
+	s.stopSupervisor, s.supervised = nil, nil
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		// At most one stop of a child that was coming up, itself bounded.
+		<-supervised
+	}
+	s.setServing(false)
+	if s.stop(ctx) || cancel != nil {
 		s.record(StateStopped, "", 0)
 	}
+	s.releasePort()
 	return nil
 }
 
-// stop is Shutdown without the state record, which is also how a failed
-// bring-up attempt tears its own child down: that child never served, and the
-// attempt's outcome is Start's to record. It reports whether a child was
-// running.
+// stop is Shutdown of the child alone, which is also how a failed bring-up tears
+// its own child down: that child never served, and the attempt's outcome is the
+// caller's to record. It reports whether there was a child.
 func (s *Service) stop(ctx context.Context) bool {
 	s.mu.Lock()
-	cmd, lf, exited := s.cmd, s.log, s.exited
-	s.cmd, s.log, s.exited = nil, nil, nil
+	c, lf := s.child, s.log
+	s.child, s.log = nil, nil
 	s.mu.Unlock()
 
-	if cmd == nil || cmd.Process == nil {
+	if c == nil {
 		return false
 	}
-	pid := cmd.Process.Pid
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	select {
-	case <-exited:
-	case <-ctx.Done():
-		// The caller's shutdown budget is spent. Kill rather than leak: the child
-		// holds the registry port, and a survivor would refuse the next boot's bind.
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		<-exited
-	case <-time.After(drainGrace):
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		<-exited
+	// A child already reaped is not signalled: its pid may be another process's.
+	if !c.gone() {
+		c.signal(syscall.SIGTERM)
+		select {
+		case <-c.exited:
+		case <-ctx.Done():
+			// The caller's shutdown budget is spent. Kill rather than leak: the child
+			// holds the registry port, and a survivor would refuse the next boot's bind.
+			c.signal(syscall.SIGKILL)
+			<-c.exited
+		case <-time.After(drainGrace):
+			c.signal(syscall.SIGKILL)
+			<-c.exited
+		}
 	}
 	if lf != nil {
 		_ = lf.Close()
 	}
-	s.cfg.Logger.Info("stopped the ingest registry child", "pid", pid)
+	s.cfg.Logger.Info("stopped the ingest registry child", "pid", c.pid)
 	return true
+}
+
+// discard forgets c, a child that has exited, and closes its log.
+func (s *Service) discard(c *childProcess) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.child != c {
+		return
+	}
+	if s.log != nil {
+		_ = s.log.Close() // the child wrote it, and nothing is buffered here
+	}
+	s.child, s.log = nil, nil
 }

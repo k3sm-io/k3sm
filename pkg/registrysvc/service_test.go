@@ -21,7 +21,6 @@ import (
 	"net"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 )
 
@@ -134,39 +133,6 @@ func TestWorkDirLayout(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestPreflightPortRefusesAHeldPort pins the fail-closed half of the bring-up: a
-// port already held must be refused BEFORE the spawn, because the readiness wait
-// afterwards would be satisfied by the incumbent's listener and the registry
-// would report itself up while every push went somewhere else.
-//
-// It binds a real loopback port because that is the condition under test; nothing
-// leaves the host and no privilege is involved.
-func TestPreflightPortRefusesAHeldPort(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("open the foreign holder: %v", err)
-	}
-	defer func() { _ = ln.Close() }()
-	held := ln.Addr().(*net.TCPAddr).Port
-
-	t.Run("held", func(t *testing.T) {
-		err := preflightPort("127.0.0.1", held)
-		if !errors.Is(err, ErrPortHeld) {
-			t.Fatalf("preflightPort(held) = %v, want ErrPortHeld", err)
-		}
-		if !strings.Contains(err.Error(), strconv.Itoa(held)) {
-			t.Errorf("refusal %q does not name the held port %d", err, held)
-		}
-	})
-
-	t.Run("free", func(t *testing.T) {
-		free := freePort(t)
-		if err := preflightPort("127.0.0.1", free); err != nil {
-			t.Fatalf("preflightPort(free) = %v, want nil", err)
-		}
-	})
 }
 
 // TestShutdownIsSafeBeforeStart pins that teardown of a service that never

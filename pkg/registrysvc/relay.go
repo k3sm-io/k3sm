@@ -146,6 +146,10 @@ type RelayConfig struct {
 	// GateCredential is the registry credential an authorized write is
 	// forwarded with (Service.GateCredential). Empty refuses every write.
 	GateCredential Credential
+	// Available reports whether the registry serves (Service.Serving), asked per
+	// request: while it is false nothing is forwarded, a write is answered 503
+	// and a read is closed. nil means always.
+	Available func() bool
 	// Serving is the TLS identity every relay address presents. Required:
 	// NewRelay refuses a relay without one (ErrNoServingIdentity) rather than
 	// serve plain HTTP off loopback.
@@ -188,6 +192,9 @@ type Relay struct {
 	// listener, with no mesh and no guest. Production wires a segment-clamped
 	// net.Listen.
 	listen func(addr string) (net.Listener, error)
+	// available is RelayConfig.Available, asked by the gate per request. It is
+	// set before Run.
+	available func() bool
 	// onListen, when set, is called with each address once it is bound, so a
 	// caller records a listener only after it exists.
 	onListen func(addr string)
@@ -215,6 +222,7 @@ func NewRelay(cfg RelayConfig) (*Relay, error) {
 	}
 	r := newRelay(cfg.Port, cfg.Port, binds, cfg.Logger, cfg.Auth, cfg.GateCredential)
 	r.tls = cfg.Serving.TLSConfig()
+	r.available = cfg.Available
 	if cfg.Listen != nil {
 		r.listen = cfg.Listen
 	}
@@ -256,7 +264,10 @@ func newRelayWithLimits(port, upstream int, binds []netip.Addr, log *slog.Logger
 			return tcpseg.WrapListener(ln), nil
 		},
 	}
-	r.limiter = newSourceLimiter(newGate(gateConfig{Upstream: r.target(), Auth: auth, Credential: cred, Logger: log, UpstreamBodyProgress: r.limits.writeProgress}), r.limits, time.Now)
+	r.limiter = newSourceLimiter(newGate(gateConfig{
+		Upstream: r.target(), Auth: auth, Credential: cred, Logger: log, UpstreamBodyProgress: r.limits.writeProgress,
+		Available: func() bool { return r.available == nil || r.available() },
+	}), r.limits, time.Now)
 	r.limiter.log = log
 	r.handler = r.limiter
 	return r

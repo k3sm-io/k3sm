@@ -111,6 +111,9 @@ type gate struct {
 	// cred is the registry credential writes are forwarded with. Empty means
 	// writes are 503, like a missing auth.
 	cred Credential
+	// available reports whether the registry serves; nil is always. It is asked
+	// before each forwarded request, and false forwards nothing.
+	available func() bool
 	// bodyProgress is how long a forwarded response body may go without a
 	// byte from the registry before the gate cuts it.
 	bodyProgress time.Duration
@@ -133,6 +136,10 @@ type gateConfig struct {
 	Auth       GateAuth
 	Credential Credential
 	Logger     *slog.Logger
+	// Available reports whether the registry serves (Service.Serving), asked per
+	// request. While it is false a read is closed without an answer, a write is
+	// 503, and the upstream is not dialed. nil means always.
+	Available func() bool
 	// Now is the clock the caches read; nil means time.Now.
 	Now func() time.Time
 	// Transport is the round tripper to the upstream, for every request; nil
@@ -187,7 +194,7 @@ func newGate(cfg gateConfig) *gate {
 		manifestTransport = loopbackTransport(cfg.ManifestHeaderTimeout, cfg.dial)
 		uploadTransport = loopbackTransport(cfg.UploadHeaderTimeout, cfg.dial)
 	}
-	g := &gate{upstream: cfg.Upstream, log: cfg.Logger, cred: cfg.Credential, now: cfg.Now, bodyProgress: cfg.UpstreamBodyProgress}
+	g := &gate{upstream: cfg.Upstream, log: cfg.Logger, cred: cfg.Credential, available: cfg.Available, now: cfg.Now, bodyProgress: cfg.UpstreamBodyProgress}
 	if cfg.Auth.complete() {
 		g.auth = newAuthorizer(cfg.Auth, cfg.Now)
 	}
@@ -315,6 +322,12 @@ func (g *gate) modifyResponse(resp *http.Response) error {
 	return nil
 }
 
+// errRegistryDown is a request made while no registry serves.
+var errRegistryDown = errors.New("the node's registry is restarting")
+
+// up reports whether the registry serves.
+func (g *gate) up() bool { return g.available == nil || g.available() }
+
 // readError ends a read whose upstream could not be reached by closing the
 // connection without a response: what the raw relay did, and what a peer's
 // puller already reads as "this mirror does not have it". A read the client
@@ -380,6 +393,10 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	route := classify(r.Method, rawPath, rawQuery)
 	switch {
 	case route.op == opRead:
+		if !g.up() {
+			g.readError(w, r, errRegistryDown)
+			return
+		}
 		g.proxyFor(opRead).ServeHTTP(w, r)
 		return
 	case route.op == opRefused:
@@ -472,6 +489,13 @@ func (g *gate) authorizeWrite(w http.ResponseWriter, r *http.Request, route gate
 			ociError(w, r, http.StatusForbidden, codeDenied, "this ServiceAccount may not push "+repo)
 			return
 		}
+	}
+	// Asked last, so the answer is the freshest one before the credential is
+	// attached and sent.
+	if !g.up() {
+		g.audit(r, route, id, "unavailable: the registry is restarting", http.StatusServiceUnavailable)
+		ociError(w, r, http.StatusServiceUnavailable, codeUnavailable, "the node's registry is restarting; retry")
+		return
 	}
 	g.audit(r, route, id, "allowed", 0)
 	out := r.Clone(r.Context())

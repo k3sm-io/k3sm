@@ -47,7 +47,8 @@ import (
 const (
 	// StateServing: the child is up and answered its readiness probe.
 	StateServing = "serving"
-	// StateDisabled: every bring-up attempt failed; Reason says why.
+	// StateDisabled: every bring-up attempt failed, or a child that served has
+	// exited and is being restarted; Reason says which.
 	StateDisabled = "disabled"
 	// StateReclaimed: this start stopped a previous server's orphaned child
 	// (ReclaimedPID) before binding. Written when the reclaim happens, and
@@ -155,7 +156,8 @@ type ClusterFacing struct {
 // UpdateClusterFacing records f into workDir's state record, keeping every
 // other field the Service wrote. It is called after the Service records
 // StateServing and before it records StateStopped, never concurrently with
-// either, so the read-modify-write cannot lose a transition. A missing record
+// either. A restart of the child in between edits the record under the same lock
+// (recordTransition), so neither loses the other's fields. A missing record
 // is an error: there is no serving registry to describe.
 func UpdateClusterFacing(workDir string, f ClusterFacing) error {
 	return updateState(workDir, func(st *State) bool {
@@ -355,6 +357,20 @@ func (s *Service) record(state, reason string, reclaimedPID int) {
 		Since:        time.Now().UTC(),
 	}
 	if err := keepServerFields(s.cfg.WorkDir, st); err != nil {
+		s.cfg.Logger.Warn("could not record the ingest registry state for `k3sm status`",
+			"path", StatePath(s.cfg.WorkDir), "state", state, "err", err)
+	}
+}
+
+// recordTransition records that the running registry went down or came back. It
+// edits the record in place, where record replaces it: the gate's port and the
+// cluster-facing fields were written once, after Start, and still hold.
+func (s *Service) recordTransition(state, reason string) {
+	err := updateState(s.cfg.WorkDir, func(st *State) bool {
+		st.State, st.Reason, st.ReclaimedPID, st.Since = state, reason, 0, time.Now().UTC()
+		return true
+	})
+	if err != nil {
 		s.cfg.Logger.Warn("could not record the ingest registry state for `k3sm status`",
 			"path", StatePath(s.cfg.WorkDir), "state", state, "err", err)
 	}

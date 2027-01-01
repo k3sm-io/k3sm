@@ -138,9 +138,16 @@ func TestRestartRebindsTheIngestPort(t *testing.T) {
 				t.Fatalf("fake zot pid %d alive = %v after claimPort, want %v", pid, alive, !tc.wantGone)
 			}
 			if tc.wantGone {
+				if ln, err := net.Listen("tcp", s.Addr()); err == nil {
+					_ = ln.Close()
+					t.Fatalf("%s is free after claimPort, want the service to hold it", s.Addr())
+				}
+				if err := s.Shutdown(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 				ln, err := net.Listen("tcp", s.Addr())
 				if err != nil {
-					t.Fatalf("rebind %s after the reclaim: %v", s.Addr(), err)
+					t.Fatalf("rebind %s after Shutdown: %v", s.Addr(), err)
 				}
 				_ = ln.Close()
 			}

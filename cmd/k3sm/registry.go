@@ -74,7 +74,7 @@ const (
 // registry through.
 //
 // It is declared HERE, at the consumer, and not in pkg/registrysvc: what the
-// server needs is four methods, and an interface owned by the caller is what
+// server needs is five methods, and an interface owned by the caller is what
 // lets this file's wiring be tested — start ordering, the never-fatal contract,
 // the KEP-1755 publish, the teardown — without a child process, a Go toolchain, or a
 // bound port anywhere in the test.
@@ -85,6 +85,9 @@ type registryService interface {
 	// GateCredential is the registry credential the push gate forwards an
 	// authorized in-pod write with, held in memory only.
 	GateCredential() registrysvc.Credential
+	// Serving reports whether the registry answers now. The push gates ask it per
+	// request and forward nothing while it is false.
+	Serving() bool
 }
 
 // registryConfig renders the ingest registry's configuration from the parsed
@@ -765,6 +768,7 @@ func (r ingestRegistry) relay(ctx context.Context, wg *sync.WaitGroup, serving *
 		VMNetSubnet:    r.vmNetSubnet,
 		Auth:           r.gateAuth,
 		GateCredential: r.svc.GateCredential(),
+		Available:      r.svc.Serving,
 		Serving:        serving,
 		Listen:         r.relayListen,
 		Logger:         r.logger,
@@ -815,6 +819,7 @@ func (r ingestRegistry) loopbackGate(ctx context.Context, wg *sync.WaitGroup) {
 		Port:           port,
 		Auth:           r.gateAuth,
 		GateCredential: r.svc.GateCredential(),
+		Available:      r.svc.Serving,
 		Serving:        serving,
 		Listen:         r.gateListen,
 		OnListen: func(addr string) {

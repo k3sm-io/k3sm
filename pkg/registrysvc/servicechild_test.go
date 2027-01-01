@@ -32,7 +32,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// childTestService is a service whose executable is fixed.
+// childTestService is a service whose executable is fixed and which holds a port
+// that no socket backs.
 func childTestService(t *testing.T, exe string) *Service {
 	t.Helper()
 	s, err := New(Config{
@@ -44,15 +45,21 @@ func childTestService(t *testing.T, exe string) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.held = rigListener{&childRig{}}
 	return s
 }
 
 // TestChildCommand pins the spawn's shape: the exact argv, an empty environment
-// rather than an inherited one (nil is inherit), its own process group, and no
-// descriptor beyond stdio.
+// rather than an inherited one (nil is inherit), its own process group, and the
+// listener as the one descriptor beyond stdio.
 func TestChildCommand(t *testing.T) {
 	s := childTestService(t, "/Library/k3sm/k3sm")
-	cmd, err := s.childCommand()
+	listener, err := s.listenerFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	cmd, err := s.childCommand(listener)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +73,8 @@ func TestChildCommand(t *testing.T) {
 	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setpgid {
 		t.Error("the child is not its own process group")
 	}
-	if len(cmd.ExtraFiles) != 0 {
-		t.Errorf("ExtraFiles = %v, want none", cmd.ExtraFiles)
+	if len(cmd.ExtraFiles) != 1 || cmd.ExtraFiles[0] != listener {
+		t.Errorf("ExtraFiles = %v, want the listener alone, at descriptor %d", cmd.ExtraFiles, inheritedListenFD)
 	}
 	if cmd.Stdin != nil {
 		t.Errorf("Stdin = %v, want /dev/null", cmd.Stdin)
@@ -93,6 +100,7 @@ func TestSpawnRefusesAMovedExecutable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		s.held = rigListener{&childRig{}}
 		if _, err := s.spawn(); !errors.Is(err, boom) {
 			t.Fatalf("spawn = %v, want the resolve error", err)
 		}
@@ -189,7 +197,7 @@ func TestProvisionWritesTheChildsConfig(t *testing.T) {
 	if err := cfg.validateForServing(); err != nil {
 		t.Errorf("the child would refuse it: %v", err)
 	}
-	if cfg.Listen != s.Addr() || cfg.DataVolume != "/var/lib/k3sm" || cfg.UID != os.Geteuid() || cfg.GID != os.Getegid() {
+	if cfg.Listen != s.Addr() || cfg.ListenFD != inheritedListenFD || cfg.DataVolume != "/var/lib/k3sm" || cfg.UID != os.Geteuid() || cfg.GID != os.Getegid() {
 		t.Errorf("config %+v", cfg)
 	}
 	if err := applyServeCredential(cfg, osIdentity()); err != nil {

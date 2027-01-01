@@ -408,7 +408,7 @@ func TestStartIngestRegistry(t *testing.T) {
 	})
 }
 
-// fakeRegistry is the four-method registryService seam, counted rather than run.
+// fakeRegistry is the five-method registryService seam, counted rather than run.
 type fakeRegistry struct {
 	addr                string
 	startErr            error
@@ -427,6 +427,8 @@ func (f *fakeRegistry) Start(context.Context) error {
 func (f *fakeRegistry) Addr() string { return f.addr }
 
 func (f *fakeRegistry) GateCredential() registrysvc.Credential { return registrysvc.Credential{} }
+
+func (f *fakeRegistry) Serving() bool { return f.starts > f.shutdowns }
 
 func (f *fakeRegistry) Shutdown(ctx context.Context) error {
 	// The teardown runs from a defer during shutdown, so it must NOT inherit the
