@@ -18,8 +18,19 @@ limitations under the License.
 
 package main
 
+import (
+	"context"
+	"log/slog"
+
+	"k8s.io/client-go/kubernetes"
+)
+
 // serverBoundedLocalPorts returns no port in this build.
 func serverBoundedLocalPorts(serverOptions) []int { return nil }
 
 // agentBoundedLocalPorts returns no port in this build.
 func agentBoundedLocalPorts(int) []int { return nil }
+
+// provisionBoundedServicePorts provisions nothing in this build.
+func provisionBoundedServicePorts(context.Context, kubernetes.Interface, serverOptions, *slog.Logger) {
+}

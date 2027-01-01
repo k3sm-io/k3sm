@@ -19,7 +19,11 @@ limitations under the License.
 package main
 
 import (
+	"context"
+	"log/slog"
 	"testing"
+
+	"k8s.io/client-go/kubernetes/fake"
 
 	"k3sm.io/k3sm/pkg/ports"
 )
@@ -33,5 +37,15 @@ func TestNoBoundedLocalPortsInThisBuild(t *testing.T) {
 	}
 	if got := agentBoundedLocalPorts(ports.KubeletAPIPort); got != nil {
 		t.Errorf("agentBoundedLocalPorts = %v, want nil", got)
+	}
+}
+
+// TestNoBoundedServicePortsInThisBuild pins that a build without the feature sends the
+// API server nothing for it.
+func TestNoBoundedServicePortsInThisBuild(t *testing.T) {
+	cs := fake.NewClientset()
+	provisionBoundedServicePorts(context.Background(), cs, serverOptions{kubeletPort: 12250}, slog.New(slog.DiscardHandler))
+	if actions := cs.Actions(); len(actions) != 0 {
+		t.Errorf("sent %v, want nothing", actions)
 	}
 }

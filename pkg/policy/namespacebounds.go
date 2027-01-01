@@ -87,10 +87,10 @@ const (
 
 // namespaceBound is one rule of a namespace bounds policy.
 type namespaceBound struct {
-	// id is stable: "P1" to "P10" for a Pod, "S1" to "S3" for a Service, "I1" for an
-	// Ingress, "H1" for a Helm chart object, "K1" and "K2" for a Secret, "K3" and "K4"
-	// for a token request. There is no P6: EnsureNoForeignUserAdmission already refuses a
-	// foreign user in every namespace.
+	// id is stable: "P1" to "P10" for a Pod, "S1" to "S4" for a Service, "E1" for an
+	// EndpointSlice, "I1" for an Ingress, "H1" for a Helm chart object, "K1" and "K2" for a
+	// Secret, "K3" and "K4" for a token request. There is no P6:
+	// EnsureNoForeignUserAdmission already refuses a foreign user in every namespace.
 	id string
 	// validation is the rule as provisioned.
 	validation admissionregistrationv1.Validation
@@ -230,8 +230,9 @@ func namespaceServiceBoundsVariables() []admissionregistrationv1.Variable {
 // UPDATE, and an UPDATE may keep what the stored Service already publishes but add
 // nothing: the type may stay as it is, an external IP may stay or go, and so may a port.
 // A Service that is older than its namespace's mark can still lose a finalizer or take
-// an annotation. Its selector and target ports are not judged, so a rollout can still
-// move it to other Pods.
+// an annotation. Its selector and target ports are not judged here, so a rollout can
+// still move it to other Pods; namespaceServicePortsRules judges its target ports, and
+// refuses only the control-plane ports of a node.
 func namespaceServiceBounds() []namespaceBound {
 	protocol := func(port string) string { return fmt.Sprintf("(has(%[1]s.protocol) ? %[1]s.protocol : 'TCP')", port) }
 	nodePort := func(port string) string { return fmt.Sprintf("(has(%[1]s.nodePort) ? %[1]s.nodePort : 0)", port) }
