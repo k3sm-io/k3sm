@@ -64,13 +64,18 @@ func (r *runtimedRuntime) boundsStampNodeLabels() map[string]string {
 // connect to a Service or to another pod on this node that uses one of those numbers
 // either; the connect fails with EPERM and no Event says so. The cluster API stays
 // reachable at its Service address. What the node dials for the pod is held to the same
-// ports by boundedPortsOf. Not covered:
+// ports by boundedPortsOf, so a stamped pod that itself listens on one of those numbers
+// cannot be probed, hooked or port-forwarded there, even at its own address. Not covered:
 //   - the same ports on another node;
 //   - a connection the Service proxy makes, which runs outside the pod's sandbox;
+//   - a connection the API server's own proxy makes to a pod or a node, for a client with
+//     the right to use that proxy;
 //   - a pod of the vm class, whose guest does not run under this profile;
 //   - a pod created before its namespace had bounds, which carries no stamp;
 //   - a pod bound to a node built without this feature, which ignores the stamp. The
-//     scheduler gives such a node none, but a client that may create pod bindings can.
+//     scheduler gives such a node none. In a namespace with bounds only a holder of the
+//     bind-bounded-pods verb can still do so; for a pod stamped by hand in a namespace
+//     with no bounds, any client that may create pod bindings can.
 //
 // The errors are published to the pod's owner, so they name no port and nothing else of
 // this node.
