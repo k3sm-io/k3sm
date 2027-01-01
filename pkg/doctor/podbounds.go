@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -51,7 +52,8 @@ type Result struct {
 // CheckPodBounds judges the Pods that exist in every namespace with pod bounds by the
 // rules that admission holds a new Pod to, and lists each Pod that would be refused now
 // with the reasons. Admission does not go back to a Pod that is older than its
-// namespace's mark, so this is where one shows.
+// namespace's mark, so this is where one shows. A finished Pod runs nothing, so it is
+// left out; one that is being deleted can still run, so it is judged.
 //
 // A namespace whose Pods could not be read is named as not checked, and the result is
 // then never OK. The check covers the pod rules of the bounds: not the cluster-wide
@@ -79,6 +81,9 @@ func CheckPodBounds(ctx context.Context, cs kubernetes.Interface) Result {
 		}
 		for i := range pods.Items {
 			pod := &pods.Items[i]
+			if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+				continue
+			}
 			judged++
 			var reasons []string
 			for _, r := range policy.PodBoundRefusals(pod, ns.Labels) {
@@ -94,7 +99,7 @@ func CheckPodBounds(ctx context.Context, cs kubernetes.Interface) Result {
 
 	var details, remedies []string
 	if len(refused) > 0 {
-		details = append(details, fmt.Sprintf("%d of %d Pods would be refused by the bounds of their namespace today: %s", len(refused), judged, strings.Join(refused, " · ")))
+		details = append(details, fmt.Sprintf("%d of %d running or pending Pods would be refused by the bounds of their namespace today: %s", len(refused), judged, strings.Join(refused, " · ")))
 		remedies = append(remedies, podBoundsRemedy)
 	}
 	if len(unread) > 0 {
@@ -107,7 +112,7 @@ func CheckPodBounds(ctx context.Context, cs kubernetes.Interface) Result {
 	case marked == 0:
 		return Result{Severity: status.SeverityOK, Detail: "no namespace has pod bounds"}
 	default:
-		return Result{Severity: status.SeverityOK, Detail: fmt.Sprintf("Pods that meet the bounds of their namespace: %d of %d (namespaces with pod bounds: %d)", judged, judged, marked)}
+		return Result{Severity: status.SeverityOK, Detail: fmt.Sprintf("running or pending Pods that meet the bounds of their namespace: %d of %d (namespaces with pod bounds: %d)", judged, judged, marked)}
 	}
 }
 

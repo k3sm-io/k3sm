@@ -56,6 +56,10 @@ func withVolumeSource(src corev1.VolumeSource) func(*corev1.Pod) {
 	return func(p *corev1.Pod) { p.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: src}} }
 }
 
+func withPhase(phase corev1.PodPhase) func(*corev1.Pod) {
+	return func(p *corev1.Pod) { p.Status.Phase = phase }
+}
+
 // TestDoctorListsPodsOutsideBounds runs the check against a fake API. A Pod that
 // admission would refuse now is listed with the reason, and what could not be read is
 // reported as not checked.
@@ -69,6 +73,7 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 	)
 	pods, namespaces := schema.GroupResource{Resource: "pods"}, schema.GroupResource{Resource: "namespaces"}
 	class := "other"
+	deleted := metav1.Unix(1_800_000_000, 0)
 
 	// fail makes the list of a resource in a namespace fail; a list of namespaces has
 	// none.
@@ -107,7 +112,7 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 			},
 			wantSeverity: status.SeverityWarn,
 			want: []string{
-				"9 of 11 Pods would be refused by the bounds of their namespace today: ",
+				"9 of 11 running or pending Pods would be refused by the bounds of their namespace today: ",
 				"work/host-path: this namespace has pod bounds: hostPath volumes are refused; use a PersistentVolumeClaim",
 				"work/nfs: this namespace has pod bounds: volume data uses a source that is refused here",
 				"work/host-network: " + hostNetworkReason,
@@ -127,8 +132,28 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 				p.Spec.PriorityClassName = "system-node-critical"
 			})},
 			wantSeverity: status.SeverityWarn,
-			wantDetail: "1 of 1 Pods would be refused by the bounds of their namespace today: work/web: " + hostNetworkReason +
+			wantDetail: "1 of 1 running or pending Pods would be refused by the bounds of their namespace today: work/web: " + hostNetworkReason +
 				", this namespace has pod bounds: system priority classes are refused",
+			wantRemedy: podBoundsRemedy,
+		},
+		{
+			name: "a finished Pod is neither listed nor counted",
+			objects: []runtime.Object{testNamespace("work", marked), testPod("work", "web"),
+				testPod("work", "done", hostNetwork, withPhase(corev1.PodSucceeded)),
+				testPod("work", "crashed", hostNetwork, withPhase(corev1.PodFailed))},
+			wantSeverity: status.SeverityOK,
+			wantDetail:   "running or pending Pods that meet the bounds of their namespace: 1 of 1 (namespaces with pod bounds: 1)",
+		},
+		{
+			name: "a pending Pod and one that is being deleted are listed",
+			objects: []runtime.Object{testNamespace("work", marked),
+				testPod("work", "leaving", hostNetwork, func(p *corev1.Pod) {
+					p.DeletionTimestamp, p.Finalizers = &deleted, []string{"example.com/hold"}
+				}),
+				testPod("work", "waiting", hostNetwork, withPhase(corev1.PodPending))},
+			wantSeverity: status.SeverityWarn,
+			wantDetail: "2 of 2 running or pending Pods would be refused by the bounds of their namespace today: work/leaving: " + hostNetworkReason +
+				" · work/waiting: " + hostNetworkReason,
 			wantRemedy: podBoundsRemedy,
 		},
 		{
@@ -143,7 +168,7 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 			objects: []runtime.Object{testNamespace("work", marked), testNamespace("plain", nil),
 				testPod("work", "web"), testPod("work", "db"), testPod("plain", "other", hostNetwork)},
 			wantSeverity: status.SeverityOK,
-			wantDetail:   "Pods that meet the bounds of their namespace: 2 of 2 (namespaces with pod bounds: 1)",
+			wantDetail:   "running or pending Pods that meet the bounds of their namespace: 2 of 2 (namespaces with pod bounds: 1)",
 		},
 		{
 			name:         "forbidden Pods are not checked",
@@ -157,7 +182,7 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 			name:    "a failed list hides neither the other namespaces nor itself",
 			objects: []runtime.Object{testNamespace("work", marked), testNamespace("other", marked), testPod("other", "web", hostNetwork)},
 			fail:    []fail{{"pods", "work", apierrors.NewServiceUnavailable("starting on host.example")}},
-			wantDetail: "1 of 1 Pods would be refused by the bounds of their namespace today: other/web: " + hostNetworkReason +
+			wantDetail: "1 of 1 running or pending Pods would be refused by the bounds of their namespace today: other/web: " + hostNetworkReason +
 				" · " + notChecked + ", because they could not be read: work (unavailable)",
 			wantSeverity: status.SeverityWarn,
 			wantRemedy:   podBoundsRemedy + "\n" + podBoundsReadRemedy,
