@@ -191,6 +191,39 @@ func TestNodeRegistryAuthorityIsTheLiteralLoopbackAddress(t *testing.T) {
 		}
 	})
 
+	// image ls finds its address apart from the verbs above (registryBases), from
+	// the host the kubeconfig names and the port the cluster publishes.
+	for _, apiHost := range []string{"127.0.0.1", "localhost", "::1"} {
+		t.Run("image ls with the apiserver at "+apiHost, func(t *testing.T) {
+			env := newImageFixture(t, true).env
+			var mu sync.Mutex
+			paths := map[string]bool{}
+			base := env.transport
+			env.apiHost = apiHost
+			env.transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if req.URL.Host != "127.0.0.1:6450" {
+					t.Errorf("%s went to %q, want only 127.0.0.1:6450", req.URL.Path, req.URL.Host)
+				}
+				paths[req.URL.Path] = true
+				return base.RoundTrip(req)
+			})
+			listing, err := listRegistry(t.Context(), env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(listing.images) == 0 {
+				t.Error("the listing is empty, so the case shows nothing")
+			}
+			for _, want := range []string{"/v2/_catalog", "/v2/app/tags/list"} {
+				if !paths[want] {
+					t.Errorf("the listing did not read %s", want)
+				}
+			}
+		})
+	}
+
 	t.Run("an anonymous read", func(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("pins the ordinary account, which reads no push credential")
