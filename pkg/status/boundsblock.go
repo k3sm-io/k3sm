@@ -87,7 +87,8 @@ func (b boundsBlock) key() string { return "namespaceBoundsPolicies" }
 func (b boundsBlock) value() any { return NamespaceBoundsPolicies{Policies: b.policies} }
 
 // row states the block in one line. A policy counts as missing when it or its binding
-// is, and what could not be read never counts as present.
+// is, and what could not be read never counts as present. A policy with one object
+// missing and the other unread counts as both, so a failed read always shows.
 func (b boundsBlock) row() (Row, bool) {
 	var missing []string
 	unknown := 0
@@ -99,7 +100,8 @@ func (b boundsBlock) row() (Row, bool) {
 			missing = append(missing, p.Label+" (policy)")
 		case p.Binding == ObjectMissing:
 			missing = append(missing, p.Label+" (binding)")
-		case p.Policy != ObjectPresent || p.Binding != ObjectPresent:
+		}
+		if p.Policy == ObjectUnknown || p.Binding == ObjectUnknown {
 			unknown++
 		}
 	}

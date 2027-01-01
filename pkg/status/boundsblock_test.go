@@ -250,6 +250,22 @@ func TestBoundsPoliciesRow(t *testing.T) {
 			},
 		},
 		{
+			name: "the failed read is of the missing policies' own bindings",
+			edit: func(t *testing.T, k boundsKube) {
+				dropPolicy(t, k, "signature stamp")
+				dropPolicy(t, k, "bounds stamp")
+				k.fail[mutatingPolicyBindingsPath] = refused
+			},
+			state: "missing: 2", severity: SeverityWarn,
+			detail: fmt.Sprintf("signature stamp (policy), bounds stamp (policy) · 2 of %d could not be read: forbidden", total),
+			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
+				if p.Mutating {
+					return ObjectMissing, ObjectUnknown
+				}
+				return ObjectPresent, ObjectPresent
+			},
+		},
+		{
 			name: "the answer is not a list",
 			collector: func(t *testing.T, _ boundsKube) Collector {
 				k := healthyKube()
