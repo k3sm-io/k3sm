@@ -437,7 +437,7 @@ func TestStopThenStartCommandsStayAwake(t *testing.T) {
 	for _, perform := range []bool{false, true} {
 		awake := &countingStayAwake{}
 		held := -1
-		err := rotateAwake(context.Background(), newLANFakeSys(), install.Config{StayAwake: awake}, perform, func() error {
+		err := rotateAwake(context.Background(), newLANFakeSys(), install.Config{StayAwakeOptions: install.StayAwakeOptions{StayAwake: awake}}, perform, func() error {
 			held = awake.held
 			return nil
 		})

@@ -209,12 +209,14 @@ func lifecycleConfig(sys install.System, stdout, stderr io.Writer) install.Confi
 		MarkNode:      nodeMarker(sys, install.DefaultDataRoot),
 		RemoveMesh:    netdRemoveMesh(install.DefaultNetdSocket),
 		JoinedWorkers: joinedWorkers(sys, install.DefaultDataRoot),
-		StayAwake:     provider.SleepBlocker{},
-		APIServing:    apiServing(sys, install.DefaultDataRoot),
-		// The marker lines at once; lifecycleExit prints them again at the end.
-		Verdict: func(err error) {
-			reportStillCordoned(err, stderr)
-			reportStillStarting(err, stderr)
+		StayAwakeOptions: install.StayAwakeOptions{
+			StayAwake:  provider.SleepBlocker{},
+			APIServing: apiServing(sys, install.DefaultDataRoot),
+			// The marker lines at once; lifecycleExit prints them again at the end.
+			Verdict: func(err error) {
+				reportStillCordoned(err, stderr)
+				reportStillStarting(err, stderr)
+			},
 		},
 	}
 }

@@ -398,18 +398,6 @@ const (
 	RoleAgent = dataroot.RoleAgent
 )
 
-// RoleFromPlists decides which role a Mac carries from the two node-daemon
-// plists on disk. See dataroot.RoleFromPlists for the decision and why the disk
-// — never a running pid — is what answers it.
-func RoleFromPlists(serverPresent, agentPresent bool) (Role, bool) {
-	return dataroot.RoleFromPlists(serverPresent, agentPresent)
-}
-
-// daemonLabel is the LaunchDaemon label a role's node daemon carries. It is a
-// function rather than a method because Role is an alias for a type this
-// package does not define, and the LABELS are this package's own.
-func daemonLabel(r Role) string { return orderRole(r).NodeLabel() }
-
 // EntryKind is what an OwnedEntry IS, stated explicitly rather than left to a
 // caller to re-derive from the type bits.
 //
@@ -1498,21 +1486,8 @@ type Config struct {
 	// stopping the control plane cuts them off. Nil skips it; an error is a
 	// warning that the count is unknown.
 	JoinedWorkers func(ctx context.Context) (int, error)
-	// StayAwake holds this Mac awake while a command stops the node daemon and
-	// starts it again (stayawake.go). Nil holds nothing.
-	StayAwake StayAwake
-	// APIServing makes one bounded attempt to ask this server's own API server
-	// whether it is ready. Restart on a server makes one before the stop and
-	// then retries it until it succeeds or APIServingBound runs out. An error
-	// wrapping ErrNodeIdentity means this Mac holds nothing it can check the API
-	// server with; Restart then warns and checks only the daemons. One that also
-	// wraps ErrForeignCA counts only after the restart. Nil skips the check.
-	APIServing func(ctx context.Context) error
-	// Verdict is given the error a command is about to return, when it first waits
-	// for the new daemon's own stay-awake hold, so its caller can show it at once.
-	// The command may still succeed (a server that came up late). Nil shows
-	// nothing beyond the log.
-	Verdict func(err error)
+	// StayAwakeOptions keeps this Mac awake across a stop and start (stayawake.go).
+	StayAwakeOptions
 	// AppLauncher opens the menu bar app, with its window hidden, for the user
 	// at the screen once Install, Start or Restart with Start has brought the
 	// node up (see launchApp). Best effort: an error is logged and never fails
@@ -1540,12 +1515,6 @@ type Config struct {
 	// could not and how to finish by hand. The CLI hands it stdout; Logger
 	// (stderr) carries the progress and diagnostics. Nil discards.
 	Out io.Writer
-	// clock is the time the waits in stayawake.go read and block on; a test
-	// steps its own. withDefaults fills in the wall clock.
-	clock agentJoinClock
-	// verb is the lifecycle verb that is bringing the daemons up ("start" or
-	// "restart"), so what it prints names it. Empty is an install.
-	verb string
 	// dataVolumeDeclared reports that this Mac has a data volume to manage --
 	// either a record already declares one, or --data-volume asked for one. It
 	// is what puts the io.k3sm.datavol daemon and the record into the artifact
@@ -1610,9 +1579,7 @@ func (c Config) withDefaults() Config {
 	if c.Out == nil {
 		c.Out = io.Discard
 	}
-	if c.clock.now == nil {
-		c.clock = wallClock()
-	}
+	c.clock = c.clock.orWall()
 	if c.DataRootFS == nil {
 		c.DataRootFS = dataroot.OSFS{}
 	}
@@ -2032,19 +1999,10 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	// in it only when there is a data volume to manage.
 	m := artifactManifest(cfg)
 
-	// Before the first thing that can stop a running daemon (the data-root
-	// migration here, or step 0c): an upgrade keeps this Mac awake until the new
-	// daemon does. restartOwned turns true when step 4, or a rollback, takes over
-	// restarting the daemons; from then on a failed install too leaves one that
-	// may still be coming up.
+	// Before the first thing that can stop a running daemon (holdAwakeOverRunning).
 	restartOwned := false
 	hold := holdAwakeOverRunning(sys, cfg, longRunningDaemonLabels(m))
-	defer func() {
-		if restartOwned && !cfg.stayStopped {
-			hold.handOver(ctx, sys, daemonLabel(cfg.Role), handOverBound, err)
-		}
-		hold.release()
-	}()
+	defer func() { hold.endInstall(ctx, sys, cfg, restartOwned, err) }()
 
 	if cfg.DataVolume != nil {
 		if err := ensureDataVolume(ctx, sys, cfg, m, st); err != nil {
@@ -2573,10 +2531,7 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 		// A marker removal or read that failed at 2f′ is reported beside them.
 		return errors.Join(kubeconfigErr, cordonErr, dropErr)
 	}
-	if !cfg.stayStopped {
-		hold.handOver(ctx, sys, daemonLabel(cfg.Role), handOverBound, nil)
-	}
-	hold.release()
+	hold.endInstall(ctx, sys, cfg, true, nil)
 	cfg.Logger.Info("k3sm installed", "install-dir", cfg.InstallDir, "link", cfg.installedLink(), "kubeconfig-owner", cfg.TargetUser)
 	// The marker removal that failed at 2f′, now that the install is done.
 	return dropErr

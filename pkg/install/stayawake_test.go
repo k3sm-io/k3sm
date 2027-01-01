@@ -428,7 +428,7 @@ func TestHandOverToleratesAShortReadFailure(t *testing.T) {
 			f := reinstallFake(t)
 			var logs bytes.Buffer
 			awake := &fakeStayAwake{t: t, f: f, daemonAfter: tc.daemonAfter}
-			cfg := Config{StayAwake: awake, clock: pollClock(), Logger: slog.New(slog.NewTextHandler(&logs, nil))}.withDefaults()
+			cfg := Config{StayAwakeOptions: StayAwakeOptions{StayAwake: awake, clock: pollClock()}, Logger: slog.New(slog.NewTextHandler(&logs, nil))}.withDefaults()
 			hold := holdAwake(cfg)
 			if got := hold.handOver(context.Background(), &flakyPIDs{fakeSystem: f, fail: tc.fail}, ServerLabel, handOverBound, nil); got != tc.handedOver {
 				t.Errorf("handOver = %t, want %t", got, tc.handedOver)
@@ -661,7 +661,7 @@ func TestKeepAwakeAcross(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := reinstallFake(t)
 			awake := &fakeStayAwake{t: t, f: f, daemonAfter: tc.daemonAfter}
-			err := KeepAwakeAcross(context.Background(), f, Config{StayAwake: awake, clock: pollClock()}, ServerLabel, func() error {
+			err := KeepAwakeAcross(context.Background(), f, Config{StayAwakeOptions: StayAwakeOptions{StayAwake: awake, clock: pollClock()}}, ServerLabel, func() error {
 				awake.mustBeHeld("during the restart")
 				if tc.replaced {
 					f.loaded[ServerLabel] += 1000

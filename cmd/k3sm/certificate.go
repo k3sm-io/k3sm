@@ -133,7 +133,7 @@ func rotateAwake(ctx context.Context, sys install.System, cfg install.Config, pe
 // certificateRestartConfig is what a --restart rotation hands the installer
 // package to hold this Mac awake with.
 func certificateRestartConfig() install.Config {
-	return install.Config{StayAwake: provider.SleepBlocker{}, Logger: slog.Default()}
+	return install.Config{StayAwakeOptions: install.StayAwakeOptions{StayAwake: provider.SleepBlocker{}}, Logger: slog.Default()}
 }
 
 // rotateInstalled is runCertificateRotate past flag parsing: it builds the options

@@ -241,7 +241,7 @@ func (o installFlags) installConfig(self string, volume *datavol.Options, logger
 		UpdateReleaseBase:    o.updateReleaseBase,
 		EtcdSnapshots:        o.etcdSnapshotFlags(),
 		Start:                o.start,
-		StayAwake:            provider.SleepBlocker{},
+		StayAwakeOptions:     install.StayAwakeOptions{StayAwake: provider.SleepBlocker{}},
 		Logger:               logger,
 		DeveloperModeOptions: install.DeveloperModeOptions{DeveloperMode: o.developerMode},
 		StagingOptions: install.StagingOptions{

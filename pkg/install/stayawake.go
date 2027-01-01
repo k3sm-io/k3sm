@@ -53,6 +53,41 @@ type StayAwake interface {
 	OnBattery() bool
 }
 
+// StayAwakeOptions is the part of Config that carries a command across its stop
+// and start of the node daemon. It is embedded in Config, so its fields read as
+// Config's own.
+type StayAwakeOptions struct {
+	// StayAwake holds this Mac awake while a command stops the node daemon and
+	// starts it again (stayawake.go). Nil holds nothing.
+	StayAwake StayAwake
+	// APIServing makes one bounded attempt to ask this server's own API server
+	// whether it is ready. Restart on a server makes one before the stop and
+	// then retries it until it succeeds or APIServingBound runs out. An error
+	// wrapping ErrNodeIdentity means this Mac holds nothing it can check the API
+	// server with; Restart then warns and checks only the daemons. One that also
+	// wraps ErrForeignCA counts only after the restart. Nil skips the check.
+	APIServing func(ctx context.Context) error
+	// Verdict is given the error a command is about to return, when it first waits
+	// for the new daemon's own stay-awake hold, so its caller can show it at once.
+	// The command may still succeed (a server that came up late). Nil shows
+	// nothing beyond the log.
+	Verdict func(err error)
+	// clock is the time the waits in stayawake.go read and block on; a test
+	// steps its own. withDefaults fills in the wall clock.
+	clock agentJoinClock
+	// verb is the lifecycle verb that is bringing the daemons up ("start" or
+	// "restart"), so what it prints names it. Empty is an install.
+	verb string
+}
+
+// orWall is c, or the wall clock when c is not set.
+func (c agentJoinClock) orWall() agentJoinClock {
+	if c.now == nil {
+		return wallClock()
+	}
+	return c
+}
+
 // stayAwakeName is the assertion's name, as `pmset -g assertions` lists it.
 const stayAwakeName = "k3sm: the node daemon is being restarted on this Mac"
 
@@ -129,7 +164,10 @@ func holdAwake(cfg Config) *awakeHold {
 }
 
 // holdAwakeOverRunning is holdAwake for an install, which stops a daemon only
-// when one of labels is loaded; a first install holds nothing.
+// when one of labels is loaded; a first install holds nothing. The install takes
+// it before the first thing that can stop a running daemon (the data-root
+// migration, or the stop before the state tree is re-owned), so an upgrade keeps
+// this Mac awake until the new daemon does.
 func holdAwakeOverRunning(sys System, cfg Config, labels []string) *awakeHold {
 	if cfg.StayAwake == nil || !slices.ContainsFunc(labels, func(l string) bool { return loaded(sys, l) }) {
 		return &awakeHold{cfg: cfg}
@@ -205,6 +243,18 @@ func (h *awakeHold) handOver(ctx context.Context, sys System, label string, boun
 			return false
 		}
 	}
+}
+
+// endInstall ends an install's hold, once; a second call does nothing. restarted
+// says that the install, or its rollback, took over restarting the daemons: from
+// then on a failed install too leaves one that may still be coming up, so the
+// hold is handed over first, unless the node stays stopped. verdict is the
+// install's failure, or nil.
+func (h *awakeHold) endInstall(ctx context.Context, sys System, cfg Config, restarted bool, verdict error) {
+	if restarted && !cfg.stayStopped {
+		h.handOver(ctx, sys, daemonLabel(cfg.Role), handOverBound, verdict)
+	}
+	h.release()
 }
 
 // KeepAwakeAcross runs restart, which stops and starts the server daemon behind
