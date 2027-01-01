@@ -193,26 +193,28 @@ func TestNoBoundedPortsRefusesBoundedPod(t *testing.T) {
 // TestBoundedPodProbeTargets pins that a probe or httpGet hook of a pod with the bounds
 // stamp is not dialed at a bounded port on any address of the node, the pod's own
 // included, and that the pod's stamp changes nothing else. Each handler is reached from
-// the pod, the way the node reaches it.
+// the pod, the way the node reaches it. A stamp the node does not know counts as one.
 func TestBoundedPodProbeTargets(t *testing.T) {
 	const boundedPort = 10250
 	for _, tc := range []struct {
 		name     string
-		stamped  bool
+		stamp    *string
 		host     string
 		port     int32
 		wantDial string // empty: refused, nothing is dialed
 	}{
-		{"stamped, node address, bounded port", true, nodeLANAddr, boundedPort, ""},
-		{"stamped, second node address, bounded port", true, nodeSecondAddr, boundedPort, ""},
-		{"stamped, no host, bounded port", true, "", boundedPort, ""},
-		{"stamped, node address, node-wide port", true, nodeLANAddr, deniedProbePort, ""},
-		{"stamped, node address, other port", true, nodeLANAddr, 8080, nodeLANAddr + ":8080"},
-		{"stamped, no host, other port", true, "", 8080, podAliasAddr + ":8080"},
-		{"stamped, another host, bounded port", true, "192.0.2.7", boundedPort, "192.0.2.7:10250"},
-		{"no stamp, node address, bounded port", false, nodeLANAddr, boundedPort, nodeLANAddr + ":10250"},
-		{"no stamp, no host, bounded port", false, "", boundedPort, podAliasAddr + ":10250"},
-		{"no stamp, node address, node-wide port", false, nodeLANAddr, deniedProbePort, ""},
+		{"stamped, node address, bounded port", ptr("v1"), nodeLANAddr, boundedPort, ""},
+		{"stamped, second node address, bounded port", ptr("v1"), nodeSecondAddr, boundedPort, ""},
+		{"stamped, no host, bounded port", ptr("v1"), "", boundedPort, ""},
+		{"stamped, node address, node-wide port", ptr("v1"), nodeLANAddr, deniedProbePort, ""},
+		{"stamped, node address, other port", ptr("v1"), nodeLANAddr, 8080, nodeLANAddr + ":8080"},
+		{"stamped, no host, other port", ptr("v1"), "", 8080, podAliasAddr + ":8080"},
+		{"stamped, another host, bounded port", ptr("v1"), "192.0.2.7", boundedPort, "192.0.2.7:10250"},
+		{"unknown stamp, node address, bounded port", ptr("v2"), nodeLANAddr, boundedPort, ""},
+		{"unknown stamp, no host, bounded port", ptr("v2"), "", boundedPort, ""},
+		{"no stamp, node address, bounded port", nil, nodeLANAddr, boundedPort, nodeLANAddr + ":10250"},
+		{"no stamp, no host, bounded port", nil, "", boundedPort, podAliasAddr + ":10250"},
+		{"no stamp, node address, node-wide port", nil, nodeLANAddr, deniedProbePort, ""},
 	} {
 		port := intstr.FromInt32(tc.port)
 		httpGet := &corev1.HTTPGetAction{Host: tc.host, Port: port}
@@ -274,11 +276,7 @@ func TestBoundedPodProbeTargets(t *testing.T) {
 					return nil, err
 				})
 				useFakeProbeNet(r)
-				var stamp *string
-				if tc.stamped {
-					stamp = ptr("v1")
-				}
-				pod := boundsStampedPod(stamp)
+				pod := boundsStampedPod(tc.stamp)
 				pod.Status.PodIP = podAliasAddr
 
 				h.run(t, r, pod)
@@ -308,7 +306,8 @@ func (f *portForwardRuntime) PortForward(runtimev1.Runtime_PortForwardServer) er
 }
 
 // TestBoundedPodPortForward pins that a port-forward to a bounded port of a stamped pod is
-// refused before the runtime, which would dial it outside the pod's sandbox.
+// refused before the runtime, which would dial it outside the pod's sandbox. A stamp the
+// node does not know counts as one.
 func TestBoundedPodPortForward(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -318,6 +317,7 @@ func TestBoundedPodPortForward(t *testing.T) {
 	}{
 		{"stamped, bounded port", ptr("v1"), 10250, true},
 		{"stamped, other port", ptr("v1"), 8080, false},
+		{"unknown stamp, bounded port", ptr("v2"), 10250, true},
 		{"no stamp, bounded port", nil, 10250, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -328,11 +328,15 @@ func TestBoundedPodPortForward(t *testing.T) {
 				Root: t.TempDir(), PodLogsDir: t.TempDir(),
 				BoundedLocalPorts: []int{10250},
 			}, nil, nil)
-			pod := boundsStampedPod(tc.stamp)
+			pod := boundsStampedPod(nil)
 			if err := r.CreatePod(ctx, pod); err != nil {
 				t.Fatalf("CreatePod: %v", err)
 			}
 			t.Cleanup(func() { _ = r.DeletePod(ctx, pod) })
+			// The create refuses an unknown stamp, so the tracked pod gets its stamp after it.
+			r.mu.Lock()
+			r.track[string(pod.UID)].pod = boundsStampedPod(tc.stamp)
+			r.mu.Unlock()
 			stream, client := net.Pipe()
 			_ = client.Close() // the client sends nothing
 			defer func() { _ = stream.Close() }()
