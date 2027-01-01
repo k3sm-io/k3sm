@@ -222,7 +222,7 @@ func (c Collector) Collect(ctx context.Context) Report {
 		Workers:        c.workers(role, nodesRead, nodes, nodesErr),
 		JoinTarget:     c.joinTarget(role),
 		Budget:         c.budget(now()),
-		extra:          c.extra(ctx, role, nodesRead, nodes),
+		extras:         c.extras(ctx, role, nodesRead, nodes),
 		ImageMigration: imageMigration,
 		Version:        c.Version,
 		Host:           c.Host,

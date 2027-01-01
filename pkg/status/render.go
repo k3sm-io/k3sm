@@ -115,6 +115,7 @@ func Render(r Report, s Style) string {
 			rows = append(rows, row)
 		}
 	}
+	rows = append(rows, r.extraRows()...)
 	// The image migration row closes the screen: it is text only, carried
 	// beside Rows rather than in them (see Report.ImageMigration).
 	if r.ImageMigration != nil {

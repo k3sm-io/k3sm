@@ -38,6 +38,8 @@ import (
 // level, admit and admit reason are compared (sameBudget). Its observedAt and
 // its measured values are not, since the node rewrites them on every sample.
 //
+// A block that a build adds (reportExtra) is compared by its text row, when it has one.
+//
 // A detail is compared with its clock-derived ages masked ("posted 12s ago",
 // "ran 3 hours ago"), because the rows that print an age re-derive it from
 // the clock on every collect: a heartbeat row whose node posts on time would
@@ -45,11 +47,20 @@ import (
 // change that matters moves the row's state or severity, which are compared
 // as they are.
 func SameState(a, b Report) bool {
-	if a.Verdict != b.Verdict || a.Role != b.Role || maskAges(a.Summary) != maskAges(b.Summary) || len(a.Rows) != len(b.Rows) || !sameBudget(a.Budget, b.Budget) {
+	if a.Verdict != b.Verdict || a.Role != b.Role || maskAges(a.Summary) != maskAges(b.Summary) || !sameBudget(a.Budget, b.Budget) {
 		return false
 	}
-	for i := range a.Rows {
-		x, y := a.Rows[i], b.Rows[i]
+	return sameRows(a.Rows, b.Rows) && sameRows(a.extraRows(), b.extraRows())
+}
+
+// sameRows reports whether two lists hold the same rows in the same order, by name,
+// state, severity and detail.
+func sameRows(a, b []Row) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
 		if x.Name != y.Name || x.State != y.State || x.Severity != y.Severity || maskAges(x.Detail) != maskAges(y.Detail) {
 			return false
 		}

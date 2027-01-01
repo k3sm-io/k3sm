@@ -22,20 +22,18 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
 	"k3sm.io/apis/clusterid"
 	"k3sm.io/k3sm/pkg/dataroot"
 	"k3sm.io/k3sm/pkg/install"
-	"k3sm.io/k3sm/pkg/version"
 )
 
 // systemNamespacePath is the namespace whose UID is the cluster's ID.
 const systemNamespacePath = "/api/v1/namespaces/kube-system"
 
-func init() { collectExtra = collectMember }
+func init() { extraCollectors = append(extraCollectors, collectMember) }
 
 // memberBlock is the part of the report that says which cluster this Mac serves.
 // It is present on a server that read a valid cluster ID, and absent otherwise. It
@@ -44,25 +42,12 @@ type memberBlock struct {
 	info MemberClusterInfo
 }
 
-// encodeWith places the block after the budget and before the version. The fields
-// declared here hide the ones of the same name in f, so the version, the host and
-// the timestamp are encoded once, after the block. A field that Report declares
-// after its version has to be repeated here to keep its place.
-func (b memberBlock) encodeWith(f reportFields) any {
-	return struct {
-		reportFields
-		MemberClusterInfo MemberClusterInfo `json:"memberClusterInfo"`
-		Version           version.Info      `json:"version"`
-		Host              string            `json:"host"`
-		Timestamp         time.Time         `json:"timestamp"`
-	}{
-		reportFields:      f,
-		MemberClusterInfo: b.info,
-		Version:           f.Version,
-		Host:              f.Host,
-		Timestamp:         f.Timestamp,
-	}
-}
+func (b memberBlock) key() string { return "memberClusterInfo" }
+
+func (b memberBlock) value() any { return b.info }
+
+// row reports that the block has no line on the text screen.
+func (b memberBlock) row() (Row, bool) { return Row{}, false }
 
 // MemberClusterInfo is the identity of the cluster this Mac serves.
 type MemberClusterInfo struct {
@@ -73,7 +58,7 @@ type MemberClusterInfo struct {
 	MemberName clusterid.MemberName `json:"memberName,omitempty"`
 }
 
-// collectMember is collectExtra in this build: the member block, or nil when the
+// collectMember is the extraCollector of the member block. It returns nil when the
 // cluster ID was not read.
 func collectMember(ctx context.Context, c Collector, role dataroot.Role, read bool, nodes []corev1.Node) reportExtra {
 	info := c.member(ctx, role, read, nodes)

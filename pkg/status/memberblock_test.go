@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,10 +154,11 @@ func TestMemberClusterInfoFailureChangesNoRow(t *testing.T) {
 	failing := memberKube(nil, "")
 	failing.rawErr = map[string]error{systemNamespacePath: errors.New("forbidden")}
 	with, without := collect(memberKube(systemNamespace(testClusterID), "")), collect(failing)
-	if with.extra == nil || without.extra != nil {
-		t.Fatalf("objects = %v and %v, want only the first", with.extra, without.extra)
+	isMember := func(x reportExtra) bool { _, ok := x.(memberBlock); return ok }
+	if !slices.ContainsFunc(with.extras, isMember) || slices.ContainsFunc(without.extras, isMember) {
+		t.Fatalf("blocks = %v and %v, want the object only in the first", with.extras, without.extras)
 	}
-	with.extra = nil
+	with.extras, without.extras = nil, nil
 	if !reflect.DeepEqual(with, without) {
 		t.Errorf("the reports differ in more than the object:\n%+v\n%+v", with, without)
 	}
@@ -182,7 +184,7 @@ func TestMemberClusterInfoPlace(t *testing.T) {
 			if n := strings.Count(plain, version); n != 1 {
 				t.Fatalf("the report carries %d version objects, want 1:\n%s", n, plain)
 			}
-			rep.extra = memberBlock{info: tc.info}
+			rep.extras = []reportExtra{memberBlock{info: tc.info}}
 			if got, want := marshal(t, rep), strings.Replace(plain, version, tc.want+version, 1); got != want {
 				t.Errorf("the report encodes as\n%s\nwant\n%s", got, want)
 			}
