@@ -8,7 +8,7 @@ node out of a cluster without uninstalling it. All three verbs need root.
 |---|---|
 | `sudo k3sm stop` | Stops every k3sm daemon, pod and network change on this Mac, and records the stop. The node stays stopped until you start it. |
 | `sudo k3sm start` | Undoes a stop: brings the network helper and the node daemon back and clears the record. On a node that is already running it restarts nothing: it finishes an uncordon an earlier start ran out of time for, or makes one uncordon attempt. |
-| `sudo k3sm restart` | Restarts the k3sm daemons. Pods keep running, `vm` Pods included, and are re-attached; a container whose shim died loses its logs and exec (see [what survives a restart](limitations.md#what-survives-a-node-daemon-restart)). On a stopped node it refuses; add `--start` to start the node instead. |
+| `sudo k3sm restart` | Restarts the k3sm daemons. Pods keep running, `vm` Pods included, and are re-attached; a container whose shim died loses its logs and exec (see [what survives a restart](limitations.md#what-survives-a-node-daemon-restart)). On a stopped node it refuses; add `--start` to start the node instead. See [Restarting](#restarting). |
 
 Each verb takes `--reason TEXT`, which is recorded in the stop record and in the logs.
 
@@ -34,10 +34,12 @@ touched.
 Pods that use a local-path volume are pinned to this node (see [Storage](storage.md)), so they stay
 down until you start it. Nothing reschedules them elsewhere.
 
-`k3sm stop` and `k3sm start` check the apiserver against the node's root-owned copy of the cluster
-CA. If the copy is missing, `k3sm stop` logs that it could not cordon the Node and still stops the
-node, and `k3sm start` brings the daemons up but exits 1 because it cannot uncordon the Node. Both messages
-say to run `sudo k3sm install`, and then `sudo k3sm start` uncordons the Node.
+`k3sm stop`, `k3sm start` and, on a server, `k3sm restart` check the apiserver against the node's
+root-owned copy of the cluster CA. If the copy is missing, `k3sm stop` logs that it could not cordon
+the Node and still stops the node, and `k3sm start` brings the daemons up but exits 1 because it
+cannot uncordon the Node. Both messages say to run `sudo k3sm install`, and then `sudo k3sm start`
+uncordons the Node. `k3sm restart` does not need the copy: if it is missing, unusable or from another
+cluster, the restart warns, names the remedy and checks only the daemons, and exits 0 when they run.
 
 ## Server and Worker
 
@@ -125,6 +127,17 @@ cordoned. In the second case stderr carries a line that begins with the fixed to
 `k3sm: node is still cordoned`, beside the sentence a person reads. Match that token, not the
 sentence, and run `sudo k3sm start` again to uncordon the node.
 
+## Restarting
+
+`sudo k3sm restart` returns once the daemons run and the network helper's local socket is there. On a
+server it also waits up to 150 seconds for the API server to answer. On a worker it does not check
+that the node joins its cluster again; see `k3sm status` for that.
+
+It exits 1 both when the restart fails and when the server only needs more time: the daemons run, the
+API server has not answered within the 150 seconds, and no failure has been recorded since the
+restart. In the second case stderr carries a line that begins with the fixed token
+`k3sm: server is still starting`. Do not restart again. Check `k3sm status` and the server log.
+
 ## Starting a Node an Older k3sm Does Not Know About
 
 Releases before `k3sm stop` do not read the stop record, and they have no `start` verb. If you
@@ -140,8 +153,13 @@ A running node holds a `PreventSystemSleep` power assertion, so a Mac on AC powe
 idle-sleep under its Pods, and releases it when the node leaves or stops. When the Mac sleeps
 anyway, on battery or by a forced sleep, the node publishes a `Sleeping` condition and a
 `SystemSleep` Event before it sleeps, and a `SystemWake` Event with the sleep length when it wakes,
-so a node that goes NotReady while asleep says why. `sudo k3sm restart` holds the same assertion
-itself until the server is back, so a Mac on AC power stays awake across the restart.
+so a node that goes NotReady while asleep says why.
+
+The node's assertion ends when its daemon stops. So `k3sm restart`, `k3sm start`, an upgrade with
+`k3sm install` and `k3sm certificate rotate --restart` hold the same assertion themselves, on servers
+and workers, until the new daemon holds its own. They wait for that at most 150 seconds, or 60 once
+the API server has answered, so a command can take that much longer to return. macOS ignores the
+assertion on battery: the command then warns that a Mac with its lid closed may sleep.
 
 ## Next
 

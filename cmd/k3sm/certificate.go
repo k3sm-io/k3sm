@@ -118,10 +118,22 @@ func runCertificateRotate(args []string) error {
 		return rotateInstalled(ctx, os.Stdout, os.ReadFile, installedPlistPath(install.ServerLabel), dataroot.DefaultServerArgsRecordPath,
 			*workDir, perform, *port, sys)
 	}
+	return rotateAwake(ctx, sys, certificateRestartConfig(), perform, rotate)
+}
+
+// rotateAwake runs rotate, and holds this Mac awake across it when it performs
+// the rotation, which restarts the control-plane daemon. A report holds nothing.
+func rotateAwake(ctx context.Context, sys install.System, cfg install.Config, perform bool, rotate func() error) error {
 	if !perform {
 		return rotate()
 	}
-	return install.KeepAwakeAcross(ctx, sys, install.Config{StayAwake: provider.SleepBlocker{}, Logger: slog.Default()}, install.ServerLabel, rotate)
+	return install.KeepAwakeAcross(ctx, sys, cfg, install.ServerLabel, rotate)
+}
+
+// certificateRestartConfig is what a --restart rotation hands the installer
+// package to hold this Mac awake with.
+func certificateRestartConfig() install.Config {
+	return install.Config{StayAwake: provider.SleepBlocker{}, Logger: slog.Default()}
 }
 
 // rotateInstalled is runCertificateRotate past flag parsing: it builds the options

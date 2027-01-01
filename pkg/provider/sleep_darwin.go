@@ -37,10 +37,12 @@ package provider
 #include <IOKit/ps/IOPSKeys.h>
 
 // k3sm_pm_hold takes a kIOPMAssertionTypePreventSystemSleep assertion
-// (IOPMLib.h, IOPMAssertionCreateWithName). The assertion keeps the system
-// from idle sleep while on AC power; the OS ignores it on battery and it never
-// blocks a user-forced or clamshell sleep. It is tied to this process: the
-// kernel releases it if the process exits. Returns an IOReturn.
+// (IOPMLib.h, IOPMAssertionCreateWithName). It is documented as preventing
+// system sleep on AC power only, and has no effect on battery. A Mac on AC power
+// with its lid closed has been observed to stay in a dark wake while it was held
+// and to sleep as soon as it ended; that is not a guarantee, and a sleep the
+// user forces still happens. The system releases it when this process exits.
+// Returns an IOReturn.
 static int k3sm_pm_hold(const char *name, uint32_t *out) {
 	CFStringRef n = CFStringCreateWithCString(kCFAllocatorDefault, name, kCFStringEncodingUTF8);
 	if (n == NULL) return kIOReturnNoMemory;

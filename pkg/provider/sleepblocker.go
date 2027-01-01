@@ -29,6 +29,12 @@ func (SleepBlocker) PreventSleep(name string) (release func() error, err error) 
 	return newPowerHost().PreventSleep(name)
 }
 
+// OnBattery reports whether this Mac draws from its internal battery, where
+// macOS ignores the assertion. An unreadable power source is not battery.
+func (SleepBlocker) OnBattery() bool {
+	return newPowerHost().PowerSource() == PowerSourceBattery
+}
+
 // HoldsPreventSleep reports whether process pid holds a PreventSystemSleep
 // assertion now.
 func (SleepBlocker) HoldsPreventSleep(pid int) (bool, error) {

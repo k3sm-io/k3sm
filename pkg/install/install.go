@@ -1502,9 +1502,11 @@ type Config struct {
 	// starts it again (stayawake.go). Nil holds nothing.
 	StayAwake StayAwake
 	// APIServing makes one bounded attempt to ask this server's own API server
-	// whether it is ready. Restart on a server retries it until it succeeds or
-	// apiServingBudget runs out. An error wrapping ErrNodeIdentity is not
-	// retried. Nil skips the check.
+	// whether it is ready. Restart on a server makes one before the stop and
+	// then retries it until it succeeds or APIServingBound runs out. An error
+	// wrapping ErrNodeIdentity means this Mac holds nothing it can check the API
+	// server with; Restart then warns and checks only the daemons. Nil skips the
+	// check.
 	APIServing func(ctx context.Context) error
 	// AppLauncher opens the menu bar app, with its window hidden, for the user
 	// at the screen once Install, Start or Restart with Start has brought the
@@ -2027,9 +2029,17 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 
 	// Before the first thing that can stop a running daemon (the data-root
 	// migration here, or step 0c): an upgrade keeps this Mac awake until the new
-	// daemon does, or until the install gives up.
+	// daemon does. restartOwned turns true when step 4, or a rollback, takes over
+	// restarting the daemons; from then on a failed install too leaves one that
+	// may still be coming up.
+	restartOwned := false
 	hold := holdAwakeOverRunning(sys, cfg, longRunningDaemonLabels(m))
-	defer hold.release()
+	defer func() {
+		if restartOwned && !cfg.stayStopped {
+			hold.handOver(ctx, sys, daemonLabel(cfg.Role), handOverBound)
+		}
+		hold.release()
+	}()
 
 	if cfg.DataVolume != nil {
 		if err := ensureDataVolume(ctx, sys, cfg, m, st); err != nil {
@@ -2111,7 +2121,6 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	// Until step 4 takes over restarting them, a failure leaves the stopped
 	// daemons stopped, and the error says so rather than leaving the operator
 	// to discover it.
-	restartOwned := false
 	defer func() {
 		if err != nil && len(stopped) > 0 && !restartOwned {
 			err = fmt.Errorf("%w (the daemons stopped before the state tree was re-owned are still stopped: %s; re-run `sudo k3sm install`)", err, strings.Join(stopped, ", "))
@@ -2560,8 +2569,9 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 		return errors.Join(kubeconfigErr, cordonErr, dropErr)
 	}
 	if !cfg.stayStopped {
-		hold.handOver(ctx, sys, daemonLabel(cfg.Role))
+		hold.handOver(ctx, sys, daemonLabel(cfg.Role), handOverBound)
 	}
+	hold.release()
 	cfg.Logger.Info("k3sm installed", "install-dir", cfg.InstallDir, "link", cfg.installedLink(), "kubeconfig-owner", cfg.TargetUser)
 	// The marker removal that failed at 2f′, now that the install is done.
 	return dropErr

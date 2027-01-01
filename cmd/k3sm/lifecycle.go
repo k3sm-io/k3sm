@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -150,6 +151,7 @@ func lifecycleExit(verb string, err error, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "k3sm %s: %v\n", verb, err)
 	reportStillCordoned(err, stderr)
+	reportStillStarting(err, stderr)
 	var serr *install.StopIncompleteError
 	if errors.As(err, &serr) {
 		return serr.ExitCode()
@@ -162,6 +164,14 @@ func lifecycleExit(verb string, err error, stderr io.Writer) int {
 func reportStillCordoned(err error, stderr io.Writer) {
 	if errors.Is(err, install.ErrNodeStillCordoned) {
 		fmt.Fprintf(stderr, "%s: the daemons are up; re-run 'sudo k3sm start' to uncordon it\n", install.StillCordonedMarker)
+	}
+}
+
+// reportStillStarting prints the marker line a caller reads when err says a
+// restarted server is still coming up, and nothing otherwise.
+func reportStillStarting(err error, stderr io.Writer) {
+	if errors.Is(err, install.ErrServerStillStarting) {
+		fmt.Fprintf(stderr, "%s: no failure is recorded; do not restart it again, check 'k3sm status' and %s\n", install.StillStartingMarker, install.ServerLogPath())
 	}
 }
 
@@ -220,13 +230,27 @@ func apiServing(sys install.System, dataRoot string) func(ctx context.Context) e
 		if err != nil {
 			return fmt.Errorf("load kubeconfig %s: %w", kubeconfig, err)
 		}
-		ctx, cancel := context.WithTimeout(ctx, apiServingTimeout)
-		defer cancel()
-		if _, err := cs.Discovery().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx); err != nil {
-			return fmt.Errorf("readyz: %w", err)
-		}
-		return nil
+		return askReadyz(ctx, cs)
 	}
+}
+
+// askReadyz makes one bounded readyz request through cs. A server certificate
+// that another CA issued is install.ErrNodeIdentity, like a missing CA copy:
+// what is wrong is this Mac's copy, and asking again cannot fix it. Every other
+// certificate failure (an expired leaf, say, which a restart replaces) is an
+// ordinary one.
+func askReadyz(ctx context.Context, cs kubernetes.Interface) error {
+	ctx, cancel := context.WithTimeout(ctx, apiServingTimeout)
+	defer cancel()
+	_, err := cs.Discovery().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx)
+	var otherCA x509.UnknownAuthorityError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &otherCA):
+		return fmt.Errorf("%w: the API server's certificate does not chain to this node's root-only cluster CA copy %s: %w; %s", install.ErrNodeIdentity, install.AgentClusterCAPath, err, clusterAnchorRemedy)
+	}
+	return fmt.Errorf("readyz: %w", err)
 }
 
 // joinedWorkers returns the Config.JoinedWorkers call a server stop makes:
@@ -510,15 +534,22 @@ re-run 'sudo k3sm start' to uncordon it); 2 usage; 3 not run as root.
 `, install.UncordonBound(), install.StartCutoff(), install.StillCordonedMarker)
 
 // restartUsage is `k3sm restart --help`.
-const restartUsage = `Usage: sudo k3sm restart [--start] [--reason TEXT] [--actor user|auto]
+var restartUsage = fmt.Sprintf(`Usage: sudo k3sm restart [--start] [--reason TEXT] [--actor user|auto]
 
-Restart the k3sm daemons and wait until they are healthy and, on a server, the
-API server answers; pods keep running. The Mac is kept awake meanwhile. On a
-node stopped with 'k3sm stop' it refuses, unless --start is given, which starts
-the node instead.
+Restart the k3sm daemons and wait until they are healthy; pods keep running.
+Healthy means that the daemons run and the network helper's local socket is
+there and, on a server, that the API server answers within %s. On a worker,
+whether the node joins its cluster again is not checked: see 'k3sm status'.
+On a node stopped with 'k3sm stop' it refuses, unless --start is given, which
+starts the node instead.
 
-Exit codes: 0 restarted; 1 failed, refused or not healthy in time; 2 usage; 3 not run as root.
-`
+On AC power the Mac is held awake until the node daemon does that itself. On
+battery macOS ignores the hold, and a Mac with its lid closed may sleep.
+
+Exit codes: 0 restarted; 1 failed, refused or not healthy in time; 2 usage;
+3 not run as root. A server that is only slow to start exits 1 too, and stderr
+then carries the line "%s: ...": do not restart it again.
+`, install.APIServingBound, install.StillStartingMarker)
 
 // startTimeBoundSeconds is what `k3sm start --print-time-bound` prints:
 // install.StartCutoff, the deadline lifecycleContext enforces on a start, in

@@ -84,9 +84,9 @@ func startPrecondition(ctx context.Context, sys System, cfg Config, d installedD
 // it re-runs the full uncordon (the repair); without it, one best-effort
 // attempt, which changes nothing on a node no stop annotated. Either way, a
 // successful start opens the menu bar app hidden (Config.AppLauncher).
-func Start(ctx context.Context, sys System, cfg Config, actor, reason string) error {
+func Start(ctx context.Context, sys System, cfg Config, actor, reason string) (err error) {
 	cfg = cfg.withDefaults()
-	actor, reason, err := lifecycleIdentity(actor, reason)
+	actor, reason, err = lifecycleIdentity(actor, reason)
 	if err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
@@ -118,9 +118,15 @@ func Start(ctx context.Context, sys System, cfg Config, actor, reason string) er
 	}
 	cfg.verb = "start"
 	// A start may first stop what an interrupted stop left running, and the
-	// daemon it brings up holds this Mac awake only once its node runs.
+	// daemon it brings up holds this Mac awake only once its node runs. A start
+	// that fails with the daemon up (a node still cordoned) waits for it too.
 	hold := holdAwake(cfg)
-	defer hold.release()
+	defer func() {
+		if !isStopFailure(err) {
+			hold.handOver(ctx, sys, daemonLabel(d.role), handOverBound)
+		}
+		hold.release()
+	}()
 	lifecycleLog(ctx, sys, cfg, slog.LevelInfo, "k3sm start: starting", "actor", actor, "reason", reason)
 	if present {
 		if merr != nil {
@@ -145,9 +151,12 @@ func Start(ctx context.Context, sys System, cfg Config, actor, reason string) er
 	if err := uncordonAfterStart(ctx, sys, cfg, actor, reason, true); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
-	if len(d.node) > 0 {
-		hold.handOver(ctx, sys, daemonLabel(d.role))
+	bound := handOverBound
+	if d.role == RoleServer && cfg.MarkNode != nil {
+		bound = handOverAfterAPIBound // the uncordon reached this Mac's API server
 	}
+	hold.handOver(ctx, sys, daemonLabel(d.role), bound)
+	hold.release()
 	lifecycleLog(ctx, sys, cfg, slog.LevelInfo, "k3sm start: started", "actor", actor, "reason", reason, "result", "started")
 	launchApp(ctx, cfg, "start")
 	return nil
@@ -216,9 +225,14 @@ func uncordonInstalledNode(ctx context.Context, sys System, cfg Config) error {
 // in which case it is Start.
 //
 // It succeeds only once the daemons are verified the way an install verifies
-// them and, on a server, the API server answers (awaitAPIServing). From before
-// the first stop until then, and until the new node daemon holds this Mac awake
-// itself, it holds the Mac awake (cfg.StayAwake); a failure releases the hold.
+// them and, on a server, the API server answers (awaitAPIServing). On a worker
+// that is the daemons and netd's socket: whether the node joins is not checked.
+// A failure of the API server wait alone wraps ErrRestartUnverified. An API
+// server that cannot be asked because of a local file (ErrNodeIdentity) is
+// looked for before the stop, and is a warning.
+//
+// From before the first stop until the new node daemon holds this Mac awake
+// itself, Restart holds it awake (cfg.StayAwake, stayawake.go).
 //
 // With cfg.Start it also opens the app
 // (Config.AppLauncher) once the daemons are back; a plain restart does not.
@@ -245,19 +259,36 @@ func Restart(ctx context.Context, sys System, cfg Config, actor, reason string) 
 	window := bringUpWindow{startedAt: sys.Now()}
 	hold := holdAwake(cfg)
 	defer hold.release()
-	if window.fences, err = restartDaemons(ctx, sys, cfg, m); err != nil {
-		return fmt.Errorf("restart: %w", err)
-	}
-	if err := verifyDaemons(ctx, sys, cfg, m, window); err != nil {
-		return fmt.Errorf("restart: %w", err)
-	}
-	if slices.Contains(d.node, ServerLabel) {
-		if err := awaitAPIServing(ctx, sys, cfg, m, window.since(ServerLabel)); err != nil {
-			return fmt.Errorf("restart: %w", err)
+	label, bound := daemonLabel(d.role), handOverBound
+	askAPI := cfg.APIServing != nil && slices.Contains(d.node, ServerLabel)
+	if askAPI {
+		// Asked once before the stop, only to learn whether it can be asked at
+		// all. Any other failure is no news: a server being repaired is down.
+		if err := cfg.APIServing(ctx); errors.Is(err, ErrNodeIdentity) {
+			warnAPINotAsked(cfg, err)
+			askAPI = false
 		}
 	}
-	if len(d.node) > 0 {
-		hold.handOver(ctx, sys, daemonLabel(d.role))
+	if window.fences, err = restartDaemons(ctx, sys, cfg, m); err != nil {
+		if !isStopFailure(err) {
+			hold.handOver(ctx, sys, label, bound)
+		}
+		return fmt.Errorf("restart: %w", err)
+	}
+	err = verifyDaemons(ctx, sys, cfg, m, window)
+	if err == nil && askAPI {
+		var answered bool
+		if answered, err = awaitAPIServing(ctx, sys, cfg, m, window.since(ServerLabel)); err != nil {
+			err = fmt.Errorf("%w: %w", ErrRestartUnverified, err)
+		}
+		if answered {
+			bound = handOverAfterAPIBound
+		}
+	}
+	hold.handOver(ctx, sys, label, bound)
+	hold.release()
+	if err != nil {
+		return fmt.Errorf("restart: %w", err)
 	}
 	// Only `restart --start` asks for the app: a plain restart is a repair,
 	// not a start, and opens nothing.
