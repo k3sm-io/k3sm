@@ -153,11 +153,39 @@ func TestMemberClusterInfoFailureChangesNoRow(t *testing.T) {
 	failing := memberKube(nil, "")
 	failing.rawErr = map[string]error{systemNamespacePath: errors.New("forbidden")}
 	with, without := collect(memberKube(systemNamespace(testClusterID), "")), collect(failing)
-	if with.MemberClusterInfo == nil || without.MemberClusterInfo != nil {
-		t.Fatalf("objects = %v and %v, want only the first", with.MemberClusterInfo, without.MemberClusterInfo)
+	if with.extra == nil || without.extra != nil {
+		t.Fatalf("objects = %v and %v, want only the first", with.extra, without.extra)
 	}
-	with.memberBlock = memberBlock{}
+	with.extra = nil
 	if !reflect.DeepEqual(with, without) {
 		t.Errorf("the reports differ in more than the object:\n%+v\n%+v", with, without)
+	}
+}
+
+// TestMemberClusterInfoPlace holds that the object sits between the budget and the
+// version, and that every other byte of the report is as it is without the object.
+func TestMemberClusterInfoPlace(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		info MemberClusterInfo
+		want string
+	}{
+		{"with a name", MemberClusterInfo{ClusterID: testClusterID, MemberName: "studio"}, `"memberClusterInfo":{"clusterID":"` + testClusterID + `","memberName":"studio"},`},
+		{"without a name", MemberClusterInfo{ClusterID: testClusterID}, `"memberClusterInfo":{"clusterID":"` + testClusterID + `"},`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rep := plainReport()
+			plain := marshal(t, rep)
+			const version = `"version":{`
+			if n := strings.Count(plain, version); n != 1 {
+				t.Fatalf("the report carries %d version objects, want 1:\n%s", n, plain)
+			}
+			rep.extra = memberBlock{info: tc.info}
+			if got, want := marshal(t, rep), strings.Replace(plain, version, tc.want+version, 1); got != want {
+				t.Errorf("the report encodes as\n%s\nwant\n%s", got, want)
+			}
+		})
 	}
 }

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    "watch-json"
+  ],
+  "verdict": "degraded",
+  "role": "server",
+  "summary": "1/1 nodes ready",
+  "rows": [
+    {
+      "name": "install",
+      "state": "ok",
+      "severity": "ok",
+      "detail": "a \u003cb\u003e \u0026 \"c\"",
+      "wide": {
+        "binary": "/Library/k3sm/k3sm",
+        "role": "server"
+      }
+    },
+    {
+      "name": "kubeconfig",
+      "state": "missing",
+      "severity": "warn",
+      "detail": "no k3sm context · none",
+      "remedy": "k3sm kubeconfig --write"
+    }
+  ],
+  "next": [
+    "k3sm kubeconfig --write"
+  ],
+  "workers": [],
+  "budget": {
+    "level": "ok",
+    "admit": true
+  },
+  "version": {
+    "version": "v0.1.1",
+    "buildTier": "",
+    "commit": "",
+    "dirty": false,
+    "date": "",
+    "goVersion": "",
+    "platform": "",
+    "kubeVersion": "v1.36.2",
+    "kineVersion": "v1.14.2"
+  },
+  "host": "26.1",
+  "timestamp": "2026-09-05T09:30:00Z"
+}

@@ -17,7 +17,11 @@ limitations under the License.
 package status
 
 import (
+	"context"
+	"encoding/json"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
 
 	budgetv1alpha1 "k3sm.io/apis/budget/v1alpha1"
 	"k3sm.io/k3sm/pkg/dataroot"
@@ -186,9 +190,9 @@ type Report struct {
 	// daemon, a record older than BudgetRecordMaxAge, an unusable one, or a
 	// k3sm older than the block. It adds no verdict or state word.
 	Budget *budgetv1alpha1.NodeBudgetStatus `json:"budget,omitempty"`
-	// memberBlock is empty, and encodes to nothing, but in a build with the
-	// cluster_member development flag.
-	memberBlock
+	// extra is a further block of the JSON encoding, placed by MarshalJSON. It
+	// is nil, and adds nothing, unless collectExtra returned one.
+	extra reportExtra
 	// ImageMigration is the image migration row (ImageMigrationRow), for the
 	// text screen only. It is deliberately not in Rows and not in the JSON
 	// encoding: the -o json contract is unchanged, and the verdict and the
@@ -197,6 +201,40 @@ type Report struct {
 	Version        version.Info `json:"version"`
 	Host           string       `json:"host"`
 	Timestamp      time.Time    `json:"timestamp"`
+}
+
+// reportFields is Report without its methods, so that it encodes field by field.
+type reportFields Report
+
+// reportExtra is a block that a build can add to the JSON encoding of a report.
+type reportExtra interface {
+	// encodeWith returns the value to encode for a report with the fields f: f
+	// and the block together.
+	encodeWith(f reportFields) any
+}
+
+// collectExtra reads the extra block of a report, and returns nil when there is
+// none. A file that adds a block sets it from init, and nothing changes it after
+// that. It is nil in a build with no such file. read is whether the apiserver was
+// asked for nodes, the node list the report already read.
+var collectExtra func(ctx context.Context, c Collector, role dataroot.Role, read bool, nodes []corev1.Node) reportExtra
+
+// extra returns the report's extra block, or nil in a build that adds none.
+func (c Collector) extra(ctx context.Context, role dataroot.Role, read bool, nodes []corev1.Node) reportExtra {
+	if collectExtra == nil {
+		return nil
+	}
+	return collectExtra(ctx, c, role, read, nodes)
+}
+
+// MarshalJSON encodes the report's fields in the order they are declared, and the
+// extra block, when there is one, where that block places itself. A type that
+// embeds Report inherits this method, and with it loses its own fields from JSON.
+func (r Report) MarshalJSON() ([]byte, error) {
+	if r.extra == nil {
+		return json.Marshal(reportFields(r))
+	}
+	return json.Marshal(r.extra.encodeWith(reportFields(r)))
 }
 
 // CapabilityWatchJSON is the capability word for the NDJSON stream: on a
