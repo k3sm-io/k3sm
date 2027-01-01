@@ -372,7 +372,9 @@ func localRegistryWorkDir() string {
 // registry, for the platform this builder targets, using the same credential
 // chain "k3sm image push" uses — including this node's own ingest registry, so
 // `FROM localhost:<port>/…` resolves against an image pushed there, fetched from
-// the literal address that registry binds (dialReference). It is passed
+// the literal address that registry binds (dialReference). A base named at this
+// Mac's push gate is read there as a push is sent, over HTTPS checked against the
+// cluster CA, with no credential (gateReadAccess). It is passed
 // IN rather than reached for inside pkg/oci so the library keeps its "no I/O
 // outside the build context" contract and its tests stay offline.
 func remoteBase(ctx context.Context, workDir string) oci.BaseResolver {
@@ -380,6 +382,20 @@ func remoteBase(ctx context.Context, workDir string) oci.BaseResolver {
 		r, err := name.ParseReference(ref)
 		if err != nil {
 			return nil, err
+		}
+		// Ask for this builder's platform. A single-manifest image ignores the
+		// hint, which is why oci.Build re-checks the resolved config rather
+		// than trusting the request.
+		platform := remote.WithPlatform(ggcrv1.Platform{OS: oci.PlatformOS, Architecture: oci.PlatformArch})
+		if namesPushGate(r.Context().RegistryStr(), workDir) {
+			acc, err := gateReadAccess(ctx, workDir)
+			if err != nil {
+				return nil, fmt.Errorf("read %s from the cluster registry: %w", ref, err)
+			}
+			if r, err = referenceAt(acc.authority, r); err != nil {
+				return nil, err
+			}
+			return remote.Image(r, append(acc.opts, platform)...)
 		}
 		if r, err = dialReference(r, workDir); err != nil {
 			return nil, err
@@ -392,10 +408,7 @@ func remoteBase(ctx context.Context, workDir string) oci.BaseResolver {
 			remote.WithContext(ctx),
 			remote.WithTransport(boundRequests(nil)),
 			remote.WithAuth(auth),
-			// Ask for this builder's platform. A single-manifest image ignores the
-			// hint, which is why oci.Build re-checks the resolved config rather
-			// than trusting the request.
-			remote.WithPlatform(ggcrv1.Platform{OS: oci.PlatformOS, Architecture: oci.PlatformArch}),
+			platform,
 		)
 	}
 }

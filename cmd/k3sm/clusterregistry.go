@@ -330,7 +330,8 @@ type gateEndpoint struct {
 	authority string
 	// caPEM is the cluster CA the endpoint's certificate is verified against.
 	caPEM []byte
-	// token is the builder token every request carries.
+	// token is the builder token every request carries; the zero token is none,
+	// which is enough to read.
 	token builderToken
 }
 
@@ -364,6 +365,28 @@ func clusterRegistryFrom(ctx context.Context, workDir string, api clusterRegistr
 	return gateEndpoint{authority: authority, caPEM: api.caPEM, token: tok}, nil
 }
 
+// gateReadAccess is how a read of a reference naming the push gate reaches the
+// cluster registry: where and how a push does, with no credential, because the
+// gate asks for none to read.
+func gateReadAccess(ctx context.Context, workDir string) (registryAccess, error) {
+	api, err := clusterRegistryClient()
+	if err != nil {
+		return registryAccess{}, err
+	}
+	if len(api.caPEM) == 0 {
+		return registryAccess{}, fmt.Errorf("%w: the kubeconfig carries no cluster CA to verify the registry against", errNoNodeRegistry)
+	}
+	authority, err := clusterRegistryAuthority(ctx, workDir, api.slices)
+	if err != nil {
+		return registryAccess{}, err
+	}
+	opts, err := gateEndpoint{authority: authority, caPEM: api.caPEM}.options(ctx)
+	if err != nil {
+		return registryAccess{}, err
+	}
+	return registryAccess{authority: authority, opts: opts}, nil
+}
+
 // clusterRegistryAuthority is the address this Mac reaches the push gate at:
 // the loopback gate when this Mac's server serves one, else the flat
 // Service's endpoint.
@@ -391,6 +414,30 @@ func localGatePort(workDir string) int {
 		slog.Debug("this Mac's registry records no loopback push gate", "workDir", workDir)
 	}
 	return st.GatePort
+}
+
+// localGatePorts are the ports a loopback reference to this Mac's push gate may
+// name, serving or not: the one the server recorded, or, with none recorded, the
+// one beside the registry's port and the default.
+func localGatePorts(workDir string) []int {
+	for _, dir := range localRegistryDirs(workDir) {
+		if dir == "" {
+			continue
+		}
+		st, err := registrysvc.ReadLocalState(dir)
+		if err != nil || st.Port == 0 {
+			continue // no record this account can read, or a registry turned off
+		}
+		if st.GatePort != 0 {
+			return []int{st.GatePort}
+		}
+		ports := []int{registrysvc.GatePort(st.Port)}
+		if st.Port != defaultGatePort {
+			ports = append(ports, defaultGatePort)
+		}
+		return ports
+	}
+	return []int{defaultGatePort}
 }
 
 // localRegistryPort is the port this Mac's registry serves on its loopback
@@ -523,6 +570,10 @@ var gateDial func(ctx context.Context, network, addr string) (net.Conn, error)
 // errGatePlainHTTP refuses a request to a push gate that is not HTTPS.
 var errGatePlainHTTP = errors.New("the push gate is reached over https only")
 
+// errGateCredential refuses a credential for a push gate on the transport of
+// another registry.
+var errGateCredential = errors.New("the push gate takes a credential only over https checked against the cluster CA")
+
 // httpsOnlyTransport refuses every request that is not HTTPS before it is
 // dialed. go-containerregistry takes a loopback address for a registry that may
 // be insecure: its ping tries plain HTTP as well when HTTPS is slow or fails, and
@@ -542,7 +593,8 @@ func (t httpsOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error)
 
 // options are the go-containerregistry options a request to c carries: HTTPS
 // verified against the cluster CA under the name registry-k3sm, with no plain
-// HTTP fallback, and the builder token as the password of a Basic login.
+// HTTP fallback, and the builder token, when c has one, as the password of a Basic
+// login.
 func (c gateEndpoint) options(ctx context.Context) ([]remote.Option, error) {
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(c.caPEM) {
@@ -561,8 +613,11 @@ func (c gateEndpoint) options(ctx context.Context) ([]remote.Option, error) {
 		RootCAs:    pool,
 		ServerName: registrysvc.FlatServiceName,
 	}
-	auth := authn.FromConfig(authn.AuthConfig{Username: builderTokenUser, Password: c.token.value})
-	return []remote.Option{remote.WithContext(ctx), remote.WithTransport(boundRequests(httpsOnlyTransport{t})), remote.WithAuth(auth)}, nil
+	opts := []remote.Option{remote.WithContext(ctx), remote.WithTransport(boundRequests(httpsOnlyTransport{t}))}
+	if c.token.value != "" {
+		opts = append(opts, remote.WithAuth(authn.FromConfig(authn.AuthConfig{Username: builderTokenUser, Password: c.token.value})))
+	}
+	return opts, nil
 }
 
 // String names the endpoint and redacts the token.

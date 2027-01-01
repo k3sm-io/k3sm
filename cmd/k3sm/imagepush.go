@@ -277,7 +277,14 @@ func layoutImage(dir string) (ggcrv1.Image, error) {
 // refused 401 with a credential sitting on disk the whole time. It cannot shadow
 // a real login, because localRegistryAuth only answers for a loopback target
 // whose address matches the credential's own.
+//
+// A reference naming this Mac's push gate gets none of them: the gate is reached
+// through gateEndpoint.options alone, over HTTPS checked against the cluster CA,
+// and the transport a credential from here travels on has neither.
 func registryAuth(ref name.Reference, workDir string) (authn.Authenticator, error) {
+	if reg := ref.Context().RegistryStr(); namesPushGate(reg, workDir) {
+		return nil, fmt.Errorf("%s: %w", reg, errGateCredential)
+	}
 	// Trimmed because the usual way to set this is from a file or a command
 	// substitution, both of which carry the trailing newline into the value —
 	// and a bearer token with a newline in it is rejected as a bad credential,

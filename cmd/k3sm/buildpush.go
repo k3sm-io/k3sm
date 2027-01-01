@@ -21,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -170,17 +172,28 @@ func isClusterRegistryHost(reg, workDir string) bool {
 	if reg == "" || reg == flatRegistryHost {
 		return true
 	}
-	gate := localGatePort(workDir)
-	if gate == 0 {
-		gate = defaultGatePort
-	}
-	for _, host := range []string{"localhost", registrysvc.LoopbackAddress} {
-		if reg == net.JoinHostPort(host, strconv.Itoa(gate)) {
-			return true
-		}
+	if namesPushGate(reg, workDir) {
+		return true
 	}
 	cred, err := ownPushCredential(workDir)
 	return err == nil && cred.MatchesRegistry(reg)
+}
+
+// namesPushGate reports whether reg names this Mac's push gate by a loopback
+// spelling. Nothing of ours is sent to such a name but over HTTPS checked against
+// the cluster CA, so a gate that is not serving now is recognised too.
+func namesPushGate(reg, workDir string) bool {
+	host, port, err := net.SplitHostPort(reg)
+	if err != nil || !isLoopbackHost(strings.ToLower(host)) {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || !slices.Contains(localGatePorts(workDir), n) {
+		return false
+	}
+	// A registry moved onto the gate's default port is still the registry.
+	cred, err := ownPushCredential(workDir)
+	return err != nil || !cred.MatchesRegistry(reg)
 }
 
 // tagIsForeign reports whether tag names a registry other than the cluster
@@ -309,6 +322,11 @@ func dialReference(ref name.Reference, workDir string) (name.Reference, error) {
 	if err != nil {
 		return nil, err
 	}
+	return referenceAt(authority, ref)
+}
+
+// referenceAt is ref's repository and identifier under authority.
+func referenceAt(authority string, ref name.Reference) (name.Reference, error) {
 	id := ref.Identifier()
 	out, err := name.ParseReference(authority + "/" + ref.Context().RepositoryStr() + identifierSep(id) + id)
 	if err != nil {
