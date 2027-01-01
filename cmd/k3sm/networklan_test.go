@@ -560,6 +560,42 @@ func TestNetworkLanToggle(t *testing.T) {
 		}
 	})
 
+	t.Run("after a restart the daemon's report decides, not the API server check", func(t *testing.T) {
+		unverified := fmt.Errorf("restart: %w: %w", install.ErrRestartUnverified, install.ErrServerStillStarting)
+		for _, tc := range []struct {
+			name    string
+			err     error
+			reports bool
+			want    bool // the change stays
+		}{
+			{"API server slow, change applied", unverified, true, true},
+			{"API server slow, no report", unverified, false, false},
+			{"the server parked during the wait", fmt.Errorf("restart: %w", install.ErrServerParked), true, false},
+			{"the daemons did not restart", errors.New("restart: bootstrap refused"), false, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rig := newLANRig(t, install.RoleServer)
+				rig.env.Wait = 50 * time.Millisecond
+				rig.env.Signal = func(context.Context, string) error { return nil }
+				rig.env.Restart = func(context.Context) error {
+					if tc.reports {
+						rig.sw.load()
+						rig.sw.report(rig.sw.serial, nil)
+					}
+					return tc.err
+				}
+				code := rig.run("lan", "off")
+				lan, present := rig.sys.recordedLAN(t, rig.record)
+				if kept := present && lan == install.LANOff; kept != tc.want || (code == 0) != tc.want {
+					t.Errorf("exit %d, change kept %t; want kept %t:\n%s", code, kept, tc.want, rig.errOut)
+				}
+				if tc.want && !strings.Contains(rig.errOut.String(), "warning: restart: ") {
+					t.Errorf("no warning about the API server:\n%s", rig.errOut)
+				}
+			})
+		}
+	})
+
 	t.Run("no record reads as on, a fresh install writes off, --lan is parsed", func(t *testing.T) {
 		rig := newLANRig(t, install.RoleServer)
 		if rig.sw.state() != install.LANOn {

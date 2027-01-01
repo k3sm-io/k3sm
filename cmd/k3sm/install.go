@@ -38,6 +38,7 @@ import (
 	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/netdsvc"
+	"k3sm.io/k3sm/pkg/provider"
 	"k3sm.io/k3sm/pkg/update"
 	"k3sm.io/k3sm/pkg/version"
 )
@@ -86,6 +87,7 @@ func runInstall(args []string) error {
 	ctx := context.Background()
 	sys := install.NewDarwinSystem()
 	cfg := opts.installConfig(self, volume, logger)
+	cfg.Verdict = func(err error) { reportStillCordoned(err, os.Stderr) }
 	if cfg.TLSSANs, err = opts.resolveTLSSANs(os.ReadFile, installedPlistPath(install.ServerLabel), dataroot.DefaultServerArgsRecordPath); err != nil {
 		return err
 	}
@@ -239,6 +241,7 @@ func (o installFlags) installConfig(self string, volume *datavol.Options, logger
 		UpdateReleaseBase:    o.updateReleaseBase,
 		EtcdSnapshots:        o.etcdSnapshotFlags(),
 		Start:                o.start,
+		StayAwakeOptions:     install.StayAwakeOptions{StayAwake: provider.SleepBlocker{}},
 		Logger:               logger,
 		DeveloperModeOptions: install.DeveloperModeOptions{DeveloperMode: o.developerMode},
 		StagingOptions: install.StagingOptions{

@@ -25,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -38,6 +39,7 @@ import (
 	"k3sm.io/k3sm/pkg/dataroot"
 	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/install"
+	"k3sm.io/k3sm/pkg/provider"
 )
 
 // certificateUsage is the `k3sm certificate` help text. It states the two honesty
@@ -111,8 +113,27 @@ func runCertificateRotate(args []string) error {
 	fs.Usage = func() { fmt.Fprintf(os.Stderr, certificateUsage, executor.DefaultAPIServerPort) }
 	_ = fs.Parse(args)
 
-	return rotateInstalled(context.Background(), os.Stdout, os.ReadFile, installedPlistPath(install.ServerLabel), dataroot.DefaultServerArgsRecordPath,
-		*workDir, *restart || *yes, *port, install.NewDarwinSystem())
+	ctx, sys, perform := context.Background(), install.NewDarwinSystem(), *restart || *yes
+	rotate := func() error {
+		return rotateInstalled(ctx, os.Stdout, os.ReadFile, installedPlistPath(install.ServerLabel), dataroot.DefaultServerArgsRecordPath,
+			*workDir, perform, *port, sys)
+	}
+	return rotateAwake(ctx, sys, certificateRestartConfig(), perform, rotate)
+}
+
+// rotateAwake runs rotate, and holds this Mac awake across it when it performs
+// the rotation, which restarts the control-plane daemon. A report holds nothing.
+func rotateAwake(ctx context.Context, sys install.System, cfg install.Config, perform bool, rotate func() error) error {
+	if !perform {
+		return rotate()
+	}
+	return install.KeepAwakeAcross(ctx, sys, cfg, install.ServerLabel, rotate)
+}
+
+// certificateRestartConfig is what a --restart rotation hands the installer
+// package to hold this Mac awake with.
+func certificateRestartConfig() install.Config {
+	return install.Config{StayAwakeOptions: install.StayAwakeOptions{StayAwake: provider.SleepBlocker{}}, Logger: slog.Default()}
 }
 
 // rotateInstalled is runCertificateRotate past flag parsing: it builds the options

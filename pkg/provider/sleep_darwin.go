@@ -37,10 +37,12 @@ package provider
 #include <IOKit/ps/IOPSKeys.h>
 
 // k3sm_pm_hold takes a kIOPMAssertionTypePreventSystemSleep assertion
-// (IOPMLib.h, IOPMAssertionCreateWithName). The assertion keeps the system
-// from idle sleep while on AC power; the OS ignores it on battery and it never
-// blocks a user-forced or clamshell sleep. It is tied to this process: the
-// kernel releases it if the process exits. Returns an IOReturn.
+// (IOPMLib.h, IOPMAssertionCreateWithName). It is documented as preventing
+// system sleep on AC power only, and has no effect on battery. A Mac on AC power
+// with its lid closed has been observed to stay in a dark wake while it was held
+// and to sleep as soon as it ended; that is not a guarantee, and a sleep the
+// user forces still happens. The system releases it when this process exits.
+// Returns an IOReturn.
 static int k3sm_pm_hold(const char *name, uint32_t *out) {
 	CFStringRef n = CFStringCreateWithCString(kCFAllocatorDefault, name, kCFStringEncodingUTF8);
 	if (n == NULL) return kIOReturnNoMemory;
@@ -52,6 +54,33 @@ static int k3sm_pm_hold(const char *name, uint32_t *out) {
 }
 
 static int k3sm_pm_release(uint32_t id) { return (int)IOPMAssertionRelease((IOPMAssertionID)id); }
+
+// k3sm_pm_held_by sets *held to whether process pid holds an active
+// PreventSystemSleep assertion, from IOPMCopyAssertionsByProcess (IOPMLib.h): a
+// dictionary of CFNumber pid to an array of assertion dictionaries. Returns an
+// IOReturn.
+static int k3sm_pm_held_by(int pid, int *held) {
+	*held = 0;
+	CFDictionaryRef by_pid = NULL;
+	IOReturn r = IOPMCopyAssertionsByProcess(&by_pid);
+	if (r != kIOReturnSuccess) return (int)r;
+	if (by_pid == NULL) return 0;
+	CFNumberRef key = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &pid);
+	if (key == NULL) {
+		CFRelease(by_pid);
+		return (int)kIOReturnNoMemory;
+	}
+	CFArrayRef list = (CFArrayRef)CFDictionaryGetValue(by_pid, key);
+	CFIndex n = list == NULL ? 0 : CFArrayGetCount(list);
+	for (CFIndex i = 0; i < n; i++) {
+		CFDictionaryRef a = (CFDictionaryRef)CFArrayGetValueAtIndex(list, i);
+		CFTypeRef type = CFDictionaryGetValue(a, kIOPMAssertionTypeKey);
+		if (type != NULL && CFEqual(type, kIOPMAssertionTypePreventSystemSleep)) *held = 1;
+	}
+	CFRelease(key);
+	CFRelease(by_pid);
+	return 0;
+}
 
 // k3sm_ps_source names the power source the Mac draws from, through
 // IOPSCopyPowerSourcesInfo and IOPSGetProvidingPowerSourceType
@@ -412,6 +441,16 @@ func (iokitPowerHost) PreventSleep(name string) (func() error, error) {
 		})
 		return err
 	}, nil
+}
+
+// processHoldsPreventSleep reports whether process pid holds a
+// PreventSystemSleep assertion, with IOPMCopyAssertionsByProcess.
+func processHoldsPreventSleep(pid int) (bool, error) {
+	var held C.int
+	if r := C.k3sm_pm_held_by(C.int(pid), &held); r != 0 {
+		return false, fmt.Errorf("IOPMCopyAssertionsByProcess: IOReturn %#x", uint32(r))
+	}
+	return held != 0, nil
 }
 
 // PowerSource implements PowerHost with IOPSGetProvidingPowerSourceType.

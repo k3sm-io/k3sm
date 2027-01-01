@@ -20,6 +20,7 @@ package provider
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -57,8 +58,14 @@ func TestIOKitSleepAssertionHeldAndReleased(t *testing.T) {
 		_ = release()
 		t.Fatal("pmset does not list the held assertion")
 	}
+	if held, err := (SleepBlocker{}).HoldsPreventSleep(os.Getpid()); err != nil || !held {
+		t.Errorf("HoldsPreventSleep(self) while held = %v, %v; want true", held, err)
+	}
 	if err := release(); err != nil {
 		t.Fatalf("release: %v", err)
+	}
+	if held, err := (SleepBlocker{}).HoldsPreventSleep(os.Getpid()); err != nil || held {
+		t.Errorf("HoldsPreventSleep(self) after the release = %v, %v; want false", held, err)
 	}
 	if pmsetHolds(t, name) {
 		t.Fatal("pmset still lists the released assertion")

@@ -19,13 +19,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,6 +40,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
 	"k3sm.io/k3sm/pkg/install"
@@ -401,5 +406,142 @@ func TestLifecycleConfigCarriesStdout(t *testing.T) {
 	}
 	if got := lifecycleConfig(install.NewDarwinSystem(), nil, &stderr).Out; got != nil {
 		t.Errorf("a verb with no result lines got Out = %v, want nil (discarded)", got)
+	}
+}
+
+// TestStopThenStartCommandsStayAwake pins the wiring: every command that stops
+// the node daemon and starts it again hands the install package a stay-awake
+// seam, and the lifecycle verbs also hand it the API server check.
+func TestStopThenStartCommandsStayAwake(t *testing.T) {
+	var stderr bytes.Buffer
+	cfg := lifecycleConfig(install.NewDarwinSystem(), nil, &stderr)
+	if cfg.StayAwake == nil {
+		t.Error("the lifecycle verbs carry no StayAwake: this Mac can sleep while the daemon is down")
+	}
+	if cfg.APIServing == nil {
+		t.Error("the lifecycle verbs carry no APIServing: a restart would not check the API server")
+	}
+	cfg.Verdict(install.ErrServerStillStarting)
+	cfg.Verdict(install.ErrNodeStillCordoned)
+	for _, marker := range []string{install.StillStartingMarker, install.StillCordonedMarker} {
+		if !strings.Contains(stderr.String(), marker) {
+			t.Errorf("an early verdict does not print %q:\n%s", marker, stderr.String())
+		}
+	}
+	if (installFlags{}).installConfig("", nil, nil).StayAwake == nil {
+		t.Error("k3sm install carries no StayAwake: this Mac can sleep during an upgrade")
+	}
+	if certificateRestartConfig().StayAwake == nil {
+		t.Error("k3sm certificate rotate --restart carries no StayAwake: this Mac can sleep during a rotation")
+	}
+	for _, perform := range []bool{false, true} {
+		awake := &countingStayAwake{}
+		held := -1
+		err := rotateAwake(context.Background(), newLANFakeSys(), install.Config{StayAwakeOptions: install.StayAwakeOptions{StayAwake: awake}}, perform, func() error {
+			held = awake.held
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("rotateAwake(perform %t): %v", perform, err)
+		}
+		want := 0
+		if perform {
+			want = 1
+		}
+		if held != want || awake.polls != want || awake.held != 0 {
+			t.Errorf("perform %t: %d holds during the rotation, %d polls of the daemon's own, %d holds left; want %d, %d, 0", perform, held, awake.polls, awake.held, want, want)
+		}
+	}
+}
+
+// countingStayAwake is an install.StayAwake whose daemon holds its own assertion
+// as soon as it is asked.
+type countingStayAwake struct{ held, polls int }
+
+func (a *countingStayAwake) PreventSleep(string) (func() error, error) {
+	a.held++
+	return func() error { a.held--; return nil }, nil
+}
+
+func (a *countingStayAwake) HoldsPreventSleep(int) (bool, error) {
+	a.polls++
+	return true, nil
+}
+
+func (a *countingStayAwake) OnBattery() bool { return false }
+
+// TestAPIServing covers the restart's API server check as production builds it:
+// what it asks, and which failures are about this Mac's own CA copy, where
+// asking again cannot help.
+func TestAPIServing(t *testing.T) {
+	t.Run("no root-only CA copy", func(t *testing.T) {
+		asRoot(t)
+		withClusterAnchor(t, absentFile)
+		err := apiServing(newLANFakeSys(), t.TempDir())(context.Background())
+		if !errors.Is(err, install.ErrNodeIdentity) || errors.Is(err, install.ErrForeignCA) || !strings.Contains(err.Error(), clusterAnchorRemedy) {
+			t.Errorf("err = %v, want ErrNodeIdentity alone, with the remedy", err)
+		}
+	})
+	otherCA := &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}
+	expired := &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Reason: x509.Expired}}
+	for _, tc := range []struct {
+		name         string
+		status       int
+		err          error
+		wantErr      bool
+		wantIdentity bool
+	}{
+		{name: "ready", status: http.StatusOK},
+		{name: "not ready", status: http.StatusInternalServerError, wantErr: true},
+		{name: "refused", err: syscall.ECONNREFUSED, wantErr: true},
+		{name: "a certificate another CA issued", err: otherCA, wantErr: true, wantIdentity: true},
+		{name: "an expired certificate", err: expired, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked []string
+			cs, err := kubernetes.NewForConfig(&rest.Config{
+				Host: "https://192.0.2.1:6443",
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					asked = append(asked, r.URL.Path)
+					if tc.err != nil {
+						return nil, tc.err
+					}
+					return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+				}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = askReadyz(context.Background(), cs)
+			if (err != nil) != tc.wantErr || errors.Is(err, install.ErrNodeIdentity) != tc.wantIdentity || errors.Is(err, install.ErrForeignCA) != tc.wantIdentity {
+				t.Errorf("err = %v; want an error %t, ErrNodeIdentity and ErrForeignCA %t", err, tc.wantErr, tc.wantIdentity)
+			}
+			if tc.wantIdentity && !strings.Contains(err.Error(), clusterAnchorRemedy) {
+				t.Errorf("err names no remedy: %v", err)
+			}
+			if len(asked) != 1 || asked[0] != "/readyz" {
+				t.Errorf("asked %q, want one /readyz", asked)
+			}
+		})
+	}
+}
+
+// TestLifecycleExitMarksStillStarting pins the marker of a restart whose server
+// only needs time, and that a recorded failure does not carry it.
+func TestLifecycleExitMarksStillStarting(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{fmt.Errorf("restart: %w: %w", install.ErrRestartUnverified, install.ErrServerStillStarting), true},
+		{fmt.Errorf("restart: %w: %w", install.ErrRestartUnverified, install.ErrAPINotServing), false},
+	} {
+		var stderr bytes.Buffer
+		if code := lifecycleExit("restart", tc.err, &stderr); code != exitLifecycleFailed {
+			t.Errorf("%v: exit = %d, want %d", tc.err, code, exitLifecycleFailed)
+		}
+		if got := strings.Contains(stderr.String(), install.StillStartingMarker+":"); got != tc.want {
+			t.Errorf("%v: marker present = %t, want %t:\n%s", tc.err, got, tc.want, stderr.String())
+		}
 	}
 }

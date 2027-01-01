@@ -132,7 +132,9 @@ func defaultNetworkEnv(stdout, stderr io.Writer) networkEnv {
 		HostAddrs:   nodePortHostAddrs,
 		NodeArgs:    func(role install.Role) ([]string, error) { return install.InstalledNodeArgs(sys, role) },
 		Restart: func(ctx context.Context) error {
-			return install.Restart(ctx, sys, lifecycleConfig(sys, nil, stderr), install.ActorUser, "k3sm network lan")
+			cfg := lifecycleConfig(sys, nil, stderr)
+			cfg.Verdict = nil // the markers are `k3sm restart`'s; here the daemon's report decides
+			return install.Restart(ctx, sys, cfg, install.ActorUser, "k3sm network lan")
 		},
 		Wait:   lanApplyTimeout + 10*time.Second,
 		Poll:   200 * time.Millisecond,
@@ -444,7 +446,16 @@ func applyNetworkRecord(ctx context.Context, env networkEnv, role install.Role, 
 		return a, "", err
 	}
 	fmt.Fprintf(env.Stderr, "k3sm network lan: the node daemon did not apply the change live within %s; restarting it in place (pods keep running)\n", env.Wait)
-	a, ok, err = waitNetworkApplied(ctx, env, role, serial, func() error { return env.Restart(ctx) })
+	a, ok, err = waitNetworkApplied(ctx, env, role, serial, func() error {
+		err := env.Restart(ctx)
+		if errors.Is(err, install.ErrRestartUnverified) {
+			// The daemons did restart. Whether the change took effect is for the
+			// daemon's report and its sockets to say, not for a health check.
+			fmt.Fprintf(env.Stderr, "k3sm network lan: warning: %v; reading what the node daemon applied\n", err)
+			return nil
+		}
+		return err
+	})
 	if err != nil {
 		return a, "", err
 	}

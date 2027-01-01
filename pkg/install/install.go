@@ -398,18 +398,6 @@ const (
 	RoleAgent = dataroot.RoleAgent
 )
 
-// RoleFromPlists decides which role a Mac carries from the two node-daemon
-// plists on disk. See dataroot.RoleFromPlists for the decision and why the disk
-// — never a running pid — is what answers it.
-func RoleFromPlists(serverPresent, agentPresent bool) (Role, bool) {
-	return dataroot.RoleFromPlists(serverPresent, agentPresent)
-}
-
-// daemonLabel is the LaunchDaemon label a role's node daemon carries. It is a
-// function rather than a method because Role is an alias for a type this
-// package does not define, and the LABELS are this package's own.
-func daemonLabel(r Role) string { return orderRole(r).NodeLabel() }
-
 // EntryKind is what an OwnedEntry IS, stated explicitly rather than left to a
 // caller to re-derive from the type bits.
 //
@@ -1498,6 +1486,8 @@ type Config struct {
 	// stopping the control plane cuts them off. Nil skips it; an error is a
 	// warning that the count is unknown.
 	JoinedWorkers func(ctx context.Context) (int, error)
+	// StayAwakeOptions keeps this Mac awake across a stop and start (stayawake.go).
+	StayAwakeOptions
 	// AppLauncher opens the menu bar app, with its window hidden, for the user
 	// at the screen once Install, Start or Restart with Start has brought the
 	// node up (see launchApp). Best effort: an error is logged and never fails
@@ -1589,6 +1579,7 @@ func (c Config) withDefaults() Config {
 	if c.Out == nil {
 		c.Out = io.Discard
 	}
+	c.clock = c.clock.orWall()
 	if c.DataRootFS == nil {
 		c.DataRootFS = dataroot.OSFS{}
 	}
@@ -2008,6 +1999,11 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	// in it only when there is a data volume to manage.
 	m := artifactManifest(cfg)
 
+	// Before the first thing that can stop a running daemon (holdAwakeOverRunning).
+	restartOwned := false
+	hold := holdAwakeOverRunning(sys, cfg, longRunningDaemonLabels(m))
+	defer func() { hold.endInstall(ctx, sys, cfg, restartOwned, err) }()
+
 	if cfg.DataVolume != nil {
 		if err := ensureDataVolume(ctx, sys, cfg, m, st); err != nil {
 			return err
@@ -2088,7 +2084,6 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 	// Until step 4 takes over restarting them, a failure leaves the stopped
 	// daemons stopped, and the error says so rather than leaving the operator
 	// to discover it.
-	restartOwned := false
 	defer func() {
 		if err != nil && len(stopped) > 0 && !restartOwned {
 			err = fmt.Errorf("%w (the daemons stopped before the state tree was re-owned are still stopped: %s; re-run `sudo k3sm install`)", err, strings.Join(stopped, ", "))
@@ -2536,6 +2531,7 @@ func install(ctx context.Context, sys System, cfg Config, res *Result) (err erro
 		// A marker removal or read that failed at 2f′ is reported beside them.
 		return errors.Join(kubeconfigErr, cordonErr, dropErr)
 	}
+	hold.endInstall(ctx, sys, cfg, true, nil)
 	cfg.Logger.Info("k3sm installed", "install-dir", cfg.InstallDir, "link", cfg.installedLink(), "kubeconfig-owner", cfg.TargetUser)
 	// The marker removal that failed at 2f′, now that the install is done.
 	return dropErr

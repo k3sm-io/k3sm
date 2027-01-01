@@ -38,10 +38,12 @@ import (
 //
 //   - While the node runs, it holds a PreventSystemSleep power assertion, so a
 //     Mac on AC power does not idle-sleep under its pods. macOS ignores this
-//     assertion class on battery power and it never stops a forced sleep (the
-//     Apple menu's Sleep, a closed lid without an external display), so the
-//     node can still sleep, and the condition says which power source the Mac
-//     is on, so it never claims a protection macOS is not giving.
+//     assertion class on battery power, and a sleep the user forces (the Apple
+//     menu's Sleep) still happens. A Mac on AC power with its lid closed has
+//     been observed to stay in a dark wake while the assertion was held and to
+//     sleep as soon as it ended, but that is not a guarantee. So the node can
+//     still sleep, and the condition says which power source the Mac is on, so
+//     it never claims a protection macOS is not giving.
 //   - When it does sleep, the node reports it. On the system's will-sleep notice it publishes a
 //     Sleeping=True condition and a SystemSleep Event BEFORE acknowledging the
 //     notice, so the NotReady that follows carries a reason on the Node. On

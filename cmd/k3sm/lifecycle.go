@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -44,6 +45,7 @@ import (
 	"k3sm.io/k3sm/pkg/dataroot"
 	"k3sm.io/k3sm/pkg/install"
 	"k3sm.io/k3sm/pkg/kubeclient"
+	"k3sm.io/k3sm/pkg/provider"
 )
 
 // The lifecycle verbs: `k3sm stop`, `k3sm start`, `k3sm restart`. The
@@ -149,6 +151,7 @@ func lifecycleExit(verb string, err error, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "k3sm %s: %v\n", verb, err)
 	reportStillCordoned(err, stderr)
+	reportStillStarting(err, stderr)
 	var serr *install.StopIncompleteError
 	if errors.As(err, &serr) {
 		return serr.ExitCode()
@@ -161,6 +164,14 @@ func lifecycleExit(verb string, err error, stderr io.Writer) int {
 func reportStillCordoned(err error, stderr io.Writer) {
 	if errors.Is(err, install.ErrNodeStillCordoned) {
 		fmt.Fprintf(stderr, "%s: the daemons are up; re-run 'sudo k3sm start' to uncordon it\n", install.StillCordonedMarker)
+	}
+}
+
+// reportStillStarting prints the marker line a caller reads when err says a
+// restarted server is still coming up, and nothing otherwise.
+func reportStillStarting(err error, stderr io.Writer) {
+	if errors.Is(err, install.ErrServerStillStarting) {
+		fmt.Fprintf(stderr, "%s: no failure is recorded; do not restart it again, check 'k3sm status' and %s\n", install.StillStartingMarker, install.ServerLogPath())
 	}
 }
 
@@ -198,7 +209,56 @@ func lifecycleConfig(sys install.System, stdout, stderr io.Writer) install.Confi
 		MarkNode:      nodeMarker(sys, install.DefaultDataRoot),
 		RemoveMesh:    netdRemoveMesh(install.DefaultNetdSocket),
 		JoinedWorkers: joinedWorkers(sys, install.DefaultDataRoot),
+		StayAwakeOptions: install.StayAwakeOptions{
+			StayAwake:  provider.SleepBlocker{},
+			APIServing: apiServing(sys, install.DefaultDataRoot),
+			// The marker lines at once; lifecycleExit prints them again at the end.
+			Verdict: func(err error) {
+				reportStillCordoned(err, stderr)
+				reportStillStarting(err, stderr)
+			},
+		},
 	}
+}
+
+// apiServingTimeout bounds one readyz request of apiServing.
+const apiServingTimeout = 5 * time.Second
+
+// apiServing returns the Config.APIServing call a server restart makes: one
+// readyz request through the credential and trust a stop's cordon uses. Each
+// call reads the kubeconfig again, because the restarted server rewrites it.
+func apiServing(sys install.System, dataRoot string) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		kubeconfig, _, err := lifecycleNodeIdentity(sys, dataRoot)
+		if err != nil {
+			return fmt.Errorf("%w: %w", install.ErrNodeIdentity, err)
+		}
+		_, cs, err := lifecycleClient(dataRoot, kubeconfig)
+		if err != nil {
+			return fmt.Errorf("load kubeconfig %s: %w", kubeconfig, err)
+		}
+		return askReadyz(ctx, cs)
+	}
+}
+
+// askReadyz makes one bounded readyz request through cs. A server certificate
+// that another CA issued is install.ErrNodeIdentity, like a missing CA copy, and
+// install.ErrForeignCA: once the server has restarted, what is wrong is this
+// Mac's copy, and asking again cannot fix it. Every other
+// certificate failure (an expired leaf, say, which a restart replaces) is an
+// ordinary one.
+func askReadyz(ctx context.Context, cs kubernetes.Interface) error {
+	ctx, cancel := context.WithTimeout(ctx, apiServingTimeout)
+	defer cancel()
+	_, err := cs.Discovery().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx)
+	var otherCA x509.UnknownAuthorityError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &otherCA):
+		return fmt.Errorf("%w: %w (%s): %w; %s", install.ErrNodeIdentity, install.ErrForeignCA, install.AgentClusterCAPath, err, clusterAnchorRemedy)
+	}
+	return fmt.Errorf("readyz: %w", err)
 }
 
 // joinedWorkers returns the Config.JoinedWorkers call a server stop makes:
@@ -482,13 +542,22 @@ re-run 'sudo k3sm start' to uncordon it); 2 usage; 3 not run as root.
 `, install.UncordonBound(), install.StartCutoff(), install.StillCordonedMarker)
 
 // restartUsage is `k3sm restart --help`.
-const restartUsage = `Usage: sudo k3sm restart [--start] [--reason TEXT] [--actor user|auto]
+var restartUsage = fmt.Sprintf(`Usage: sudo k3sm restart [--start] [--reason TEXT] [--actor user|auto]
 
-Restart the k3sm daemons; pods keep running. On a node stopped with 'k3sm stop'
-it refuses, unless --start is given, which starts the node instead.
+Restart the k3sm daemons and wait until they are healthy; pods keep running.
+Healthy means that the daemons run and the network helper's local socket is
+there and, on a server, that the API server answers within %s. On a worker,
+whether the node joins its cluster again is not checked: see 'k3sm status'.
+On a node stopped with 'k3sm stop' it refuses, unless --start is given, which
+starts the node instead.
 
-Exit codes: 0 restarted; 1 failed or refused; 2 usage; 3 not run as root.
-`
+On AC power the Mac is held awake until the node daemon does that itself. On
+battery macOS ignores the hold, and a Mac with its lid closed may sleep.
+
+Exit codes: 0 restarted; 1 failed, refused or not healthy in time; 2 usage;
+3 not run as root. A server that is only slow to start exits 1 too, and stderr
+then carries the line "%s: ...": do not restart it again.
+`, install.APIServingBound, install.StillStartingMarker)
 
 // startTimeBoundSeconds is what `k3sm start --print-time-bound` prints:
 // install.StartCutoff, the deadline lifecycleContext enforces on a start, in

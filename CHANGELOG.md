@@ -61,6 +61,14 @@ pin, its date, and the tarball's sha256.
 
 ### Fixed
 
+- `k3sm restart`, `k3sm start`, an upgrade with `k3sm install` and `k3sm certificate rotate --restart` now
+  hold a Mac on AC power awake until the new node daemon does so itself. Before, a Mac with its lid closed
+  could sleep as soon as the old daemon stopped, and the node stayed down until it woke. On battery macOS
+  ignores the hold, and the command warns. See [stop and start](docs/user/stop-start.md#when-the-mac-sleeps).
+- `k3sm restart` on a server now waits up to 150 seconds for the API server to answer, and exits 1 if it does
+  not. When no failure is recorded, stderr carries the line `k3sm: server is still starting: ...`: do not
+  restart again. A server that answers before the command ends still counts as restarted. Before, it
+  reported success as soon as the daemons had a process. See [restarting](docs/user/stop-start.md#restarting).
 - `k3sm install --from-staging` now refuses a build that carries a release version but was built with a
   development flag, or whose build information cannot be read, unless you pass `--allow-non-release`. Before,
   it was installed as a release.

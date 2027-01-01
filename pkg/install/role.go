@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+
+	"k3sm.io/k3sm/pkg/dataroot"
 )
 
 // The role boundary: how install decides that a Mac is a control plane or a
@@ -31,6 +33,18 @@ import (
 // the same read seam (System.ReadFile of the other role's plist), whose
 // fs.ErrNotExist arm is the posture "that role is not installed here" rather
 // than a failure.
+
+// RoleFromPlists decides which role a Mac carries from the two node-daemon
+// plists on disk. See dataroot.RoleFromPlists for the decision and why the disk
+// — never a running pid — is what answers it.
+func RoleFromPlists(serverPresent, agentPresent bool) (Role, bool) {
+	return dataroot.RoleFromPlists(serverPresent, agentPresent)
+}
+
+// daemonLabel is the LaunchDaemon label a role's node daemon carries. It is a
+// function rather than a method because Role is an alias for a type this
+// package does not define, and the LABELS are this package's own.
+func daemonLabel(r Role) string { return orderRole(r).NodeLabel() }
 
 // refuseCrossRole refuses an install whose OTHER role's daemon plist is already
 // on disk.
