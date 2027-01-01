@@ -24,6 +24,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"k3sm.io/k3sm/pkg/ports"
 )
 
 // TestServerTokenFile pins how `k3sm server` is given its static admin token by
@@ -134,12 +136,13 @@ func TestServerTokenFile(t *testing.T) {
 		// not --token on a published argv, is how it arrives.
 		const joinToken = "K10abc::server:j0in-s3cr3t"
 		opts := serverOptions{
-			serverJoin: true,
-			joinServer: "192.0.2.10",
-			etcdPeerIP: "192.0.2.20",
-			nodeName:   "server-b",
-			workDir:    tempServerWorkDir(t),
-			tokenFile:  write(t, joinToken+"\n", 0o600),
+			serverJoin:  true,
+			joinServer:  "192.0.2.10",
+			etcdPeerIP:  "192.0.2.20",
+			nodeName:    "server-b",
+			kubeletPort: ports.KubeletAPIPort,
+			workDir:     tempServerWorkDir(t),
+			tokenFile:   write(t, joinToken+"\n", 0o600),
 		}
 		logger := slog.New(slog.DiscardHandler)
 		if err := validateServerOptions(&opts, nil, logger); err != nil {
@@ -182,7 +185,7 @@ func TestServerTokenFile(t *testing.T) {
 		}
 		// An ordinary admin token and a worker token are not refused by this.
 		for _, tok := range []string{"k3sm-adm1n-s3cr3t", "K10abc::node:w0rker"} {
-			opts := serverOptions{token: tok, nodeName: "server-a", workDir: tempServerWorkDir(t)}
+			opts := serverOptions{token: tok, nodeName: "server-a", kubeletPort: ports.KubeletAPIPort, workDir: tempServerWorkDir(t)}
 			if err := validateServerOptions(&opts, nil, logger); err != nil {
 				t.Errorf("validateServerOptions with %q = %v, want nil", tok, err)
 			}

@@ -31,6 +31,7 @@ import (
 	"k3sm.io/k3sm/pkg/bootstrap"
 	"k3sm.io/k3sm/pkg/certs"
 	"k3sm.io/k3sm/pkg/executor"
+	"k3sm.io/k3sm/pkg/ports"
 )
 
 // failingTransport fails every request and counts them.
@@ -63,11 +64,12 @@ func restoredJoinedServer(t *testing.T) serverOptions {
 	return serverOptions{
 		serverJoin: true,
 		// The recorded --server: down, and never to be dialled.
-		joinServer: "192.0.2.10",
-		etcdPeerIP: "192.0.2.20",
-		nodeName:   "server-b",
-		workDir:    wd,
-		token:      bootstrap.FormatServerToken(h.Cluster.PinHash(), hex.EncodeToString([]byte("restored-server-secret-24"))),
+		joinServer:  "192.0.2.10",
+		etcdPeerIP:  "192.0.2.20",
+		nodeName:    "server-b",
+		kubeletPort: ports.KubeletAPIPort,
+		workDir:     wd,
+		token:       bootstrap.FormatServerToken(h.Cluster.PinHash(), hex.EncodeToString([]byte("restored-server-secret-24"))),
 	}
 }
 
