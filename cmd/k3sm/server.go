@@ -481,6 +481,7 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverOptions) error {
 	// that credential reconstructs every cluster CA and must stay off the argv
 	// just as the admin token does.
 	fs.StringVar(&opts.tokenFile, "token-file", "", "a file holding this server's token, read once at start and preferred over --token and $K3SM_TOKEN: the static admin token, or with --server-join the server-class join token. It must not be group- or world-readable. This is how a supervised server is given its token: the daemon is told where the token is and never what it is")
+	registerExtraServerFlags(fs)
 	return workDirErr
 }
 
