@@ -94,7 +94,7 @@ func TestProbeHostRefusesDeniedLoopbackPort(t *testing.T) {
 		{"tcpSocket probe", probe(corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Host: "127.0.0.1", Port: port}})},
 		{"httpGet probe", probe(corev1.ProbeHandler{HTTPGet: httpGet})},
 		{"httpGet lifecycle hook", func(r *runtimedRuntime) error {
-			return r.runHook(context.Background(), "uid", "10.0.0.5", "c0", nil,
+			return r.runHook(context.Background(), "uid", "10.0.0.5", "c0", nil, nil,
 				&corev1.LifecycleHandler{HTTPGet: httpGet}, 5*time.Second)
 		}},
 	} {

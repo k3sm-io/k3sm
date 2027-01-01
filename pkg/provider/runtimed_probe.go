@@ -59,6 +59,9 @@ type probeSeams struct {
 	// closeIdle closes transport's idle connections and cancels its abandoned
 	// dials; the prober calls it at stop. nil is allowed (a fake transport).
 	closeIdle func()
+	// boundedPorts are the further ports the checks may not dial for this pod
+	// (boundedPortsOf); nil for most pods.
+	boundedPorts []uint32
 }
 
 // probeSeamsFor builds the seams for one pod's prober. vmBacked selects the
@@ -158,9 +161,10 @@ func (s probeSeams) notEvaluatedAware(build func(dial dialFunc) checkFunc) check
 // check, panicking the single k3sm process (control plane + every pod) — so this
 // function MUST never return nil.
 func (r *runtimedRuntime) buildCheck(podID, podIP string, seams probeSeams, c *corev1.Container, p *corev1.Probe) checkFunc {
+	targets := r.probeTargets.withBoundedPorts(seams.boundedPorts)
 	switch {
 	case p.HTTPGet != nil:
-		return r.httpGetCheck(seams.transport, podIP, c.Name, c.Ports, p.HTTPGet)
+		return httpGetCheck(targets, seams.transport, podIP, c.Name, c.Ports, p.HTTPGet)
 	case p.TCPSocket != nil:
 		t := p.TCPSocket
 		port, ok := resolvePort(t.Port, c.Ports)
@@ -168,9 +172,9 @@ func (r *runtimedRuntime) buildCheck(podID, podIP string, seams probeSeams, c *c
 			return unresolvedCheck("tcpSocket", c.Name)
 		}
 		if t.Host != "" {
-			return r.probeTargets.guard(t.Host, port, tcpProbe(pinnedDial(seams.dial), t.Host, port))
+			return targets.guard(t.Host, port, tcpProbe(pinnedDial(seams.dial), t.Host, port))
 		}
-		return r.probeTargets.guardPodAddr(podIP, port, tcpProbe(seams.dial, podIP, port))
+		return targets.guardPodAddr(podIP, port, tcpProbe(seams.dial, podIP, port))
 	case p.GRPC != nil:
 		// gRPC health probe (the standard grpc.health.v1 Health/Check RPC).
 		// GRPCAction.Port is a plain int32 — gRPC has no named-port form — so it
@@ -186,7 +190,7 @@ func (r *runtimedRuntime) buildCheck(podID, podIP string, seams probeSeams, c *c
 		if p.GRPC.Service != nil {
 			service = *p.GRPC.Service
 		}
-		return r.probeTargets.guardPodAddr(podIP, p.GRPC.Port, seams.notEvaluatedAware(func(dial dialFunc) checkFunc {
+		return targets.guardPodAddr(podIP, p.GRPC.Port, seams.notEvaluatedAware(func(dial dialFunc) checkFunc {
 			return grpcProbe(dial, podIP, p.GRPC.Port, service)
 		}))
 	case p.Exec != nil:
@@ -209,8 +213,9 @@ func (r *runtimedRuntime) buildCheck(podID, podIP string, seams probeSeams, c *c
 // named port yields an always-failing check (the misconfiguration surfaces rather
 // than masking as success); a hook caller treats that failure as best-effort. A
 // host the pod names is checked per attempt before anything is dialed; the
-// default host is checked only for a denied port (probeTargetGuard).
-func (r *runtimedRuntime) httpGetCheck(rt http.RoundTripper, podIP, container string, ports []corev1.ContainerPort, h *corev1.HTTPGetAction) checkFunc {
+// default host is checked only for a denied port. targets makes both checks
+// (probeTargetGuard), with the further ports the pod itself is denied.
+func httpGetCheck(targets probeTargetGuard, rt http.RoundTripper, podIP, container string, ports []corev1.ContainerPort, h *corev1.HTTPGetAction) checkFunc {
 	host := podIP
 	if h.Host != "" {
 		host = h.Host
@@ -225,9 +230,9 @@ func (r *runtimedRuntime) httpGetCheck(rt http.RoundTripper, podIP, container st
 	}
 	check := httpProbe(rt, scheme, host, port, h.Path, h.HTTPHeaders)
 	if h.Host != "" {
-		return r.probeTargets.guard(h.Host, port, check)
+		return targets.guard(h.Host, port, check)
 	}
-	return r.probeTargets.guardPodAddr(podIP, port, check)
+	return targets.guardPodAddr(podIP, port, check)
 }
 
 // unresolvedCheck is a check that always fails: used when a supported handler's
@@ -271,6 +276,7 @@ func (r *runtimedRuntime) startProber(pod *corev1.Pod, podIP string) {
 	backend, err := podSandboxBackend(pod)
 	vmBacked := err == nil && backend == runtimev1.SandboxBackend_SANDBOX_BACKEND_VM
 	seams := r.probeSeamsFor(id, vmBacked)
+	seams.boundedPorts = r.boundedPortsOf(pod)
 	pr := newPodProber(pod, r.clk, func(c *corev1.Container, p *corev1.Probe) checkFunc {
 		return r.reportRefusal(id, c.Name, r.buildCheck(id, podIP, seams, c, p))
 	}, r.log)

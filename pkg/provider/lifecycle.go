@@ -91,7 +91,7 @@ func (r *runtimedRuntime) runPreStop(ctx context.Context, pod *corev1.Pod) int64
 				"pod", podKey(pod.Namespace, pod.Name), "container", c.Name)
 			break
 		}
-		if err := r.runHook(ctx, string(pod.UID), podIP, c.Name, c.Ports, c.Lifecycle.PreStop, remaining); err != nil {
+		if err := r.runHook(ctx, string(pod.UID), podIP, c.Name, c.Ports, r.boundedPortsOf(pod), c.Lifecycle.PreStop, remaining); err != nil {
 			r.log.Warn("preStop hook failed; proceeding with termination",
 				"pod", podKey(pod.Namespace, pod.Name), "container", c.Name, "err", err)
 		}
@@ -109,12 +109,13 @@ func (r *runtimedRuntime) runPreStop(ctx context.Context, pod *corev1.Pod) int64
 // over the runtime Exec RPC, httpGet over r.probeTransport with buildCheck's
 // resolution, and sleep as a pure r.clk timer. tcpSocket (a no-op upstream) and any
 // empty/unknown handler are ignored — hooks fail OPEN (advisory), unlike probes.
-func (r *runtimedRuntime) runHook(ctx context.Context, podID, podIP, container string, ports []corev1.ContainerPort, h *corev1.LifecycleHandler, timeout time.Duration) error {
+// bounded are the further ports an httpGet may not dial for this pod (boundedPortsOf).
+func (r *runtimedRuntime) runHook(ctx context.Context, podID, podIP, container string, ports []corev1.ContainerPort, bounded []uint32, h *corev1.LifecycleHandler, timeout time.Duration) error {
 	switch {
 	case h.Exec != nil:
 		return runExecProbe(ctx, r.rt, podID, container, h.Exec.Command, timeout)
 	case h.HTTPGet != nil:
-		check := r.httpGetCheck(r.probeTransport, podIP, container, ports, h.HTTPGet)
+		check := httpGetCheck(r.probeTargets.withBoundedPorts(bounded), r.probeTransport, podIP, container, ports, h.HTTPGet)
 		return r.reportRefusal(podID, container, check)(ctx, timeout)
 	case h.Sleep != nil:
 		return r.sleepHook(ctx, time.Duration(h.Sleep.Seconds)*time.Second, timeout)

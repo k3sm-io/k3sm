@@ -274,6 +274,11 @@ type nodeOptions struct {
 	// executor kine port; a standalone `k3sm node`/`k3sm agent` runs no kine on
 	// this node and sets nothing.
 	deniedLocalPorts []int
+	// boundedLocalPorts are the further local TCP ports denied only to the pods of a
+	// bounded namespace: this node's own control-plane listeners
+	// (serverBoundedLocalPorts, agentBoundedLocalPorts). Empty on a standalone
+	// `k3sm node` and in a build without that feature.
+	boundedLocalPorts []int
 
 	// interconnectMetrics is the process's interconnect metrics, served on the
 	// kubelet endpoint at interconnect.MetricsPath. `k3sm server` shares the
@@ -1915,6 +1920,9 @@ func runtimedConfig(opts nodeOptions, cs kubernetes.Interface) provider.Runtimed
 		// uid. Empty on a bring-up that runs no kine on this node (a standalone
 		// `k3sm node` or `k3sm agent`).
 		DeniedLocalPorts: opts.deniedLocalPorts,
+		// The node's other control-plane ports, denied to the pods of a bounded
+		// namespace alone.
+		BoundedLocalPorts: opts.boundedLocalPorts,
 		// The Service proxy's transport-override seam. A vm pod
 		// publishes the /32 its guest was allocated, and the guest's macOS-assigned
 		// vmnet lease is what actually carries bytes; the provider is the only

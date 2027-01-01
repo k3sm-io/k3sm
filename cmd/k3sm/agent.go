@@ -840,6 +840,8 @@ func agentNodeOptions(opts agentOptions, res *bootstrap.JoinResult, kubeconfigPa
 		statusDir:   agentStatusDir(opts.workDir),
 		dataRoot:    executor.RuntimeRoot(opts.workDir),
 		stateDir:    opts.workDir,
+		// The kubelet API port again, denied to the pods of a bounded namespace.
+		boundedLocalPorts: agentBoundedLocalPorts(ports.KubeletAPIPort),
 		// The recorded release base, which the update watcher's pin admits.
 		updateReleaseBase: opts.updateReleaseBase,
 		// The cluster CA this worker's credential pins: an update's signer

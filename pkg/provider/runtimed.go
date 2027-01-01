@@ -174,6 +174,11 @@ type runtimedRuntime struct {
 	// happens to be published on the same port is also unreachable from a
 	// confined pod (see the proto field's own doc comment).
 	deniedLocalPorts []uint32
+	// boundedLocalPorts are the further local TCP ports a pod of a bounded
+	// namespace is denied (stampBoundedPortDenies), and that the node does not
+	// dial for it (boundedPortsOf): RuntimedConfig.BoundedLocalPorts, normalized
+	// like deniedLocalPorts. Only a build with that feature reads them.
+	boundedLocalPorts []uint32
 	// history is the node's persisted eviction, OOM and restart history
 	// (budgethistory.go), opened from RuntimedConfig.BudgetDir. nil records
 	// nothing. Set at construction, never replaced.
@@ -725,6 +730,14 @@ type RuntimedConfig struct {
 	// service — a Service published on the same port is equally unreachable
 	// from a confined pod.
 	DeniedLocalPorts []int
+	// BoundedLocalPorts are further local TCP ports denied only to a pod of a
+	// bounded namespace: this node's own control-plane listeners. The caller
+	// (cmd/k3sm) supplies the resolved ports, under the same rules and the same
+	// port-only ceiling as DeniedLocalPorts: NewRuntimed rejects a value outside
+	// 1-65535. A node with an empty list refuses such a pod and does not
+	// advertise that it can run one. A build without that feature checks the
+	// list and denies nothing from it.
+	BoundedLocalPorts []int
 	// Network is the pod-IP seam (the podnet adapter over darwin-net's IPAM,
 	// shared verbatim with the embedded runtimed daemon (Deps.Network) so
 	// there is exactly ONE allocator: the provider's CreatePod resolves the pod's
@@ -891,6 +904,9 @@ func NewRuntimed(ctx context.Context, cfg RuntimedConfig) (*runtimedRuntime, err
 	// empty) deny stanza for the control-plane datastore port.
 	if _, err := normalizeLocalPortDenies(cfg.DeniedLocalPorts); err != nil {
 		return nil, fmt.Errorf("init runtimed: %w", err)
+	}
+	if _, err := normalizeLocalPortDenies(cfg.BoundedLocalPorts); err != nil {
+		return nil, fmt.Errorf("init runtimed: bounded local ports: %w", err)
 	}
 	// Also before any real construction, and logged as well as returned: this
 	// refusal stops the node, and what it protects fails silently if ignored.
@@ -1146,6 +1162,10 @@ func newRuntimedWith(rt runtimev1.RuntimeServer, cfg RuntimedConfig, resolver mo
 	if err != nil {
 		log.Error("denied local ports config invalid, denying none", "err", err)
 	}
+	boundedLocalPorts, err := normalizeLocalPortDenies(cfg.BoundedLocalPorts)
+	if err != nil {
+		log.Error("bounded local ports config invalid, refusing every pod of a bounded namespace", "err", err)
+	}
 	r := &runtimedRuntime{
 		rt:              rt,
 		nodeName:        cfg.NodeName,
@@ -1165,7 +1185,8 @@ func newRuntimedWith(rt runtimev1.RuntimeServer, cfg RuntimedConfig, resolver mo
 		deniedSocks: unionSocketDenies(baseSocketDenies(cfg.Root, cfg.DataRoot, log), cfg.DeniedUnixSocketPaths),
 		// Computed HERE for the same reason: a node fact the pod path must
 		// never re-derive per pod.
-		deniedLocalPorts: deniedLocalPorts,
+		deniedLocalPorts:  deniedLocalPorts,
+		boundedLocalPorts: boundedLocalPorts,
 		// Resolved HERE, in the one constructor production and the fake-injected
 		// tests share, for the same reason as the deny-set above: a node fact the
 		// pod path must never re-derive per pod.
@@ -2348,6 +2369,10 @@ func (r *runtimedRuntime) buildBox(ctx context.Context, pod *corev1.Pod, podIP s
 	box.LogDirectory = logDir
 	r.stampSocketDenies(box.SandboxProfile)
 	r.stampLocalPortDenies(box.SandboxProfile)
+	if err := r.stampBoundedPortDenies(pod, box.SandboxProfile); err != nil {
+		// A refusal of the pod's own annotation, in fixed text, so its owner may read it.
+		return nil, &publicError{err}
+	}
 	r.stampShimReadPaths(box.SandboxProfile)
 	// Xcode-toolchain opt-in: stamp the node's developer dir onto a pod that asked
 	// for it. Applied HERE and not inside toPodBox because the grant is a node

@@ -24,7 +24,10 @@ func init() {
 	names := []string{
 		"k3sm-namespace-binding-check",
 		"k3sm-namespace-binding-sender",
+		"k3sm-namespace-bounds-binding-sender",
 		"k3sm-namespace-bounds-mark",
+		"k3sm-namespace-bounds-stamp-check",
+		"k3sm-namespace-bounds-stamp-required",
 		"k3sm-namespace-chart-bounds",
 		"k3sm-namespace-ingress-bounds",
 		"k3sm-namespace-pod-bounds",
@@ -34,8 +37,9 @@ func init() {
 		"k3sm-namespace-signature-stamp-required",
 		"k3sm-namespace-token-bounds",
 	}
-	wantExtraClusterPolicyCount += 2
-	wantExtraMutatingPolicyNames = append(wantExtraMutatingPolicyNames, "k3sm-namespace-signature-stamp")
+	wantExtraClusterPolicyCount += 3
+	wantExtraMutatingPolicyNames = append(wantExtraMutatingPolicyNames,
+		"k3sm-namespace-bounds-stamp", "k3sm-namespace-signature-stamp")
 	wantExtraClusterPolicyNames = append(wantExtraClusterPolicyNames, names...)
 	// Bring-up provisions them too, and its test compares the whole sorted set.
 	wantClusterPolicies = append(wantClusterPolicies, names...)

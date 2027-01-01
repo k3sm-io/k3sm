@@ -137,7 +137,7 @@ func TestProbeHostTargets(t *testing.T) {
 					&corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: httpGet}})(context.Background(), 5*time.Second)
 			}},
 			{"httpGet hook", func(r *runtimedRuntime) error {
-				return r.runHook(context.Background(), "uid", podIP, "c0", nil,
+				return r.runHook(context.Background(), "uid", podIP, "c0", nil, nil,
 					&corev1.LifecycleHandler{HTTPGet: httpGet}, 5*time.Second)
 			}},
 		} {
@@ -219,7 +219,7 @@ func TestProbePodAddressTargets(t *testing.T) {
 			{"httpGet probe", probe(corev1.ProbeHandler{HTTPGet: httpGet})},
 			{"grpc probe", probe(corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: tc.port}})},
 			{"httpGet hook", func(r *runtimedRuntime) error {
-				return r.runHook(context.Background(), "uid", tc.podIP, "c0", nil,
+				return r.runHook(context.Background(), "uid", tc.podIP, "c0", nil, nil,
 					&corev1.LifecycleHandler{HTTPGet: httpGet}, 5*time.Second)
 			}},
 		} {
@@ -365,7 +365,7 @@ func TestProbeRedirectToLoopbackIsNotFollowed(t *testing.T) {
 	}
 
 	requested = nil
-	if err := r.runHook(context.Background(), "uid", "10.0.0.5", "c0", nil,
+	if err := r.runHook(context.Background(), "uid", "10.0.0.5", "c0", nil, nil,
 		&corev1.LifecycleHandler{HTTPGet: httpGet}, 5*time.Second); err != nil {
 		t.Errorf("hook: a 3xx answer is a success, got %v", err)
 	}
@@ -378,7 +378,7 @@ func TestProbeRedirectToLoopbackIsNotFollowed(t *testing.T) {
 // does not run either, reaches no dial at all.
 func TestLifecycleTCPSocketHookIsNotDialed(t *testing.T) {
 	r, rec := newDeniedPortRuntime(t)
-	err := r.runHook(context.Background(), "uid", "10.0.0.5", "c0", nil, &corev1.LifecycleHandler{
+	err := r.runHook(context.Background(), "uid", "10.0.0.5", "c0", nil, nil, &corev1.LifecycleHandler{
 		TCPSocket: &corev1.TCPSocketAction{Host: "127.0.0.1", Port: intstr.FromInt32(deniedProbePort)},
 	}, 5*time.Second)
 	if err != nil {
@@ -430,7 +430,7 @@ func TestProbeTargetRefusedEvent(t *testing.T) {
 	}
 
 	for range 2 {
-		if err := r.runHook(context.Background(), id, podAliasAddr, "c1", nil, refusedHook, time.Second); !errors.Is(err, errProbeTargetRefused) {
+		if err := r.runHook(context.Background(), id, podAliasAddr, "c1", nil, nil, refusedHook, time.Second); !errors.Is(err, errProbeTargetRefused) {
 			t.Fatalf("hook: err = %v, want the refusal", err)
 		}
 	}

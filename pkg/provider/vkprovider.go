@@ -19,6 +19,7 @@ package provider
 import (
 	"context"
 	"io"
+	"maps"
 	"time"
 
 	dto "github.com/prometheus/client_model/go"
@@ -60,12 +61,16 @@ func NewVKProvider(rt Runtime, nodeName string) *VKProvider {
 var _ vkadapter.Provider = (*VKProvider)(nil)
 
 // NodeLabels returns the labels the node carries for what this build of the runtimed
-// provider enforces on a pod. Any other Runtime enforces none of it and gets no label.
+// provider, as configured, enforces on a pod. Any other Runtime enforces none of it and gets no label.
 func (v *VKProvider) NodeLabels() map[string]string {
-	if _, ok := v.rt.(*runtimedRuntime); !ok {
+	r, ok := v.rt.(*runtimedRuntime)
+	if !ok {
 		return nil
 	}
-	return signatureStampNodeLabels()
+	labels := map[string]string{}
+	maps.Copy(labels, signatureStampNodeLabels())
+	maps.Copy(labels, r.boundsStampNodeLabels())
+	return labels
 }
 
 // Compile-time check that the node reads those labels.
