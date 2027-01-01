@@ -94,6 +94,8 @@ type namespaceBound struct {
 	id string
 	// validation is the rule as provisioned.
 	validation admissionregistrationv1.Validation
+	// judge is the same rule in Go. Only a rule of namespacePodBounds has one.
+	judge podJudge
 }
 
 // newNamespaceBound builds a rule. message is the text when messageExpression is
@@ -105,6 +107,14 @@ func newNamespaceBound(id, expression, message, messageExpression string) namesp
 		MessageExpression: messageExpression,
 		Reason:            reasonInvalid(),
 	}}
+}
+
+// newNamespacePodBound builds a rule of namespacePodBounds: the CEL that the apiserver
+// evaluates, and judge, which must refuse what the CEL refuses on a CREATE.
+func newNamespacePodBound(id string, judge podJudge, expression, message, messageExpression string) namespaceBound {
+	b := newNamespaceBound(id, expression, message, messageExpression)
+	b.judge = judge
+	return b
 }
 
 // containerImagesExpr renders the CEL list of the images of object's containers and init
@@ -143,16 +153,21 @@ func namespaceRequiresSignatureExpr() string {
 	return fmt.Sprintf("has(namespaceObject.metadata.labels) && '%s' in namespaceObject.metadata.labels", requireSignatureLabel)
 }
 
-// refusedAnnotationKeysExpr renders the CEL list of the Pod annotations a bounded
-// namespace refuses.
-func refusedAnnotationKeysExpr() string {
-	return "['" + strings.Join([]string{
+// refusedAnnotationKeys returns the Pod annotations a bounded namespace refuses, in the
+// order in which P8 names them.
+func refusedAnnotationKeys() []string {
+	return []string{
 		runtimev1.AnnotationXcodeToolchain,
 		dyldInsertLibrariesAnnotation,
 		runtimev1.AnnotationInternetEgress,
 		configSourceAnnotation,
 		configMirrorAnnotation,
-	}, "', '") + "']"
+	}
+}
+
+// refusedAnnotationKeysExpr renders refusedAnnotationKeys as a CEL list.
+func refusedAnnotationKeysExpr() string {
+	return "['" + strings.Join(refusedAnnotationKeys(), "', '") + "']"
 }
 
 // namespacePodBoundsVariables returns the variables the pod rules read, in
@@ -186,31 +201,33 @@ func namespacePodBoundsVariables() []admissionregistrationv1.Variable {
 // P1 to P9 judge Pod CREATE, except that P8 also judges an UPDATE of the Pod and of its
 // status, which can write annotations too. P10 judges every request but a status write,
 // because an image edit and an ephemeral container each start a new program.
+//
+// Each rule also has its judge, which PodBoundRefusals runs on a stored Pod.
 func namespacePodBounds() []namespaceBound {
 	falseOrUnset := func(field string) string {
 		return fmt.Sprintf("(!has(object.spec.%[1]s) || !object.spec.%[1]s)", field)
 	}
 	return []namespaceBound{
-		newNamespaceBound("P1", onCreate("!variables.volumes.exists(v, has(v.hostPath))"),
+		newNamespacePodBound("P1", judgeHostPath, onCreate("!variables.volumes.exists(v, has(v.hostPath))"),
 			"this namespace has pod bounds: hostPath volumes are refused; use a PersistentVolumeClaim", ""),
-		newNamespaceBound("P2", onCreate("variables.otherSources.size() == 0"),
+		newNamespacePodBound("P2", judgeVolumeSources, onCreate("variables.otherSources.size() == 0"),
 			"this namespace has pod bounds: a volume uses a source that is refused here",
 			`"this namespace has pod bounds: volume " + variables.otherSources[0] + " uses a source that is refused here"`),
-		newNamespaceBound("P3", onCreate("("+falseOrUnset("hostNetwork")+" && "+falseOrUnset("hostPID")+" && "+falseOrUnset("hostIPC")+")"),
+		newNamespacePodBound("P3", judgeHostNamespaces, onCreate("("+falseOrUnset("hostNetwork")+" && "+falseOrUnset("hostPID")+" && "+falseOrUnset("hostIPC")+")"),
 			"this namespace has pod bounds: hostNetwork, hostPID and hostIPC are refused", ""),
-		newNamespaceBound("P4", onCreate("!variables.containers.exists(c, has(c.ports) && c.ports.exists(p, has(p.hostPort) && p.hostPort != 0))"),
+		newNamespacePodBound("P4", judgeHostPorts, onCreate("!variables.containers.exists(c, has(c.ports) && c.ports.exists(p, has(p.hostPort) && p.hostPort != 0))"),
 			"this namespace has pod bounds: hostPort is refused", ""),
-		newNamespaceBound("P5", onCreate(fmt.Sprintf("variables.runtimeClass == '' || (!variables.signed && variables.runtimeClass == '%s')", runtimev1.HandlerVM)),
+		newNamespacePodBound("P5", judgeRuntimeClass, onCreate(fmt.Sprintf("variables.runtimeClass == '' || (!variables.signed && variables.runtimeClass == '%s')", runtimev1.HandlerVM)),
 			"this namespace has pod bounds: this runtimeClassName is refused",
 			`variables.signed ? "this namespace requires signed start programs: a RuntimeClass is refused" : "this namespace has pod bounds: runtimeClassName " + variables.runtimeClass + " is refused"`),
-		newNamespaceBound("P7", onCreate("!variables.volumes.exists(v, has(v.projected) && has(v.projected.sources) && v.projected.sources.exists(s, has(s.serviceAccountToken)))"),
+		newNamespacePodBound("P7", judgeTokenVolumes, onCreate("!variables.volumes.exists(v, has(v.projected) && has(v.projected.sources) && v.projected.sources.exists(s, has(s.serviceAccountToken)))"),
 			"this namespace has pod bounds: an API token is refused; set automountServiceAccountToken: false on the Pod or on its ServiceAccount", ""),
-		newNamespaceBound("P8", "variables.isEphemeralUpdate || variables.refusedAnnotations.size() == 0",
+		newNamespacePodBound("P8", judgeAnnotations, "variables.isEphemeralUpdate || variables.refusedAnnotations.size() == 0",
 			"this namespace has pod bounds: an annotation on this Pod is refused",
 			`"this namespace has pod bounds: annotation " + variables.refusedAnnotations[0] + " is refused"`),
-		newNamespaceBound("P9", onCreate("!has(object.spec.priorityClassName) || !object.spec.priorityClassName.startsWith('system-')"),
+		newNamespacePodBound("P9", judgePriorityClass, onCreate("!has(object.spec.priorityClassName) || !object.spec.priorityClassName.startsWith('system-')"),
 			"this namespace has pod bounds: system priority classes are refused", ""),
-		newNamespaceBound("P10", fmt.Sprintf("variables.isStatusUpdate || !variables.signed || !variables.images.exists(i, i == '' || i == '%s' || i.startsWith('/'))", vmPodFitNativeImage),
+		newNamespacePodBound("P10", judgeImages, fmt.Sprintf("variables.isStatusUpdate || !variables.signed || !variables.images.exists(i, i == '' || i == '%s' || i.startsWith('/'))", vmPodFitNativeImage),
 			"this namespace requires signed start programs: a host binary image is refused", ""),
 	}
 }

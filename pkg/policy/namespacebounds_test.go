@@ -378,6 +378,27 @@ func projectedSrc(sources ...corev1.VolumeProjection) corev1.VolumeSource {
 	return corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: sources}}
 }
 
+// judgesAgree compares PodBoundRefusals, the pod rules in Go, with refused, what the
+// provisioned CEL answered. Only the CREATE of a Pod has both answers.
+func judgesAgree(t *testing.T, req boundsRequest, refused []boundsRefusal) {
+	t.Helper()
+	if !createsPod(req) {
+		return
+	}
+	var want []PodBoundRefusal
+	for _, r := range refused {
+		want = append(want, PodBoundRefusal{Bound: r.id, Reason: r.message})
+	}
+	if got := PodBoundRefusals(req.obj.(*corev1.Pod), req.ns); !slices.Equal(got, want) {
+		t.Errorf("PodBoundRefusals = %v,\n  the policy says %v", got, want)
+	}
+}
+
+func createsPod(req boundsRequest) bool {
+	_, pod := req.obj.(*corev1.Pod)
+	return pod && req.old == nil
+}
+
 // TestNamespaceBoundsRefuseEachBound evaluates the provisioned policies with the
 // apiserver's own compiler, evaluators and matcher against typed objects. Each bound
 // refuses its shape with its own message, and the nearest legal shape is admitted.
@@ -447,6 +468,20 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 	}
 	downwardSrc := corev1.VolumeSource{DownwardAPI: &corev1.DownwardAPIVolumeSource{}}
 
+	// A Pod stored before its namespace was marked, holding every grant.
+	stored := func(mutate ...func(*corev1.Pod)) *corev1.Pod {
+		return boundsPod(append([]func(*corev1.Pod){
+			withVolume("data", hostPathSrc),
+			withVolume("token", projectedSrc(token)),
+			withPorts(hostPort),
+			withRuntimeClass("other"),
+			withSpec(func(s *corev1.PodSpec) {
+				s.HostNetwork = true
+				s.PriorityClassName = "system-node-critical"
+			}),
+		}, mutate...)...)
+	}
+
 	// ids lists every rule that refuses, in order; message is what the first one says.
 	refusals := []struct {
 		name    string
@@ -489,12 +524,14 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 			obj: boundsPod(withPodAnnotation(sourceKey, "file"), withRunning), old: boundsPod(), subResource: statusUpdate}},
 		{"mirror Pod annotation added by a status write", []string{"P8"}, msgMirrorKey, boundsRequest{ns: markedNamespace,
 			obj: boundsPod(withPodAnnotation(mirrorKey, "x"), withRunning), old: boundsPod(), subResource: statusUpdate}},
+		{"every grant at once", []string{"P1", "P2", "P3", "P4", "P5", "P7", "P9"}, msgHostPath, boundsRequest{ns: markedNamespace, obj: stored()}},
 		{"system priority class", []string{"P9"}, msgPriority, boundsRequest{ns: markedNamespace, obj: boundsPod(withSpec(func(s *corev1.PodSpec) { s.PriorityClassName = "system-node-critical" }))}},
 		{"native image, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withImages("native"))}},
 		{"absolute path image, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withImages(registryImage, "/bin/sleep"))}},
 		{"empty image, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withImages(""))}},
 		{"host binary init container, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withInit("native"))}},
 		{"host binary ephemeral container, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withEphemeral("/bin/sh")), old: boundsPod(), subResource: ephemeralUpdate}},
+		{"host binary ephemeral container of a whole Pod, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withEphemeral("/bin/sh"))}},
 		{"image edit to a host binary, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withImages("native")), old: boundsPod(withImages(registryImage))}},
 		{"init image edit to a host binary, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withInit("native")), old: boundsPod(withInit(registryImage))}},
 		{"a mark with an unknown value still bounds", []string{"P3"}, msgHostNS, boundsRequest{ns: map[string]string{"k3sm.io/pod-bounds": "v9"}, obj: boundsPod(withSpec(func(s *corev1.PodSpec) { s.HostPID = true }))}},
@@ -534,9 +571,10 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 		{"a HelmChart", []string{"H1"}, msgChart, boundsRequest{ns: markedNamespace, obj: boundsChart("HelmChart")}},
 		{"a HelmChartConfig", []string{"H1"}, msgChart, boundsRequest{ns: markedNamespace, obj: boundsChart("HelmChartConfig")}},
 	}
-	covered := map[string]bool{}
+	covered, judgedInGo := map[string]bool{}, map[string]bool{}
 	for _, tt := range refusals {
 		covered[tt.ids[0]] = true
+		judgedInGo[tt.ids[0]] = judgedInGo[tt.ids[0]] || createsPod(tt.req)
 		t.Run("refused/"+tt.name, func(t *testing.T) {
 			judged, refused := review(t, tt.req)
 			if !judged {
@@ -552,7 +590,16 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 			if refused[0].message != tt.message {
 				t.Errorf("message = %q,\n     want %q", refused[0].message, tt.message)
 			}
+			judgesAgree(t, tt.req, refused)
 		})
+	}
+	for _, b := range namespacePodBounds() {
+		if b.judge == nil {
+			t.Errorf("%s has no judge in Go", b.id)
+		}
+		if !judgedInGo[b.id] {
+			t.Errorf("no created Pod has %s refuse first, so its judge is not compared", b.id)
+		}
 	}
 	for _, id := range []string{"P1", "P2", "P3", "P4", "P5", "P7", "P8", "P9", "P10", "S1", "S2", "S3", "I1", "H1"} {
 		if !covered[id] {
@@ -560,19 +607,6 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 		}
 	}
 
-	// A Pod stored before its namespace was marked, holding every grant.
-	stored := func(mutate ...func(*corev1.Pod)) *corev1.Pod {
-		return boundsPod(append([]func(*corev1.Pod){
-			withVolume("data", hostPathSrc),
-			withVolume("token", projectedSrc(token)),
-			withPorts(hostPort),
-			withRuntimeClass("other"),
-			withSpec(func(s *corev1.PodSpec) {
-				s.HostNetwork = true
-				s.PriorityClassName = "system-node-critical"
-			}),
-		}, mutate...)...)
-	}
 	withServiceFinalizer := func(s *corev1.Service) { s.Finalizers = []string{"example.com/hold"} }
 	withServiceAnnotation := func(s *corev1.Service) { s.Annotations = map[string]string{"example.com/note": "x"} }
 	withIngressFinalizer := func(i *networkingv1.Ingress) { i.Finalizers = []string{"example.com/hold"} }
@@ -650,6 +684,7 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 			if len(refused) != 0 {
 				t.Errorf("refused by %v", refused)
 			}
+			judgesAgree(t, tt.req, refused)
 		})
 	}
 
@@ -681,6 +716,7 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 			if judged, refused := review(t, tt.req); judged {
 				t.Errorf("the request was evaluated (refused by %v)", refused)
 			}
+			judgesAgree(t, tt.req, nil)
 		})
 	}
 
