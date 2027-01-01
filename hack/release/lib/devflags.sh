@@ -96,7 +96,7 @@ release_scrubbed() {
 		"K3SM_RELEASE_ENV_ROOT=$work" \
 		GOENV=off \
 		GOTOOLCHAIN=local \
-		/usr/bin/env -u DIRHELPER_USER_DIR_SUFFIX "$@"
+		/usr/bin/env -u DIRHELPER_USER_DIR_SUFFIX -- "$@"
 }
 
 # release_dirs_problems: non-zero, naming each problem, unless HOME, GOCACHE, GOPATH
