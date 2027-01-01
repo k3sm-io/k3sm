@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"k3sm.io/k3sm/pkg/doctor"
@@ -31,6 +32,17 @@ import (
 
 // doctorPodBoundsTimeout bounds every read of the row together.
 const doctorPodBoundsTimeout = time.Minute
+
+// absolutePaths matches each absolute path in an error's text, up to a space or the
+// punctuation that follows a path there. A slash inside a word or a URL starts none.
+var absolutePaths = regexp.MustCompile("(^|[\\s\"'`(=])/[^\\s\"'`:;,)]+")
+
+// clientFailure is the text of err, the error of a client that could not be made, without
+// the paths of the files it was made from and without credentials. status.Redact leaves
+// paths in place, so they are taken out first.
+func clientFailure(err error) string {
+	return status.Redact(absolutePaths.ReplaceAllString(err.Error(), "${1}<path>"))
+}
 
 func init() {
 	extraDoctorChecks = append(extraDoctorChecks, doctorCheck{"pods-outside-bounds", checkPodsOutsideBounds})
@@ -54,7 +66,7 @@ func checkPodsOutsideBounds(env doctorEnv) checkResult {
 	case errors.Is(err, errFilesNeedRoot):
 		return checkResult{name: name, status: statusSkip, detail: fmt.Sprintf("Pods not checked against the bounds of their namespace: %v", err), remedy: "sudo k3sm doctor"}
 	case err != nil:
-		return checkResult{name: name, status: statusWarn, detail: fmt.Sprintf("Pods not checked against the bounds of their namespace: %v", err), remedy: "sudo k3sm status   # see whether the server has started"}
+		return checkResult{name: name, status: statusWarn, detail: fmt.Sprintf("Pods not checked against the bounds of their namespace: %s", clientFailure(err)), remedy: "sudo k3sm status   # see whether the server has started"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), doctorPodBoundsTimeout)
 	defer cancel()

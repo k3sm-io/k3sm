@@ -73,6 +73,9 @@ func TestDoctorPodsOutsideBoundsRow(t *testing.T) {
 		{"every Pod meets its bounds", install.RoleServer, true, cluster(pod(false)), statusPass, "1 of 1", false},
 		{"a Pod outside its bounds", install.RoleServer, true, cluster(pod(true)), statusWarn, "work/web: ", true},
 		{"no client can be made", install.RoleServer, true, failing(errors.New("no kubeconfig")), statusWarn, "not checked", true},
+		{"no client, with a path and a token in the error", install.RoleServer, true,
+			failing(errors.New("kubeconfig /var/lib/k3sm/server/kubeconfig: open \"/var/lib/k3sm/server/kubeconfig\": --token " + seededJoinToken)),
+			statusWarn, "kubeconfig <path>: open \"<path>\": ", true},
 		{"not root", install.RoleServer, true, failing(errFilesNeedRoot), statusSkip, "not checked", true},
 		{"a worker", install.RoleAgent, true, cluster(pod(true)), statusSkip, "not checked", false},
 		{"no install", install.RoleServer, false, cluster(pod(true)), statusSkip, "not checked", false},
@@ -89,6 +92,11 @@ func TestDoctorPodsOutsideBoundsRow(t *testing.T) {
 			}
 			if !strings.Contains(got.detail, tt.wantDetail) {
 				t.Errorf("detail = %q, want it to hold %q", got.detail, tt.wantDetail)
+			}
+			for _, secret := range []string{"/var/", "server/kubeconfig", seededJoinToken} {
+				if strings.Contains(got.detail, secret) {
+					t.Errorf("detail holds %q: %q", secret, got.detail)
+				}
 			}
 			if (got.remedy != "") != tt.remedy {
 				t.Errorf("remedy = %q, want one: %v", got.remedy, tt.remedy)

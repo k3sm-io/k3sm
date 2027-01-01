@@ -21,6 +21,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -70,10 +71,20 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 	const (
 		hostNetworkReason = "this namespace has pod bounds: hostNetwork, hostPID and hostIPC are refused"
 		notChecked        = "Pods not checked against the bounds of their namespace"
+		coverage          = "; only the admission bounds are judged, and node enforcement for Pods created before the mark is not checked"
 	)
 	pods, namespaces := schema.GroupResource{Resource: "pods"}, schema.GroupResource{Resource: "namespaces"}
 	class := "other"
 	deleted := metav1.Unix(1_800_000_000, 0)
+
+	// offenders is a marked namespace with n Pods outside its bounds, web-00 and on.
+	offenders := func(n int) []runtime.Object {
+		objects := []runtime.Object{testNamespace("work", marked)}
+		for i := range n {
+			objects = append(objects, testPod("work", fmt.Sprintf("web-%02d", i), hostNetwork))
+		}
+		return objects
+	}
 
 	// fail makes the list of a resource in a namespace fail; a list of namespaces has
 	// none.
@@ -86,7 +97,7 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 		objects      []runtime.Object
 		fail         []fail
 		wantSeverity status.Severity
-		wantDetail   string   // the whole detail, when set
+		wantDetail   string   // the whole detail before the coverage, when set
 		want         []string // parts of the detail
 		not          []string // what the detail does not hold
 		wantRemedy   string
@@ -135,6 +146,22 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 			wantDetail: "1 of 1 running or pending Pods would be refused by the bounds of their namespace today: work/web: " + hostNetworkReason +
 				", this namespace has pod bounds: system priority classes are refused",
 			wantRemedy: podBoundsRemedy,
+		},
+		{
+			name:         "twenty refused Pods are all listed",
+			objects:      offenders(20),
+			wantSeverity: status.SeverityWarn,
+			want:         []string{"20 of 20 running or pending Pods", "work/web-00: ", "work/web-19: " + hostNetworkReason + coverage},
+			not:          []string{" more"},
+			wantRemedy:   podBoundsRemedy,
+		},
+		{
+			name:         "a longer list is cut and the count is not",
+			objects:      offenders(23),
+			wantSeverity: status.SeverityWarn,
+			want:         []string{"23 of 23 running or pending Pods", "work/web-00: ", "work/web-19: " + hostNetworkReason + " and 3 more" + coverage},
+			not:          []string{"web-20", "web-21", "web-22"},
+			wantRemedy:   podBoundsRemedy,
 		},
 		{
 			name: "a finished Pod is neither listed nor counted",
@@ -224,8 +251,11 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 			if got.Severity != tt.wantSeverity {
 				t.Errorf("severity = %v, want %v", got.Severity, tt.wantSeverity)
 			}
-			if tt.wantDetail != "" && got.Detail != tt.wantDetail {
-				t.Errorf("detail = %q,\n    want %q", got.Detail, tt.wantDetail)
+			if !strings.HasSuffix(got.Detail, coverage) {
+				t.Errorf("detail does not end with what the check covers:\n%s", got.Detail)
+			}
+			if tt.wantDetail != "" && got.Detail != tt.wantDetail+coverage {
+				t.Errorf("detail = %q,\n    want %q", got.Detail, tt.wantDetail+coverage)
 			}
 			for _, part := range tt.want {
 				if !strings.Contains(got.Detail, part) {

@@ -41,6 +41,14 @@ const (
 	podBoundsReadRemedy = "sudo k3sm status   # see whether the apiserver is serving, then run sudo k3sm doctor again"
 )
 
+// podBoundsCoverage ends every detail of CheckPodBounds. A node applies its own rules for
+// a bounded namespace only to a Pod that carries the stamp admission puts on it. A Pod
+// that is older than the mark has none until it is created again, and that is not judged.
+const podBoundsCoverage = "; only the admission bounds are judged, and node enforcement for Pods created before the mark is not checked"
+
+// maxListedPods bounds how many refused Pods the detail names. Its count is of all.
+const maxListedPods = 20
+
 // Result is the outcome of a check.
 type Result struct {
 	// Severity is status.SeverityOK only when everything was read and nothing was found.
@@ -59,6 +67,13 @@ type Result struct {
 // then never OK. The check covers the pod rules of the bounds: not the cluster-wide
 // policies, and not whether a node enforces the bounds of a Pod.
 func CheckPodBounds(ctx context.Context, cs kubernetes.Interface) Result {
+	r := judgePods(ctx, cs)
+	r.Detail += podBoundsCoverage
+	return r
+}
+
+// judgePods is CheckPodBounds without the coverage in its detail.
+func judgePods(ctx context.Context, cs kubernetes.Interface) Result {
 	namespaces, err := cs.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return Result{
@@ -99,7 +114,11 @@ func CheckPodBounds(ctx context.Context, cs kubernetes.Interface) Result {
 
 	var details, remedies []string
 	if len(refused) > 0 {
-		details = append(details, fmt.Sprintf("%d of %d running or pending Pods would be refused by the bounds of their namespace today: %s", len(refused), judged, strings.Join(refused, " · ")))
+		list := strings.Join(refused[:min(len(refused), maxListedPods)], " · ")
+		if more := len(refused) - maxListedPods; more > 0 {
+			list += fmt.Sprintf(" and %d more", more)
+		}
+		details = append(details, fmt.Sprintf("%d of %d running or pending Pods would be refused by the bounds of their namespace today: %s", len(refused), judged, list))
 		remedies = append(remedies, podBoundsRemedy)
 	}
 	if len(unread) > 0 {
@@ -119,6 +138,7 @@ func CheckPodBounds(ctx context.Context, cs kubernetes.Interface) Result {
 // readFailure returns the class of err, the error of a failed list, in the words of the
 // status report. The error's text can name a host, and doctor's report goes into bug
 // reports.
+// It repeats unreadReason of pkg/status/boundsblock.go, so a change belongs in both.
 func readFailure(err error) status.UnreadReason {
 	var netErr net.Error
 	switch {
