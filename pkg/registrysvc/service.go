@@ -33,6 +33,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"k3sm.io/darwin-net/pkg/tcpseg"
 )
 
 // LoopbackAddress is the ONLY address the ingest registry binds.
@@ -121,14 +123,16 @@ type Service struct {
 	// lookupProc re-reads one process before each reclaim signal (a seam for
 	// tests).
 	lookupProc func(pid int) (procEntry, bool)
-	// bind takes one of the service's addresses, share listens on a duplicate of
-	// a held socket, dial connects a mirror to 127.0.0.1, launch starts a child
-	// and ready probes it (seams for tests).
-	bind   func(addr string) (heldListener, error)
-	share  func(f *os.File) (net.Listener, error)
-	dial   func(ctx context.Context, network, addr string) (net.Conn, error)
-	launch func(*exec.Cmd) (*childProcess, error)
-	ready  func(ctx context.Context, addr string) error
+	// preflight checks that the registry's port is free, bind takes one of the
+	// service's addresses, share listens on a duplicate of a held socket, dial
+	// connects a mirror to 127.0.0.1, launch starts a child and ready probes it
+	// (seams for tests).
+	preflight func(address string, port int) error
+	bind      func(addr string) (heldListener, error)
+	share     func(f *os.File) (net.Listener, error)
+	dial      func(ctx context.Context, network, addr string) (net.Conn, error)
+	launch    func(*exec.Cmd) (*childProcess, error)
+	ready     func(ctx context.Context, addr string) error
 
 	// mu guards every field below it. It is held across the process-state
 	// mutations (start, stop) and released before any wait, so a Shutdown racing
@@ -203,8 +207,9 @@ func New(cfg Config) (*Service, error) {
 	exe, exeErr := cfg.Executable()
 	return &Service{
 		cfg: cfg, exe: exe, exeErr: exeErr, geteuid: os.Geteuid, lookupProc: lookupOwnProcess,
-		bind: bindListener, share: net.FileListener, dial: (&net.Dialer{}).DialContext,
-		launch: launchChild, ready: registryReady, gateHeld: make(chan struct{}),
+		preflight: preflightPort, bind: bindListener, share: net.FileListener,
+		dial: (&tcpseg.Dialer{}).DialContext, launch: launchChild, ready: registryReady,
+		gateHeld: make(chan struct{}),
 	}, nil
 }
 
@@ -234,6 +239,21 @@ func validateBind(address string, port int) error {
 		return fmt.Errorf("registry port %d out of range 1-65535", port)
 	}
 	return nil
+}
+
+// preflightPort reports ErrPortHeld when something already holds the bind. The
+// probe is a real net.Listen on the exact address the service is about to hold:
+// nothing weaker distinguishes "free" from "free for somebody else". The listener
+// is closed immediately, so the window between the probe and the service's own
+// bind is the call between them.
+func preflightPort(address string, port int) error {
+	addr := net.JoinHostPort(address, strconv.Itoa(port))
+	ln, err := net.Listen("tcp", addr)
+	if err == nil {
+		return ln.Close()
+	}
+	return fmt.Errorf("%w: %s is already in use, so the registry would serve nothing while something else answered on its port (probe: %v)",
+		ErrPortHeld, addr, err)
 }
 
 // Addr returns the host:port the registry serves on. It is derived from the

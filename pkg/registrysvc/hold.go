@@ -60,6 +60,16 @@ type heldListener interface {
 	File() (*os.File, error)
 }
 
+// clampedListener is a held listener on a real socket. What it accepts goes
+// through the segment clamp; File duplicates the socket itself, which the clamp
+// does not touch, for a child or the gate to accept on.
+type clampedListener struct {
+	*tcpseg.Listener
+	socket *net.TCPListener
+}
+
+func (l clampedListener) File() (*os.File, error) { return l.socket.File() }
+
 // bindListener is the production Service.bind. Go's listener sets SO_REUSEADDR,
 // so a process that holds the port's wildcard address does not keep this exact
 // one from being bound. It does not let a second socket bind an address a socket
@@ -69,12 +79,12 @@ func bindListener(addr string) (heldListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	held, ok := ln.(heldListener)
+	socket, ok := ln.(*net.TCPListener)
 	if !ok {
 		_ = ln.Close() // it is of no use; the error below says why
 		return nil, fmt.Errorf("the listener on %s is a %T, which has no socket to share", addr, ln)
 	}
-	return held, nil
+	return clampedListener{tcpseg.WrapListener(socket), socket}, nil
 }
 
 // gateAddr is the address the push gate serves this Mac on, or "" when the
@@ -101,6 +111,12 @@ func (s *Service) claimPort(ctx context.Context) error {
 		holding = s.holdGate(ctx)
 	}
 	if err := s.reclaimOrphans(ctx); err != nil {
+		return err
+	}
+	// The check comes after the reclaim, which may be what frees the port, and
+	// only while this service does not hold it. It decides nothing alone: a port
+	// taken between the check and the bind is refused by the bind.
+	if err := s.preflight(s.cfg.BindAddress, s.cfg.Port); err != nil {
 		return err
 	}
 	ln, err := s.bind(s.Addr())

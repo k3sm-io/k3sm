@@ -37,6 +37,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"google.golang.org/grpc/test/bufconn"
 
 	"k3sm.io/k3sm/pkg/certs"
 	"k3sm.io/k3sm/pkg/install"
@@ -124,10 +125,32 @@ func TestBuildBaseFromThePushGate(t *testing.T) {
 	t.Run("not from a server the cluster CA did not sign", func(t *testing.T) {
 		g := startGateRegistry(t)
 		workDir, rec := stage(t, gateRegistry{caPEM: testClusterCAPEM(t)})
+		// The client refuses the certificate while the server still writes its
+		// handshake. A socket buffers both; on the gate's unbuffered pipe each
+		// would wait for the other, so this case connects over a buffered one.
+		buffered := bufconn.Listen(1 << 16)
+		t.Cleanup(func() { _ = buffered.Close() })
+		go func() {
+			for {
+				c, err := buffered.Accept()
+				if err != nil {
+					return
+				}
+				select {
+				case g.ln.conns <- c:
+				case <-g.ln.closed:
+					_ = c.Close()
+					return
+				}
+			}
+		}()
 		var dials atomic.Int32
 		prev := gateDial
-		gateDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, err := g.dial(ctx, network, addr)
+		gateDial = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			if addr != gate {
+				return nil, errors.New("connection refused")
+			}
+			c, err := buffered.DialContext(ctx)
 			if err == nil {
 				dials.Add(1)
 			}

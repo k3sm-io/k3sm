@@ -19,6 +19,7 @@ package registrysvc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,14 +41,16 @@ import (
 // Service, and records what the service did with them.
 type childRig struct {
 	mu sync.Mutex
-	// events is every bind, launch, signal, dial and close, in order.
+	// events is every check, bind, launch, signal, dial and close, in order.
 	events   []string
 	launches int
 	// inherited is how many descriptors the last child was handed.
 	inherited int
 	exited    chan struct{} // the running child's; nil while none runs
-	// bindErr fails the bind of an address, launchErr every launch.
+	// bindErr fails the bind of an address, checkErr the check before the
+	// registry's, and launchErr every launch.
 	bindErr   map[string]error
+	checkErr  error
 	launchErr error
 	// bound is the listener each address was last bound to.
 	bound map[string]rigListener
@@ -56,6 +60,10 @@ type childRig struct {
 
 // install points s at the rig.
 func (r *childRig) install(s *Service) {
+	s.preflight = func(address string, port int) error {
+		r.note("check " + net.JoinHostPort(address, strconv.Itoa(port)))
+		return r.checkErr
+	}
 	s.bind = func(addr string) (heldListener, error) {
 		r.note("bind " + addr)
 		r.mu.Lock()
@@ -207,7 +215,8 @@ func TestRegistryChildIsRestartedAndItsPortIsNotTrusted(t *testing.T) {
 			t.Fatalf("Start: %v", err)
 		}
 		defer func() { _ = s.Shutdown(t.Context()) }()
-		if want := []string{"bind 127.0.0.1:6451", "bind [::1]:6451", "bind 127.0.0.1:6450", "bind [::1]:6450", "launch"}; !slices.Equal(rig.seen(), want) {
+		if want := []string{"bind 127.0.0.1:6451", "bind [::1]:6451",
+			"check 127.0.0.1:6450", "bind 127.0.0.1:6450", "bind [::1]:6450", "launch"}; !slices.Equal(rig.seen(), want) {
 			t.Fatalf("Start did %q, want %q", rig.seen(), want)
 		}
 		if rig.inherited != 1 {
@@ -428,41 +437,57 @@ func TestFailedStartKeepsThePort(t *testing.T) {
 // port held by another process, no credential is written and no child started. The
 // push gate's addresses are held all the same, until Shutdown.
 func TestStartRefusesAHeldPort(t *testing.T) {
-	t.Run("the registry's address", func(t *testing.T) {
-		work := t.TempDir()
-		synctest.Test(t, func(t *testing.T) {
-			s, rig := rigService(t, work)
-			rig.bindErr = map[string]error{"127.0.0.1:6450": syscall.EADDRINUSE}
-			err := s.Start(t.Context())
-			if !errors.Is(err, ErrPortHeld) || !strings.Contains(err.Error(), "6450") {
-				t.Fatalf("Start = %v, want ErrPortHeld naming the port", err)
-			}
-			if rig.count("launch") != 0 {
-				t.Error("a child was started without the port")
-			}
-			for _, path := range []string{CredentialPath(work), ServeConfigPath(work)} {
-				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("%s was written without the port: %v", path, err)
+	for _, tc := range []struct {
+		name  string
+		hold  func(*childRig)
+		binds int // of the registry's address, over the attempts of one Start
+	}{
+		{"held before the start", func(r *childRig) {
+			r.checkErr = fmt.Errorf("%w: 127.0.0.1:6450", ErrPortHeld)
+		}, 0},
+		{"taken between the check and the bind", func(r *childRig) {
+			r.bindErr = map[string]error{"127.0.0.1:6450": syscall.EADDRINUSE}
+		}, startAttempts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				s, rig := rigService(t, work)
+				tc.hold(rig)
+				err := s.Start(t.Context())
+				if !errors.Is(err, ErrPortHeld) || !strings.Contains(err.Error(), "6450") {
+					t.Fatalf("Start = %v, want ErrPortHeld naming the port", err)
 				}
-			}
-			for _, addr := range []string{"127.0.0.1:6451", "[::1]:6451"} {
-				if rig.count("bind "+addr) != 1 || rig.count("close "+addr) != 0 {
-					t.Errorf("events %q; want %s bound once and held", rig.seen(), addr)
+				if got := rig.count("bind 127.0.0.1:6450"); got != tc.binds {
+					t.Errorf("the registry's address was bound %d times, want %d", got, tc.binds)
 				}
-			}
-			if n := rig.count("bind [::1]:6450"); n != 0 {
-				t.Error("the registry's port was taken on [::1] alone")
-			}
-			if err := s.Shutdown(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			for _, addr := range []string{"127.0.0.1:6451", "[::1]:6451"} {
-				if rig.count("close "+addr) != 1 {
-					t.Errorf("Shutdown kept %s", addr)
+				if rig.count("launch") != 0 {
+					t.Error("a child was started without the port")
 				}
-			}
+				for _, path := range []string{CredentialPath(work), ServeConfigPath(work)} {
+					if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("%s was written without the port: %v", path, err)
+					}
+				}
+				for _, addr := range []string{"127.0.0.1:6451", "[::1]:6451"} {
+					if rig.count("bind "+addr) != 1 || rig.count("close "+addr) != 0 {
+						t.Errorf("events %q; want %s bound once and held", rig.seen(), addr)
+					}
+				}
+				if n := rig.count("bind [::1]:6450"); n != 0 {
+					t.Error("the registry's port was taken on [::1] alone")
+				}
+				if err := s.Shutdown(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				for _, addr := range []string{"127.0.0.1:6451", "[::1]:6451"} {
+					if rig.count("close "+addr) != 1 {
+						t.Errorf("Shutdown kept %s", addr)
+					}
+				}
+			})
 		})
-	})
+	}
 }
 
 // TestPortsBesideTheRegistryAreRetried: an address beside the registry's that
