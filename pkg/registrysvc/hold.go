@@ -23,13 +23,17 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
-	"syscall"
+	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
+
+	"k3sm.io/darwin-net/pkg/tcpseg"
 )
 
-// Holding the registry's port.
+// Holding the registry's ports.
 //
 // The server binds the registry's loopback address once, before it writes a
 // credential or starts a child, and keeps that listener until Shutdown. Each
@@ -37,18 +41,29 @@ import (
 // and accepts on it. So the port belongs to this server for its whole life: a
 // child that exits leaves no free port behind, and a connection made while none
 // runs waits in the socket's queue for the next child or for its own timeout.
+//
+// The push gate's port is held the same way, whether or not a gate serves. The
+// gate accepts on a duplicate of the held socket (ListenGate), so a gate that
+// ends closes the duplicate alone. While none serves nothing accepts: no byte a
+// client sent is read, and no goroutine has to hand the port over when a gate
+// starts.
+//
+// Both ports are held on the IPv6 loopback address too, which "localhost" also
+// names. The server accepts there itself and passes the bytes to the same port
+// on 127.0.0.1 (mirror), so a client gets the same registry and the same gate,
+// its TLS included, whichever address it tried first.
 
-// heldListener is the registry's listening socket as the server holds it. The
-// server never accepts on it.
+// heldListener is a listening socket the server holds.
 type heldListener interface {
-	// File returns a duplicate of the socket, for a child to inherit.
+	net.Listener
+	// File returns a duplicate of the socket.
 	File() (*os.File, error)
-	Close() error
 }
 
 // bindListener is the production Service.bind. Go's listener sets SO_REUSEADDR,
-// which on Darwin does not let a second socket bind an address a socket holds;
-// SO_REUSEPORT would, and is never set.
+// so a process that holds the port's wildcard address does not keep this exact
+// one from being bound. It does not let a second socket bind an address a socket
+// holds; SO_REUSEPORT would, and is never set.
 func bindListener(addr string) (heldListener, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -57,49 +72,23 @@ func bindListener(addr string) (heldListener, error) {
 	held, ok := ln.(heldListener)
 	if !ok {
 		_ = ln.Close() // it is of no use; the error below says why
-		return nil, fmt.Errorf("the listener on %s is a %T, which a child cannot inherit", addr, ln)
+		return nil, fmt.Errorf("the listener on %s is a %T, which has no socket to share", addr, ln)
 	}
 	return held, nil
 }
 
-// boundSocket is a socket that is bound and does not listen.
-type boundSocket int
-
-func (s boundSocket) Close() error { return unix.Close(int(s)) }
-
-// reserveIPv6Loopback is the production Service.reserve: it binds [::1]:port
-// without listening, so no other process can take it and nothing is served there.
-func reserveIPv6Loopback(port int) (io.Closer, error) {
-	// The fork lock keeps a child started meanwhile from inheriting the socket
-	// before it is close-on-exec.
-	syscall.ForkLock.RLock()
-	fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_STREAM, 0)
-	if err == nil {
-		unix.CloseOnExec(fd)
-	}
-	syscall.ForkLock.RUnlock()
-	if err != nil {
-		return nil, fmt.Errorf("open a socket: %w", err)
-	}
-	if err = unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 1); err == nil {
-		err = unix.Bind(fd, &unix.SockaddrInet6{Port: port, Addr: [16]byte(net.IPv6loopback)})
-	}
-	if err != nil {
-		_ = unix.Close(fd) // the bind already failed
-		return nil, err
-	}
-	return boundSocket(fd), nil
-}
+// gateAddr is the address the push gate serves this Mac on, or "" when the
+// registry has the last port and there is none for a gate.
+func (s *Service) gateAddr() string { return DialAuthority(GatePort(s.cfg.Port)) }
 
 // claimPort makes the registry port this service's: it reclaims a previous
 // server's orphaned child, then binds the address and holds it. A port another
 // process holds is ErrPortHeld, and nothing is started or written. A service
 // that holds the port already keeps it.
 //
-// It then reserves the same port, and the push gate's, on the IPv6 loopback
-// address. Nothing of k3sm's serves there, and "localhost" names it too. The
-// reservation is an extra: an address that is taken is logged, and the registry
-// starts without it.
+// It then takes the addresses beside it: the gate's port, and both ports on the
+// IPv6 loopback address. The registry starts without one that is taken, which is
+// tried again until it is free and named in the state record until then.
 func (s *Service) claimPort(ctx context.Context) error {
 	s.mu.Lock()
 	held := s.held != nil
@@ -115,25 +104,209 @@ func (s *Service) claimPort(ctx context.Context) error {
 		return fmt.Errorf("%w: %s is already in use, so the registry would serve nothing while something else answered on its port (bind: %v)",
 			ErrPortHeld, s.Addr(), err)
 	}
-	var reserved []io.Closer
-	if s.cfg.BindAddress == LoopbackAddress {
-		for _, port := range []int{s.cfg.Port, GatePort(s.cfg.Port)} {
-			if port > 65535 {
-				continue // the registry has the last port, so there is no gate
-			}
-			c, err := s.reserve(port)
-			if err != nil {
-				s.cfg.Logger.Warn("could not reserve a registry port on the IPv6 loopback address; another process may answer there for the name localhost",
-					"addr", net.JoinHostPort(net.IPv6loopback.String(), strconv.Itoa(port)), "err", err)
-				continue
-			}
-			reserved = append(reserved, c)
-		}
-	}
+	// The ports outlive the bring-up's context: Shutdown lets them go.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.mu.Lock()
-	s.held, s.reserved = ln, reserved
+	s.held, s.stopHolding = ln, cancel
 	s.mu.Unlock()
+
+	if addr := s.gateAddr(); addr != "" {
+		s.holdBeside(ctx, addr, func(ln heldListener) {
+			s.mu.Lock()
+			s.gate = ln
+			s.mu.Unlock()
+		})
+		// The gate's port on 127.0.0.1 may be another process's, which is sent
+		// nothing.
+		s.holdBeside(ctx, ipv6Loopback(GatePort(s.cfg.Port)), func(ln heldListener) {
+			s.holding.Go(func() { s.mirror(ctx, ln, addr, s.holdsGate) })
+		})
+	}
+	if s.cfg.BindAddress == LoopbackAddress {
+		s.holdBeside(ctx, ipv6Loopback(s.cfg.Port), func(ln heldListener) {
+			s.holding.Go(func() { s.mirror(ctx, ln, s.Addr(), func() bool { return true }) })
+		})
+	}
 	return nil
+}
+
+// ipv6Loopback is port on the IPv6 loopback address.
+func ipv6Loopback(port int) string {
+	return net.JoinHostPort(net.IPv6loopback.String(), strconv.Itoa(port))
+}
+
+// holdBeside binds addr and hands the listener to use, which does not block. An
+// address that is taken is tried again, after restartDelayMin and then twice as
+// long each time up to restartDelayMax, until ctx ends.
+func (s *Service) holdBeside(ctx context.Context, addr string, use func(heldListener)) {
+	take := func() bool {
+		ln, err := s.bind(addr)
+		s.noteHeld(addr, err)
+		if err != nil {
+			return false
+		}
+		use(ln)
+		return true
+	}
+	if take() {
+		return
+	}
+	s.holding.Go(func() {
+		for delay := restartDelayMin; pause(ctx, delay); delay = min(2*delay, restartDelayMax) {
+			if take() {
+				return
+			}
+		}
+	})
+}
+
+// noteHeld keeps the outcome of binding addr for the state record: err, or nil
+// once the address is held.
+func (s *Service) noteHeld(addr string, err error) {
+	s.recording.Lock()
+	defer s.recording.Unlock()
+	was, noted := s.notHeld[addr]
+	if err == nil {
+		if !noted {
+			return
+		}
+		delete(s.notHeld, addr)
+		s.cfg.Logger.Info("took a registry port that was in use", "addr", addr)
+	} else {
+		reason := err.Error()
+		if op := (*net.OpError)(nil); errors.As(err, &op) && op.Err != nil {
+			reason = op.Err.Error() // without the address, which the record gives
+		}
+		if noted && was == reason {
+			return
+		}
+		if s.notHeld == nil {
+			s.notHeld = map[string]string{}
+		}
+		s.notHeld[addr] = reason
+		s.cfg.Logger.Warn("could not take a port beside the registry's, so another process may answer there; retrying",
+			"addr", addr, "err", err)
+	}
+	if !s.recorded {
+		return // the record this start writes carries it
+	}
+	text := s.portsNotHeld()
+	if err := updateState(s.cfg.WorkDir, func(st *State) bool { st.PortsNotHeld = text; return true }); err != nil {
+		s.cfg.Logger.Warn("could not record which registry ports are held", "path", StatePath(s.cfg.WorkDir), "err", err)
+	}
+}
+
+// portsNotHeld renders notHeld for the state record. The caller holds recording.
+func (s *Service) portsNotHeld() string {
+	var out []string
+	for addr, reason := range s.notHeld {
+		out = append(out, addr+" ("+reason+")")
+	}
+	slices.Sort(out)
+	return strings.Join(out, "; ")
+}
+
+func (s *Service) holdsGate() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gate != nil
+}
+
+// ListenGate returns a listener on the push gate's held port, addr. Closing it
+// leaves the port held.
+func (s *Service) ListenGate(addr string) (net.Listener, error) {
+	s.mu.Lock()
+	gate := s.gate
+	s.mu.Unlock()
+	if addr != s.gateAddr() || gate == nil {
+		return nil, fmt.Errorf("the push gate's address %s is not held by this server", addr)
+	}
+	f, err := gate.File()
+	if err != nil {
+		return nil, fmt.Errorf("duplicate the push gate's listener: %w", err)
+	}
+	defer f.Close() // share took its own duplicate
+	ln, err := s.share(f)
+	if err != nil {
+		return nil, fmt.Errorf("listen on the push gate's held port: %w", err)
+	}
+	return tcpseg.WrapListener(ln), nil
+}
+
+const (
+	// mirrorMaxConns bounds the connections one mirror carries at a time; more
+	// wait in the socket's queue.
+	mirrorMaxConns = 128
+	// mirrorDialTimeout bounds the connect to 127.0.0.1, which completes at once
+	// unless that socket's queue is full.
+	mirrorDialTimeout = 10 * time.Second
+	// mirrorLinger is how long a client may still send after its answer ended.
+	mirrorLinger = time.Second
+)
+
+// mirror accepts on ln and carries each connection to target, until ctx ends. A
+// connection made while up is false is closed.
+func (s *Service) mirror(ctx context.Context, ln net.Listener, target string, up func() bool) {
+	defer ln.Close()
+	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	defer stop()
+	slots := make(chan struct{}, mirrorMaxConns)
+	for {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		c, err := ln.Accept()
+		if err != nil {
+			<-slots
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			s.cfg.Logger.Warn("accept on the IPv6 loopback address", "addr", ln.Addr().String(), "err", err)
+			if !pause(ctx, restartDelayMin) {
+				return
+			}
+			continue
+		}
+		s.holding.Go(func() {
+			defer func() { <-slots }()
+			defer c.Close()
+			if up() {
+				s.carry(ctx, c, target)
+			}
+		})
+	}
+}
+
+// carry copies bytes between c and target, unread and unchanged, until either
+// side ends or ctx does.
+func (s *Service) carry(ctx context.Context, c net.Conn, target string) {
+	dialCtx, cancel := context.WithTimeout(ctx, mirrorDialTimeout)
+	t, err := s.dial(dialCtx, "tcp", target)
+	cancel()
+	if err != nil {
+		s.cfg.Logger.Debug("carry a connection from the IPv6 loopback address", "target", target, "err", err)
+		return
+	}
+	closeBoth := func() { _ = c.Close(); _ = t.Close() }
+	defer closeBoth()
+	stop := context.AfterFunc(ctx, closeBoth)
+	defer stop()
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		_, _ = io.Copy(t, c) // either end may go away at any time
+		_ = t.Close()        // the client is gone, so its answer has no reader
+	}()
+	_, _ = io.Copy(c, t)
+	// The answer is complete. A client still sending gets to read it: closing
+	// with its bytes unread would reset the connection under the answer.
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+	}
+	_ = c.SetReadDeadline(time.Now().Add(mirrorLinger))
+	<-sent
 }
 
 // listenerFile duplicates the held listener for a child to inherit. The caller
@@ -152,20 +325,27 @@ func (s *Service) listenerFile() (*os.File, error) {
 	return f, nil
 }
 
-// releasePort closes the held listener and the reservations.
-func (s *Service) releasePort() {
+// releasePorts lets every held port go.
+func (s *Service) releasePorts() {
 	s.mu.Lock()
-	held, reserved := s.held, s.reserved
-	s.held, s.reserved = nil, nil
+	stop := s.stopHolding
+	s.stopHolding = nil
 	s.mu.Unlock()
-	if held != nil {
-		if err := held.Close(); err != nil {
-			s.cfg.Logger.Warn("close the registry listener", "addr", s.Addr(), "err", err)
-		}
+	if stop == nil {
+		return
 	}
-	for _, c := range reserved {
-		if err := c.Close(); err != nil {
-			s.cfg.Logger.Warn("release a reserved registry port", "err", err)
+	stop()
+	s.holding.Wait() // the mirrors close their own listeners
+	s.mu.Lock()
+	held := []heldListener{s.held, s.gate}
+	s.held, s.gate = nil, nil
+	s.mu.Unlock()
+	for _, ln := range held {
+		if ln == nil {
+			continue
+		}
+		if err := ln.Close(); err != nil {
+			s.cfg.Logger.Warn("close a registry listener", "addr", ln.Addr().String(), "err", err)
 		}
 	}
 }

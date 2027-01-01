@@ -20,9 +20,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"os/exec"
 	"slices"
@@ -39,15 +39,17 @@ import (
 // Service, and records what the service did with them.
 type childRig struct {
 	mu sync.Mutex
-	// events is every bind, reserve, launch, signal and close, in order.
+	// events is every bind, launch, signal, dial and close, in order.
 	events   []string
 	launches int
 	// inherited is how many descriptors the last child was handed.
 	inherited int
 	exited    chan struct{} // the running child's; nil while none runs
-	bindErr   error
-	// reserveErr fails every IPv6 reservation, launchErr every launch.
-	reserveErr, launchErr error
+	// bindErr fails the bind of an address, launchErr every launch.
+	bindErr   map[string]error
+	launchErr error
+	// bound is the listener each address was last bound to.
+	bound map[string]rigListener
 	// unready keeps a started child from answering its probe.
 	unready bool
 }
@@ -58,19 +60,25 @@ func (r *childRig) install(s *Service) {
 		r.note("bind " + addr)
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if r.bindErr != nil {
-			return nil, r.bindErr
+		if err := r.bindErr[addr]; err != nil {
+			return nil, err
 		}
-		return rigListener{r}, nil
+		ln := rigListener{newMemListener(), r, addr}
+		if r.bound == nil {
+			r.bound = map[string]rigListener{}
+		}
+		r.bound[addr] = ln
+		return ln, nil
 	}
-	s.reserve = func(port int) (io.Closer, error) {
-		r.note("reserve " + netip.AddrPortFrom(netip.IPv6Loopback(), uint16(port)).String())
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if r.reserveErr != nil {
-			return nil, r.reserveErr
-		}
-		return rigReservation{r}, nil
+	s.share = func(*os.File) (net.Listener, error) { return newMemListener(), nil }
+	s.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+		r.note("dial " + addr)
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			_, _ = io.Copy(server, server) // what the port serves is an echo
+		}()
+		return client, nil
 	}
 	s.launch = r.launch
 	s.ready = func(context.Context, string) error {
@@ -139,14 +147,25 @@ func (r *childRig) count(e string) int {
 	return n
 }
 
-type rigListener struct{ r *childRig }
+// rigListener is a listener of a rig: in memory, with a file that is no socket.
+type rigListener struct {
+	*memListener
+	r    *childRig
+	addr string
+}
 
 func (l rigListener) File() (*os.File, error) { return os.Open(os.DevNull) }
-func (l rigListener) Close() error            { l.r.note("close listener"); return nil }
 
-type rigReservation struct{ r *childRig }
+func (l rigListener) Close() error {
+	l.once.Do(func() {
+		l.r.note("close " + l.addr)
+		close(l.done)
+	})
+	return nil
+}
 
-func (c rigReservation) Close() error { c.r.note("close reservation"); return nil }
+// heldAddrs is every address a service on port 6450 holds.
+var heldAddrs = []string{"127.0.0.1:6450", "127.0.0.1:6451", "[::1]:6450", "[::1]:6451"}
 
 // rigService is a service on port 6450 over a fresh rig.
 func rigService(t *testing.T, work string) (*Service, *childRig) {
@@ -188,7 +207,7 @@ func TestRegistryChildIsRestartedAndItsPortIsNotTrusted(t *testing.T) {
 			t.Fatalf("Start: %v", err)
 		}
 		defer func() { _ = s.Shutdown(t.Context()) }()
-		if want := []string{"bind 127.0.0.1:6450", "reserve [::1]:6450", "reserve [::1]:6451", "launch"}; !slices.Equal(rig.seen(), want) {
+		if want := []string{"bind 127.0.0.1:6450", "bind 127.0.0.1:6451", "bind [::1]:6451", "bind [::1]:6450", "launch"}; !slices.Equal(rig.seen(), want) {
 			t.Fatalf("Start did %q, want %q", rig.seen(), want)
 		}
 		if rig.inherited != 1 {
@@ -272,11 +291,13 @@ func TestRegistryChildIsRestartedAndItsPortIsNotTrusted(t *testing.T) {
 		if s.GateCredential() != gateCredential {
 			t.Error("a restart replaced the gate's credential")
 		}
-		if n := rig.count("bind 127.0.0.1:6450"); n != 1 {
-			t.Errorf("the port was bound %d times, want once", n)
-		}
-		if n := rig.count("close listener"); n != 0 {
-			t.Error("the port was let go while the server runs")
+		for _, addr := range heldAddrs {
+			if n := rig.count("bind " + addr); n != 1 {
+				t.Errorf("%s was bound %d times, want once", addr, n)
+			}
+			if rig.count("close "+addr) != 0 {
+				t.Errorf("%s was let go while the server runs", addr)
+			}
 		}
 	})
 }
@@ -315,17 +336,19 @@ func TestShutdownEndsTheRestarts(t *testing.T) {
 					t.Errorf("%d children were started, want %d", got, tc.launches)
 				}
 				events := rig.seen()
-				closed := slices.Index(events, "close listener")
+				closed := slices.IndexFunc(events, func(e string) bool { return strings.HasPrefix(e, "close ") })
 				if closed < 0 {
 					t.Fatalf("the port is still held: %q", events)
 				}
 				for _, e := range events[closed+1:] {
-					if e != "close reservation" {
-						t.Errorf("%q came after the port was let go", e)
+					if !strings.HasPrefix(e, "close ") {
+						t.Errorf("%q came after a port was let go", e)
 					}
 				}
-				if n := rig.count("close reservation"); n != 2 {
-					t.Errorf("%d reservations released, want 2", n)
+				for _, addr := range heldAddrs {
+					if n := rig.count("close " + addr); n != 1 {
+						t.Errorf("%s was let go %d times, want once", addr, n)
+					}
 				}
 				if s.Serving() {
 					t.Error("Serving after Shutdown")
@@ -360,13 +383,13 @@ func TestRestartStopsForAMovedExecutable(t *testing.T) {
 		if st := readStateFile(t, work); st.State != StateDisabled || !strings.Contains(st.Reason, ErrExecutableMoved.Error()) {
 			t.Errorf("record %+v, want disabled for the moved binary", st)
 		}
-		if rig.count("close listener") != 0 {
+		if rig.count("close 127.0.0.1:6450") != 0 {
 			t.Error("the port was let go while the server runs")
 		}
 		if err := s.Shutdown(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if rig.count("close listener") != 1 {
+		if rig.count("close 127.0.0.1:6450") != 1 {
 			t.Error("Shutdown kept the port")
 		}
 	})
@@ -386,7 +409,7 @@ func TestFailedStartKeepsThePort(t *testing.T) {
 		if n := rig.count("launch"); n != startAttempts {
 			t.Errorf("%d launches, want %d", n, startAttempts)
 		}
-		if n := rig.count("bind 127.0.0.1:6450"); n != 1 || rig.count("close listener") != 0 {
+		if n := rig.count("bind 127.0.0.1:6450"); n != 1 || rig.count("close 127.0.0.1:6450") != 0 {
 			t.Errorf("events %q; want one bind and the port still held", rig.seen())
 		}
 		if s.Serving() {
@@ -395,7 +418,7 @@ func TestFailedStartKeepsThePort(t *testing.T) {
 		if err := s.Shutdown(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if rig.count("close listener") != 1 {
+		if rig.count("close 127.0.0.1:6450") != 1 {
 			t.Error("Shutdown kept the port")
 		}
 	})
@@ -409,7 +432,7 @@ func TestStartRefusesAHeldPort(t *testing.T) {
 		work := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
 			s, rig := rigService(t, work)
-			rig.bindErr = syscall.EADDRINUSE
+			rig.bindErr = map[string]error{"127.0.0.1:6450": syscall.EADDRINUSE}
 			err := s.Start(t.Context())
 			if !errors.Is(err, ErrPortHeld) || !strings.Contains(err.Error(), "6450") {
 				t.Fatalf("Start = %v, want ErrPortHeld naming the port", err)
@@ -424,21 +447,135 @@ func TestStartRefusesAHeldPort(t *testing.T) {
 			}
 		})
 	})
-	t.Run("the IPv6 loopback address", func(t *testing.T) {
-		work := t.TempDir()
-		synctest.Test(t, func(t *testing.T) {
-			s, rig := rigService(t, work)
-			rig.reserveErr = syscall.EADDRINUSE
-			if err := s.Start(t.Context()); err != nil {
-				t.Fatalf("Start = %v, want the registry up without the reservation", err)
-			}
-			if !s.Serving() {
-				t.Error("the registry does not serve")
-			}
-			if err := s.Shutdown(t.Context()); err != nil {
+}
+
+// TestPortsBesideTheRegistryAreRetried: an address beside the registry's that
+// another process has does not keep the registry down. The state record names it
+// until the server, which goes on trying, has it.
+func TestPortsBesideTheRegistryAreRetried(t *testing.T) {
+	work := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		s, rig := rigService(t, work)
+		rig.bindErr = map[string]error{"[::1]:6450": syscall.EADDRINUSE, "127.0.0.1:6451": syscall.EADDRINUSE}
+		if err := s.Start(t.Context()); err != nil {
+			t.Fatalf("Start = %v, want the registry up without them", err)
+		}
+		defer func() { _ = s.Shutdown(t.Context()) }()
+		if !s.Serving() {
+			t.Error("the registry does not serve")
+		}
+		if got, want := readStateFile(t, work).PortsNotHeld, "127.0.0.1:6451 (address already in use); [::1]:6450 (address already in use)"; got != want {
+			t.Errorf("PortsNotHeld = %q, want %q", got, want)
+		}
+		if _, err := s.ListenGate(s.gateAddr()); err == nil {
+			t.Error("a gate was given a port the server does not hold")
+		}
+		// The gate's IPv6 twin sends nothing to a port that is another process's.
+		c := rig.connect(t, "[::1]:6451")
+		if b, err := io.ReadAll(c); err != nil || len(b) != 0 {
+			t.Errorf("the gate's IPv6 address answered %q, %v; want the connection closed", b, err)
+		}
+		if n := rig.count("dial 127.0.0.1:6451"); n != 0 {
+			t.Errorf("%d connections were carried to a port the server does not hold", n)
+		}
+
+		advance(t, 3*time.Second) // tries after 1 and 3 seconds
+		if n := rig.count("bind [::1]:6450"); n != 3 {
+			t.Errorf("the address was tried %d times in 3 seconds, want 3", n)
+		}
+		rig.mu.Lock()
+		rig.bindErr = nil
+		rig.mu.Unlock()
+		advance(t, 4*time.Second)
+		if got := readStateFile(t, work).PortsNotHeld; got != "" {
+			t.Errorf("PortsNotHeld = %q with every port held", got)
+		}
+		if _, err := s.ListenGate(s.gateAddr()); err != nil {
+			t.Errorf("ListenGate = %v with the port held", err)
+		}
+	})
+}
+
+// connect opens a connection to the rig's listener on addr.
+func (r *childRig) connect(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	r.mu.Lock()
+	ln, ok := r.bound[addr]
+	r.mu.Unlock()
+	if !ok {
+		t.Fatalf("%s is not bound", addr)
+	}
+	c, err := ln.dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// TestIPv6LoopbackCarriesToItsTwin: a connection to either port on [::1] is
+// carried to the same port on 127.0.0.1, its bytes unchanged, and ends with the
+// service.
+func TestIPv6LoopbackCarriesToItsTwin(t *testing.T) {
+	for _, port := range []string{"6450", "6451"} {
+		t.Run(port, func(t *testing.T) {
+			work := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				s, rig := rigService(t, work)
+				if err := s.Start(t.Context()); err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				c := rig.connect(t, "[::1]:"+port)
+				const sent = "\x16\x03\x01 any bytes"
+				if _, err := io.WriteString(c, sent); err != nil {
+					t.Fatal(err)
+				}
+				got := make([]byte, len(sent))
+				if _, err := io.ReadFull(c, got); err != nil || string(got) != sent {
+					t.Errorf("read %q, %v; want the bytes back unchanged", got, err)
+				}
+				if n := rig.count("dial 127.0.0.1:" + port); n != 1 {
+					t.Errorf("events %q; want one dial of 127.0.0.1:%s", rig.seen(), port)
+				}
+				if err := s.Shutdown(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := c.Read(got); err == nil {
+					t.Error("the connection outlived the service")
+				}
+			})
+		})
+	}
+}
+
+// TestListenGateLeavesThePortHeld: a gate that ends closes its own listener and
+// not the server's, so the port stays held and the next gate can have it.
+func TestListenGateLeavesThePortHeld(t *testing.T) {
+	work := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		s, rig := rigService(t, work)
+		if _, err := s.ListenGate(s.gateAddr()); err == nil {
+			t.Error("ListenGate succeeded before Start")
+		}
+		if err := s.Start(t.Context()); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = s.Shutdown(t.Context()) }()
+		if _, err := s.ListenGate(s.Addr()); err == nil {
+			t.Error("ListenGate gave out an address that is not the gate's")
+		}
+		for range 2 {
+			ln, err := s.ListenGate(s.gateAddr())
+			if err != nil {
 				t.Fatal(err)
 			}
-		})
+			if err := ln.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if rig.count("close 127.0.0.1:6451") != 0 {
+			t.Error("the gate's port was let go with its listener")
+		}
 	})
 }
 

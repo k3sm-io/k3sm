@@ -600,10 +600,13 @@ repository. The built-in `edit` and `admin` roles both allow that, so a RoleBind
 `k3sm-registry` is a push grant for the whole registry. Grant nothing in that namespace beyond the
 `k3sm:registry-builder-token` binding above.
 
-On the server, `k3sm registry login` stores the token for `127.0.0.1:6451`. On a Mac that other
-users also log in to, a process of theirs could listen on that port while the server is stopped,
-and a tool that does not verify the cluster CA would send it the token. On a shared Mac, skip
-`login` and pipe `k3sm registry token` into the tool's `--password-stdin` when you push.
+On the server, `k3sm registry login` stores the token for `127.0.0.1:6451`. While the k3sm server
+runs with its registry on, it keeps ports 6450 and 6451 on `127.0.0.1` and `::1` for itself, also
+while the registry or the push gate is down. If another program had one of them first,
+`k3sm status` names it. While the server is stopped, nothing keeps those ports: on a Mac that other
+users also log in to, a program of theirs could be listening there, and a tool that does not verify
+the cluster CA would send it the token. On a shared Mac, skip `login`, and pipe `k3sm registry token`
+into the tool's `--password-stdin` when you push, with the server running.
 
 ### On a worker
 
@@ -854,12 +857,12 @@ Nothing is deleted in any of these cases. Each shows on every sweep in the
 
 ## Security Posture
 
-- The registry binds loopback only. Its own listener binds `127.0.0.1`, serves plain HTTP there, and
+- The registry binds loopback only. It listens on `127.0.0.1` and `::1`, serves plain HTTP there, and
   that is not configurable; a non-loopback bind is rejected at startup rather than served.
 - The cluster reaches it through one front, over HTTPS only. A separate listener on the server's
   cluster network address and its guest network's gateway, and never a wildcard bind, terminates
   TLS and passes reads through and checks every write. The same front also listens on
-  `127.0.0.1:6451` for the server's own Mac. It does not expose the registry to any other
+  port 6451 of `127.0.0.1` and `::1` for the server's own Mac. It does not expose the registry to any other
   network your Mac is on, and a plain-HTTP request to it is refused.
 - The certificate comes from the cluster CA. It is minted in the server's memory at start, its key
   is never written to disk, and it is replaced before it expires. No new trust anchor is involved:

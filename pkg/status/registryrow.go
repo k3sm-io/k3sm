@@ -131,6 +131,9 @@ func ingestRegistryRowFrom(st registrysvc.State, probeErr error, remedy string, 
 	if st.CertNotAfter != nil {
 		row.Wide["cert_not_after"] = st.CertNotAfter.UTC().Format(time.RFC3339)
 	}
+	if st.PortsNotHeld != "" {
+		row.Wide["ports_not_held"] = st.PortsNotHeld
+	}
 	addr := st.Addr
 	if addr == "" {
 		addr = net.JoinHostPort(registrysvc.LoopbackAddress, strconv.Itoa(st.Port))
@@ -147,6 +150,9 @@ func ingestRegistryRowFrom(st registrysvc.State, probeErr error, remedy string, 
 		row.Detail = "serving on " + addr + clusterFacingDetail(st)
 		if st.State == registrysvc.StateReclaimed {
 			row.Detail += fmt.Sprintf("; reclaimed an orphaned registry child (pid %d) at this start", st.ReclaimedPID)
+		}
+		if st.PortsNotHeld != "" {
+			row.Detail += "; could not take " + st.PortsNotHeld
 		}
 		if st.CertNotAfter != nil && !now.Before(*st.CertNotAfter) {
 			// The server re-mints before expiry; an expired certificate means

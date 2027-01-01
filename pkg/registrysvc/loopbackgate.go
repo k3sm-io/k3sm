@@ -38,7 +38,7 @@ import (
 // upstream, and is never where a user's write is sent.
 //
 // It shares the relay's mechanics whole: TLS under a certificate the cluster
-// CA issues (names localhost, 127.0.0.1 and registry-k3sm), the token-checking
+// CA issues (names localhost, 127.0.0.1, ::1 and registry-k3sm), the token-checking
 // gate, the connection caps and the per-source limits (every caller is
 // 127.0.0.1 here, so the shares are one Mac's).
 
@@ -105,5 +105,6 @@ func NewLoopbackGate(cfg LoopbackGateConfig) (*Relay, error) {
 // CLI verifies every cluster-registry endpoint against.
 func LoopbackGateDNSNames() []string { return []string{"localhost", FlatServiceName} }
 
-// LoopbackGateIPs are the IP SANs of the loopback gate's certificate.
-func LoopbackGateIPs() []net.IP { return []net.IP{net.ParseIP(LoopbackAddress)} }
+// LoopbackGateIPs are the IP SANs of the loopback gate's certificate: the address
+// it binds, and the IPv6 one the server carries to it (Service.mirror).
+func LoopbackGateIPs() []net.IP { return []net.IP{net.ParseIP(LoopbackAddress), net.IPv6loopback} }

@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -122,12 +121,14 @@ type Service struct {
 	// lookupProc re-reads one process before each reclaim signal (a seam for
 	// tests).
 	lookupProc func(pid int) (procEntry, bool)
-	// bind takes the registry's address, reserve a port on the IPv6 loopback
-	// address, launch starts a child and ready probes it (seams for tests).
-	bind    func(addr string) (heldListener, error)
-	reserve func(port int) (io.Closer, error)
-	launch  func(*exec.Cmd) (*childProcess, error)
-	ready   func(ctx context.Context, addr string) error
+	// bind takes one of the service's addresses, share listens on a duplicate of
+	// a held socket, dial connects a mirror to 127.0.0.1, launch starts a child
+	// and ready probes it (seams for tests).
+	bind   func(addr string) (heldListener, error)
+	share  func(f *os.File) (net.Listener, error)
+	dial   func(ctx context.Context, network, addr string) (net.Conn, error)
+	launch func(*exec.Cmd) (*childProcess, error)
+	ready  func(ctx context.Context, addr string) error
 
 	// mu guards every field below it. It is held across the process-state
 	// mutations (start, stop) and released before any wait, so a Shutdown racing
@@ -136,16 +137,26 @@ type Service struct {
 	mu    sync.Mutex
 	child *childProcess
 	log   *os.File
-	// held is the registry's listening socket and reserved the IPv6 loopback
-	// ports beside it, both from the first claimPort to Shutdown (hold.go).
-	held     heldListener
-	reserved []io.Closer
+	// held is the registry's listening socket and gate the push gate's, both kept
+	// from claimPort to Shutdown (hold.go). gate is nil while another process has
+	// that port. stopHolding ends what holding counts: the mirrors, and the
+	// retries of an address that is taken.
+	held, gate  heldListener
+	stopHolding context.CancelFunc
+	holding     sync.WaitGroup
 	// serving is whether a child is up and ready.
 	serving bool
 	// stopSupervisor ends the goroutine that restarts the child, which closes
 	// supervised as it returns. Both are nil when none was started.
 	stopSupervisor context.CancelFunc
 	supervised     <-chan struct{}
+
+	// recording orders the writes of the state record that carry notHeld.
+	recording sync.Mutex
+	// notHeld is why each address beside the registry's is not held.
+	notHeld map[string]string
+	// recorded is whether this service has written its record.
+	recorded bool
 	// reclaimedPID is the orphaned child the current Start reclaimed, or 0. It
 	// is reset at the top of every Start and decides whether the serving
 	// record says StateServing or StateReclaimed.
@@ -189,7 +200,8 @@ func New(cfg Config) (*Service, error) {
 	exe, exeErr := cfg.Executable()
 	return &Service{
 		cfg: cfg, exe: exe, exeErr: exeErr, geteuid: os.Geteuid, lookupProc: lookupOwnProcess,
-		bind: bindListener, reserve: reserveIPv6Loopback, launch: launchChild, ready: registryReady,
+		bind: bindListener, share: net.FileListener, dial: (&net.Dialer{}).DialContext,
+		launch: launchChild, ready: registryReady,
 	}, nil
 }
 
@@ -531,7 +543,7 @@ func (s *Service) logTail() string {
 
 // Shutdown stops restarting the child, SIGTERMs its process group, waits
 // drainGrace for the exit, then SIGKILLs if it has not come, closes the log, and
-// releases the port last, so the port is this server's until no child runs. It is
+// releases the ports last, so they are this server's until no child runs. It is
 // idempotent and safe on a service that never started. Stopping a registry that
 // was started records StateStopped.
 func (s *Service) Shutdown(ctx context.Context) error {
@@ -548,7 +560,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	if s.stop(ctx) || cancel != nil {
 		s.record(StateStopped, "", 0)
 	}
-	s.releasePort()
+	s.releasePorts()
 	return nil
 }
 

@@ -45,7 +45,7 @@ func childTestService(t *testing.T, exe string) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.held = rigListener{&childRig{}}
+	s.held = rigListener{memListener: newMemListener(), r: &childRig{}}
 	return s
 }
 
@@ -100,7 +100,7 @@ func TestSpawnRefusesAMovedExecutable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.held = rigListener{&childRig{}}
+		s.held = rigListener{memListener: newMemListener(), r: &childRig{}}
 		if _, err := s.spawn(); !errors.Is(err, boom) {
 			t.Fatalf("spawn = %v, want the resolve error", err)
 		}

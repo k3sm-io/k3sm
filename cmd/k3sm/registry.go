@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -74,7 +75,7 @@ const (
 // registry through.
 //
 // It is declared HERE, at the consumer, and not in pkg/registrysvc: what the
-// server needs is five methods, and an interface owned by the caller is what
+// server needs is six methods, and an interface owned by the caller is what
 // lets this file's wiring be tested — start ordering, the never-fatal contract,
 // the KEP-1755 publish, the teardown — without a child process, a Go toolchain, or a
 // bound port anywhere in the test.
@@ -88,6 +89,9 @@ type registryService interface {
 	// Serving reports whether the registry answers now. The push gates ask it per
 	// request and forward nothing while it is false.
 	Serving() bool
+	// ListenGate returns a listener on the push gate's loopback address, which
+	// the service holds from Start to Shutdown.
+	ListenGate(addr string) (net.Listener, error)
 }
 
 // registryConfig renders the ingest registry's configuration from the parsed
@@ -221,9 +225,6 @@ type ingestRegistry struct {
 	// relayListen overrides how the relay binds an admitted address. nil is the
 	// shipped TCP listener; a test points it at loopback.
 	relayListen func(addr string) (net.Listener, error)
-	// gateListen overrides how the loopback push gate binds 127.0.0.1. nil is
-	// the shipped TCP listener; a test points it at a free port.
-	gateListen func(addr string) (net.Listener, error)
 	// gateAuth is the push gate's apiserver clients, under the gate's own
 	// narrow identity (certs.RegistryGateSubject), never the admin client. An
 	// incomplete one (the identity could not be minted) leaves reads served and
@@ -296,7 +297,9 @@ func startIngestRegistry(ctx context.Context, r ingestRegistry) (func(), registr
 	logger := r.logger
 	if err := r.svc.Start(ctx); err != nil {
 		logger.Error("ingest registry disabled", "err", err)
-		return func() {}, registryPullerWiring{}
+		// A service that could not start may hold its ports all the same, and
+		// keeps them until the server stops.
+		return func() { r.shutdown(ctx) }, registryPullerWiring{}
 	}
 	r.retireNodeService(ctx)
 	// The flat Service comes BEFORE the discovery document, because the
@@ -336,12 +339,18 @@ func startIngestRegistry(ctx context.Context, r ingestRegistry) (func(), registr
 		if published {
 			r.retractFlatEndpoints(context.WithoutCancel(ctx))
 		}
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), registryShutdownGrace)
-		defer cancel()
-		if err := r.svc.Shutdown(stopCtx); err != nil {
-			logger.Error("ingest registry shutdown", "err", err)
-		}
+		r.shutdown(ctx)
 	}, wiring
+}
+
+// shutdown stops the registry service within registryShutdownGrace, whether or
+// not ctx has ended.
+func (r ingestRegistry) shutdown(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), registryShutdownGrace)
+	defer cancel()
+	if err := r.svc.Shutdown(ctx); err != nil {
+		r.logger.Error("ingest registry shutdown", "err", err)
+	}
 }
 
 // storeRoot is the root of the store the started registry serves from
@@ -794,10 +803,10 @@ func (r ingestRegistry) relay(ctx context.Context, wg *sync.WaitGroup, serving *
 // loopbackGate serves the push gate on 127.0.0.1:GatePort(port) over HTTPS,
 // whether or not a mesh or vm guests exist, so the k3sm CLI and Mac tools on
 // this server push with a builder token the gate checks. Its certificate is
-// its own, issued by the cluster CA for localhost, 127.0.0.1 and registry-k3sm,
+// its own, issued by the cluster CA for localhost, 127.0.0.1, ::1 and registry-k3sm,
 // and is never written to disk. With no cluster CA there is no gate: it never
-// serves plain HTTP. The port is recorded in the state record once bound, which
-// is how the CLI finds it.
+// serves plain HTTP. The port is the service's, held with or without a gate, and is
+// in the state record while the gate serves, which is how the CLI finds it.
 func (r ingestRegistry) loopbackGate(ctx context.Context, wg *sync.WaitGroup) {
 	port := registrysvc.GatePort(r.port)
 	if r.mintServing == nil {
@@ -814,6 +823,7 @@ func (r ingestRegistry) loopbackGate(ctx context.Context, wg *sync.WaitGroup) {
 		r.logger.Error("the loopback push gate is off: its serving certificate could not be minted", "err", err)
 		return
 	}
+	var recorded atomic.Bool
 	gate, err := registrysvc.NewLoopbackGate(registrysvc.LoopbackGateConfig{
 		RegistryPort:   r.port,
 		Port:           port,
@@ -821,12 +831,13 @@ func (r ingestRegistry) loopbackGate(ctx context.Context, wg *sync.WaitGroup) {
 		GateCredential: r.svc.GateCredential(),
 		Available:      r.svc.Serving,
 		Serving:        serving,
-		Listen:         r.gateListen,
+		Listen:         r.svc.ListenGate,
 		OnListen: func(addr string) {
 			r.logger.Info("serving the push gate on loopback for this Mac's pushes", "addr", addr)
 			if r.workDir == "" {
 				return
 			}
+			recorded.Store(true)
 			if err := registrysvc.RecordGatePort(r.workDir, port); err != nil {
 				r.logger.Warn("could not record the loopback push gate's port; this Mac's pushes cannot find it",
 					"path", registrysvc.StatePath(r.workDir), "err", err)
@@ -842,6 +853,15 @@ func (r ingestRegistry) loopbackGate(ctx context.Context, wg *sync.WaitGroup) {
 	go func() {
 		defer wg.Done()
 		gate.Run(ctx)
+		// It has stopped for good, so the record names no gate for a login or a
+		// push to use.
+		if !recorded.Load() {
+			return
+		}
+		if err := registrysvc.RecordGatePort(r.workDir, 0); err != nil {
+			r.logger.Warn("could not remove the loopback push gate's port from the state record",
+				"path", registrysvc.StatePath(r.workDir), "err", err)
+		}
 	}()
 }
 
