@@ -43,10 +43,10 @@ const registryUsage = `Usage: k3sm registry <token|login> [flags]
 
 Mint the cluster registry's push credential for any OCI tool. The credential
 is a short-lived token for the k3sm-registry/builder ServiceAccount (audience
-k3sm-registry), minted through your kubeconfig: you can push when your
-kubeconfig may create that ServiceAccount's token (an admin kubeconfig can; an
-admin can grant it to anyone by binding the k3sm:registry-builder-token
-Role with a RoleBinding in k3sm-registry).
+k3sm-registry), minted through your kubeconfig. A cluster admin's kubeconfig,
+such as the admin kubeconfig, can mint one. Only a cluster admin can let
+anyone else, by binding the k3sm:registry-builder-token Role with a
+RoleBinding in k3sm-registry. The edit and admin roles do not allow it.
 
   token   print a token on stdout (--duration, default 1h; minimum 10m,
           maximum 24h). The same call as

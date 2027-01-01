@@ -1371,7 +1371,7 @@ func provisionClusterPolicies(ctx context.Context, cs kubernetes.Interface, mode
 	if err := policy.EnsureNoForeignUserAdmission(ctx, cs, allowedUID); err != nil {
 		logger.Error("provision foreign-user admission policy: a pod requesting a foreign runAsUser/fsGroup will now be ADMITTED and then wedge at spawn (or silently run as the wrong identity) instead of being rejected at the API", "err", err)
 	}
-	// DENY Pods, RoleBindings and broad token requests in the registry's own namespace from
+	// DENY Pods, RoleBindings, Roles and broad token requests in the registry's namespace from
 	// anybody but a cluster admin: the builder ServiceAccount there may push to every
 	// repository. Log-and-continue like every sibling Ensure*, and the message names the
 	// consequence.

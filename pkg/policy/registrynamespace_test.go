@@ -42,19 +42,24 @@ import (
 	"k3sm.io/k3sm/pkg/registrysvc"
 )
 
-// registryAuthorizer answers as RBAC does for a user with one grant to create
-// ServiceAccount tokens in one namespace, for every ServiceAccount or, when names is set,
-// for those alone. It records what it was asked: the verb, group, resource, subresource,
-// namespace and name, joined by "|".
+// registryAuthorizer answers as RBAC does for a user with one grant. The grant is every verb
+// on every resource of every group in the cluster when clusterAdmin is set. Else it is to
+// create ServiceAccount tokens in one namespace, for every ServiceAccount or, when names is
+// set, for those alone. It records what it was asked: the verb, group, resource,
+// subresource, namespace and name, joined by "|".
 type registryAuthorizer struct {
-	namespace string
-	names     []string
-	asked     []string
+	clusterAdmin bool
+	namespace    string
+	names        []string
+	asked        []string
 }
 
 func (a *registryAuthorizer) Authorize(_ context.Context, attrs authorizer.Attributes) (authorizer.Decision, string, error) {
 	a.asked = append(a.asked, strings.Join([]string{attrs.GetVerb(), attrs.GetAPIGroup(), attrs.GetResource(),
 		attrs.GetSubresource(), attrs.GetNamespace(), attrs.GetName()}, "|"))
+	if a.clusterAdmin {
+		return authorizer.DecisionAllow, "", nil
+	}
 	if attrs.GetVerb() == "create" && attrs.GetAPIGroup() == "" && attrs.GetResource() == "serviceaccounts" &&
 		attrs.GetSubresource() == "token" && attrs.GetNamespace() == a.namespace &&
 		(len(a.names) == 0 || slices.Contains(a.names, attrs.GetName())) {
@@ -167,19 +172,28 @@ func TestRegistryNamespaceIsGuarded(t *testing.T) {
 
 	const (
 		podCreate     = "Pod create"
-		podUpdate     = "Pod update"
+		podUpdate     = "Pod image update"
+		podMeta       = "Pod finalizer update"
 		podDebug      = "ephemeral container"
 		bindingCreate = "RoleBinding create"
-		bindingUpdate = "RoleBinding update"
+		bindingUpdate = "RoleBinding subject update"
+		bindingRef    = "RoleBinding roleRef update"
+		bindingMeta   = "RoleBinding finalizer update"
+		roleCreate    = "Role create"
+		roleUpdate    = "Role rules update"
+		roleEmptied   = "Role rules removed"
+		roleMeta      = "Role finalizer update"
 		tokenCreate   = "token request"
 
 		ns            = registrysvc.BuilderNamespace
+		fullRights    = "*|*|*|||"
 		unnamedToken  = "create||serviceaccounts|token|" + ns + "|"
 		authenticated = "system:authenticated"
 	)
 	const (
 		msgPod     = "namespace k3sm-registry is reserved for the cluster registry: run this Pod in another namespace"
 		msgBinding = "namespace k3sm-registry is reserved for the cluster registry: ask a cluster admin to make this RoleBinding"
+		msgRole    = "namespace k3sm-registry is reserved for the cluster registry: ask a cluster admin to make this Role"
 		msgToken   = "namespace k3sm-registry is reserved for the cluster registry: ask for this token as a user whose only right to create tokens there is the Role k3sm:registry-builder-token"
 	)
 
@@ -201,16 +215,37 @@ func TestRegistryNamespaceIsGuarded(t *testing.T) {
 			EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug", Image: "registry.example/debug:1"},
 		}}
 	}
-	roleBinding := func(user string) *rbacv1.RoleBinding {
-		return &rbacv1.RoleBinding{
+	roleBinding := func(user string, mutate ...func(*rbacv1.RoleBinding)) *rbacv1.RoleBinding {
+		b := &rbacv1.RoleBinding{
 			ObjectMeta: metav1.ObjectMeta{Name: "b"},
 			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "edit"},
 			Subjects:   []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: user}},
 		}
+		for _, m := range mutate {
+			m(b)
+		}
+		return b
 	}
+	role := func(mutate ...func(*rbacv1.Role)) *rbacv1.Role {
+		r := &rbacv1.Role{
+			ObjectMeta: metav1.ObjectMeta{Name: "r"},
+			Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"serviceaccounts/token"},
+				ResourceNames: []string{registrysvc.BuilderServiceAccount}, Verbs: []string{"create"}}},
+		}
+		for _, m := range mutate {
+			m(r)
+		}
+		return r
+	}
+	finalizers := []string{"foregroundDeletion"}
+	heldPod := func(p *corev1.Pod) { p.Finalizers = finalizers }
+	heldBinding := func(b *rbacv1.RoleBinding) { b.Finalizers = finalizers }
+	heldRole := func(r *rbacv1.Role) { r.Finalizers = finalizers }
 	var (
 		bindingGVK = schema.GroupVersionKind{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "RoleBinding"}
 		bindingGVR = schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"}
+		roleGVK    = schema.GroupVersionKind{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "Role"}
+		roleGVR    = schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"}
 		// The kind and the resource it is sent to are in different API groups.
 		tokenGVK = schema.GroupVersionKind{Group: "authentication.k8s.io", Version: "v1", Kind: "TokenRequest"}
 		tokenGVR = schema.GroupVersionResource{Version: "v1", Resource: "serviceaccounts"}
@@ -222,31 +257,47 @@ func TestRegistryNamespaceIsGuarded(t *testing.T) {
 	}{
 		{podCreate, msgPod, registryRequest{gvk: vmFitPodGVK, gvr: vmFitPodGVR, name: "p", obj: pod()}},
 		{podUpdate, msgPod, registryRequest{gvk: vmFitPodGVK, gvr: vmFitPodGVR, name: "p", obj: pod(withImages("registry.example/app:2")), old: pod()}},
+		{podMeta, msgPod, registryRequest{gvk: vmFitPodGVK, gvr: vmFitPodGVR, name: "p", obj: pod(), old: pod(heldPod)}},
 		{podDebug, msgPod, registryRequest{gvk: vmFitPodGVK, gvr: vmFitPodGVR, name: "p", subResource: "ephemeralcontainers", obj: pod(debugged), old: pod()}},
 		{bindingCreate, msgBinding, registryRequest{gvk: bindingGVK, gvr: bindingGVR, name: "b", obj: roleBinding("alice")}},
 		{bindingUpdate, msgBinding, registryRequest{gvk: bindingGVK, gvr: bindingGVR, name: "b", obj: roleBinding("bob"), old: roleBinding("alice")}},
+		{bindingRef, msgBinding, registryRequest{gvk: bindingGVK, gvr: bindingGVR, name: "b",
+			obj: roleBinding("alice", func(b *rbacv1.RoleBinding) { b.RoleRef.Name = "admin" }), old: roleBinding("alice")}},
+		{bindingMeta, msgBinding, registryRequest{gvk: bindingGVK, gvr: bindingGVR, name: "b", obj: roleBinding("alice"), old: roleBinding("alice", heldBinding)}},
+		{roleCreate, msgRole, registryRequest{gvk: roleGVK, gvr: roleGVR, name: "r", obj: role()}},
+		{roleUpdate, msgRole, registryRequest{gvk: roleGVK, gvr: roleGVR, name: "r",
+			obj: role(func(r *rbacv1.Role) { r.Rules[0].ResourceNames = nil }), old: role()}},
+		{roleEmptied, msgRole, registryRequest{gvk: roleGVK, gvr: roleGVR, name: "r", obj: role(func(r *rbacv1.Role) { r.Rules = nil }), old: role()}},
+		{roleMeta, msgRole, registryRequest{gvk: roleGVK, gvr: roleGVR, name: "r", obj: role(), old: role(heldRole)}},
 		{tokenCreate, msgToken, registryRequest{gvk: tokenGVK, gvr: tokenGVR, name: registrysvc.BuilderServiceAccount, subResource: "token",
 			obj: &authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{Audiences: []string{registrysvc.RegistryAudience}}}}},
 	}
 
+	everything := []string{podCreate, podUpdate, podMeta, podDebug, bindingCreate, bindingUpdate, bindingRef, bindingMeta,
+		roleCreate, roleUpdate, roleEmptied, roleMeta, tokenCreate}
+
 	// Every requester but the holder of the token Role may create a token for any
 	// ServiceAccount of the namespace, as a holder of edit or admin there may.
 	requesters := []struct {
-		name      string
-		user      string
-		groups    []string
-		tokenRole bool     // holds the builder token Role and nothing else
-		admitted  []string // every other request is refused
-		asked     bool     // the authorizer is asked about its token request
+		name         string
+		user         string
+		groups       []string
+		tokenRole    bool     // holds the builder token Role and nothing else
+		clusterAdmin bool     // is bound cluster-wide to the cluster-admin ClusterRole
+		admitted     []string // every other request is refused
+		asked        bool     // the authorizer is asked about its token request
 	}{
-		{name: "cluster admin", user: "admin", groups: []string{"system:masters", authenticated},
-			admitted: []string{podCreate, podUpdate, podDebug, bindingCreate, bindingUpdate, tokenCreate}},
+		{name: "member of system:masters", user: "admin", groups: []string{"system:masters", authenticated}, admitted: everything},
+		{name: "cluster-admin binding outside system:masters", user: "erin", groups: []string{"platform", authenticated},
+			clusterAdmin: true, admitted: everything},
+		{name: "ServiceAccount with a cluster-admin binding", user: "system:serviceaccount:team:deployer",
+			groups: []string{"system:serviceaccounts", "system:serviceaccounts:team", authenticated}, clusterAdmin: true, admitted: everything},
 		{name: "garbage collector", user: "system:serviceaccount:kube-system:generic-garbage-collector",
 			groups: []string{"system:serviceaccounts", "system:serviceaccounts:kube-system", authenticated}, asked: true,
-			admitted: []string{podUpdate, bindingUpdate}},
+			admitted: []string{podMeta, bindingMeta, roleMeta}},
 		{name: "Job controller", user: "system:serviceaccount:kube-system:job-controller",
 			groups: []string{"system:serviceaccounts", "system:serviceaccounts:kube-system", authenticated}, asked: true,
-			admitted: []string{podUpdate}},
+			admitted: []string{podMeta}},
 		{name: "node", user: "system:node:mac-0", groups: []string{"system:nodes", authenticated},
 			admitted: []string{tokenCreate}},
 		{name: "holder of the builder token Role", user: "alice", groups: []string{authenticated}, tokenRole: true, asked: true,
@@ -270,7 +321,7 @@ func TestRegistryNamespaceIsGuarded(t *testing.T) {
 		for _, what := range requests {
 			send := func(t *testing.T, ns string) (bool, []string, []string) {
 				t.Helper()
-				authz := &registryAuthorizer{namespace: ns}
+				authz := &registryAuthorizer{clusterAdmin: who.clusterAdmin, namespace: ns}
 				if who.tokenRole {
 					authz.names = []string{registrysvc.BuilderServiceAccount}
 				}
@@ -291,8 +342,11 @@ func TestRegistryNamespaceIsGuarded(t *testing.T) {
 					t.Errorf("refused by %q,\n    want %q", refused, want)
 				}
 				var wantAsked []string
+				if !slices.Contains(who.groups, "system:masters") {
+					wantAsked = append(wantAsked, fullRights)
+				}
 				if who.asked && what.name == tokenCreate {
-					wantAsked = []string{unnamedToken}
+					wantAsked = append(wantAsked, unnamedToken)
 				}
 				if !slices.Equal(asked, wantAsked) {
 					t.Errorf("the authorizer was asked %q, want %q", asked, wantAsked)

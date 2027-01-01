@@ -44,8 +44,8 @@ limitations under the License.
 //     scope: the sandbox denies by port number whatever address the pod dials, so
 //     a ClusterIP and a headless Service are as unreachable as a LoadBalancer.
 //   - registry namespace: in the cluster registry's own namespace nobody but a cluster
-//     admin may create or update a Pod or a RoleBinding, and a grant to create any
-//     ServiceAccount's token does not reach the ones there. The builder ServiceAccount
+//     admin may create or update a Pod, a RoleBinding or a Role, and a grant to create
+//     any ServiceAccount's token does not reach the ones there. The builder ServiceAccount
 //     of that namespace may push to every repository. See EnsureRegistryNamespaceGuard.
 //
 // A sixth Deny guard is defined here and not yet provisioned by server bring-up:

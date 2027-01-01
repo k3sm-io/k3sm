@@ -58,14 +58,14 @@ pin, its date, and the tarball's sha256.
   `--allow-downgrade` to `k3sm update apply` to replace such a build. A node also refuses an update to
   anything but a release (`vX.Y.Z`) or a release candidate (`vX.Y.Z-rc.N`, N from 1), and no flag changes that.
 - The `mlx-serve` stage clears uv's catalog, mirror and config-file redirects before uv installs or lists a Python, so an inherited value cannot replace the digests built into uv. In the stage Job uv is digest-pinned; on a local run the digests follow the uv supplied.
-- An admission policy, `k3sm-guard-registry-namespace`, now reserves the `k3sm-registry` namespace. Only the
-  cluster admin credential can create or change a Pod or a RoleBinding there, and the built-in `edit` and
-  `admin` roles no longer let their holder request a ServiceAccount token there. Before, such a role in that
-  namespace was enough to push to every repository of the cluster registry. A user with the
-  `k3sm:registry-builder-token` Role can still mint push tokens, unless another role also lets them request a
-  token for any ServiceAccount there; a user bound to `cluster-admin` who is not in `system:masters` must now
-  use the admin kubeconfig. Pods and RoleBindings already there are kept.
-  See [the registry guide](docs/user/registry.md#pushing-from-inside-a-pod).
+- An admission policy, `k3sm-guard-registry-namespace`, now reserves the `k3sm-registry` namespace. Only a
+  cluster admin (the admin kubeconfig, or a user bound cluster-wide to `cluster-admin`) can create or change
+  a Pod, a RoleBinding or a Role there, and the built-in `edit` and `admin` roles no longer let their holder
+  request a ServiceAccount token there. Before, such a role in that namespace was enough to push to every
+  repository of the cluster registry. A user with the `k3sm:registry-builder-token` Role can still mint push
+  tokens, unless another role, such as `edit`, also lets them request a token for any ServiceAccount there.
+  What is already there is kept, and the server logs a warning at start that names the Pods, RoleBindings
+  and Roles there that k3sm did not create. See [the registry guide](docs/user/registry.md#pushing-from-inside-a-pod).
 
 ### Fixed
 

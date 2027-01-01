@@ -191,7 +191,8 @@ cluster address on port 6450, over HTTPS checked against the cluster CA, with a 
 through that kubeconfig. `k3sm registry login` writes the same address and the cluster CA into your
 docker config for docker, buildx, crane and oras. A user who should push without administering the
 cluster needs only the `k3sm:registry-builder-token` Role, bound with a RoleBinding in
-`k3sm-registry`; it also lets them read the one EndpointSlice that names the address. See
+`k3sm-registry` that only a cluster admin can make; the Role also lets them read the one
+EndpointSlice that names the address. See
 [the cluster registry](registry.md#pushing-with-other-tools).
 
 ### Restarting a node
