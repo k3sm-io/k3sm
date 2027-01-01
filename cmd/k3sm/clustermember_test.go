@@ -25,7 +25,7 @@ import (
 	"flag"
 	"io"
 	"log/slog"
-	"maps"
+	stdmaps "maps"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -74,12 +74,12 @@ func TestClusterIDStableAcrossRestartNeverRewritten(t *testing.T) {
 			cs := fake.NewClientset(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: types.UID(id)}})
 			want := map[string]map[string]string{}
 			for name, have := range nodes {
-				n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: maps.Clone(have)}}
+				n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: stdmaps.Clone(have)}}
 				if _, err := cs.CoreV1().Nodes().Create(context.Background(), n, metav1.CreateOptions{}); err != nil {
 					t.Fatal(err)
 				}
 				w := map[string]string{}
-				maps.Copy(w, have)
+				stdmaps.Copy(w, have)
 				w[idKey] = id
 				delete(w, nameKey)
 				if tc.member != "" {
@@ -134,7 +134,7 @@ func TestClusterIDStableAcrossRestartNeverRewritten(t *testing.T) {
 					t.Errorf("run %d: %d nodes, want %d", run, len(list.Items), len(want))
 				}
 				for _, n := range list.Items {
-					if !maps.Equal(n.Labels, want[n.Name]) {
+					if !stdmaps.Equal(n.Labels, want[n.Name]) {
 						t.Errorf("run %d: node %s: labels = %v, want %v", run, n.Name, n.Labels, want[n.Name])
 					}
 				}
