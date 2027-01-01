@@ -461,6 +461,43 @@ func startRegistry(t *testing.T, require string) (string, *authProbe) {
 	return u.Host, probe
 }
 
+// memRegistryPort is the port in an in-memory registry's name. Nothing listens
+// on it, so a request that bypasses the in-memory transport fails instead of
+// reaching a registry this Mac really runs.
+const memRegistryPort = "2"
+
+// memRegistry is startRegistry without the socket: the same registry behind the
+// same probe, answered in process under both loopback spellings of its address.
+type memRegistry struct {
+	// host is the address a push credential for the registry names.
+	host  string
+	probe *authProbe
+	// transport reaches the registry, and nothing else, for a test's own reads
+	// and writes.
+	transport memTransport
+}
+
+// useMemRegistry serves a registry in memory and makes it what the product's
+// default registry transport reaches until the test ends. An upload dials the
+// registry several times at once; with no socket there is no port for anything
+// else on the machine to answer for, so those dials cannot be refused.
+func useMemRegistry(t *testing.T, require string) memRegistry {
+	t.Helper()
+	probe := &authProbe{inner: newTestRegistry(), require: require}
+	r := memRegistry{
+		host:  net.JoinHostPort("127.0.0.1", memRegistryPort),
+		probe: probe,
+		transport: memTransport{
+			net.JoinHostPort("127.0.0.1", memRegistryPort): probe,
+			net.JoinHostPort("localhost", memRegistryPort): probe,
+		},
+	}
+	prev := defaultRegistryTransport
+	defaultRegistryTransport = r.transport
+	t.Cleanup(func() { defaultRegistryTransport = prev })
+	return r
+}
+
 // deadAddr returns a loopback address with nothing listening on it.
 func deadAddr(t *testing.T) string {
 	t.Helper()
