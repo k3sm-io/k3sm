@@ -371,7 +371,8 @@ func localRegistryWorkDir() string {
 // remoteBase is the production BaseResolver: it fetches a named FROM base from a
 // registry, for the platform this builder targets, using the same credential
 // chain "k3sm image push" uses — including this node's own ingest registry, so
-// `FROM localhost:<port>/…` resolves against an image pushed there. It is passed
+// `FROM localhost:<port>/…` resolves against an image pushed there, fetched from
+// the literal address that registry binds (dialReference). It is passed
 // IN rather than reached for inside pkg/oci so the library keeps its "no I/O
 // outside the build context" contract and its tests stay offline.
 func remoteBase(ctx context.Context, workDir string) oci.BaseResolver {
@@ -380,12 +381,16 @@ func remoteBase(ctx context.Context, workDir string) oci.BaseResolver {
 		if err != nil {
 			return nil, err
 		}
+		if r, err = dialReference(r, workDir); err != nil {
+			return nil, err
+		}
 		auth, err := registryAuth(r, workDir)
 		if err != nil {
 			return nil, err
 		}
 		return remote.Image(r,
 			remote.WithContext(ctx),
+			remote.WithTransport(boundRequests(nil)),
 			remote.WithAuth(auth),
 			// Ask for this builder's platform. A single-manifest image ignores the
 			// hint, which is why oci.Build re-checks the resolved config rather

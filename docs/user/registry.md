@@ -83,7 +83,7 @@ k3sm image push ./myapp-layout registry-k3sm:6450/myapp:v1
 A bare tag, `registry-k3sm:6450/...` and `localhost:6451/...` all name the cluster registry. Where
 the upload goes depends on the Mac:
 
-- On the server it goes to the push gate on loopback, `localhost:6451`. The gate checks the token
+- On the server it goes to the push gate on loopback, `127.0.0.1:6451`. The gate checks the token
   and hands the write to the registry. It always runs, with or without workers or Linux guests.
 - On a worker it goes to the server's cluster address on port 6450, the endpoint of the
   `registry-k3sm` Service.
@@ -539,22 +539,23 @@ docker config:
 k3sm registry login
 ```
 
-That writes the entry for the address a tool on this Mac reaches the registry at: `localhost:6451`
+That writes the entry for the address a tool on this Mac reaches the registry at: `127.0.0.1:6451`
 on the server, or the server's cluster address with port 6450 on a worker. It goes in
 `$DOCKER_CONFIG/config.json`, or `~/.docker/config.json`, with mode `0600`, and everything else in
 the file is kept. `login` also writes the cluster CA to `certs.d/<host:port>/ca.crt` beside that
 file (mode `0644`), where docker and buildx look for a registry's CA, and prints each path it wrote.
-Run it again when the token expires.
+Run it again when the token expires. An entry for `localhost:6451` from an earlier release is left
+as it is and stops working when its token expires; push to `127.0.0.1:6451` instead.
 
 ```sh
-crane copy alpine:3.20 localhost:6451/alpine:3.20     # on the server
+crane copy alpine:3.20 127.0.0.1:6451/alpine:3.20     # on the server
 ```
 
 If your docker config keeps credentials in a credential store (some desktop container clients do), `login` stops
 and tells you to feed the store instead:
 
 ```sh
-k3sm registry token | docker login localhost:6451 -u builder --password-stdin
+k3sm registry token | docker login 127.0.0.1:6451 -u builder --password-stdin
 ```
 
 A tool that does not read `certs.d` needs the cluster CA another way. It is the CA your kubeconfig
@@ -599,7 +600,7 @@ repository. The built-in `edit` and `admin` roles both allow that, so a RoleBind
 `k3sm-registry` is a push grant for the whole registry. Grant nothing in that namespace beyond the
 `k3sm:registry-builder-token` binding above.
 
-On the server, `k3sm registry login` stores the token for `localhost:6451`. On a Mac that other
+On the server, `k3sm registry login` stores the token for `127.0.0.1:6451`. On a Mac that other
 users also log in to, a process of theirs could listen on that port while the server is stopped,
 and a tool that does not verify the cluster CA would send it the token. On a shared Mac, skip
 `login` and pipe `k3sm registry token` into the tool's `--password-stdin` when you push.

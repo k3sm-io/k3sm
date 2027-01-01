@@ -246,6 +246,20 @@ func LoopbackAuthority(port int) string {
 	return net.JoinHostPort("localhost", strconv.Itoa(port))
 }
 
+// DialAuthority renders this node's own ingest registry as the address a client
+// on this Mac connects to: the literal "127.0.0.1:<port>" the registry binds. It
+// is "" for a port out of range.
+//
+// A request that carries the push credential always names this and never
+// LoopbackAuthority's "localhost", which a resolver may answer with an address
+// the registry does not bind.
+func DialAuthority(port int) string {
+	if port <= 0 || port > 65535 {
+		return ""
+	}
+	return net.JoinHostPort(LoopbackAddress, strconv.Itoa(port))
+}
+
 // ClusterEndpointAddress returns the address the flat Service sends a caller
 // to: the mesh address when this node has one, else the vm NAT gateway.
 //

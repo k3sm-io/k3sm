@@ -243,7 +243,7 @@ func TestCredentialAccessIgnoresAWorkersLeftover(t *testing.T) {
 // whatever now listens on its loopback port, its port does not name the cluster
 // registry, and prune does not plan against the registry it came from.
 func TestWorkerReadersIgnoreALeftoverCredential(t *testing.T) {
-	const leftover = "localhost:7450"
+	const leftover = "127.0.0.1:7450"
 	for _, tc := range []struct {
 		name string
 		role install.Role

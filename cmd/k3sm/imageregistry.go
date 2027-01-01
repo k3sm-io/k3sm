@@ -178,7 +178,7 @@ func registryReadAccess(ctx context.Context, workDir string) (registryAccess, er
 		return acc, err
 	}
 	port := localRegistryPort(workDir)
-	authority := registrysvc.LoopbackAuthority(port)
+	authority := registrysvc.DialAuthority(port)
 	if authority == "" {
 		return registryAccess{}, fmt.Errorf("%w: this Mac serves no cluster registry (no serving registry record under %s or %s); run this on the server, whose registry it reads anonymously", errNoNodeRegistry, workDir, installedServerWorkDir)
 	}

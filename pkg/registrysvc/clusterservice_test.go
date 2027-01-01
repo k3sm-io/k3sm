@@ -235,6 +235,19 @@ func TestFlatEndpointSlice(t *testing.T) {
 	})
 }
 
+// TestDialAuthority pins the literal address a client of this node's registry
+// connects to.
+func TestDialAuthority(t *testing.T) {
+	if got := DialAuthority(6450); got != "127.0.0.1:6450" {
+		t.Errorf("DialAuthority = %q, want 127.0.0.1:6450", got)
+	}
+	for _, port := range []int{0, -1, 65536} {
+		if got := DialAuthority(port); got != "" {
+			t.Errorf("DialAuthority(%d) = %q, want empty", port, got)
+		}
+	}
+}
+
 // TestLoopbackAuthority pins the localhost spelling: the OCI toolchain
 // special-cases the literal name as a plain-HTTP registry.
 func TestLoopbackAuthority(t *testing.T) {

@@ -520,9 +520,29 @@ var errBadClusterCA = errors.New("the kubeconfig's cluster CA holds no PEM certi
 // gate in process through it. nil is the segment-clamped TCP dial.
 var gateDial func(ctx context.Context, network, addr string) (net.Conn, error)
 
+// errGatePlainHTTP refuses a request to a push gate that is not HTTPS.
+var errGatePlainHTTP = errors.New("the push gate is reached over https only")
+
+// httpsOnlyTransport refuses every request that is not HTTPS before it is
+// dialed. go-containerregistry takes a loopback address for a registry that may
+// be insecure: its ping tries plain HTTP as well when HTTPS is slow or fails, and
+// the scheme that answers is the one the token is then sent over.
+type httpsOnlyTransport struct{ base http.RoundTripper }
+
+// RoundTrip implements http.RoundTripper.
+func (t httpsOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" {
+		if req.Body != nil {
+			_ = req.Body.Close() // the contract of a RoundTripper that fails; nothing was read
+		}
+		return nil, fmt.Errorf("%w: refused %s://%s", errGatePlainHTTP, req.URL.Scheme, req.URL.Host)
+	}
+	return t.base.RoundTrip(req)
+}
+
 // options are the go-containerregistry options a request to c carries: HTTPS
-// verified against the cluster CA under the name registry-k3sm, and the
-// builder token as the password of a Basic login.
+// verified against the cluster CA under the name registry-k3sm, with no plain
+// HTTP fallback, and the builder token as the password of a Basic login.
 func (c gateEndpoint) options(ctx context.Context) ([]remote.Option, error) {
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(c.caPEM) {
@@ -542,7 +562,7 @@ func (c gateEndpoint) options(ctx context.Context) ([]remote.Option, error) {
 		ServerName: registrysvc.FlatServiceName,
 	}
 	auth := authn.FromConfig(authn.AuthConfig{Username: builderTokenUser, Password: c.token.value})
-	return []remote.Option{remote.WithContext(ctx), remote.WithTransport(boundRequests(t)), remote.WithAuth(auth)}, nil
+	return []remote.Option{remote.WithContext(ctx), remote.WithTransport(boundRequests(httpsOnlyTransport{t})), remote.WithAuth(auth)}, nil
 }
 
 // String names the endpoint and redacts the token.

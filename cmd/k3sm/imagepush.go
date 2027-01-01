@@ -321,7 +321,10 @@ func registryAuth(ref name.Reference, workDir string) (authn.Authenticator, erro
 // MatchesRegistry is what keeps the secret contained: it answers true only for a
 // loopback spelling on the exact port the credential was minted for, so the
 // password is never presented to a public registry or to a different instance's
-// registry on the same Mac.
+// registry on the same Mac. Of those spellings only the literal address the
+// registry binds is answered: a caller holding another one re-spells it first
+// (dialReference), so a request that carries the credential names no host a
+// resolver has to answer for.
 func localRegistryAuth(ref name.Reference, workDir string) authn.Authenticator {
 	if workDir == "" {
 		return nil
@@ -330,7 +333,11 @@ func localRegistryAuth(ref name.Reference, workDir string) authn.Authenticator {
 	if err != nil {
 		return nil
 	}
-	if !cred.MatchesRegistry(ref.Context().RegistryStr()) {
+	reg := ref.Context().RegistryStr()
+	if host, _, err := net.SplitHostPort(reg); err != nil || host != registrysvc.LoopbackAddress {
+		return nil
+	}
+	if !cred.MatchesRegistry(reg) {
 		return nil
 	}
 	return authn.FromConfig(authn.AuthConfig{Username: cred.Username, Password: cred.Password})
