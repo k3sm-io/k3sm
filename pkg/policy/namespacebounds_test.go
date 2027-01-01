@@ -30,6 +30,7 @@ import (
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -55,9 +56,9 @@ var (
 	signedNamespace = map[string]string{"k3sm.io/pod-bounds": "v1", "k3sm.io/require-signature": "signed"}
 )
 
-// boundsRequest is an admission request for a Pod, a Service, a Secret, an Ingress, a Helm
-// chart object, a Binding or a TokenRequest in a namespace with the labels ns, or for a
-// Namespace, which has no ns. It is a CREATE unless old is set. A Binding goes to
+// boundsRequest is an admission request for a Pod, a Service, an EndpointSlice, a Secret, an
+// Ingress, a Helm chart object, a Binding or a TokenRequest in a namespace with the labels
+// ns, or for a Namespace, which has no ns. It is a CREATE unless old is set. A Binding goes to
 // pods/binding, or to bindings when subResource is empty.
 // user is who sends it, "tester" when empty, groups are that user's, and authz is what the policy's authorizer
 // variable asks.
@@ -181,6 +182,10 @@ func (p *boundsPolicy) review(t *testing.T, req boundsRequest) (judged bool, ref
 		gvk = schema.GroupVersionKind{Version: "v1", Kind: "Service"}
 		gvr = schema.GroupVersionResource{Version: "v1", Resource: "services"}
 		meta = o
+	case *discoveryv1.EndpointSlice:
+		gvk = schema.GroupVersionKind{Group: "discovery.k8s.io", Version: "v1", Kind: "EndpointSlice"}
+		gvr = schema.GroupVersionResource{Group: "discovery.k8s.io", Version: "v1", Resource: "endpointslices"}
+		meta = o
 	case *corev1.Secret:
 		gvk = schema.GroupVersionKind{Version: "v1", Kind: "Secret"}
 		gvr = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
@@ -190,7 +195,8 @@ func (p *boundsPolicy) review(t *testing.T, req boundsRequest) (judged bool, ref
 		gvr = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "ingresses"}
 		meta = o
 	case *unstructured.Unstructured:
-		// A custom resource, whose plural in this API is the lower-case kind with an s.
+		// A custom resource, or a built-in one without the fields a typed object always
+		// has. The plural of each one sent here is the lower-case kind with an s.
 		gvk = o.GroupVersionKind()
 		gvr = gvk.GroupVersion().WithResource(strings.ToLower(gvk.Kind) + "s")
 		meta = o
@@ -225,7 +231,7 @@ func (p *boundsPolicy) review(t *testing.T, req boundsRequest) (judged bool, ref
 		return false, nil
 	}
 	scheme := runtime.NewScheme()
-	if err := errors.Join(corev1.AddToScheme(scheme), networkingv1.AddToScheme(scheme), authenticationv1.AddToScheme(scheme)); err != nil {
+	if err := errors.Join(corev1.AddToScheme(scheme), discoveryv1.AddToScheme(scheme), networkingv1.AddToScheme(scheme), authenticationv1.AddToScheme(scheme)); err != nil {
 		t.Fatal(err)
 	}
 	attrs, err := admission.NewVersionedAttributes(
