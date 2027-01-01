@@ -66,10 +66,15 @@ func namespaceServicePortsVariables(ports []int) []admissionregistrationv1.Varia
 		{Name: "controlPlanePorts", Expression: "[" + strings.Join(numbers, ", ") + "]"},
 		{Name: "refusedSlicePorts", Expression: list("object", "ports") +
 			".filter(p, has(p.port) && p.port in variables.controlPlanePorts).map(p, p.port)"},
-		{Name: "sameBackends", Expression: "oldObject != null" +
+		// Read on an UPDATE only: oldObject is null on a CREATE.
+		{Name: "oldAddresses", Expression: list("oldObject", "endpoints") + ".map(e, e.addresses)"},
+		// Equal lists are admitted first, so a metadata write on a slice with very many
+		// endpoints does not pay for the look-up of each in all.
+		{Name: "noNewBackend", Expression: "oldObject != null" +
 			" && " + list("object", "ports") + " == " + list("oldObject", "ports") +
-			" && " + list("object", "endpoints") + " == " + list("oldObject", "endpoints") +
-			" && " + service("object") + " == " + service("oldObject")},
+			" && " + service("object") + " == " + service("oldObject") +
+			" && (" + list("object", "endpoints") + " == " + list("oldObject", "endpoints") +
+			" || " + list("object", "endpoints") + ".all(e, e.addresses in variables.oldAddresses))"},
 		{Name: "targets", Expression: "has(object.spec.ports) ? " + targets("object") + " : []"},
 		{Name: "oldTargets", Expression: "oldObject != null && has(oldObject.spec.ports) ? " + targets("oldObject") + " : []"},
 		{Name: "refusedTargets", Expression: "variables.targets.filter(t, t in variables.controlPlanePorts && !(t in variables.oldTargets))"},
@@ -81,15 +86,20 @@ func namespaceServicePortsVariables(ports []int) []admissionregistrationv1.Varia
 //
 // E1 is the control: the Service proxy takes its backends from EndpointSlices alone. It
 // looks at the port number only, since the proxy matches a slice port by name and ignores
-// its protocol, and it exempts no writer. An update that leaves the backends as they are
-// passes, so a slice stored before its namespace was marked can still lose a finalizer.
+// its protocol, and it exempts no writer. An update that keeps the ports and the Service
+// and names no address the slice did not have passes, so a slice that was stored before the
+// policy can still lose a finalizer, or an endpoint whose Pod is gone: to refuse that would
+// keep a dead address in use. Only addresses are compared, so an endpoint may also become
+// ready, or not ready. The look-up costs the product of the two endpoint counts, and the
+// apiserver gives one rule a cost of 1000000, so a change of the endpoints of a slice with
+// close to 1000 of them, the most one holds, is refused. Such a slice can be deleted.
 //
 // S4 refuses the same port on the Service, where its author sees the refusal. A named
 // target port passes, because only the Pods say what it stands for; the slice made from it
 // meets E1.
 func namespaceServicePortsRules() []namespaceBound {
 	return []namespaceBound{
-		newNamespaceBound("E1", "request.resource.resource != 'endpointslices' || variables.refusedSlicePorts.size() == 0 || variables.sameBackends",
+		newNamespaceBound("E1", "request.resource.resource != 'endpointslices' || variables.refusedSlicePorts.size() == 0 || variables.noNewBackend",
 			"this namespace has pod bounds: an EndpointSlice with a control-plane port is refused",
 			`"this namespace has pod bounds: an EndpointSlice with port " + string(variables.refusedSlicePorts[0]) + " is refused"`),
 		newNamespaceBound("S4", "request.resource.resource != 'services' || variables.refusedTargets.size() == 0",
@@ -111,9 +121,14 @@ func namespaceServicePortsRules() []namespaceBound {
 // neither the order of ports nor a repeated one changes it).
 //
 // It does not reach:
-//   - an EndpointSlice stored before its namespace was marked, which keeps its backends
-//     until it is changed or deleted;
+//   - an EndpointSlice stored before this policy, with its present ports, was in force for
+//     its namespace. That is one older than the namespace's mark, than the upgrade that
+//     brought the policy, than a start that provisioned it after one that failed to, or
+//     than a change of the ports. It keeps its backends until it is deleted, and can lose
+//     them or change their readiness, but not gain one;
 //   - a Service in a namespace that is not marked, which a Pod of a marked one can dial;
+//   - a connection the API server's own proxy makes to a Pod (pods/proxy), for a client
+//     with the right to use it. It dials the Pod's address and reads no EndpointSlice;
 //   - the ports of a server started with other port flags. The policy is one object for
 //     the cluster, and holds the ports of the server that provisioned it last.
 //

@@ -27,8 +27,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"testing"
 
 	"k8s.io/client-go/kubernetes/fake"
@@ -191,6 +189,32 @@ func (c *createRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
+// policyPorts returns the ports the policy in body refuses: its variable controlPlanePorts,
+// a CEL list of numbers, which reads as JSON too.
+func policyPorts(t *testing.T, body string) []int {
+	t.Helper()
+	var policy struct {
+		Spec struct {
+			Variables []struct{ Name, Expression string } `json:"variables"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal([]byte(body), &policy); err != nil {
+		t.Fatalf("decode the policy: %v", err)
+	}
+	for _, v := range policy.Spec.Variables {
+		if v.Name != "controlPlanePorts" {
+			continue
+		}
+		var ports []int
+		if err := json.Unmarshal([]byte(v.Expression), &ports); err != nil {
+			t.Fatalf("read the ports %q: %v", v.Expression, err)
+		}
+		return ports
+	}
+	t.Fatalf("the policy has no variable controlPlanePorts: %s", body)
+	return nil
+}
+
 // TestBoundedServicePortsWiring holds the ports that a bounded namespace's Services may not
 // lead to, and that bringing the cluster up provisions the policy with them.
 func TestBoundedServicePortsWiring(t *testing.T) {
@@ -238,10 +262,8 @@ func TestBoundedServicePortsWiring(t *testing.T) {
 			if at < 1 || !slices.Equal(names[at:], []string{policyName, policyName + "-binding"}) {
 				t.Fatalf("created %q, want %s and its binding last", names, policyName)
 			}
-			for _, port := range tt.want {
-				if !strings.Contains(api.created[at].body, strconv.Itoa(port)) {
-					t.Errorf("the policy does not hold port %d: %s", port, api.created[at].body)
-				}
+			if ports := policyPorts(t, api.created[at].body); !slices.Equal(ports, tt.want) {
+				t.Errorf("the policy holds the ports %v, want %v", ports, tt.want)
 			}
 		})
 	}

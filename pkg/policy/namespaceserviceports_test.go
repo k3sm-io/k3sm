@@ -21,6 +21,7 @@ package policy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -107,6 +108,19 @@ func TestBoundedNamespaceRefusesControlPlaneBackends(t *testing.T) {
 		s.Annotations = map[string]string{"example.com/note": "x"}
 		s.Labels["example.com/note"] = "x"
 	}
+	// ready sets the readiness of every endpoint.
+	ready := func(is bool) func(*discoveryv1.EndpointSlice) {
+		return func(s *discoveryv1.EndpointSlice) {
+			for i := range s.Endpoints {
+				s.Endpoints[i].Conditions.Ready = &is
+			}
+		}
+	}
+	// many is as many addresses as the EndpointSlice controller puts in one slice.
+	var many []string
+	for i := range 100 {
+		many = append(many, fmt.Sprintf("10.42.1.%d", i+1))
+	}
 	emptyEndpoints := func(s *discoveryv1.EndpointSlice) { s.Endpoints = []discoveryv1.Endpoint{} }
 	noPortNumber := func(s *discoveryv1.EndpointSlice) { s.Ports = []discoveryv1.EndpointPort{{}} }
 
@@ -141,6 +155,26 @@ func TestBoundedNamespaceRefusesControlPlaneBackends(t *testing.T) {
 		{name: "stored slice with null endpoints given one", req: boundsRequest{ns: markedNamespace, obj: boundsSlice(join), old: boundsSlice(join, withEndpoints())}, ids: []string{"E1"}, message: msgSliceJoin},
 		{name: "stored slice port given another name", req: boundsRequest{ns: markedNamespace, obj: boundsSlice(join), old: boundsSlice(withSlicePort("web", tcp, 9345))}, ids: []string{"E1"}, message: msgSliceJoin},
 
+		{name: "endpoint added to a stored slice", req: boundsRequest{ns: markedNamespace,
+			obj: boundsSlice(join, withEndpoints("10.42.0.7", "10.42.0.8")), old: boundsSlice(join, withEndpoints("10.42.0.7"))}, ids: []string{"E1"}, message: msgSliceJoin},
+		{name: "endpoint of a stored slice replaced as another goes", req: boundsRequest{ns: markedNamespace,
+			obj: boundsSlice(join, withEndpoints("10.42.0.9")), old: boundsSlice(join, withEndpoints("10.42.0.7", "10.42.0.8"))}, ids: []string{"E1"}, message: msgSliceJoin},
+		{name: "address added to an endpoint of a stored slice", req: boundsRequest{ns: markedNamespace,
+			obj: boundsSlice(join, func(s *discoveryv1.EndpointSlice) { s.Endpoints[0].Addresses = []string{"10.42.0.7", "10.42.0.8"} }), old: boundsSlice(join)}, ids: []string{"E1"}, message: msgSliceJoin},
+		{name: "endpoint removed from a stored slice as its port changes", req: boundsRequest{ns: markedNamespace,
+			obj: boundsSlice(kubelet, withEndpoints("10.42.0.7")), old: boundsSlice(join, withEndpoints("10.42.0.7", "10.42.0.8"))}, ids: []string{"E1"}, message: msgSliceKubelet},
+		{name: "endpoint removed from a stored slice as it is relabelled", req: boundsRequest{ns: markedNamespace,
+			obj: boundsSlice(join, ofService("other"), withEndpoints("10.42.0.7")), old: boundsSlice(join, withEndpoints("10.42.0.7", "10.42.0.8"))}, ids: []string{"E1"}, message: msgSliceJoin},
+
+		{name: "endpoint removed from a stored slice", req: boundsRequest{ns: markedNamespace,
+			obj: boundsSlice(join, withEndpoints("10.42.0.8")), old: boundsSlice(join, withEndpoints("10.42.0.7", "10.42.0.8"))}},
+		{name: "endpoint removed from a full stored slice", req: boundsRequest{ns: markedNamespace,
+			obj: boundsSlice(join, withEndpoints(many[1:]...)), old: boundsSlice(join, withEndpoints(many...))}},
+		{name: "every endpoint removed from a stored slice", req: boundsRequest{ns: markedNamespace, obj: boundsSlice(join, withEndpoints()), old: boundsSlice(join)}},
+		{name: "endpoints of a stored slice in another order", req: boundsRequest{ns: markedNamespace,
+			obj: boundsSlice(join, withEndpoints("10.42.0.8", "10.42.0.7")), old: boundsSlice(join, withEndpoints("10.42.0.7", "10.42.0.8"))}},
+		{name: "endpoint of a stored slice no longer ready", req: boundsRequest{ns: markedNamespace, obj: boundsSlice(join, ready(false)), old: boundsSlice(join, ready(true))}},
+		{name: "endpoint of a stored slice ready again", req: boundsRequest{ns: markedNamespace, obj: boundsSlice(join, ready(true)), old: boundsSlice(join, ready(false))}},
 		{name: "slice on an ordinary port", req: boundsRequest{ns: markedNamespace, obj: boundsSlice(withSlicePort("http", tcp, 8080))}},
 		{name: "slice on the ports next to a refused one", req: boundsRequest{ns: markedNamespace, obj: boundsSlice(withSlicePort("a", tcp, 10249), withSlicePort("b", tcp, 10251))}},
 		{name: "slice with null ports", req: boundsRequest{ns: markedNamespace, obj: boundsSlice()}},
