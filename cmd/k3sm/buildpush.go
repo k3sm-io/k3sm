@@ -163,8 +163,8 @@ func clusterSpelling(probe name.Tag) string {
 
 // isClusterRegistryHost reports whether reg, the registry part of a reference,
 // names the cluster registry: no registry at all, the flat registry-k3sm:6450
-// name, the loopback push gate (localhost:6451, or the port this Mac's server
-// recorded for it), or this node's registry by its loopback spelling
+// name, a push gate (namesPushGate: localhost:6451, or the port this Mac's server
+// recorded for it, or the server's cluster address), or this node's registry by its loopback spelling
 // (localhost:<port> on the port the push credential under workDir was minted
 // for). Any other loopback port is another registry on this Mac, and is
 // foreign.
@@ -179,13 +179,17 @@ func isClusterRegistryHost(reg, workDir string) bool {
 	return err == nil && cred.MatchesRegistry(reg)
 }
 
-// namesPushGate reports whether reg names this Mac's push gate by a loopback
-// spelling. Nothing of ours is sent to such a name but over HTTPS checked against
-// the cluster CA, so a gate that is not serving now is recognised too.
+// namesPushGate reports whether reg names a push gate: this Mac's by a loopback
+// spelling, or the server's by its cluster address (namesClusterGate). Nothing of
+// ours is sent to such a name but over HTTPS checked against the cluster CA, so a
+// gate that is not serving now is recognised too.
 func namesPushGate(reg, workDir string) bool {
 	host, port, err := net.SplitHostPort(reg)
-	if err != nil || !isLoopbackHost(strings.ToLower(host)) {
+	if err != nil {
 		return false
+	}
+	if !isLoopbackHost(strings.ToLower(host)) {
+		return namesClusterGate(reg)
 	}
 	n, err := strconv.Atoi(port)
 	if err != nil || !slices.Contains(localGatePorts(workDir), n) {

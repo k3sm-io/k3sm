@@ -191,6 +191,7 @@ func newReclaimService(t *testing.T) *Service {
 	if err := os.Link(self, ZotPath(s.cfg.BinDir)); err != nil {
 		copyFile(t, self, ZotPath(s.cfg.BinDir))
 	}
+	t.Cleanup(func() { _ = s.Shutdown(context.Background()) }) // a refused claim still holds the gate's port
 	return s
 }
 

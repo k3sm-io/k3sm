@@ -373,6 +373,9 @@ func (r *Relay) serve(ctx context.Context, addr string) {
 	for attempt := 1; ctx.Err() == nil; attempt++ {
 		ln, err := r.listen(addr)
 		if err != nil {
+			if ctx.Err() != nil {
+				return // stopped while it waited to listen
+			}
 			// EADDRNOTAVAIL means the address is not configured on this host —
 			// for the vm gateway, that this Mac has never started a guest, so no
 			// bridge interface exists. It is a STATE, not a fault: reporting it

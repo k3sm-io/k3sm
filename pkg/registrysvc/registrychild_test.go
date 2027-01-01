@@ -207,7 +207,7 @@ func TestRegistryChildIsRestartedAndItsPortIsNotTrusted(t *testing.T) {
 			t.Fatalf("Start: %v", err)
 		}
 		defer func() { _ = s.Shutdown(t.Context()) }()
-		if want := []string{"bind 127.0.0.1:6450", "bind 127.0.0.1:6451", "bind [::1]:6451", "bind [::1]:6450", "launch"}; !slices.Equal(rig.seen(), want) {
+		if want := []string{"bind 127.0.0.1:6451", "bind [::1]:6451", "bind 127.0.0.1:6450", "bind [::1]:6450", "launch"}; !slices.Equal(rig.seen(), want) {
 			t.Fatalf("Start did %q, want %q", rig.seen(), want)
 		}
 		if rig.inherited != 1 {
@@ -425,8 +425,8 @@ func TestFailedStartKeepsThePort(t *testing.T) {
 }
 
 // TestStartRefusesAHeldPort pins the fail-closed half of the bring-up: with the
-// port held by another process, no credential is written and no child started. A
-// taken IPv6 address is not such a refusal.
+// port held by another process, no credential is written and no child started. The
+// push gate's addresses are held all the same, until Shutdown.
 func TestStartRefusesAHeldPort(t *testing.T) {
 	t.Run("the registry's address", func(t *testing.T) {
 		work := t.TempDir()
@@ -443,6 +443,22 @@ func TestStartRefusesAHeldPort(t *testing.T) {
 			for _, path := range []string{CredentialPath(work), ServeConfigPath(work)} {
 				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("%s was written without the port: %v", path, err)
+				}
+			}
+			for _, addr := range []string{"127.0.0.1:6451", "[::1]:6451"} {
+				if rig.count("bind "+addr) != 1 || rig.count("close "+addr) != 0 {
+					t.Errorf("events %q; want %s bound once and held", rig.seen(), addr)
+				}
+			}
+			if n := rig.count("bind [::1]:6450"); n != 0 {
+				t.Error("the registry's port was taken on [::1] alone")
+			}
+			if err := s.Shutdown(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			for _, addr := range []string{"127.0.0.1:6451", "[::1]:6451"} {
+				if rig.count("close "+addr) != 1 {
+					t.Errorf("Shutdown kept %s", addr)
 				}
 			}
 		})
@@ -467,9 +483,12 @@ func TestPortsBesideTheRegistryAreRetried(t *testing.T) {
 		if got, want := readStateFile(t, work).PortsNotHeld, "127.0.0.1:6451 (address already in use); [::1]:6450 (address already in use)"; got != want {
 			t.Errorf("PortsNotHeld = %q, want %q", got, want)
 		}
-		if _, err := s.ListenGate(s.gateAddr()); err == nil {
-			t.Error("a gate was given a port the server does not hold")
-		}
+		// A gate asking for its port now waits for it.
+		gate := make(chan error, 1)
+		go func() {
+			_, err := s.ListenGate(t.Context(), s.gateAddr())
+			gate <- err
+		}()
 		// The gate's IPv6 twin sends nothing to a port that is another process's.
 		c := rig.connect(t, "[::1]:6451")
 		if b, err := io.ReadAll(c); err != nil || len(b) != 0 {
@@ -483,6 +502,11 @@ func TestPortsBesideTheRegistryAreRetried(t *testing.T) {
 		if n := rig.count("bind [::1]:6450"); n != 3 {
 			t.Errorf("the address was tried %d times in 3 seconds, want 3", n)
 		}
+		select {
+		case err := <-gate:
+			t.Errorf("ListenGate returned %v with the port another process's", err)
+		default:
+		}
 		rig.mu.Lock()
 		rig.bindErr = nil
 		rig.mu.Unlock()
@@ -490,8 +514,13 @@ func TestPortsBesideTheRegistryAreRetried(t *testing.T) {
 		if got := readStateFile(t, work).PortsNotHeld; got != "" {
 			t.Errorf("PortsNotHeld = %q with every port held", got)
 		}
-		if _, err := s.ListenGate(s.gateAddr()); err != nil {
-			t.Errorf("ListenGate = %v with the port held", err)
+		select {
+		case err := <-gate:
+			if err != nil {
+				t.Errorf("ListenGate = %v with the port held", err)
+			}
+		default:
+			t.Error("the gate still waits for a port the server holds")
 		}
 	})
 }
@@ -554,18 +583,20 @@ func TestListenGateLeavesThePortHeld(t *testing.T) {
 	work := t.TempDir()
 	synctest.Test(t, func(t *testing.T) {
 		s, rig := rigService(t, work)
-		if _, err := s.ListenGate(s.gateAddr()); err == nil {
-			t.Error("ListenGate succeeded before Start")
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := s.ListenGate(ended, s.gateAddr()); !errors.Is(err, context.Canceled) {
+			t.Errorf("ListenGate before Start = %v, want its wait ended", err)
 		}
 		if err := s.Start(t.Context()); err != nil {
 			t.Fatalf("Start: %v", err)
 		}
 		defer func() { _ = s.Shutdown(t.Context()) }()
-		if _, err := s.ListenGate(s.Addr()); err == nil {
+		if _, err := s.ListenGate(t.Context(), s.Addr()); err == nil {
 			t.Error("ListenGate gave out an address that is not the gate's")
 		}
 		for range 2 {
-			ln, err := s.ListenGate(s.gateAddr())
+			ln, err := s.ListenGate(t.Context(), s.gateAddr())
 			if err != nil {
 				t.Fatal(err)
 			}

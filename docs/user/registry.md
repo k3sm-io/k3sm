@@ -603,7 +603,8 @@ repository. The built-in `edit` and `admin` roles both allow that, so a RoleBind
 On the server, `k3sm registry login` stores the token for `127.0.0.1:6451`. While the k3sm server
 runs with its registry on, it keeps ports 6450 and 6451 on `127.0.0.1` and `::1` for itself, also
 while the registry or the push gate is down. If another program had one of them first,
-`k3sm status` names it. While the server is stopped, nothing keeps those ports: on a Mac that other
+`k3sm status` names it; do not use a login stored for that address until `k3sm status` no longer
+lists it. While the server is stopped, nothing keeps those ports: on a Mac that other
 users also log in to, a program of theirs could be listening there, and a tool that does not verify
 the cluster CA would send it the token. On a shared Mac, skip `login`, and pipe `k3sm registry token`
 into the tool's `--password-stdin` when you push, with the server running.

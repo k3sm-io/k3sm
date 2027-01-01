@@ -129,7 +129,14 @@ func TestIngestRegistryRow(t *testing.T) {
 			state:   record(registrysvc.State{State: registrysvc.StateServing, PortsNotHeld: "[::1]:5000 (bind: address already in use)"}),
 			probe:   answers,
 			wantRow: true, wantState: StateOK, wantSev: SeverityOK,
-			wantDetail: []string{"could not take [::1]:5000"},
+			wantDetail: []string{"still trying to take [::1]:5000"},
+		},
+		{
+			name: "a gate waiting for its port is explained", role: dataroot.RoleServer,
+			state:   record(registrysvc.State{State: registrysvc.StateServing, PortsNotHeld: "127.0.0.1:5001 (bind: address already in use)"}),
+			probe:   answers,
+			wantRow: true, wantState: StateOK, wantSev: SeverityOK,
+			wantDetail: []string{"still trying to take 127.0.0.1:5001", "the push gate starts when 127.0.0.1:5001 is free"},
 		},
 		{
 			name: "an expired serving certificate warns", role: dataroot.RoleServer,

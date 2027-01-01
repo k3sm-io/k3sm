@@ -90,8 +90,9 @@ type registryService interface {
 	// request and forward nothing while it is false.
 	Serving() bool
 	// ListenGate returns a listener on the push gate's loopback address, which
-	// the service holds from Start to Shutdown.
-	ListenGate(addr string) (net.Listener, error)
+	// the service holds from Start to Shutdown. While another process has the
+	// port it waits for it until ctx ends.
+	ListenGate(ctx context.Context, addr string) (net.Listener, error)
 }
 
 // registryConfig renders the ingest registry's configuration from the parsed
@@ -831,7 +832,9 @@ func (r ingestRegistry) loopbackGate(ctx context.Context, wg *sync.WaitGroup) {
 		GateCredential: r.svc.GateCredential(),
 		Available:      r.svc.Serving,
 		Serving:        serving,
-		Listen:         r.svc.ListenGate,
+		// The wait for a port another process has costs the gate none of its
+		// attempts, so it serves whenever the port comes free.
+		Listen: func(addr string) (net.Listener, error) { return r.svc.ListenGate(ctx, addr) },
 		OnListen: func(addr string) {
 			r.logger.Info("serving the push gate on loopback for this Mac's pushes", "addr", addr)
 			if r.workDir == "" {

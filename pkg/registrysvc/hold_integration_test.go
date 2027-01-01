@@ -143,102 +143,121 @@ func TestRegistryPortStaysHeldAcrossARestart(t *testing.T) {
 	}
 }
 
-// TestHeldPortsAnswerBesideAWildcardListener: a process that listens on the
-// wildcard address of a held port, which the system may allow, gets none of the
-// connections made to either loopback address. The registry answers them.
-func TestHeldPortsAnswerBesideAWildcardListener(t *testing.T) {
-	port := freePorts(t)
-	s := startRealService(t, port)
-	check := func(when string) {
-		t.Helper()
-		for _, host := range []string{"127.0.0.1", "::1"} {
-			addr := net.JoinHostPort(host, strconv.Itoa(port))
-			if resp := do(t, oneShotClient(), http.MethodGet, "http://"+addr+"/v2/", "", ""); resp.StatusCode != http.StatusOK {
-				t.Errorf("%s: %s answered %d, want the registry's 200", when, addr, resp.StatusCode)
-			}
-		}
-	}
-	check("alone")
-
+// wildcards listens on port and the one after it on both wildcard addresses, and
+// returns the addresses that were handed a connection. A listen that is refused
+// fails the test when must is set.
+func wildcards(t *testing.T, port int, must bool) (taken func() []string) {
+	t.Helper()
 	var mu sync.Mutex
-	var taken []string
-	for _, w := range []struct{ network, host string }{{"tcp4", "0.0.0.0"}, {"tcp6", "::"}} {
-		addr := net.JoinHostPort(w.host, strconv.Itoa(port))
-		ln, err := net.Listen(w.network, addr)
-		if err != nil {
-			t.Logf("listen on %s: %v", addr, err) // refused is as good
-			continue
-		}
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			for {
-				c, err := ln.Accept()
-				if err != nil {
-					return
+	var got []string
+	for _, p := range []int{port, GatePort(port)} {
+		for _, w := range []struct{ network, host string }{{"tcp4", "0.0.0.0"}, {"tcp6", "::"}} {
+			addr := net.JoinHostPort(w.host, strconv.Itoa(p))
+			ln, err := net.Listen(w.network, addr)
+			if err != nil {
+				if must {
+					t.Fatalf("listen on %s: %v", addr, err)
 				}
-				mu.Lock()
-				taken = append(taken, addr)
-				mu.Unlock()
-				_ = c.Close()
+				t.Logf("listen on %s: %v", addr, err) // refused is as good
+				continue
 			}
-		}()
-		t.Cleanup(func() { _ = ln.Close(); <-done })
-	}
-	check("beside the wildcard listeners")
-
-	// The gate's port, whose listener is this process's own.
-	gate, err := s.ListenGate(s.gateAddr())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer gate.Close()
-	for _, addr := range []string{s.gateAddr(), ipv6Loopback(GatePort(port))} {
-		c, err := net.DialTimeout("tcp", addr, 5*time.Second)
-		if err != nil {
-			t.Fatalf("dial %s: %v", addr, err)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					mu.Lock()
+					got = append(got, addr)
+					mu.Unlock()
+					_ = c.Close()
+				}
+			}()
+			t.Cleanup(func() { _ = ln.Close(); <-done })
 		}
-		if _, err := c.Write([]byte("x")); err != nil {
-			t.Fatal(err)
-		}
-		got, err := gate.Accept()
-		if err != nil {
-			t.Fatal(err)
-		}
-		b := make([]byte, 1)
-		_ = got.SetReadDeadline(time.Now().Add(5 * time.Second))
-		if _, err := got.Read(b); err != nil || b[0] != 'x' {
-			t.Errorf("the gate read %q, %v from a connection to %s", b, err, addr)
-		}
-		_ = got.Close()
-		_ = c.Close()
 	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(taken) != 0 {
-		t.Errorf("connections to a loopback address reached %q", taken)
-	}
-	mapped := &unix.SockaddrInet6{Port: port, Addr: [16]byte(net.IPv4(127, 0, 0, 1).To16())}
-	if err := tryBind(t, mapped, unix.SO_REUSEADDR); err == nil {
-		t.Errorf("bound the IPv4-mapped form of %s", s.Addr())
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), got...)
 	}
 }
 
-// TestHeldAddressIsTakenBesideAWildcardListener: a process already listening on
-// the port's wildcard address does not keep the server from the exact ones.
-func TestHeldAddressIsTakenBesideAWildcardListener(t *testing.T) {
-	port := freePorts(t)
-	wild, err := net.Listen("tcp6", net.JoinHostPort("::", strconv.Itoa(port)))
-	if err != nil {
-		t.Fatal(err)
+// TestHeldPortsAnswerBesideAWildcardListener: a process that listens on the
+// wildcard address of either port, before the server starts or after, gets none of
+// the connections made to a loopback address. The registry and the gate do.
+func TestHeldPortsAnswerBesideAWildcardListener(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		before bool
+	}{{"opened before the start", true}, {"opened after the start", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			port := freePorts(t)
+			var taken func() []string
+			if tc.before {
+				taken = wildcards(t, port, true)
+			}
+			s := startRealService(t, port)
+			if !tc.before {
+				taken = wildcards(t, port, false)
+			}
+
+			for _, addr := range []string{s.Addr(), ipv6Loopback(port)} {
+				if resp := do(t, oneShotClient(), http.MethodGet, "http://"+addr+"/v2/", "", ""); resp.StatusCode != http.StatusOK {
+					t.Errorf("%s answered %d, want the registry's 200", addr, resp.StatusCode)
+				}
+			}
+			// The gate's listener is this process's own.
+			gate, err := s.ListenGate(t.Context(), s.gateAddr())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gate.Close()
+			accepted := make(chan net.Conn, 4)
+			go func() {
+				defer close(accepted)
+				for {
+					c, err := gate.Accept()
+					if err != nil {
+						return
+					}
+					accepted <- c
+				}
+			}()
+			for _, addr := range []string{s.gateAddr(), ipv6Loopback(GatePort(port))} {
+				c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+				if err != nil {
+					t.Fatalf("dial %s: %v", addr, err)
+				}
+				if _, err := c.Write([]byte("x")); err != nil {
+					t.Fatal(err)
+				}
+				limit := time.NewTimer(10 * time.Second)
+				select {
+				case got := <-accepted:
+					b := make([]byte, 1)
+					_ = got.SetReadDeadline(time.Now().Add(5 * time.Second))
+					if _, err := got.Read(b); err != nil || b[0] != 'x' {
+						t.Errorf("the gate read %q, %v from a connection to %s", b, err, addr)
+					}
+					_ = got.Close()
+				case <-limit.C:
+					t.Errorf("a connection to %s did not reach the gate", addr)
+				}
+				limit.Stop()
+				_ = c.Close()
+			}
+			if got := taken(); len(got) != 0 {
+				t.Errorf("connections to a loopback address reached %q", got)
+			}
+			mapped := &unix.SockaddrInet6{Port: port, Addr: [16]byte(net.IPv4(127, 0, 0, 1).To16())}
+			if err := tryBind(t, mapped, unix.SO_REUSEADDR); err == nil {
+				t.Errorf("bound the IPv4-mapped form of %s", s.Addr())
+			}
+		})
 	}
-	defer wild.Close()
-	ln, err := bindListener(ipv6Loopback(port))
-	if err != nil {
-		t.Fatalf("bind [::1] beside [::]: %v", err)
-	}
-	_ = ln.Close()
 }
 
 // TestGatePortWithoutAGateAnswersNothing: with no gate serving, a connection to

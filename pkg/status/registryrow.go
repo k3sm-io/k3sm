@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"k3sm.io/k3sm/pkg/dataroot"
@@ -152,7 +153,10 @@ func ingestRegistryRowFrom(st registrysvc.State, probeErr error, remedy string, 
 			row.Detail += fmt.Sprintf("; reclaimed an orphaned registry child (pid %d) at this start", st.ReclaimedPID)
 		}
 		if st.PortsNotHeld != "" {
-			row.Detail += "; could not take " + st.PortsNotHeld
+			row.Detail += "; still trying to take " + st.PortsNotHeld
+			if gate := registrysvc.DialAuthority(registrysvc.GatePort(st.Port)); gate != "" && strings.Contains(st.PortsNotHeld, gate+" ") {
+				row.Detail += "; the push gate starts when " + gate + " is free"
+			}
 		}
 		if st.CertNotAfter != nil && !now.Before(*st.CertNotAfter) {
 			// The server re-mints before expiry; an expired certificate means

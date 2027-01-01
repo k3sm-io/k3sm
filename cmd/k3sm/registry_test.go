@@ -422,8 +422,8 @@ type fakeRegistry struct {
 	// counts who asked.
 	down         bool
 	servingCalls atomic.Int32
-	// gate answers ListenGate; nil refuses, as a port the service does not hold.
-	gate func(addr string) (net.Listener, error)
+	// gate answers ListenGate; nil waits, as for a port another process has.
+	gate func(ctx context.Context, addr string) (net.Listener, error)
 }
 
 func (f *fakeRegistry) Start(context.Context) error {
@@ -443,11 +443,12 @@ func (f *fakeRegistry) Serving() bool {
 	return !f.down && f.starts > f.shutdowns
 }
 
-func (f *fakeRegistry) ListenGate(addr string) (net.Listener, error) {
+func (f *fakeRegistry) ListenGate(ctx context.Context, addr string) (net.Listener, error) {
 	if f.gate == nil {
-		return nil, errors.New("the gate's port is not held")
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
-	return f.gate(addr)
+	return f.gate(ctx, addr)
 }
 
 func (f *fakeRegistry) Shutdown(ctx context.Context) error {

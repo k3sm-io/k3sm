@@ -139,9 +139,12 @@ type Service struct {
 	log   *os.File
 	// held is the registry's listening socket and gate the push gate's, both kept
 	// from claimPort to Shutdown (hold.go). gate is nil while another process has
-	// that port. stopHolding ends what holding counts: the mirrors, and the
-	// retries of an address that is taken.
+	// that port, and gateHeld closes when it is set. holdCtx, which stopHolding
+	// ends, is the lifetime of what holding counts: the mirrors, and the retries
+	// of an address that is taken.
 	held, gate  heldListener
+	gateHeld    chan struct{}
+	holdCtx     context.Context
 	stopHolding context.CancelFunc
 	holding     sync.WaitGroup
 	// serving is whether a child is up and ready.
@@ -201,7 +204,7 @@ func New(cfg Config) (*Service, error) {
 	return &Service{
 		cfg: cfg, exe: exe, exeErr: exeErr, geteuid: os.Geteuid, lookupProc: lookupOwnProcess,
 		bind: bindListener, share: net.FileListener, dial: (&net.Dialer{}).DialContext,
-		launch: launchChild, ready: registryReady,
+		launch: launchChild, ready: registryReady, gateHeld: make(chan struct{}),
 	}, nil
 }
 

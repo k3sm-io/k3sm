@@ -24,9 +24,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -121,10 +124,25 @@ func TestBuildBaseFromThePushGate(t *testing.T) {
 	t.Run("not from a server the cluster CA did not sign", func(t *testing.T) {
 		g := startGateRegistry(t)
 		workDir, rec := stage(t, gateRegistry{caPEM: testClusterCAPEM(t)})
-		for _, host := range spellings {
-			_, err := remoteBase(t.Context(), workDir)(host + "/team/app:v1")
+		var dials atomic.Int32
+		prev := gateDial
+		gateDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := g.dial(ctx, network, addr)
 			if err == nil {
-				t.Errorf("FROM %s resolved from an unknown server", host)
+				dials.Add(1)
+			}
+			return c, err
+		}
+		t.Cleanup(func() { gateDial = prev })
+		for _, host := range spellings {
+			before := dials.Load()
+			_, err := remoteBase(t.Context(), workDir)(host + "/team/app:v1")
+			var cert *tls.CertificateVerificationError
+			if !errors.As(err, &cert) {
+				t.Errorf("FROM %s = %v, want the server's certificate refused", host, err)
+			}
+			if dials.Load() == before {
+				t.Errorf("FROM %s connected to no server, so the case shows nothing", host)
 			}
 		}
 		if got := g.probe.headers(); len(got) != 0 {
@@ -191,6 +209,165 @@ func TestBuildBaseFromThePushGate(t *testing.T) {
 	})
 }
 
+// TestClusterAddressOfThePushGate: the server's cluster address, which `k3sm
+// registry login` stores a token under where no loopback gate is recorded, is held
+// to the same rule as the loopback spellings.
+func TestClusterAddressOfThePushGate(t *testing.T) {
+	const (
+		served  = "127.0.0.1:16451" // where the in-process gate answers
+		mesh    = "100.64.0.1"
+		gateway = "192.168.64.1"
+	)
+	stage := func(t *testing.T) (string, *dialRecorder) {
+		t.Helper()
+		asRole(t, install.RoleServer)
+		t.Setenv(registryTokenEnv, "env-token")
+		t.Setenv("DOCKER_CONFIG", t.TempDir())
+		rec := &dialRecorder{}
+		prev := defaultRegistryTransport
+		defaultRegistryTransport = rec
+		t.Cleanup(func() { defaultRegistryTransport = prev })
+		return asServer(t, 0), rec
+	}
+	login := func(t *testing.T, host string) {
+		t.Helper()
+		if err := writeDockerConfigEntry(dockerConfigPath(os.Getenv("DOCKER_CONFIG"), ""), host, builderTokenUser, "docker-token"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, host := range []string{mesh, gateway} {
+		t.Run("a base and a push at "+host, func(t *testing.T) {
+			g := startGateRegistry(t)
+			workDir, rec := stage(t)
+			clusterAPIFor(t, g, flatSlice(host, gateRegistryPort))
+			reg, err := loginAuthority(t.Context(), workDir, mustClusterAPI(t).slices)
+			if err != nil {
+				t.Fatal(err)
+			}
+			login(t, reg)
+			prev := gateDial
+			gateDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if addr != reg {
+					t.Errorf("dialed %q, want only %s", addr, reg)
+				}
+				return g.dial(ctx, network, served)
+			}
+			t.Cleanup(func() { gateDial = prev })
+
+			ref, err := name.NewTag(reg + "/team/app:v1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, _, dest, err := imagePushTarget(t.Context(), ref, workDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dest.cluster == nil {
+				t.Fatal("a push there is not sent through the push gate")
+			}
+			opts, err := dest.options(t.Context(), target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, err := random.Image(64, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := remote.Write(target, img, opts...); err != nil {
+				t.Fatalf("push: %v", err)
+			}
+			if _, err := remoteBase(t.Context(), workDir)(ref.String()); err != nil {
+				t.Errorf("FROM %s: %v", ref, err)
+			}
+			for _, h := range g.probe.headers() {
+				if user, pass, ok := (&http.Request{Header: http.Header{"Authorization": {h}}}).BasicAuth(); h != "" && (!ok || user != builderTokenUser || pass != fakeBuilderTokenToken) {
+					t.Errorf("the gate was sent %q, want the minted token or none", h)
+				}
+			}
+			if got := rec.requests(); len(got) != 0 {
+				t.Errorf("requests left on another transport than the gate's: %+v", got)
+			}
+			if _, err := registryAuth(ref, workDir); !errors.Is(err, errGateCredential) {
+				t.Errorf("registryAuth = %v, want errGateCredential", err)
+			}
+		})
+	}
+
+	t.Run("what is recognised", func(t *testing.T) {
+		workDir, _ := stage(t)
+		clusterAPIFor(t, gateRegistry{caPEM: testClusterCAPEM(t)}, flatSlice(mesh, 7450))
+		login(t, mesh+":8450")
+		check := func(reg string, want bool) {
+			t.Helper()
+			if got := namesPushGate(reg, workDir); got != want {
+				t.Errorf("namesPushGate(%s) = %v, want %v", reg, got, want)
+			}
+		}
+		check(mesh+":7450", true)  // the endpoint the cluster publishes
+		check(mesh+":5000", false) // another registry there
+		check("100.64.3.9:5000", false)
+		check("192.168.1.5:6450", false) // not an address a server publishes
+		check("registry.test:6450", false)
+
+		prev := clusterRegistryClient
+		clusterRegistryClient = func() (clusterRegistryAPI, error) {
+			return clusterRegistryAPI{}, errors.New("the cluster does not answer")
+		}
+		t.Cleanup(func() { clusterRegistryClient = prev })
+		check(mesh+":6450", true) // the cluster registry's port
+		check(gateway+":6450", true)
+		check(mesh+":8450", true) // a stored builder login
+		check(mesh+":5000", false)
+	})
+}
+
+func mustClusterAPI(t *testing.T) clusterRegistryAPI {
+	t.Helper()
+	api, err := clusterRegistryClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api
+}
+
+// TestGateServesWhenItsPortComesFree: a gate whose port another process has waits
+// for it, however long, and is recorded once it serves and not before.
+func TestGateServesWhenItsPortComesFree(t *testing.T) {
+	asRole(t, install.RoleServer)
+	workDir := asServer(t, 0)
+	synctest.Test(t, func(t *testing.T) {
+		ca, err := certs.NewCA("k3sm-cluster-ca")
+		if err != nil {
+			t.Fatal(err)
+		}
+		free := make(chan struct{})
+		svc := &fakeRegistry{addr: "127.0.0.1:6450", gate: func(ctx context.Context, _ string) (net.Listener, error) {
+			select {
+			case <-free:
+				return memAt("127.0.0.1:6451"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}}
+		ctx, cancel := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		defer cancel()
+		gatedRegistry(ca, svc, workDir).loopbackGate(ctx, &wg)
+		<-time.NewTimer(time.Hour).C
+		synctest.Wait()
+		if got := localGatePort(workDir); got != 0 {
+			t.Errorf("the record names gate port %d before the gate serves", got)
+		}
+		close(free)
+		synctest.Wait()
+		if got := localGatePort(workDir); got != 6451 {
+			t.Errorf("the record names gate port %d once the port is free, want 6451", got)
+		}
+	})
+}
+
 // TestGatePortsAreKnownWhileNoGateServes: a reference to the gate's port is still
 // the gate's when the record says the registry is down or names no gate.
 func TestGatePortsAreKnownWhileNoGateServes(t *testing.T) {
@@ -252,7 +429,7 @@ func TestBothPushGatesAskTheServiceWhetherItServes(t *testing.T) {
 		t.Fatal(err)
 	}
 	relayLn, gateLn := memAt("100.64.0.1:6450"), memAt("127.0.0.1:6451")
-	svc := &fakeRegistry{addr: "127.0.0.1:6450", down: true, gate: func(addr string) (net.Listener, error) {
+	svc := &fakeRegistry{addr: "127.0.0.1:6450", down: true, gate: func(_ context.Context, addr string) (net.Listener, error) {
 		if addr != gateLn.ap.String() {
 			t.Errorf("the gate asked for %s, want %s", addr, gateLn.ap)
 		}
@@ -336,7 +513,7 @@ func TestRecordedGatePortGoesWithTheGate(t *testing.T) {
 				}
 				ln := memAt("127.0.0.1:6451")
 				handed := false
-				svc := &fakeRegistry{addr: "127.0.0.1:6450", gate: func(string) (net.Listener, error) {
+				svc := &fakeRegistry{addr: "127.0.0.1:6450", gate: func(context.Context, string) (net.Listener, error) {
 					if handed {
 						return nil, errors.New("no second listener")
 					}

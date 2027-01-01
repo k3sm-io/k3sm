@@ -86,15 +86,19 @@ func (s *Service) gateAddr() string { return DialAuthority(GatePort(s.cfg.Port))
 // process holds is ErrPortHeld, and nothing is started or written. A service
 // that holds the port already keeps it.
 //
-// It then takes the addresses beside it: the gate's port, and both ports on the
-// IPv6 loopback address. The registry starts without one that is taken, which is
-// tried again until it is free and named in the state record until then.
+// The push gate's addresses are taken first and held whatever becomes of the
+// registry's, and the registry's port on the IPv6 loopback address after it. The
+// registry starts without one of these that is taken, which is tried again until
+// it is free and named in the state record until then.
 func (s *Service) claimPort(ctx context.Context) error {
 	s.mu.Lock()
-	held := s.held != nil
+	held, holding := s.held != nil, s.holdCtx
 	s.mu.Unlock()
 	if held {
 		return nil
+	}
+	if holding == nil {
+		holding = s.holdGate(ctx)
 	}
 	if err := s.reclaimOrphans(ctx); err != nil {
 		return err
@@ -104,30 +108,42 @@ func (s *Service) claimPort(ctx context.Context) error {
 		return fmt.Errorf("%w: %s is already in use, so the registry would serve nothing while something else answered on its port (bind: %v)",
 			ErrPortHeld, s.Addr(), err)
 	}
-	// The ports outlive the bring-up's context: Shutdown lets them go.
-	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.mu.Lock()
-	s.held, s.stopHolding = ln, cancel
+	s.held = ln
 	s.mu.Unlock()
-
-	if addr := s.gateAddr(); addr != "" {
-		s.holdBeside(ctx, addr, func(ln heldListener) {
-			s.mu.Lock()
-			s.gate = ln
-			s.mu.Unlock()
-		})
-		// The gate's port on 127.0.0.1 may be another process's, which is sent
-		// nothing.
-		s.holdBeside(ctx, ipv6Loopback(GatePort(s.cfg.Port)), func(ln heldListener) {
-			s.holding.Go(func() { s.mirror(ctx, ln, addr, s.holdsGate) })
-		})
-	}
+	// Not before the registry's own address: a connection accepted here with
+	// nowhere to carry it would keep a client from whoever has that one.
 	if s.cfg.BindAddress == LoopbackAddress {
-		s.holdBeside(ctx, ipv6Loopback(s.cfg.Port), func(ln heldListener) {
-			s.holding.Go(func() { s.mirror(ctx, ln, s.Addr(), func() bool { return true }) })
+		s.holdBeside(holding, ipv6Loopback(s.cfg.Port), func(ln heldListener) {
+			s.holding.Go(func() { s.mirror(holding, ln, s.Addr(), func() bool { return true }) })
 		})
 	}
 	return nil
+}
+
+// holdGate takes the push gate's port on both loopback addresses. It returns the
+// context every held port lasts for, which Shutdown ends and ctx does not.
+func (s *Service) holdGate(ctx context.Context) context.Context {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	s.mu.Lock()
+	s.holdCtx, s.stopHolding = ctx, cancel
+	s.mu.Unlock()
+	addr := s.gateAddr()
+	if addr == "" {
+		return ctx
+	}
+	s.holdBeside(ctx, addr, func(ln heldListener) {
+		s.mu.Lock()
+		s.gate = ln
+		close(s.gateHeld)
+		s.mu.Unlock()
+	})
+	// The gate's port on 127.0.0.1 may be another process's, which is sent
+	// nothing.
+	s.holdBeside(ctx, ipv6Loopback(GatePort(s.cfg.Port)), func(ln heldListener) {
+		s.holding.Go(func() { s.mirror(ctx, ln, addr, s.holdsGate) })
+	})
+	return ctx
 }
 
 // ipv6Loopback is port on the IPv6 loopback address.
@@ -212,14 +228,26 @@ func (s *Service) holdsGate() bool {
 	return s.gate != nil
 }
 
-// ListenGate returns a listener on the push gate's held port, addr. Closing it
-// leaves the port held.
-func (s *Service) ListenGate(addr string) (net.Listener, error) {
+// ListenGate returns a listener on the push gate's held port, addr. While another
+// process has the port it waits for the server to get it, or for ctx to end.
+// Closing the listener leaves the port held.
+func (s *Service) ListenGate(ctx context.Context, addr string) (net.Listener, error) {
+	if addr != s.gateAddr() {
+		return nil, fmt.Errorf("%s is not the push gate's address", addr)
+	}
+	s.mu.Lock()
+	held := s.gateHeld
+	s.mu.Unlock()
+	select {
+	case <-held:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for the push gate's port %s: %w", addr, ctx.Err())
+	}
 	s.mu.Lock()
 	gate := s.gate
 	s.mu.Unlock()
-	if addr != s.gateAddr() || gate == nil {
-		return nil, fmt.Errorf("the push gate's address %s is not held by this server", addr)
+	if gate == nil {
+		return nil, fmt.Errorf("the push gate's port %s was let go: the registry has shut down", addr)
 	}
 	f, err := gate.File()
 	if err != nil {
@@ -235,7 +263,9 @@ func (s *Service) ListenGate(addr string) (net.Listener, error) {
 
 const (
 	// mirrorMaxConns bounds the connections one mirror carries at a time; more
-	// wait in the socket's queue.
+	// wait in the socket's queue. A mirror has no idle timeout of its own: a slot is
+	// freed when the client leaves, or when a timeout of the registry or the gate
+	// ends its connection.
 	mirrorMaxConns = 128
 	// mirrorDialTimeout bounds the connect to 127.0.0.1, which completes at once
 	// unless that socket's queue is full.
@@ -329,7 +359,7 @@ func (s *Service) listenerFile() (*os.File, error) {
 func (s *Service) releasePorts() {
 	s.mu.Lock()
 	stop := s.stopHolding
-	s.stopHolding = nil
+	s.stopHolding, s.holdCtx = nil, nil
 	s.mu.Unlock()
 	if stop == nil {
 		return
@@ -338,6 +368,9 @@ func (s *Service) releasePorts() {
 	s.holding.Wait() // the mirrors close their own listeners
 	s.mu.Lock()
 	held := []heldListener{s.held, s.gate}
+	if s.gate != nil {
+		s.gateHeld = make(chan struct{}) // for a later Start
+	}
 	s.held, s.gate = nil, nil
 	s.mu.Unlock()
 	for _, ln := range held {

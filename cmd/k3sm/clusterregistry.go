@@ -20,6 +20,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -28,10 +30,12 @@ import (
 	stdmaps "maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -44,9 +48,11 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
+	"k3sm.io/darwin-net/pkg/podnet"
 	"k3sm.io/darwin-net/pkg/tcpseg"
 	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/install"
+	"k3sm.io/k3sm/pkg/netserve"
 	"k3sm.io/k3sm/pkg/registrysvc"
 )
 
@@ -438,6 +444,64 @@ func localGatePorts(workDir string) []int {
 		return ports
 	}
 	return []int{defaultGatePort}
+}
+
+// clusterGateLookup bounds the read of the cluster registry's endpoint for a
+// reference that may name it.
+const clusterGateLookup = 5 * time.Second
+
+// namesClusterGate reports whether reg is the server's push gate at its cluster
+// address, the name `k3sm registry login` stores a token under when this Mac
+// serves no gate (clusterEndpointAuthority). Only a mesh address or the guest
+// network's gateway can be one. On such an address these are the gate:
+//
+//   - the cluster registry's own port, and an address this account is logged in
+//     to as the builder, which hold when the cluster does not answer;
+//   - the endpoint the cluster publishes now, for a server on another port.
+//
+// Any other port there is another registry, one a Pod serves for instance.
+func namesClusterGate(reg string) bool {
+	ap, err := netip.ParseAddrPort(reg)
+	if err != nil {
+		return false
+	}
+	if gw, err := registrysvc.VMNetGateway(netserve.DefaultVMNetSubnet); !podnet.ClusterPodCIDR.Contains(ap.Addr()) && (err != nil || ap.Addr() != gw) {
+		return false
+	}
+	if ap.Port() == registrysvc.FlatServicePort || builderLoginStored(reg) {
+		return true
+	}
+	api, err := clusterRegistryClient()
+	if err != nil {
+		slog.Debug("cannot ask the cluster whether an address is its registry's", "registry", reg, "err", err)
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clusterGateLookup)
+	defer cancel()
+	endpoint, err := clusterEndpointAuthority(ctx, api.slices)
+	if err != nil {
+		slog.Debug("the cluster names no registry endpoint to compare an address with", "registry", reg, "err", err)
+	}
+	return err == nil && endpoint == reg
+}
+
+// builderLoginStored reports whether the docker config holds a builder token's
+// login for host, as writeDockerConfigEntry writes one.
+func builderLoginStored(host string) bool {
+	raw, err := os.ReadFile(dockerConfigPath(os.Getenv("DOCKER_CONFIG"), homeDir()))
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		Auths map[string]struct {
+			Auth string `json:"auth"`
+		} `json:"auths"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return false // the docker config chain reports it, and reads no entry either
+	}
+	login, err := base64.StdEncoding.DecodeString(doc.Auths[host].Auth)
+	return err == nil && strings.HasPrefix(string(login), builderTokenUser+":")
 }
 
 // localRegistryPort is the port this Mac's registry serves on its loopback
