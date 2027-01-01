@@ -20,7 +20,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,28 +45,26 @@ type clusterRegistry struct {
 	// authority is the loopback spelling the CLI uploads to: localhost:<port>.
 	authority string
 	probe     *authProbe
+	// transport reaches the registry for the test's own reads and writes.
+	transport http.RoundTripper
 }
 
-// withClusterRegistry starts an in-process registry and writes this node's push
-// credential for it into a fresh work dir.
+// withClusterRegistry serves an in-memory registry (useMemRegistry) and writes
+// this node's push credential for it into a fresh work dir.
 func withClusterRegistry(t *testing.T) clusterRegistry {
 	t.Helper()
-	host, probe := startRegistry(t, "")
-	_, port, err := net.SplitHostPort(host)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reg := useMemRegistry(t, "")
 	dir := t.TempDir()
 	if err := os.MkdirAll(registrysvc.StateDir(dir), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := registrysvc.WriteCredential(dir, registrysvc.Credential{
-		Address: host, Username: "k3sm", Password: "secret",
+		Address: reg.host, Username: "k3sm", Password: "secret",
 	}); err != nil {
 		t.Fatalf("write credential: %v", err)
 	}
 	t.Setenv("K3SM_WORK_DIR", dir)
-	return clusterRegistry{workDir: dir, authority: "localhost:" + port, probe: probe}
+	return clusterRegistry{workDir: dir, authority: "localhost:" + memRegistryPort, probe: reg.probe, transport: reg.transport}
 }
 
 // seed uploads a random image under repoTag (repository:tag) and returns it.
@@ -80,7 +78,7 @@ func (r clusterRegistry) seed(t *testing.T, repoTag string) ggcrv1.Image {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remote.Write(ref, img, remote.WithContext(t.Context())); err != nil {
+	if err := remote.Write(ref, img, remote.WithContext(t.Context()), remote.WithTransport(r.transport)); err != nil {
 		t.Fatalf("seed %s: %v", repoTag, err)
 	}
 	return img
@@ -93,7 +91,7 @@ func (r clusterRegistry) digestOf(t *testing.T, repoTag string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	desc, err := remote.Head(ref, remote.WithContext(t.Context()))
+	desc, err := remote.Head(ref, remote.WithContext(t.Context()), remote.WithTransport(r.transport))
 	if err != nil {
 		t.Fatalf("head %s: %v", repoTag, err)
 	}
@@ -239,7 +237,7 @@ func TestImageInspectReadsTheRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remote.Write(ref, img, remote.WithContext(t.Context())); err != nil {
+	if err := remote.Write(ref, img, remote.WithContext(t.Context()), remote.WithTransport(reg.transport)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -338,7 +336,7 @@ func TestImageSaveExportsFromTheRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remote.WriteIndex(idxRef, idx, remote.WithContext(t.Context())); err != nil {
+	if err := remote.WriteIndex(idxRef, idx, remote.WithContext(t.Context()), remote.WithTransport(reg.transport)); err != nil {
 		t.Fatal(err)
 	}
 	whole := filepath.Join(t.TempDir(), "whole.tar")

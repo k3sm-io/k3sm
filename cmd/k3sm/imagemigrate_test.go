@@ -124,11 +124,14 @@ func (p *countingPusher) push(ctx context.Context, ref name.Reference, b built, 
 	return pushBuilt(ctx, ref, b, dest)
 }
 
-// migrationRig is a real in-memory registry on loopback, this server's push
+// migrationRig is an in-memory registry (useMemRegistry), this server's push
 // credential for it, and a node store. Its migrator writes the way the
 // server's daemon does (serverMigrationRoute).
 type migrationRig struct {
-	host    string
+	host string
+	// transport reaches the registry for the test's own reads.
+	transport http.RoundTripper
+
 	workDir string
 	store   *fakeNodeStore
 	pusher  *countingPusher
@@ -142,9 +145,9 @@ func newMigrationRig(t *testing.T) *migrationRig {
 	t.Setenv("HOME", empty)
 	t.Setenv("DOCKER_CONFIG", empty)
 	t.Setenv(registryTokenEnv, "")
-	host, _ := startRegistry(t, "")
-	workDir, _ := stageLocalCredential(t, host)
-	return &migrationRig{host: host, workDir: workDir, store: &fakeNodeStore{}, pusher: &countingPusher{}, upstream: map[string]string{}}
+	reg := useMemRegistry(t, "")
+	workDir, _ := stageLocalCredential(t, reg.host)
+	return &migrationRig{host: reg.host, transport: reg.transport, workDir: workDir, store: &fakeNodeStore{}, pusher: &countingPusher{}, upstream: map[string]string{}}
 }
 
 func (r *migrationRig) migrator() imageMigrator {
@@ -177,7 +180,7 @@ func (r *migrationRig) registryDigest(t *testing.T, flat string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	desc, err := remote.Head(ref, remote.WithContext(t.Context()))
+	desc, err := remote.Head(ref, remote.WithContext(t.Context()), remote.WithTransport(r.transport))
 	if err != nil {
 		return ""
 	}
@@ -264,7 +267,7 @@ func TestStoreMigrationImportsEveryUserImageAndLosesNone(t *testing.T) {
 
 	// The multi-platform reference is one index holding both platforms.
 	idxRef, _ := name.ParseReference(rig.loopbackRef(t, "registry-k3sm:6450/multi:v2"))
-	idx, err := remote.Index(idxRef, remote.WithContext(t.Context()))
+	idx, err := remote.Index(idxRef, remote.WithContext(t.Context()), remote.WithTransport(rig.transport))
 	if err != nil {
 		t.Fatalf("read back the migrated index: %v", err)
 	}
@@ -681,7 +684,8 @@ func TestServerStartupMigrationUsesItsOwnCredential(t *testing.T) {
 	t.Cleanup(func() { clusterRegistryClient = prev })
 
 	perBoot := "Basic " + base64.StdEncoding.EncodeToString([]byte("k3sm:per-boot-secret"))
-	host, probe := startRegistry(t, perBoot)
+	reg := useMemRegistry(t, perBoot)
+	host, probe := reg.host, reg.probe
 	workDir, _ := stageLocalCredential(t, host)
 	const ref = "localhost:1/app:v1"
 	fake, sock, digest := migrateDaemon(t, ref)
@@ -718,7 +722,7 @@ func TestServerStartupMigrationUsesItsOwnCredential(t *testing.T) {
 		t.Errorf("the server's push credential was never presented; headers = %q", probe.headers())
 	}
 	back, _ := name.NewTag(host + "/app:v1")
-	desc, err := remote.Head(back, remote.WithAuth(authn.FromConfig(authn.AuthConfig{Username: "k3sm", Password: "per-boot-secret"})))
+	desc, err := remote.Head(back, remote.WithTransport(reg.transport), remote.WithAuth(authn.FromConfig(authn.AuthConfig{Username: "k3sm", Password: "per-boot-secret"})))
 	if err != nil {
 		t.Errorf("read back %s: %v", back, err)
 	} else if desc.Digest.String() != digest {
