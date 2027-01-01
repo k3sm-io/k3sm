@@ -62,19 +62,39 @@ func namespaceServicePortsVariables(ports []int) []admissionregistrationv1.Varia
 	targets := func(object string) string {
 		return fmt.Sprintf("%s.spec.ports.map(p, has(p.targetPort) && p.targetPort != 0 && p.targetPort != '' ? p.targetPort : p.port)", object)
 	}
+	// condition is true when endpoint e says so; the Service proxy reads an absent ready as
+	// not ready. An absent serving is as good as ready, as the API defines it.
+	condition := func(name string) string {
+		return fmt.Sprintf("(has(e.conditions) && has(e.conditions.%[1]s) && e.conditions.%[1]s)", name)
+	}
+	ready, terminating := condition("ready"), condition("terminating")
+	serving := "(has(e.conditions) && has(e.conditions.serving) ? e.conditions.serving : " + ready + ")"
+	// old lists the addresses of the stored slice's endpoints for which the CEL holds is true.
+	old := func(holds string) string {
+		return list("oldObject", "endpoints") + ".filter(e, " + holds + ").map(e, e.addresses)"
+	}
 	return []admissionregistrationv1.Variable{
 		{Name: "controlPlanePorts", Expression: "[" + strings.Join(numbers, ", ") + "]"},
 		{Name: "refusedSlicePorts", Expression: list("object", "ports") +
 			".filter(p, has(p.port) && p.port in variables.controlPlanePorts).map(p, p.port)"},
 		// Read on an UPDATE only: oldObject is null on a CREATE.
-		{Name: "oldAddresses", Expression: list("oldObject", "endpoints") + ".map(e, e.addresses)"},
+		{Name: "oldAddresses", Expression: old("true")},
+		{Name: "oldReady", Expression: old(ready)},
+		{Name: "oldServing", Expression: old(serving)},
+		{Name: "oldStaying", Expression: old("!" + terminating)},
 		// Equal lists are admitted first, so a metadata write on a slice with very many
 		// endpoints does not pay for the look-up of each in all.
-		{Name: "noNewBackend", Expression: "oldObject != null" +
+		{Name: "noMoreReach", Expression: "oldObject != null" +
 			" && " + list("object", "ports") + " == " + list("oldObject", "ports") +
 			" && " + service("object") + " == " + service("oldObject") +
 			" && (" + list("object", "endpoints") + " == " + list("oldObject", "endpoints") +
-			" || " + list("object", "endpoints") + ".all(e, e.addresses in variables.oldAddresses))"},
+			" || " + list("object", "endpoints") + ".all(e, " +
+			"e.addresses in (" + ready + " ? variables.oldReady : variables.oldAddresses)" +
+			" && (!" + serving + " || e.addresses in variables.oldServing)" +
+			" && (" + terminating + " || e.addresses in variables.oldStaying)))"},
+		// The stored slice has the port that the refusal names.
+		{Name: "portWasStored", Expression: "oldObject != null && " + list("oldObject", "ports") +
+			".exists(p, has(p.port) && p.port == variables.refusedSlicePorts[0])"},
 		{Name: "targets", Expression: "has(object.spec.ports) ? " + targets("object") + " : []"},
 		{Name: "oldTargets", Expression: "oldObject != null && has(oldObject.spec.ports) ? " + targets("oldObject") + " : []"},
 		{Name: "refusedTargets", Expression: "variables.targets.filter(t, t in variables.controlPlanePorts && !(t in variables.oldTargets))"},
@@ -86,22 +106,27 @@ func namespaceServicePortsVariables(ports []int) []admissionregistrationv1.Varia
 //
 // E1 is the control: the Service proxy takes its backends from EndpointSlices alone. It
 // looks at the port number only, since the proxy matches a slice port by name and ignores
-// its protocol, and it exempts no writer. An update that keeps the ports and the Service
-// and names no address the slice did not have passes, so a slice that was stored before the
-// policy can still lose a finalizer, or an endpoint whose Pod is gone: to refuse that would
-// keep a dead address in use. Only addresses are compared, so an endpoint may also become
-// ready, or not ready. The look-up costs the product of the two endpoint counts, and the
-// apiserver gives one rule a cost of 1000000, so a change of the endpoints of a slice with
-// close to 1000 of them, the most one holds, is refused. Such a slice can be deleted.
+// its protocol, and it exempts no writer.
+//
+// A slice that was stored before the policy is outside the rule, and the remedy is to
+// delete it, which the refusal says. Until then an update passes that keeps the ports and
+// the Service and gives no more reach: the slice can lose a finalizer, or an endpoint whose
+// Pod is gone, and an endpoint can stop being ready or serving, or start to terminate. To
+// refuse that would keep a dead address in use. No endpoint can be added, and none can go
+// the other way, so one that was not ready stays so.
+//
+// Each endpoint is looked up in up to three lists of the old ones, and the apiserver gives
+// one rule a cost of 1000000, so any change of the endpoints is refused on a slice with
+// more than about 500 of them. The EndpointSlice controller puts 100 in one by default.
 //
 // S4 refuses the same port on the Service, where its author sees the refusal. A named
 // target port passes, because only the Pods say what it stands for; the slice made from it
 // meets E1.
 func namespaceServicePortsRules() []namespaceBound {
 	return []namespaceBound{
-		newNamespaceBound("E1", "request.resource.resource != 'endpointslices' || variables.refusedSlicePorts.size() == 0 || variables.noNewBackend",
+		newNamespaceBound("E1", "request.resource.resource != 'endpointslices' || variables.refusedSlicePorts.size() == 0 || variables.noMoreReach",
 			"this namespace has pod bounds: an EndpointSlice with a control-plane port is refused",
-			`"this namespace has pod bounds: an EndpointSlice with port " + string(variables.refusedSlicePorts[0]) + " is refused"`),
+			`"this namespace has pod bounds: an EndpointSlice with port " + string(variables.refusedSlicePorts[0]) + " is refused" + (variables.portWasStored ? "; the stored slice already has this port: delete the slice" : "")`),
 		newNamespaceBound("S4", "request.resource.resource != 'services' || variables.refusedTargets.size() == 0",
 			"this namespace has pod bounds: a Service with a control-plane target port is refused",
 			`"this namespace has pod bounds: a Service with target port " + string(variables.refusedTargets[0]) + " is refused"`),
@@ -125,7 +150,7 @@ func namespaceServicePortsRules() []namespaceBound {
 //     its namespace. That is one older than the namespace's mark, than the upgrade that
 //     brought the policy, than a start that provisioned it after one that failed to, or
 //     than a change of the ports. It keeps its backends until it is deleted, and can lose
-//     them or change their readiness, but not gain one;
+//     them but not gain one, nor have one become ready;
 //   - a Service in a namespace that is not marked, which a Pod of a marked one can dial;
 //   - a connection the API server's own proxy makes to a Pod (pods/proxy), for a client
 //     with the right to use it. It dials the Pod's address and reads no EndpointSlice;
