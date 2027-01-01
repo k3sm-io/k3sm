@@ -165,8 +165,8 @@ func TestBoundsPoliciesRow(t *testing.T) {
 		objects func(policy.BoundsPolicy) (pol, binding ObjectPresence)
 	}{
 		{
-			name: "all in place", state: "in place", severity: SeverityOK,
-			detail: fmt.Sprintf("%d policies, each with its binding", total),
+			name: "all present", state: "present", severity: SeverityOK,
+			detail: fmt.Sprintf("%d policies, each with its binding (names only, content not checked)", total),
 		},
 		{
 			name:  "one policy missing",

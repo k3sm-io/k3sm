@@ -33,14 +33,19 @@ import (
 
 // The collections that hold the namespace bounds policies and their bindings.
 const (
-	admissionAPIPath                      = "/apis/admissionregistration.k8s.io/v1/"
-	validatingPoliciesPath                = admissionAPIPath + "validatingadmissionpolicies"
-	validatingPolicyBindingsPath          = admissionAPIPath + "validatingadmissionpolicybindings"
-	mutatingPoliciesPath                  = admissionAPIPath + "mutatingadmissionpolicies"
-	mutatingPolicyBindingsPath            = admissionAPIPath + "mutatingadmissionpolicybindings"
-	rowBoundsPolicies                     = "namespace bounds policies"
-	stateInPlace                 RowState = "in place"
+	admissionAPIPath             = "/apis/admissionregistration.k8s.io/v1/"
+	validatingPoliciesPath       = admissionAPIPath + "validatingadmissionpolicies"
+	validatingPolicyBindingsPath = admissionAPIPath + "validatingadmissionpolicybindings"
+	mutatingPoliciesPath         = admissionAPIPath + "mutatingadmissionpolicies"
+	mutatingPolicyBindingsPath   = admissionAPIPath + "mutatingadmissionpolicybindings"
 )
+
+// rowBoundsPolicies is the name of the block's line on the text screen.
+const rowBoundsPolicies = "namespace bounds policies"
+
+// statePresent is the line's state when every object exists. It says no more than that,
+// because only the names are compared.
+const statePresent RowState = "present"
 
 func init() { extraCollectors = append(extraCollectors, collectBounds) }
 
@@ -70,7 +75,7 @@ type NamespaceBoundsPolicies struct {
 }
 
 // boundsBlock is the part of the report that says whether the namespace bounds policies
-// are in place. Only an installed server has it.
+// exist. Only an installed server has it.
 type boundsBlock struct {
 	policies []BoundsPolicyStatus
 	// err is the first failed read, or nil.
@@ -82,7 +87,7 @@ func (b boundsBlock) key() string { return "namespaceBoundsPolicies" }
 func (b boundsBlock) value() any { return NamespaceBoundsPolicies{Policies: b.policies} }
 
 // row states the block in one line. A policy counts as missing when it or its binding
-// is, and what could not be read is never in place.
+// is, and what could not be read never counts as present.
 func (b boundsBlock) row() (Row, bool) {
 	var missing []string
 	unknown := 0
@@ -110,8 +115,8 @@ func (b boundsBlock) row() (Row, bool) {
 	case unknown > 0:
 		row.State, row.Severity, row.Detail = StateUnknown, SeverityUnknown, unread
 	default:
-		row.State, row.Severity = stateInPlace, SeverityOK
-		row.Detail = fmt.Sprintf("%d policies, each with its binding", len(b.policies))
+		row.State, row.Severity = statePresent, SeverityOK
+		row.Detail = fmt.Sprintf("%d policies, each with its binding (names only, content not checked)", len(b.policies))
 	}
 	return row, true
 }
