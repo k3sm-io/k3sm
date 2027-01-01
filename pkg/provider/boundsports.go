@@ -43,17 +43,26 @@ const (
 	boundsCapableValue = "true"
 )
 
-// boundsStampNodeLabels returns the Node labels of a node that enforces the bounds stamp.
+func init() {
+	boundsStampHooks = boundsStampHookSet{
+		nodeLabels: (*runtimedRuntime).boundsCapableLabels,
+		denyPorts:  (*runtimedRuntime).denyStampedPorts,
+		portsOf:    (*runtimedRuntime).stampedPodPorts,
+		refuse:     refuseBoundsStamped,
+	}
+}
+
+// boundsCapableLabels returns the Node labels of a node that enforces the bounds stamp.
 // A node with no bounded port has nothing to enforce it with, so it gets none, and
-// stampBoundedPortDenies refuses a stamped pod there.
-func (r *runtimedRuntime) boundsStampNodeLabels() map[string]string {
+// denyStampedPorts refuses a stamped pod there.
+func (r *runtimedRuntime) boundsCapableLabels() map[string]string {
 	if len(r.boundedLocalPorts) == 0 {
 		return nil
 	}
 	return map[string]string{boundsCapableLabel: boundsCapableValue}
 }
 
-// stampBoundedPortDenies adds the node's own control-plane ports to the ports sp denies
+// denyStampedPorts adds the node's own control-plane ports to the ports sp denies
 // when pod carries the bounds stamp, and leaves sp alone when it does not. A stamp with
 // any other value is refused, and so is every stamped pod on a node with no bounded port,
 // so a pod never runs without the bounds its stamp asks for. A nil profile has nothing to
@@ -64,7 +73,7 @@ func (r *runtimedRuntime) boundsStampNodeLabels() map[string]string {
 // connect to a Service or to another pod on this node that uses one of those numbers
 // either; the connect fails with EPERM and no Event says so. The cluster API stays
 // reachable at its Service address. What the node dials for the pod is held to the same
-// ports by boundedPortsOf, so a stamped pod that itself listens on one of those numbers
+// ports by stampedPodPorts, so a stamped pod that itself listens on one of those numbers
 // cannot be probed, hooked or port-forwarded there, even at its own address. Not covered:
 //   - the same ports on another node;
 //   - a connection the Service proxy makes, which runs outside the pod's sandbox.
@@ -84,7 +93,7 @@ func (r *runtimedRuntime) boundsStampNodeLabels() map[string]string {
 //
 // The errors are published to the pod's owner, so they name no port and nothing else of
 // this node.
-func (r *runtimedRuntime) stampBoundedPortDenies(pod *corev1.Pod, sp *runtimev1.SandboxProfile) error {
+func (r *runtimedRuntime) denyStampedPorts(pod *corev1.Pod, sp *runtimev1.SandboxProfile) error {
 	stamp, ok := pod.Annotations[boundsStampAnnotation]
 	if !ok {
 		return nil
@@ -105,11 +114,11 @@ func (r *runtimedRuntime) stampBoundedPortDenies(pod *corev1.Pod, sp *runtimev1.
 // errNoBoundedPorts refuses a stamped pod on a node that was given no bounded port.
 var errNoBoundedPorts = errors.New("this node cannot run a pod of a namespace with pod bounds")
 
-// boundedPortsOf returns the ports the node may not dial for pod, in a probe, a lifecycle
+// stampedPodPorts returns the ports the node may not dial for pod, in a probe, a lifecycle
 // hook or a port-forward: the bounded ports when pod carries the bounds stamp, whatever its
 // value, and none when it does not. The node dials outside the pod's sandbox, so the
 // profile's own denies do not stop it.
-func (r *runtimedRuntime) boundedPortsOf(pod *corev1.Pod) []uint32 {
+func (r *runtimedRuntime) stampedPodPorts(pod *corev1.Pod) []uint32 {
 	if _, ok := pod.Annotations[boundsStampAnnotation]; !ok {
 		return nil
 	}
@@ -119,9 +128,9 @@ func (r *runtimedRuntime) boundedPortsOf(pod *corev1.Pod) []uint32 {
 // errHostProcessBoundsStamp refuses a stamped pod on the hostprocess runtime.
 var errHostProcessBoundsStamp = errors.New("the hostprocess runtime applies no sandbox and cannot run a pod of a namespace with pod bounds")
 
-// refuseBoundsStamp refuses a pod that carries the bounds stamp, whatever its value, for a
+// refuseBoundsStamped refuses a pod that carries the bounds stamp, whatever its value, for a
 // runtime that applies no sandbox.
-func refuseBoundsStamp(pod *corev1.Pod) error {
+func refuseBoundsStamped(pod *corev1.Pod) error {
 	if _, ok := pod.Annotations[boundsStampAnnotation]; ok {
 		return errHostProcessBoundsStamp
 	}

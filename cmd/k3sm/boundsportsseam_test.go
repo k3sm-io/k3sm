@@ -1,5 +1,3 @@
-//go:build !k3sm_flag_namespace_bounds
-
 /*
 Copyright The k3sm Authors.
 
@@ -21,6 +19,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"reflect"
 	"testing"
 
 	"k8s.io/client-go/kubernetes/fake"
@@ -28,9 +27,34 @@ import (
 	"k3sm.io/k3sm/pkg/ports"
 )
 
-// TestNoBoundedLocalPortsInThisBuild pins that a build without the feature hands the
-// node no bounded port, whatever the flags say.
-func TestNoBoundedLocalPortsInThisBuild(t *testing.T) {
+// wantBoundedPortsHooks says whether this build fills boundedPortsHooks. The test file
+// under the flag's build tag sets it from an init function.
+var wantBoundedPortsHooks bool
+
+// TestBoundedPortsHooks holds that a build without the flag has no hook, and that a build
+// with it has every one.
+func TestBoundedPortsHooks(t *testing.T) {
+	hooks := reflect.ValueOf(boundedPortsHooks)
+	for i := range hooks.NumField() {
+		if set := !hooks.Field(i).IsNil(); set != wantBoundedPortsHooks {
+			t.Errorf("hook %s set = %t, want %t", hooks.Type().Field(i).Name, set, wantBoundedPortsHooks)
+		}
+	}
+}
+
+// clearBoundedPortsHooks empties boundedPortsHooks until the test ends. The caller must
+// not be parallel.
+func clearBoundedPortsHooks(t *testing.T) {
+	t.Helper()
+	saved := boundedPortsHooks
+	t.Cleanup(func() { boundedPortsHooks = saved })
+	boundedPortsHooks = boundedPortsHookSet{}
+}
+
+// TestNoBoundedLocalPortsWithoutHooks pins that without the hooks the node is handed no
+// bounded port, whatever the flags say.
+func TestNoBoundedLocalPortsWithoutHooks(t *testing.T) {
+	clearBoundedPortsHooks(t)
 	server := serverOptions{kubeletPort: 12250, schedulerPort: 12259, controllerManagerPort: 12257, etcdPeerPort: 12380, clusterInit: true}
 	if got := serverBoundedLocalPorts(server); got != nil {
 		t.Errorf("serverBoundedLocalPorts = %v, want nil", got)
@@ -40,9 +64,10 @@ func TestNoBoundedLocalPortsInThisBuild(t *testing.T) {
 	}
 }
 
-// TestNoBoundedServicePortsInThisBuild pins that a build without the feature sends the
-// API server nothing for it.
-func TestNoBoundedServicePortsInThisBuild(t *testing.T) {
+// TestNoBoundedServicePortsWithoutHooks pins that without the hooks the API server is sent
+// nothing.
+func TestNoBoundedServicePortsWithoutHooks(t *testing.T) {
+	clearBoundedPortsHooks(t)
 	cs := fake.NewClientset()
 	provisionBoundedServicePorts(context.Background(), cs, serverOptions{kubeletPort: 12250}, slog.New(slog.DiscardHandler))
 	if actions := cs.Actions(); len(actions) != 0 {

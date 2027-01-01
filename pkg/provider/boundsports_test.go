@@ -45,6 +45,8 @@ import (
 	"k3sm.io/runtimed/pkg/sandbox"
 )
 
+func init() { wantBoundsStampHooks = true }
+
 // boundsStampedPod is a pod whose bounds stamp has the value stamp points to. A nil stamp
 // leaves the pod without the annotation.
 func boundsStampedPod(stamp *string) *corev1.Pod {
@@ -158,6 +160,47 @@ func TestBoundedPodDeniedControlPlanePorts(t *testing.T) {
 			t.Errorf("the runtime was sent %d pods, want none", n)
 		}
 	})
+}
+
+// TestNoBoundsStampWithoutHooks pins that a node without the hooks ignores the bounds
+// stamp, even with bounded ports configured: the pod is translated as one without it, the
+// node dials for it as for any other, and no label is advertised.
+func TestNoBoundsStampWithoutHooks(t *testing.T) {
+	clearStampHooks(t)
+	r := newRuntimedWith(newFakeRuntimeServer(), RuntimedConfig{
+		NodeName: "n", NodeIP: "192.168.1.10",
+		Root: t.TempDir(), PodLogsDir: t.TempDir(),
+		DeniedLocalPorts:  []int{2379},
+		BoundedLocalPorts: []int{10250},
+	}, nil, nil)
+	build := func(annotations map[string]string) *runtimev1.PodBox {
+		t.Helper()
+		pod := runtimedPod("default", "web")
+		pod.Annotations = annotations
+		box, err := r.buildBox(context.Background(), pod, "192.168.1.10")
+		if err != nil {
+			t.Fatalf("buildBox with annotations %v: %v", annotations, err)
+		}
+		return box
+	}
+
+	plain := build(nil)
+	for _, value := range []string{"v1", "", "other"} {
+		stamped := build(map[string]string{boundsStampAnnotation: value})
+		// The box carries every annotation of its pod; nothing else may differ.
+		delete(stamped.Annotations, boundsStampAnnotation)
+		if !proto.Equal(stamped, plain) {
+			t.Errorf("box of a pod stamped %q = %v, want the unstamped pod's %v", value, stamped, plain)
+		}
+	}
+	if got := addedNodeLabels(t, NewVKProvider(r, "mac-0")); len(got) != 0 {
+		t.Errorf("the provider added the node labels %v, want none", got)
+	}
+	stamped := runtimedPod("default", "web")
+	stamped.Annotations = map[string]string{boundsStampAnnotation: "v1"}
+	if got := r.boundedPortsOf(stamped); len(got) != 0 {
+		t.Errorf("boundedPortsOf a stamped pod = %v, want none", got)
+	}
 }
 
 // TestNoBoundedPortsRefusesBoundedPod pins that a node given no bounded port refuses a

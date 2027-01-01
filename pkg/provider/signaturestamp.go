@@ -45,8 +45,18 @@ const (
 	signatureCapableValue = "true"
 )
 
-// signatureStampNodeLabels returns the Node labels of a node that enforces the stamp.
-func signatureStampNodeLabels() map[string]string {
+func init() {
+	signatureStampHooks = signatureStampHookSet{
+		nodeLabels:       signatureCapableLabels,
+		apply:            requireSignedPrograms,
+		ephemeralRefusal: refuseStampedEphemeral,
+		backend:          pinStampedBackend,
+		refuse:           refuseSignatureStamped,
+	}
+}
+
+// signatureCapableLabels returns the Node labels of a node that enforces the stamp.
+func signatureCapableLabels() map[string]string {
 	return map[string]string{signatureCapableLabel: signatureCapableValue}
 }
 
@@ -54,13 +64,13 @@ func signatureStampNodeLabels() map[string]string {
 // binary image on a stamped pod.
 const msgEphemeralHostBinary = "the pod requires signed start programs: a host binary image is refused; re-run kubectl debug with a registry image"
 
-// applySignatureStamp raises box to SIGNATURE_POLICY_REQUIRE_SIGNED when pod carries the
+// requireSignedPrograms raises box to SIGNATURE_POLICY_REQUIRE_SIGNED when pod carries the
 // signature stamp, and leaves box alone when it does not. It refuses a stamped pod the
 // policy would not cover: one with a RuntimeClass (a vm guest's programs are not checked),
 // and one with a host binary image, which is not the image's own program. A stamp with any
 // value but "signed" is refused too, so a typo never runs the pod unchecked. A host binary
-// ephemeral container is refused on that container alone (stampedEphemeralRefusal), and
-// stampedBackend keeps the pod out of a vm guest.
+// ephemeral container is refused on that container alone (refuseStampedEphemeral), and
+// pinStampedBackend keeps the pod out of a vm guest.
 //
 // The policy covers the start program of each container. It is not a limit on what else
 // runs in the pod. Not checked:
@@ -78,7 +88,7 @@ const msgEphemeralHostBinary = "the pod requires signed start programs: a host b
 // keeps the stamp from being removed, and a program already running is adopted unchecked.
 //
 // The errors are published to the pod's owner, so they name only the pod's own spec.
-func applySignatureStamp(pod *corev1.Pod, box *runtimev1.PodBox) error {
+func requireSignedPrograms(pod *corev1.Pod, box *runtimev1.PodBox) error {
 	stamp, ok := pod.Annotations[signaturePolicyAnnotation]
 	if !ok {
 		return nil
@@ -106,20 +116,20 @@ func hostBinaryReference(ref string) bool {
 	return ref == "" || ref == runtimed.NativeImage || image.IsHostPathReference(ref)
 }
 
-// stampedEphemeralRefusal returns why the node will not start ec on a stamped pod, or ""
+// refuseStampedEphemeral returns why the node will not start ec on a stamped pod, or ""
 // when the stamp does not refuse it.
-func stampedEphemeralRefusal(pod *corev1.Pod, ec *corev1.EphemeralContainer) string {
+func refuseStampedEphemeral(pod *corev1.Pod, ec *corev1.EphemeralContainer) string {
 	if _, ok := pod.Annotations[signaturePolicyAnnotation]; ok && hostBinaryReference(ec.Image) {
 		return msgEphemeralHostBinary
 	}
 	return ""
 }
 
-// stampedBackend returns the sandbox backend to ask the runtime for. A box that requires
+// pinStampedBackend returns the sandbox backend to ask the runtime for. A box that requires
 // signatures is pinned to Seatbelt, which the runtime honours or refuses. The unspecified
 // backend would let it fall back to a vm guest when Seatbelt is unavailable, and a guest's
 // programs are not checked. Any other box keeps backend.
-func stampedBackend(box *runtimev1.PodBox, backend runtimev1.SandboxBackend) runtimev1.SandboxBackend {
+func pinStampedBackend(box *runtimev1.PodBox, backend runtimev1.SandboxBackend) runtimev1.SandboxBackend {
 	if box.GetSignaturePolicy() == runtimev1.SignaturePolicy_SIGNATURE_POLICY_REQUIRE_SIGNED {
 		return runtimev1.SandboxBackend_SANDBOX_BACKEND_SEATBELT_INPROC
 	}
@@ -129,9 +139,9 @@ func stampedBackend(box *runtimev1.PodBox, backend runtimev1.SandboxBackend) run
 // errHostProcessSignatureStamp refuses a stamped pod on the hostprocess runtime.
 var errHostProcessSignatureStamp = errors.New("the hostprocess runtime checks no signature and cannot run a pod that requires one")
 
-// refuseSignatureStamp refuses a pod that carries the signature stamp, whatever its value,
+// refuseSignatureStamped refuses a pod that carries the signature stamp, whatever its value,
 // for a runtime that checks no signature.
-func refuseSignatureStamp(pod *corev1.Pod) error {
+func refuseSignatureStamped(pod *corev1.Pod) error {
 	if _, ok := pod.Annotations[signaturePolicyAnnotation]; ok {
 		return errHostProcessSignatureStamp
 	}

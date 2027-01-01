@@ -31,7 +31,15 @@ import (
 	"k3sm.io/k3sm/pkg/ports"
 )
 
-// serverBoundedLocalPorts returns the control-plane ports of a server's own node that
+func init() {
+	boundedPortsHooks = boundedPortsHookSet{
+		server:                serverControlPlanePorts,
+		agent:                 agentControlPlanePorts,
+		provisionServicePorts: provisionServicePortPolicy,
+	}
+}
+
+// serverControlPlanePorts returns the control-plane ports of a server's own node that
 // only the pods of a bounded namespace are denied: the kubelet API, the scheduler, the
 // controller manager, the worker-join supervisor and, in the etcd posture, the etcd
 // peer listener. Each is the option its listener reads, so a moved port stays denied.
@@ -43,8 +51,8 @@ import (
 // a Service on the same port. The registry's loopback push gate, one port above it, is
 // left out on purpose too: it is a way into the same registry, and it checks a token on
 // every write.
-func serverBoundedLocalPorts(opts serverOptions) []int {
-	bounded := append(agentBoundedLocalPorts(opts.kubeletPort),
+func serverControlPlanePorts(opts serverOptions) []int {
+	bounded := append(agentControlPlanePorts(opts.kubeletPort),
 		cmp.Or(opts.schedulerPort, executor.DefaultSchedulerPort),
 		cmp.Or(opts.controllerManagerPort, executor.DefaultControllerManagerPort),
 		bootstrapPort)
@@ -54,10 +62,10 @@ func serverBoundedLocalPorts(opts serverOptions) []int {
 	return bounded
 }
 
-// agentBoundedLocalPorts is serverBoundedLocalPorts for a worker, whose one
+// agentControlPlanePorts is serverControlPlanePorts for a worker, whose one
 // control-plane listener is the kubelet API. A zero port has no default to stand for
 // it, so it is left out.
-func agentBoundedLocalPorts(kubeletPort int) []int {
+func agentControlPlanePorts(kubeletPort int) []int {
 	if kubeletPort == 0 {
 		return nil
 	}
@@ -65,22 +73,22 @@ func agentBoundedLocalPorts(kubeletPort int) []int {
 }
 
 // boundedServicePorts returns the ports that a Service of a bounded namespace may not
-// lead to, sorted and each of them once: the server's own (serverBoundedLocalPorts) and
+// lead to, sorted and each of them once: the server's own (serverControlPlanePorts) and
 // the kubelet API port of every worker, which stays when the server's own is moved. It is
 // never empty.
 func boundedServicePorts(opts serverOptions) []int {
-	bounded := append(serverBoundedLocalPorts(opts), ports.KubeletAPIPort)
+	bounded := append(serverControlPlanePorts(opts), ports.KubeletAPIPort)
 	slices.Sort(bounded)
 	return slices.Compact(bounded)
 }
 
-// provisionBoundedServicePorts provisions the admission policy that keeps the Services of
+// provisionServicePortPolicy provisions the admission policy that keeps the Services of
 // a bounded namespace off boundedServicePorts. The node's own deny does not reach them,
 // because the Service proxy dials from outside the pod's sandbox. It makes a bounded
 // number of attempts, then logs the failure and returns, as provisionClusterPolicies does
 // for its own steps. It is not an entry of extraClusterPolicies, which are handed no
 // server options.
-func provisionBoundedServicePorts(ctx context.Context, cs kubernetes.Interface, opts serverOptions, logger *slog.Logger) {
+func provisionServicePortPolicy(ctx context.Context, cs kubernetes.Interface, opts serverOptions, logger *slog.Logger) {
 	bounded := boundedServicePorts(opts)
 	if err := provisionWithRetry(ctx, cs, func(ctx context.Context, cs kubernetes.Interface) error {
 		return policy.ProvisionNamespaceServicePorts(ctx, cs, bounded)
