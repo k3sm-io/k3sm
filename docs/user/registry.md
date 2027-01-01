@@ -422,8 +422,27 @@ subjects:
     namespace: team
 ```
 
-k3sm ships the `k3sm:registry-pusher` ClusterRole and no binding to it, so nothing can push until a
-namespace binds it.
+k3sm ships the `k3sm:registry-pusher` ClusterRole with one binding. The `builder` ServiceAccount in the
+`k3sm-registry` namespace is bound to it cluster-wide, for [pushes from a Mac](#pushing-with-other-tools).
+No other ServiceAccount can push until a namespace binds it.
+
+Because of that binding, whoever can run a Pod as `builder`, or get its token, can push to every
+repository. So rights in the `k3sm-registry` namespace are a push right on the whole registry, and an
+admission policy, `k3sm-guard-registry-namespace`, guards it. In that namespace the policy refuses these
+requests unless they use the cluster admin credential (the `system:masters` group):
+
+- Creating or changing a Pod. A Deployment or a Job is accepted there, but it gets no Pods, whoever
+  created it.
+- Creating or changing a RoleBinding. A user who is only bound to the `cluster-admin` ClusterRole is
+  refused too.
+- Requesting a ServiceAccount token with a role that covers every ServiceAccount there, as the built-in
+  `edit` and `admin` roles do. The `k3sm:registry-builder-token` Role still works, for a user with no such
+  wider role.
+
+The policy judges new requests only. It removes no Pod or RoleBinding that is already there, and it does
+not stop `kubectl exec` into a Pod that a cluster admin runs there. To see what the namespace holds, run
+`kubectl get pods,rolebindings -n k3sm-registry -o wide`: k3sm itself creates no Pod there, and one
+RoleBinding, `k3sm-registry-advert-reader`.
 
 Give the Pod a token for the registry with a projected volume:
 

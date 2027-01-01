@@ -20,7 +20,7 @@ limitations under the License.
 // plus two MutatingAdmissionPolicies — and the plain (non-admission) default
 // policy objects, today the memory-only LimitRange.
 //
-// Four are Deny guards:
+// Five are Deny guards:
 //   - os=darwin (the INTENT guard): every Pod must target k3sm's darwin nodes via
 //     nodeSelector kubernetes.io/os=darwin, so a stray Linux pod is rejected at
 //     admission rather than landing on (or pending against) the only node. It
@@ -43,8 +43,12 @@ limitations under the License.
 //     opts.deniedLocalPorts()). Unlike the one above this has NO type
 //     scope: the sandbox denies by port number whatever address the pod dials, so
 //     a ClusterIP and a headless Service are as unreachable as a LoadBalancer.
+//   - registry namespace: in the cluster registry's own namespace nobody but a cluster
+//     admin may create or update a Pod or a RoleBinding, and a grant to create any
+//     ServiceAccount's token does not reach the ones there. The builder ServiceAccount
+//     of that namespace may push to every repository. See EnsureRegistryNamespaceGuard.
 //
-// A fifth Deny guard is defined here and not yet provisioned by server bring-up:
+// A sixth Deny guard is defined here and not yet provisioned by server bring-up:
 //   - unrunnable vm pod: a Pod on the vm RuntimeClass whose spec the provider cannot
 //     run, or would run wrong, is refused with the reason for its own shape. See
 //     EnsureRejectUnrunnableVMPod.

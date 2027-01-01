@@ -159,8 +159,8 @@ func TestUnchangedPolicyIsNotRewritten(t *testing.T) {
 	if err := reconcileEverySet(ctx, cs); err != nil {
 		t.Fatalf("first reconcile: %v", err)
 	}
-	if n := len(fakeAPI.objects); n < 23 {
-		t.Fatalf("only %d objects stored, want the whole set (at least 23): the gate would pass vacuously", n)
+	if n := len(fakeAPI.objects); n < 25 {
+		t.Fatalf("only %d objects stored, want the whole set (at least 25): the gate would pass vacuously", n)
 	}
 	// The fake really did default: a policy carries failurePolicy it was never sent.
 	spec := fakeAPI.objects["validatingadmissionpolicies/"+foreignUserPolicyName]["spec"].(map[string]any)

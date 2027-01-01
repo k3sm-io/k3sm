@@ -130,6 +130,7 @@ func reconcileEverySet(ctx context.Context, cs kubernetes.Interface) error {
 		func() error { return EnsureXcodeToolchainAnnotationWarn(ctx, cs) },
 		func() error { return EnsureDaemonSetTolerationMutation(ctx, cs) },
 		func() error { return EnsureNoForeignUserAdmission(ctx, cs, 250) },
+		func() error { return EnsureRegistryNamespaceGuard(ctx, cs) },
 		func() error { return EnsureDefaultLimitRange(ctx, cs) },
 	}
 	for _, step := range steps {
@@ -170,10 +171,10 @@ func TestReconcileIsNotRateLimitedPerObject(t *testing.T) {
 		if elapsed >= bound {
 			t.Errorf("reconciling %d objects in %d requests took %v, want under %v: the provisioning client is still rate limited", len(fakeAPI.updates), len(fakeAPI.arrivals), elapsed, bound)
 		}
-		// The set: the eleven server-start policies, their eleven bindings, the
+		// The set: the twelve server-start policies, their twelve bindings, the
 		// LimitRange. Every one was stale, so every one must be written exactly once.
-		if len(fakeAPI.updates) < 23 {
-			t.Errorf("only %d objects were updated, want every stale object (at least 23): %v", len(fakeAPI.updates), fakeAPI.updates)
+		if len(fakeAPI.updates) < 25 {
+			t.Errorf("only %d objects were updated, want every stale object (at least 25): %v", len(fakeAPI.updates), fakeAPI.updates)
 		}
 		for obj, n := range fakeAPI.updates {
 			if n != 1 {
