@@ -134,6 +134,9 @@ func (p *HostProcess) CreatePod(ctx context.Context, pod *corev1.Pod) error {
 	if err := refuseSignatureStamp(pod); err != nil {
 		return fmt.Errorf("create pod %s: %w", podKey(pod.Namespace, pod.Name), err)
 	}
+	if err := refuseBoundsStamp(pod); err != nil {
+		return fmt.Errorf("create pod %s: %w", podKey(pod.Namespace, pod.Name), err)
+	}
 	if rc := pod.Spec.RuntimeClassName; rc != nil && *rc != "" {
 		return fmt.Errorf("create pod %s: runtimeClassName %q is not supported by the hostprocess runtime, which runs pods without a sandbox",
 			podKey(pod.Namespace, pod.Name), *rc)

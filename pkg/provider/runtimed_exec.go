@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 
 	"google.golang.org/grpc"
@@ -156,15 +157,25 @@ func (r *runtimedRuntime) AttachToContainer(ctx context.Context, namespace, podN
 	)
 }
 
+// errPortForwardRefused answers a port-forward to a port the pod is denied. The text is
+// fixed: it says nothing about what listens there.
+var errPortForwardRefused = errors.New("port-forward refused: this port is not available through this pod")
+
 // PortForward implements `kubectl port-forward` for the runtimed runtime: it
 // proxies the VK byte stream to a pod TCP port over the runtime PortForward RPC.
 // VK invokes PortForward once per forwarded connection, so a single logical
 // connection (connection_id 1) is used; an establishing frame is sent first so
 // the runtime can dial the pod port before the client speaks (StreamingRuntime).
+// A port the pod is denied by the bounds of its namespace is refused here, whatever the
+// pod's address: the runtime dials outside the pod's sandbox, and checks the pod's denied
+// ports only where that address is loopback or unspecified.
 func (r *runtimedRuntime) PortForward(ctx context.Context, namespace, podName string, port int32, stream io.ReadWriteCloser) error {
-	id, _, _, ok := r.lookup(namespace, podName)
+	id, _, pod, ok := r.lookup(namespace, podName)
 	if !ok {
 		return vkadapter.NotFoundf("pod %q not found", namespace+"/"+podName)
+	}
+	if port > 0 && slices.Contains(r.boundedPortsOf(pod), uint32(port)) {
+		return errPortForwardRefused
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

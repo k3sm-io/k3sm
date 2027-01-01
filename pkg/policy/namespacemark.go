@@ -171,13 +171,21 @@ func namespaceMarkRules() []namespaceBound {
 	}
 }
 
-// signatureStampPatchExpr renders the JSONPatch list that sets the stamp and the
-// nodeSelector entry for a node that enforces it, and nothing else, on a Pod whose
-// namespace asks for signatures. A Pod with no annotations, or no nodeSelector, gets the
-// whole map, since JSON Patch cannot add a key to a map that is absent. "add" replaces a
-// stamp the author wrote. A nodeSelector entry the author wrote is left as it is: the
-// author asked for other nodes, so signatureStampCheckRules refuses the Pod instead.
+// signatureStampPatchExpr renders the patch that stamps a Pod whose namespace asks for
+// signatures. signatureStampCheckRules refuses a Pod whose author asked for other nodes.
 func signatureStampPatchExpr() string {
+	return stampPatchExpr(namespaceRequiresSignatureExpr(),
+		signatureStampAnnotation, signatureStampSigned, signatureCapableLabel, signatureCapableValue)
+}
+
+// stampPatchExpr renders the JSONPatch list that sets a stamp, which is the annotation
+// stamp with the value stampValue, and the nodeSelector entry label: labelValue for a node
+// that enforces it, and nothing else, on a Pod for which the CEL asks is true. A Pod with
+// no annotations, or no nodeSelector, gets the whole map, since JSON Patch cannot add a key
+// to a map that is absent. "add" replaces a stamp the author wrote. A nodeSelector entry
+// the author wrote is left as it is: the author asked for other nodes, so a validating
+// policy must refuse the Pod instead.
+func stampPatchExpr(asks, stamp, stampValue, label, labelValue string) string {
 	return fmt.Sprintf(`!(%[1]s) ? [] : (has(object.metadata.annotations) ? `+
 		`[JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("%[2]s"), value: "%[3]s"}] : `+
 		`[JSONPatch{op: "add", path: "/metadata/annotations", value: {"%[2]s": "%[3]s"}}])`+
@@ -185,21 +193,33 @@ func signatureStampPatchExpr() string {
 		`[JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"%[4]s": "%[5]s"}}] : `+
 		`"%[4]s" in object.spec.nodeSelector ? [] : `+
 		`[JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("%[4]s"), value: "%[5]s"}])`,
-		namespaceRequiresSignatureExpr(), signatureStampAnnotation, signatureStampSigned, signatureCapableLabel, signatureCapableValue)
+		asks, stamp, stampValue, label, labelValue)
 }
 
 // selectsCapableNodeExpr renders the CEL that is true when object, a Pod that must not be
 // null, selects the nodes that enforce the stamp.
 func selectsCapableNodeExpr(object string) string {
+	return selectsNodesExpr(object, signatureCapableLabel, signatureCapableValue)
+}
+
+// selectsNodesExpr renders the CEL that is true when object, a Pod that must not be null,
+// has the nodeSelector entry label: value.
+func selectsNodesExpr(object, label, value string) string {
 	return fmt.Sprintf("(has(%[1]s.spec.nodeSelector) && '%[2]s' in %[1]s.spec.nodeSelector && %[1]s.spec.nodeSelector['%[2]s'] == '%[3]s')",
-		object, signatureCapableLabel, signatureCapableValue)
+		object, label, value)
 }
 
 // signedStampExpr renders the CEL that is true when object, which must not be null,
 // carries the stamp with its one valid value.
 func signedStampExpr(object string) string {
+	return annotationIsExpr(object, signatureStampAnnotation, signatureStampSigned)
+}
+
+// annotationIsExpr renders the CEL that is true when object, which must not be null,
+// carries the annotation key with the given value.
+func annotationIsExpr(object, key, value string) string {
 	return fmt.Sprintf("(%s && %s.metadata.annotations['%s'] == '%s')",
-		hasAnnotationExpr(object, signatureStampAnnotation), object, signatureStampAnnotation, signatureStampSigned)
+		hasAnnotationExpr(object, key), object, key, value)
 }
 
 // signatureStampRequiredMatchConditions keeps a Pod UPDATE out of evaluation unless it
@@ -318,8 +338,8 @@ func bindingCheckVariables() []admissionregistrationv1.Variable {
 
 // bindingCheckRules returns the rules on a Binding in order. The apiserver merges a
 // Binding's annotations into the Pod it assigns without a Pod UPDATE that a policy
-// could judge. B1 holds in every namespace, as the rules on the stamp do, and refuses
-// any value: a Pod that needs the stamp already has it.
+// could judge. B1 and B4, one for each stamp, hold in every namespace, as the rules on the
+// stamps do, and refuse any value: a Pod that needs a stamp already has it.
 func bindingCheckRules() []namespaceBound {
 	return []namespaceBound{
 		newNamespaceBound("B1", "!"+hasAnnotationExpr("object", signatureStampAnnotation),
@@ -327,6 +347,10 @@ func bindingCheckRules() []namespaceBound {
 		newNamespaceBound("B2", "!variables.bounded || variables.refusedAnnotations.size() == 0",
 			"this namespace has pod bounds: an annotation on this Binding is refused",
 			`"this namespace has pod bounds: annotation " + variables.refusedAnnotations[0] + " is refused"`),
+		// The key is not in refusedAnnotationKeysExpr, which the Pod rules read too: they
+		// would refuse every stamped Pod.
+		newNamespaceBound("B4", "!"+hasAnnotationExpr("object", boundsStampAnnotation),
+			fmt.Sprintf("annotation %s cannot be set by a Binding", boundsStampAnnotation), ""),
 	}
 }
 
@@ -362,8 +386,9 @@ func bindingSenderRules() []namespaceBound {
 //   - a ValidatingAdmissionPolicy that refuses, in every namespace, an unknown stamp, a
 //     change of the stamp, and a new stamped Pod that does not select those nodes or
 //     that names its node itself;
-//   - a ValidatingAdmissionPolicy that refuses a Binding which would write the stamp,
-//     or in a bounded namespace a refused annotation, onto the Pod it assigns;
+//   - a ValidatingAdmissionPolicy that refuses a Binding which would write this stamp, the
+//     one of ProvisionNamespaceBoundsStamp, or in a bounded namespace a refused
+//     annotation, onto the Pod it assigns;
 //   - a ValidatingAdmissionPolicy that refuses, in a namespace labelled
 //     k3sm.io/require-signature, a Binding from any client but the scheduler and a holder
 //     of the bind-signed-pods verb.
@@ -404,7 +429,7 @@ func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error 
 				MatchConditions: namespaceMarkMatchConditions(),
 				Variables:       namespaceMarkVariables(),
 			}, namespaceMarkRules()),
-		provisionSignatureStamp(ctx, cs),
+		provisionStampPolicy(ctx, cs, signatureStampPolicyName, signatureStampBindingName, requireSignatureLabel, signatureStampPatchExpr()),
 		provisionNamespaceBoundsPolicy(ctx, cs, signatureStampRequiredPolicyName, signatureStampRequiredBindingName, requireSignatureLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
@@ -457,15 +482,15 @@ func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error 
 	return nil
 }
 
-// provisionSignatureStamp provisions the mutating policy and its binding. The binding
-// selects the namespaces that ask for signatures although the patch tests the same
-// label: under failurePolicy Fail, a fault in the policy must not refuse the Pods of
-// every other namespace.
-func provisionSignatureStamp(ctx context.Context, cs kubernetes.Interface) error {
+// provisionStampPolicy provisions one mutating policy, which applies patchExpr to each new
+// Pod, and its binding. The binding selects the namespaces labelled selectLabel although
+// the patch tests the same label: under failurePolicy Fail, a fault in the policy must not
+// refuse the Pods of every other namespace.
+func provisionStampPolicy(ctx context.Context, cs kubernetes.Interface, policyName, bindingName, selectLabel, patchExpr string) error {
 	failFail := admissionregistrationv1.Fail
 	policy := &admissionregistrationv1.MutatingAdmissionPolicy{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:   signatureStampPolicyName,
+			Name:   policyName,
 			Labels: map[string]string{managedLabel: "true"},
 		},
 		Spec: admissionregistrationv1.MutatingAdmissionPolicySpec{
@@ -477,26 +502,26 @@ func provisionSignatureStamp(ctx context.Context, cs kubernetes.Interface) error
 			},
 			Mutations: []admissionregistrationv1.Mutation{{
 				PatchType: admissionregistrationv1.PatchTypeJSONPatch,
-				JSONPatch: &admissionregistrationv1.JSONPatch{Expression: signatureStampPatchExpr()},
+				JSONPatch: &admissionregistrationv1.JSONPatch{Expression: patchExpr},
 			}},
 			ReinvocationPolicy: admissionregistrationv1.NeverReinvocationPolicy,
 		},
 	}
 	if err := ensureMutatingAdmissionPolicy(ctx, cs, policy); err != nil {
-		return fmt.Errorf("%s policy: %w", signatureStampPolicyName, err)
+		return fmt.Errorf("%s policy: %w", policyName, err)
 	}
 	binding := &admissionregistrationv1.MutatingAdmissionPolicyBinding{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:   signatureStampBindingName,
+			Name:   bindingName,
 			Labels: map[string]string{managedLabel: "true"},
 		},
 		Spec: admissionregistrationv1.MutatingAdmissionPolicyBindingSpec{
-			PolicyName:     signatureStampPolicyName,
-			MatchResources: namespacesLabelled(requireSignatureLabel),
+			PolicyName:     policyName,
+			MatchResources: namespacesLabelled(selectLabel),
 		},
 	}
 	if err := ensureMutatingAdmissionPolicyBinding(ctx, cs, binding); err != nil {
-		return fmt.Errorf("%s binding: %w", signatureStampPolicyName, err)
+		return fmt.Errorf("%s binding: %w", policyName, err)
 	}
 	return nil
 }

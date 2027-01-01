@@ -191,6 +191,7 @@ func (r *runtimedRuntime) dispatchPostStart(t *podTrack, pod *corev1.Pod, podIP 
 	}
 	h := c.Lifecycle.PostStart.DeepCopy()
 	ports := append([]corev1.ContainerPort(nil), c.Ports...)
+	bounded := r.boundedPortsOf(pod)
 	cname := c.Name
 	id := string(pod.UID)
 	key := podKey(pod.Namespace, pod.Name)
@@ -205,7 +206,7 @@ func (r *runtimedRuntime) dispatchPostStart(t *podTrack, pod *corev1.Pod, podIP 
 		// No timeout: upstream does not cap a postStart hook — ctx (the pod's
 		// lifetime) is the only bound, and a hook still running at teardown is
 		// cancelled with the pod rather than surviving it.
-		err := r.runHook(ctx, id, podIP, cname, ports, h, 0)
+		err := r.runHook(ctx, id, podIP, cname, ports, bounded, h, 0)
 		if ctx.Err() != nil {
 			// The pod was deleted or replaced while the hook ran: there is nothing
 			// left to gate, fail, restart or publish.

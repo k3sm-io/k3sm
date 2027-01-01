@@ -922,6 +922,8 @@ func serverNodeOptions(plan serverPlan, restCfg *rest.Config, nodeAddressing nod
 		// Service that reuses one of these port numbers is also unreachable from
 		// confined pods.
 		deniedLocalPorts: opts.deniedLocalPorts(),
+		// The control-plane ports only the pods of a bounded namespace are denied.
+		boundedLocalPorts: serverBoundedLocalPorts(opts),
 		// The resolver's metrics, so the node's kubelet endpoint serves the
 		// server-side counters beside its own.
 		interconnectMetrics: plan.interconnectMetrics,

@@ -581,6 +581,7 @@ func TestBindingAnnotationsRefused(t *testing.T) {
 	const (
 		msgStamp  = "annotation k3sm.io/signature-policy cannot be set by a Binding"
 		msgEgress = "this namespace has pod bounds: annotation k3sm.io/internet-egress is refused"
+		msgBounds = "annotation k3sm.io/pod-bounds cannot be set by a Binding"
 	)
 	for _, tt := range []struct {
 		name        string
@@ -604,6 +605,11 @@ func TestBindingAnnotationsRefused(t *testing.T) {
 			message: "this namespace has pod bounds: annotation kubernetes.io/config.mirror is refused"},
 		{name: "egress annotation with an empty value", ns: markedNamespace, annotations: map[string]string{"k3sm.io/internet-egress": ""}, ids: []string{"B2"}, message: msgEgress},
 		{name: "stamp beside a refused annotation", ns: signedNamespace, annotations: map[string]string{stampKey: "none", "k3sm.io/internet-egress": "true"}, ids: []string{"B1", "B2"}, message: msgStamp},
+
+		{name: "bounds stamp with an unknown value", ns: markedNamespace, annotations: map[string]string{boundsStampKey: "none"}, ids: []string{"B4"}, message: msgBounds},
+		{name: "bounds stamp with its own value", ns: markedNamespace, annotations: map[string]string{boundsStampKey: "v1"}, ids: []string{"B4"}, message: msgBounds},
+		{name: "empty bounds stamp in an unmarked namespace", ns: plainNamespace, annotations: map[string]string{boundsStampKey: ""}, ids: []string{"B4"}, message: msgBounds},
+		{name: "both stamps", ns: signedNamespace, annotations: map[string]string{stampKey: "signed", boundsStampKey: "v1"}, ids: []string{"B1", "B4"}, message: msgStamp},
 
 		{name: "unrelated annotation", ns: signedNamespace, annotations: map[string]string{"example.com/note": "x"}},
 		{name: "egress annotation in an unmarked namespace", ns: plainNamespace, annotations: map[string]string{"k3sm.io/internet-egress": "true"}},

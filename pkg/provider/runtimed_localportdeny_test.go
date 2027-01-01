@@ -119,15 +119,27 @@ func TestNormalizeLocalPortDeniesRejectsOutOfRange(t *testing.T) {
 
 // TestNewRuntimedRejectsOutOfRangeLocalPort proves the PRODUCTION constructor
 // (not just the normalization helper) fails closed on an out-of-range
-// DeniedLocalPorts entry — the fail-closed contract the brief requires "from
-// the constructor". The check runs before any real construction, so this
-// needs no staged exec shim or runtime root.
+// DeniedLocalPorts or BoundedLocalPorts entry. The check runs before any real
+// construction, so this needs no staged exec shim or runtime root.
 func TestNewRuntimedRejectsOutOfRangeLocalPort(t *testing.T) {
-	_, err := NewRuntimed(context.Background(), RuntimedConfig{
-		NodeName: "n", Root: t.TempDir(), PodLogsDir: t.TempDir(),
-		DeniedLocalPorts: []int{70000},
-	})
-	if err == nil {
-		t.Fatal("NewRuntimed: want an error for an out-of-range denied local port, got nil")
+	for _, tc := range []struct {
+		name            string
+		denied, bounded []int
+		want            string
+	}{
+		{"denied", []int{70000}, nil, "init runtimed: denied local port 70000 out of range 1-65535"},
+		{"bounded", nil, []int{10250, 70000}, "init runtimed: bounded local ports: denied local port 70000 out of range 1-65535"},
+		{"bounded zero", nil, []int{0}, "init runtimed: bounded local ports: denied local port 0 out of range 1-65535"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewRuntimed(context.Background(), RuntimedConfig{
+				NodeName: "n", Root: t.TempDir(), PodLogsDir: t.TempDir(),
+				DeniedLocalPorts:  tc.denied,
+				BoundedLocalPorts: tc.bounded,
+			})
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("NewRuntimed error = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

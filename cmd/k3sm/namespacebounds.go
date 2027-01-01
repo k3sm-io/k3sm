@@ -21,5 +21,6 @@ package main
 import "k3sm.io/k3sm/pkg/policy"
 
 func init() {
-	extraClusterPolicies = append(extraClusterPolicies, policy.ProvisionNamespaceBounds, policy.ProvisionNamespaceMark)
+	extraClusterPolicies = append(extraClusterPolicies,
+		policy.ProvisionNamespaceBounds, policy.ProvisionNamespaceMark, policy.ProvisionNamespaceBoundsStamp)
 }

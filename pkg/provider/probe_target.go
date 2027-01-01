@@ -34,8 +34,9 @@ import (
 // into a way to test node services the pod's sandbox keeps it away from. The
 // rule for such a host lives here, with the narrower one for a probe or hook that
 // names no host: that dials the pod's own address, and is refused only for a
-// denied port when the pod shares its address with the node. A refusal is told to
-// the pod's owner once per container, as a Warning Event.
+// denied port when the pod shares its address with the node, or for a port denied to
+// that pod alone. A refusal is told to the pod's owner once per container, as a
+// Warning Event.
 
 // errProbeTargetRefused is the answer for a host that names this node. The text
 // is fixed: it says nothing about what listens here or how the host resolved.
@@ -54,6 +55,16 @@ type probeTargetGuard struct {
 	// deniedPorts are the TCP ports every pod's sandbox denies on any address the
 	// node holds (runtimedRuntime.deniedLocalPorts).
 	deniedPorts []uint32
+	// boundedPorts are further ports denied to the one pod this guard was made
+	// for (withBoundedPorts); nil for any other pod.
+	boundedPorts []uint32
+}
+
+// withBoundedPorts returns g for a pod that is also denied ports
+// (runtimedRuntime.boundedPortsOf).
+func (g probeTargetGuard) withBoundedPorts(ports []uint32) probeTargetGuard {
+	g.boundedPorts = ports
+	return g
 }
 
 // hostAddr is one address held by an interface of this node.
@@ -161,7 +172,7 @@ func nodeLocalAddr(a netip.Addr) bool {
 // every address of the host. If the node's addresses cannot be read, a denied
 // port is refused.
 func (g probeTargetGuard) deniedOnHost(a netip.Addr, port int32) bool {
-	if !slices.Contains(g.deniedPorts, uint32(port)) {
+	if !slices.Contains(g.deniedPorts, uint32(port)) && !slices.Contains(g.boundedPorts, uint32(port)) {
 		return false
 	}
 	held, err := g.hostAddrs()
@@ -173,7 +184,14 @@ func (g probeTargetGuard) deniedOnHost(a netip.Addr, port int32) bool {
 // pod's. The pod's own address is an alias on the loopback interface, so a pod
 // that has one may still listen on, and be probed at, a denied port number. If
 // podIP or the node's addresses cannot be read, a denied port is refused.
+//
+// A bounded port is refused on the pod's own address too: a control-plane listener
+// bound to the wildcard address answers there as well, and the dial cannot tell it from
+// the pod.
 func (g probeTargetGuard) deniedOnPodAddr(podIP string, port int32) bool {
+	if slices.Contains(g.boundedPorts, uint32(port)) {
+		return true
+	}
 	if !slices.Contains(g.deniedPorts, uint32(port)) {
 		return false
 	}
