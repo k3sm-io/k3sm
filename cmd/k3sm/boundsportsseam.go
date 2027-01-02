@@ -33,6 +33,9 @@ type boundedPortsHookSet struct {
 	// provisionServicePorts provisions the policy for the namespace's Services, and
 	// returns it if that failed.
 	provisionServicePorts func(context.Context, kubernetes.Interface, serverOptions, *slog.Logger) []clusterPolicy
+	// servicePorts returns the ports that policy holds for a server started with args.
+	// The status report compares the stored policy with them.
+	servicePorts func(args []string) ([]int, error)
 }
 
 // boundedPortsHooks is empty in a build without the flag: a file under the flag's build

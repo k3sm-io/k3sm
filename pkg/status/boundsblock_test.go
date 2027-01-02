@@ -28,6 +28,7 @@ import (
 	"strings"
 	"testing"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -102,7 +103,7 @@ func provisionedBounds(t *testing.T) boundsKube {
 // boundsPolicy returns the policy with the given label.
 func boundsPolicy(t *testing.T, label string) policy.BoundsPolicy {
 	t.Helper()
-	for _, p := range policy.NamespaceBoundsPolicies() {
+	for _, p := range policy.NamespaceBoundsPolicies(nil) {
 		if p.Label == label {
 			return p
 		}
@@ -145,10 +146,28 @@ func forbiddenRead(text string) error {
 	return apierrors.NewForbidden(schema.GroupResource{Group: "admissionregistration.k8s.io"}, "", errors.New(text))
 }
 
-// boundsServer is an installed, running server whose apiserver is k.
+// boundsServer is an installed, running server whose apiserver is k. It was installed with
+// no arguments, and keeps Services off the port that provisionedBounds provisions.
 func boundsServer(t *testing.T, k Kube) Collector {
 	t.Helper()
-	return contractServer(t, "launchctl_netd_running.txt", "launchctl_netd_running.txt", k, nil)
+	c := contractServer(t, "launchctl_netd_running.txt", "launchctl_netd_running.txt", k, nil)
+	fsys := installedFS(c.Paths)
+	fsys.contents = map[string][]byte{c.plistPath(c.Paths.ServerLabel): nil}
+	c.FS, c.ServerArgs = fsys, fakeServerArgs
+	c.BoundedServicePorts = func([]string) ([]int, error) { return []int{10250}, nil }
+	return c
+}
+
+// denyServerPlist makes the server's plist one that this account may not read, as it is for
+// every account but root.
+func denyServerPlist(t *testing.T, c *Collector) {
+	t.Helper()
+	fsys, ok := c.FS.(fakeFS)
+	if !ok {
+		t.Fatalf("the file system is a %T, want a fakeFS", c.FS)
+	}
+	fsys.unreadable = map[string]bool{c.plistPath(c.Paths.ServerLabel): true}
+	c.FS = fsys
 }
 
 // TestBoundsPoliciesRow holds what the block says, on the text screen and in the JSON,
@@ -156,10 +175,17 @@ func boundsServer(t *testing.T, k Kube) Collector {
 // verdict is made from.
 func TestBoundsPoliciesRow(t *testing.T) {
 	t.Parallel()
-	total := len(policy.NamespaceBoundsPolicies())
+	total := len(policy.NamespaceBoundsPolicies(nil))
 	refused := forbiddenRead("denied")
-	const hint = " · check the server log; the server retries a failed step about once a minute, and provisions a deleted object again at its next start"
+	const hint = " · check the server log; the server retries a failed step about once a minute, and provisions a deleted or changed object again at its next start"
+	const needsSudo = " · needs sudo: the installed server's arguments are readable by root only; run sudo k3sm status"
 	allUnknown := func(policy.BoundsPolicy) (ObjectPresence, ObjectPresence) { return ObjectUnknown, ObjectUnknown }
+	servicePortsUnknown := func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
+		if p.Label == "Service port rules" {
+			return ObjectUnknown, ObjectPresent
+		}
+		return ObjectPresent, ObjectPresent
+	}
 
 	for _, tc := range []struct {
 		name string
@@ -167,9 +193,10 @@ func TestBoundsPoliciesRow(t *testing.T) {
 		// collector replaces boundsServer when it is set.
 		collector func(*testing.T, boundsKube) Collector
 
-		state    RowState // the block is absent when empty
-		severity Severity
-		detail   string
+		state     RowState // the block is absent when empty
+		severity  Severity
+		condition Enforcement
+		detail    string
 		// objects is what the JSON says of a policy; both objects are present when nil.
 		objects func(policy.BoundsPolicy) (pol, binding ObjectPresence)
 		// reason is what the JSON gives for a policy with an unknown object.
@@ -178,13 +205,13 @@ func TestBoundsPoliciesRow(t *testing.T) {
 		reasonOf func(policy.BoundsPolicy) string
 	}{
 		{
-			name: "all present", state: "present", severity: SeverityOK,
-			detail: fmt.Sprintf("%d policies, each with its binding (names only, content not checked)", total),
+			name: "all present", state: "enforced", severity: SeverityOK, condition: Enforced,
+			detail: fmt.Sprintf("%d policies, each with its binding, as this k3sm provisions them", total),
 		},
 		{
 			name:  "one policy missing",
 			edit:  func(t *testing.T, k boundsKube) { dropPolicy(t, k, "pod rules") },
-			state: "missing: 1", severity: SeverityWarn, detail: "pod rules (policy)" + hint,
+			state: "not enforced", severity: SeverityWarn, condition: NotEnforced, detail: fmt.Sprintf("1 of %d policies: pod rules (policy missing)", total) + hint,
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				if p.Label == "pod rules" {
 					return ObjectMissing, ObjectPresent
@@ -195,7 +222,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 		{
 			name:  "the binding of a mutating policy missing",
 			edit:  func(t *testing.T, k boundsKube) { dropBinding(t, k, "bounds stamp") },
-			state: "missing: 1", severity: SeverityWarn, detail: "bounds stamp (binding)" + hint,
+			state: "not enforced", severity: SeverityWarn, condition: NotEnforced, detail: fmt.Sprintf("1 of %d policies: bounds stamp (binding missing)", total) + hint,
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				if p.Label == "bounds stamp" {
 					return ObjectPresent, ObjectMissing
@@ -210,7 +237,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				dropBinding(t, k, "Service port rules")
 				dropBinding(t, k, "pod rules")
 			},
-			state: "missing: 2", severity: SeverityWarn, detail: "pod rules (binding), Service port rules" + hint,
+			state: "not enforced", severity: SeverityWarn, condition: NotEnforced, detail: fmt.Sprintf("2 of %d policies: pod rules (binding missing), Service port rules (policy missing, binding missing)", total) + hint,
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				switch p.Label {
 				case "Service port rules":
@@ -228,16 +255,16 @@ func TestBoundsPoliciesRow(t *testing.T) {
 					k.fail[path] = refused
 				}
 			},
-			state: StateUnknown, severity: SeverityUnknown,
-			detail:  fmt.Sprintf("%d of %d could not be read (forbidden)", total, total),
+			state: StateUnknown, severity: SeverityUnknown, condition: EnforcementUnknown,
+			detail:  fmt.Sprintf("%d of %d could not be checked (forbidden)", total, total),
 			objects: allUnknown,
 			reason:  "forbidden",
 		},
 		{
 			name:  "one read fails",
 			edit:  func(_ *testing.T, k boundsKube) { k.fail[mutatingPoliciesPath] = refused },
-			state: StateUnknown, severity: SeverityUnknown,
-			detail: fmt.Sprintf("2 of %d could not be read (forbidden)", total),
+			state: StateUnknown, severity: SeverityUnknown, condition: EnforcementUnknown,
+			detail: fmt.Sprintf("2 of %d could not be checked (forbidden)", total),
 			reason: "forbidden",
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				if p.Mutating {
@@ -252,8 +279,8 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				dropPolicy(t, k, "pod rules")
 				k.fail[mutatingPoliciesPath] = refused
 			},
-			state: "missing: 1", severity: SeverityWarn,
-			detail: fmt.Sprintf("pod rules (policy) · 2 of %d could not be read (forbidden)", total) + hint,
+			state: "not enforced", severity: SeverityWarn, condition: NotEnforced,
+			detail: fmt.Sprintf("1 of %[1]d policies: pod rules (policy missing) · 2 of %[1]d could not be checked (forbidden)", total) + hint,
 			reason: "forbidden",
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				switch {
@@ -272,8 +299,8 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				dropPolicy(t, k, "bounds stamp")
 				k.fail[mutatingPolicyBindingsPath] = refused
 			},
-			state: "missing: 2", severity: SeverityWarn,
-			detail: fmt.Sprintf("signature stamp (policy), bounds stamp (policy) · 2 of %d could not be read (forbidden)", total) + hint,
+			state: "not enforced", severity: SeverityWarn, condition: NotEnforced,
+			detail: fmt.Sprintf("2 of %[1]d policies: signature stamp (policy missing), bounds stamp (policy missing) · 2 of %[1]d could not be checked (forbidden)", total) + hint,
 			reason: "forbidden",
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				if p.Mutating {
@@ -289,8 +316,8 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				k.fail[validatingPolicyBindingsPath] = errors.New("unexpected")
 				k.fail[mutatingPoliciesPath] = refused
 			},
-			state: StateUnknown, severity: SeverityUnknown,
-			detail: fmt.Sprintf("%d of %d could not be read (other, forbidden)", total, total),
+			state: StateUnknown, severity: SeverityUnknown, condition: EnforcementUnknown,
+			detail: fmt.Sprintf("%d of %d could not be checked (other, forbidden)", total, total),
 			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
 				if p.Mutating {
 					return ObjectUnknown, ObjectPresent
@@ -313,16 +340,46 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				}
 				return boundsServer(t, k)
 			},
-			state: StateUnknown, severity: SeverityUnknown,
-			detail:  fmt.Sprintf("%d of %d could not be read (other)", total, total),
+			state: StateUnknown, severity: SeverityUnknown, condition: EnforcementUnknown,
+			detail:  fmt.Sprintf("%d of %d could not be checked (other)", total, total),
 			objects: allUnknown,
 			reason:  "other",
 		},
 		{
+			name: "only root can read the server's arguments",
+			collector: func(t *testing.T, k boundsKube) Collector {
+				c := boundsServer(t, k)
+				denyServerPlist(t, &c)
+				return c
+			},
+			state: StateNeedsAdmin, severity: SeveritySkip, condition: EnforcementUnknown,
+			detail:  fmt.Sprintf("1 of %d could not be checked (needsAdmin)", total) + needsSudo,
+			objects: servicePortsUnknown,
+			reason:  "needsAdmin",
+		},
+		{
+			name: "only root can read the server's arguments, and a policy is missing",
+			edit: func(t *testing.T, k boundsKube) { dropPolicy(t, k, "pod rules") },
+			collector: func(t *testing.T, k boundsKube) Collector {
+				c := boundsServer(t, k)
+				denyServerPlist(t, &c)
+				return c
+			},
+			state: "not enforced", severity: SeverityWarn, condition: NotEnforced,
+			detail: fmt.Sprintf("1 of %[1]d policies: pod rules (policy missing) · 1 of %[1]d could not be checked (needsAdmin)", total) + needsSudo + hint,
+			objects: func(p policy.BoundsPolicy) (ObjectPresence, ObjectPresence) {
+				if p.Label == "pod rules" {
+					return ObjectMissing, ObjectPresent
+				}
+				return servicePortsUnknown(p)
+			},
+			reason: "needsAdmin",
+		},
+		{
 			name:      "the apiserver does not answer",
 			collector: func(t *testing.T, _ boundsKube) Collector { return boundsServer(t, downKube()) },
-			state:     StateUnknown, severity: SeverityUnknown,
-			detail:  fmt.Sprintf("%d of %d could not be read (unavailable)", total, total),
+			state:     StateUnknown, severity: SeverityUnknown, condition: EnforcementUnknown,
+			detail:  fmt.Sprintf("%d of %d could not be checked (unavailable)", total, total),
 			objects: allUnknown,
 			reason:  "unavailable",
 		},
@@ -372,7 +429,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				t.Errorf("the screen does not have the line\n%s\n%s", line, screen)
 			}
 			var policies []any
-			for _, p := range policy.NamespaceBoundsPolicies() {
+			for _, p := range policy.NamespaceBoundsPolicies(nil) {
 				pol, binding := ObjectPresent, ObjectPresent
 				if tc.objects != nil {
 					pol, binding = tc.objects(p)
@@ -386,7 +443,7 @@ func TestBoundsPoliciesRow(t *testing.T) {
 				}
 				policies = append(policies, want)
 			}
-			if wantBlock := map[string]any{"policies": policies}; !reflect.DeepEqual(block, any(wantBlock)) {
+			if wantBlock := map[string]any{"condition": string(tc.condition), "policies": policies}; !reflect.DeepEqual(block, any(wantBlock)) {
 				t.Errorf("the JSON block is\n%v\nwant\n%v", block, wantBlock)
 			}
 			if _, ok := rep.Row(rowBoundsPolicies); ok {
@@ -437,8 +494,8 @@ func TestBoundsUnreadReason(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := unreadReason(tc.err); got != tc.want {
-				t.Errorf("unreadReason(%v) = %q, want %q", tc.err, got, tc.want)
+			if got := UnreadReasonOf(tc.err); got != tc.want {
+				t.Errorf("UnreadReasonOf(%v) = %q, want %q", tc.err, got, tc.want)
 			}
 		})
 	}
@@ -464,5 +521,278 @@ func TestBoundsErrorTextIsNoChange(t *testing.T) {
 	}
 	if SameState(first, collect(errors.New("first-text"))) {
 		t.Error("a read that fails for another reason counts as unchanged")
+	}
+}
+
+// editPolicy and editBinding change the spec of one object of the validating policy with
+// the given label.
+func editPolicy(t *testing.T, k boundsKube, label string, edit func(*admissionregistrationv1.ValidatingAdmissionPolicySpec)) {
+	t.Helper()
+	ctx, policies := context.Background(), k.cs.AdmissionregistrationV1().ValidatingAdmissionPolicies()
+	p, err := policies.Get(ctx, boundsPolicy(t, label).Policy, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit(&p.Spec)
+	if _, err := policies.Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func editBinding(t *testing.T, k boundsKube, label string, edit func(*admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec)) {
+	t.Helper()
+	ctx, bindings := context.Background(), k.cs.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings()
+	b, err := bindings.Get(ctx, boundsPolicy(t, label).Binding, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit(&b.Spec)
+	if _, err := bindings.Update(ctx, b, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestStatusReportsBoundsNotEnforced holds that a server's report says whether the bounds
+// policies are what the server provisions, and names the one that is not and why, and that
+// what could not be checked is never reported as enforced.
+func TestStatusReportsBoundsNotEnforced(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		kube func(*testing.T, boundsKube)
+		// collector changes the server whose report it is.
+		collector func(*Collector)
+
+		condition Enforcement
+		label     string // the one policy with a problem, or that could not be checked
+		objects   PolicyObjects
+	}{
+		{name: "all present and equal", condition: Enforced},
+		{
+			name: "equal once the apiserver's defaults are in",
+			kube: func(t *testing.T, k boundsKube) {
+				editPolicy(t, k, "pod rules", func(s *admissionregistrationv1.ValidatingAdmissionPolicySpec) {
+					equivalent := admissionregistrationv1.Equivalent
+					s.MatchConstraints.MatchPolicy = &equivalent
+					s.MatchConstraints.NamespaceSelector = &metav1.LabelSelector{}
+					s.MatchConstraints.ObjectSelector = &metav1.LabelSelector{}
+				})
+			},
+			condition: Enforced,
+		},
+		{
+			name:      "a policy missing",
+			kube:      func(t *testing.T, k boundsKube) { dropPolicy(t, k, "pod rules") },
+			condition: NotEnforced, label: "pod rules",
+			objects: PolicyObjects{Policy: ObjectMissing, Binding: ObjectPresent},
+		},
+		{
+			name:      "a binding missing",
+			kube:      func(t *testing.T, k boundsKube) { dropBinding(t, k, "pod rules") },
+			condition: NotEnforced, label: "pod rules",
+			objects: PolicyObjects{Policy: ObjectPresent, Binding: ObjectMissing},
+		},
+		{
+			name: "a rule taken out of a policy",
+			kube: func(t *testing.T, k boundsKube) {
+				editPolicy(t, k, "pod rules", func(s *admissionregistrationv1.ValidatingAdmissionPolicySpec) {
+					s.Validations = s.Validations[1:]
+				})
+			},
+			condition: NotEnforced, label: "pod rules",
+			objects: PolicyObjects{Policy: ObjectAltered, Binding: ObjectPresent},
+		},
+		{
+			name: "the failure policy is not Fail",
+			kube: func(t *testing.T, k boundsKube) {
+				editPolicy(t, k, "Service rules", func(s *admissionregistrationv1.ValidatingAdmissionPolicySpec) {
+					ignore := admissionregistrationv1.Ignore
+					s.FailurePolicy = &ignore
+				})
+			},
+			condition: NotEnforced, label: "Service rules",
+			objects: PolicyObjects{Policy: ObjectAltered, Binding: ObjectPresent},
+		},
+		{
+			name: "a binding that only warns",
+			kube: func(t *testing.T, k boundsKube) {
+				editBinding(t, k, "pod rules", func(s *admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec) {
+					s.ValidationActions = []admissionregistrationv1.ValidationAction{admissionregistrationv1.Warn}
+				})
+			},
+			condition: NotEnforced, label: "pod rules",
+			objects: PolicyObjects{Policy: ObjectPresent, Binding: ObjectAltered},
+		},
+		{
+			name: "a mutating policy altered",
+			kube: func(t *testing.T, k boundsKube) {
+				ctx, policies := context.Background(), k.cs.AdmissionregistrationV1().MutatingAdmissionPolicies()
+				p, err := policies.Get(ctx, boundsPolicy(t, "bounds stamp").Policy, metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Spec.Mutations = nil
+				if _, err := policies.Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			condition: NotEnforced, label: "bounds stamp",
+			objects: PolicyObjects{Policy: ObjectAltered, Binding: ObjectPresent},
+		},
+		{
+			name: "a match condition added to a policy",
+			kube: func(t *testing.T, k boundsKube) {
+				editPolicy(t, k, "pod rules", func(s *admissionregistrationv1.ValidatingAdmissionPolicySpec) {
+					s.MatchConditions = append(s.MatchConditions, admissionregistrationv1.MatchCondition{Name: "never", Expression: "false"})
+				})
+			},
+			condition: NotEnforced, label: "pod rules",
+			objects: PolicyObjects{Policy: ObjectAltered, Binding: ObjectPresent},
+		},
+		{
+			name: "a binding that matches fewer objects",
+			kube: func(t *testing.T, k boundsKube) {
+				editBinding(t, k, "pod rules", func(s *admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec) {
+					if s.MatchResources == nil {
+						s.MatchResources = &admissionregistrationv1.MatchResources{}
+					}
+					s.MatchResources.ObjectSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"only": "these"}}
+				})
+			},
+			condition: NotEnforced, label: "pod rules",
+			objects: PolicyObjects{Policy: ObjectPresent, Binding: ObjectAltered},
+		},
+		{
+			name: "a binding of another policy",
+			kube: func(t *testing.T, k boundsKube) {
+				editBinding(t, k, "pod rules", func(s *admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec) {
+					s.PolicyName = "another"
+				})
+			},
+			condition: NotEnforced, label: "pod rules",
+			objects: PolicyObjects{Policy: ObjectPresent, Binding: ObjectAltered},
+		},
+		{
+			// No binding is provisioned with parameters, so any are an alteration.
+			name: "a binding given parameters",
+			kube: func(t *testing.T, k boundsKube) {
+				editBinding(t, k, "pod rules", func(s *admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec) {
+					allow := admissionregistrationv1.AllowAction
+					s.ParamRef = &admissionregistrationv1.ParamRef{Name: "absent", Namespace: "default", ParameterNotFoundAction: &allow}
+				})
+			},
+			condition: NotEnforced, label: "pod rules",
+			objects: PolicyObjects{Policy: ObjectPresent, Binding: ObjectAltered},
+		},
+		{
+			name: "the binding of a mutating policy matches fewer objects",
+			kube: func(t *testing.T, k boundsKube) {
+				ctx, bindings := context.Background(), k.cs.AdmissionregistrationV1().MutatingAdmissionPolicyBindings()
+				b, err := bindings.Get(ctx, boundsPolicy(t, "bounds stamp").Binding, metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if b.Spec.MatchResources == nil {
+					b.Spec.MatchResources = &admissionregistrationv1.MatchResources{}
+				}
+				b.Spec.MatchResources.ObjectSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"only": "these"}}
+				if _, err := bindings.Update(ctx, b, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			condition: NotEnforced, label: "bounds stamp",
+			objects: PolicyObjects{Policy: ObjectPresent, Binding: ObjectAltered},
+		},
+		{
+			name: "the policy on Service ports holds other ports than the server",
+			collector: func(c *Collector) {
+				c.BoundedServicePorts = func([]string) ([]int, error) { return []int{10250, 12250}, nil }
+			},
+			condition: NotEnforced, label: "Service port rules",
+			objects: PolicyObjects{Policy: ObjectAltered, Binding: ObjectPresent},
+		},
+		{
+			name:      "the server's arguments cannot be read",
+			collector: func(c *Collector) { c.ServerArgs = nil },
+			condition: EnforcementUnknown, label: "Service port rules",
+			objects: PolicyObjects{Policy: ObjectUnknown, Binding: ObjectPresent, Reason: UnreadOther},
+		},
+		{
+			// The ports of no arguments are the stored ones, so a fall back to those would
+			// read as enforced.
+			name: "the server's plist does not parse",
+			collector: func(c *Collector) {
+				c.ServerArgs = func([]byte) ([]string, error) { return nil, errors.New("no argument list") }
+			},
+			condition: EnforcementUnknown, label: "Service port rules",
+			objects: PolicyObjects{Policy: ObjectUnknown, Binding: ObjectPresent, Reason: UnreadOther},
+		},
+		{
+			name: "the server's arguments do not parse",
+			collector: func(c *Collector) {
+				c.BoundedServicePorts = func([]string) ([]int, error) { return nil, errors.New("no such flag") }
+			},
+			condition: EnforcementUnknown, label: "Service port rules",
+			objects: PolicyObjects{Policy: ObjectUnknown, Binding: ObjectPresent, Reason: UnreadOther},
+		},
+		{
+			name: "the API answers with an error",
+			kube: func(_ *testing.T, k boundsKube) {
+				for _, path := range []string{validatingPoliciesPath, validatingPolicyBindingsPath, mutatingPoliciesPath, mutatingPolicyBindingsPath} {
+					k.fail[path] = forbiddenRead("denied")
+				}
+			},
+			condition: EnforcementUnknown,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			kube := provisionedBounds(t)
+			if tc.kube != nil {
+				tc.kube(t, kube)
+			}
+			c := boundsServer(t, kube)
+			if tc.collector != nil {
+				tc.collector(&c)
+			}
+			rep := c.Collect(context.Background())
+			screen := Render(rep, Style{})
+			var got struct {
+				Block *NamespaceBoundsPolicies `json:"namespaceBoundsPolicies"`
+			}
+			if err := json.Unmarshal([]byte(marshal(t, rep)), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Block == nil {
+				t.Fatal("the report has no block")
+			}
+			if got.Block.Condition != tc.condition {
+				t.Errorf("condition = %q, want %q", got.Block.Condition, tc.condition)
+			}
+			if tc.label == "" {
+				for _, p := range got.Block.Policies {
+					if p.Enforcement() != tc.condition {
+						t.Errorf("%s = %+v, want every policy %s", p.Label, p.PolicyObjects, tc.condition)
+					}
+				}
+				return
+			}
+			for _, p := range got.Block.Policies {
+				want := PolicyObjects{Policy: ObjectPresent, Binding: ObjectPresent}
+				if p.Label == tc.label {
+					want = tc.objects
+				}
+				if p.PolicyObjects != want {
+					t.Errorf("%s = %+v, want %+v", p.Label, p.PolicyObjects, want)
+				}
+			}
+			if problem := tc.objects.Problem(); problem != "" && !strings.Contains(screen, tc.label+" ("+problem+")") {
+				t.Errorf("the screen does not say %s (%s):\n%s", tc.label, problem, screen)
+			}
+			const altered = " · altered can also mean that another k3sm version stored the object, that a server with other port flags did, or that the installed arguments changed and the server has not restarted since, not only that someone edited it · check the server log"
+			if got, want := strings.Contains(screen, altered), tc.objects.Altered(); got != want {
+				t.Errorf("the screen says what altered can mean: %t, want %t\n%s", got, want, screen)
+			}
+		})
 	}
 }

@@ -20,7 +20,6 @@ package policy
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -375,9 +374,14 @@ func namespaceTokenBounds() []namespaceBound {
 //   - a PersistentVolume made by a cluster admin can still point at a host path;
 //   - whoever may create a namespace can use one that is not marked.
 func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) error {
+	return ensureBoundsObjects(ctx, cs, namespaceBoundsObjects())
+}
+
+// namespaceBoundsObjects returns the objects of ProvisionNamespaceBounds.
+func namespaceBoundsObjects() []boundsObjects {
 	create, update := admissionregistrationv1.Create, admissionregistrationv1.Update
-	err := errors.Join(
-		provisionNamespaceBoundsPolicy(ctx, cs, namespacePodBoundsPolicyName, namespacePodBoundsBindingName, podBoundsLabel,
+	return []boundsObjects{
+		newBoundsObjects(namespacePodBoundsPolicyName, namespacePodBoundsBindingName, podBoundsLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -389,7 +393,7 @@ func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) erro
 				MatchConditions: namespacePodBoundsMatchConditions(),
 				Variables:       namespacePodBoundsVariables(),
 			}, namespacePodBounds()),
-		provisionNamespaceBoundsPolicy(ctx, cs, namespaceServiceBoundsPolicyName, namespaceServiceBoundsBindingName, podBoundsLabel,
+		newBoundsObjects(namespaceServiceBoundsPolicyName, namespaceServiceBoundsBindingName, podBoundsLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -398,7 +402,7 @@ func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) erro
 				},
 				Variables: namespaceServiceBoundsVariables(),
 			}, namespaceServiceBounds()),
-		provisionNamespaceBoundsPolicy(ctx, cs, namespaceIngressBoundsPolicyName, namespaceIngressBoundsBindingName, podBoundsLabel,
+		newBoundsObjects(namespaceIngressBoundsPolicyName, namespaceIngressBoundsBindingName, podBoundsLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -406,7 +410,7 @@ func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) erro
 					},
 				},
 			}, namespaceIngressBounds()),
-		provisionNamespaceBoundsPolicy(ctx, cs, namespaceChartBoundsPolicyName, namespaceChartBoundsBindingName, podBoundsLabel,
+		newBoundsObjects(namespaceChartBoundsPolicyName, namespaceChartBoundsBindingName, podBoundsLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -415,7 +419,7 @@ func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) erro
 					},
 				},
 			}, namespaceChartBounds()),
-		provisionNamespaceBoundsPolicy(ctx, cs, namespaceSecretBoundsPolicyName, namespaceSecretBoundsBindingName, podBoundsLabel,
+		newBoundsObjects(namespaceSecretBoundsPolicyName, namespaceSecretBoundsBindingName, podBoundsLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -424,7 +428,7 @@ func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) erro
 				},
 				Variables: namespaceSecretBoundsVariables(),
 			}, namespaceSecretBounds()),
-		provisionNamespaceBoundsPolicy(ctx, cs, namespaceTokenBoundsPolicyName, namespaceTokenBoundsBindingName, podBoundsLabel,
+		newBoundsObjects(namespaceTokenBoundsPolicyName, namespaceTokenBoundsBindingName, podBoundsLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -434,11 +438,7 @@ func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) erro
 					},
 				},
 			}, namespaceTokenBounds()),
-	)
-	if err != nil {
-		return fmt.Errorf("namespace bounds are not enforced: %w", err)
 	}
-	return nil
 }
 
 // namespaceBoundsMatch matches ops on one core-group resource.
@@ -471,10 +471,10 @@ func namespacesLabelled(key string) *admissionregistrationv1.MatchResources {
 	}
 }
 
-// provisionNamespaceBoundsPolicy provisions one policy, with failurePolicy Fail and
-// the validations of bounds, and a Deny binding that selects the namespaces labelled
-// selectLabel, or every namespace when selectLabel is empty.
-func provisionNamespaceBoundsPolicy(ctx context.Context, cs kubernetes.Interface, policyName, bindingName, selectLabel string, spec admissionregistrationv1.ValidatingAdmissionPolicySpec, bounds []namespaceBound) error {
+// newBoundsObjects returns one policy, with failurePolicy Fail and the validations of
+// bounds, and a Deny binding that selects the namespaces labelled selectLabel, or every
+// namespace when selectLabel is empty.
+func newBoundsObjects(policyName, bindingName, selectLabel string, spec admissionregistrationv1.ValidatingAdmissionPolicySpec, bounds []namespaceBound) boundsObjects {
 	failFail := admissionregistrationv1.Fail
 	spec.FailurePolicy = &failFail
 	for _, b := range bounds {
@@ -486,9 +486,6 @@ func provisionNamespaceBoundsPolicy(ctx context.Context, cs kubernetes.Interface
 			Labels: map[string]string{managedLabel: "true"},
 		},
 		Spec: spec,
-	}
-	if err := ensureValidatingAdmissionPolicy(ctx, cs, policy); err != nil {
-		return fmt.Errorf("%s policy: %w", policyName, err)
 	}
 	binding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{
 		ObjectMeta: metav1.ObjectMeta{
@@ -503,8 +500,5 @@ func provisionNamespaceBoundsPolicy(ctx context.Context, cs kubernetes.Interface
 	if selectLabel != "" {
 		binding.Spec.MatchResources = namespacesLabelled(selectLabel)
 	}
-	if err := ensureValidatingAdmissionPolicyBinding(ctx, cs, binding); err != nil {
-		return fmt.Errorf("%s binding: %w", policyName, err)
-	}
-	return nil
+	return boundsObjects{validating: policy, validatingBinding: binding}
 }

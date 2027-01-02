@@ -59,7 +59,7 @@ func TestBoundsPolicyListMatchesProvisioning(t *testing.T) {
 	}
 
 	var listed []string
-	for _, p := range policy.NamespaceBoundsPolicies() {
+	for _, p := range policy.NamespaceBoundsPolicies(nil) {
 		collection := validating
 		if p.Mutating {
 			collection = mutating

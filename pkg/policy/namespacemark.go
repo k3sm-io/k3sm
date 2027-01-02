@@ -20,7 +20,6 @@ package policy
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -414,9 +413,14 @@ func bindingSenderRules() []namespaceBound {
 // stamp. The stamp covers a container's start program, not a library it loads or a process
 // it starts.
 func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error {
+	return ensureBoundsObjects(ctx, cs, namespaceMarkObjects())
+}
+
+// namespaceMarkObjects returns the objects of ProvisionNamespaceMark.
+func namespaceMarkObjects() []boundsObjects {
 	create, update := admissionregistrationv1.Create, admissionregistrationv1.Update
-	err := errors.Join(
-		provisionNamespaceBoundsPolicy(ctx, cs, namespaceMarkPolicyName, namespaceMarkBindingName, "",
+	return []boundsObjects{
+		newBoundsObjects(namespaceMarkPolicyName, namespaceMarkBindingName, "",
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -429,8 +433,8 @@ func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error 
 				MatchConditions: namespaceMarkMatchConditions(),
 				Variables:       namespaceMarkVariables(),
 			}, namespaceMarkRules()),
-		provisionStampPolicy(ctx, cs, signatureStampPolicyName, signatureStampBindingName, requireSignatureLabel, signatureStampPatchExpr()),
-		provisionNamespaceBoundsPolicy(ctx, cs, signatureStampRequiredPolicyName, signatureStampRequiredBindingName, requireSignatureLabel,
+		newStampObjects(signatureStampPolicyName, signatureStampBindingName, requireSignatureLabel, signatureStampPatchExpr()),
+		newBoundsObjects(signatureStampRequiredPolicyName, signatureStampRequiredBindingName, requireSignatureLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -441,7 +445,7 @@ func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error 
 				MatchConditions: signatureStampRequiredMatchConditions(),
 				Variables:       signatureStampRequiredVariables(),
 			}, signatureStampRequiredRules()),
-		provisionNamespaceBoundsPolicy(ctx, cs, signatureStampCheckPolicyName, signatureStampCheckBindingName, "",
+		newBoundsObjects(signatureStampCheckPolicyName, signatureStampCheckBindingName, "",
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -453,7 +457,7 @@ func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error 
 				MatchConditions: signatureStampCheckMatchConditions(),
 				Variables:       signatureStampCheckVariables(),
 			}, signatureStampCheckRules()),
-		provisionNamespaceBoundsPolicy(ctx, cs, bindingCheckPolicyName, bindingCheckBindingName, "",
+		newBoundsObjects(bindingCheckPolicyName, bindingCheckBindingName, "",
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -465,7 +469,7 @@ func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error 
 				MatchConditions: bindingCheckMatchConditions(),
 				Variables:       bindingCheckVariables(),
 			}, bindingCheckRules()),
-		provisionNamespaceBoundsPolicy(ctx, cs, bindingSenderPolicyName, bindingSenderBindingName, requireSignatureLabel,
+		newBoundsObjects(bindingSenderPolicyName, bindingSenderBindingName, requireSignatureLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -475,18 +479,14 @@ func ProvisionNamespaceMark(ctx context.Context, cs kubernetes.Interface) error 
 					},
 				},
 			}, bindingSenderRules()),
-	)
-	if err != nil {
-		return fmt.Errorf("namespace bounds are not enforced: %w", err)
 	}
-	return nil
 }
 
-// provisionStampPolicy provisions one mutating policy, which applies patchExpr to each new
-// Pod, and its binding. The binding selects the namespaces labelled selectLabel although
+// newStampObjects returns one mutating policy, which applies patchExpr to each new Pod,
+// and its binding. The binding selects the namespaces labelled selectLabel although
 // the patch tests the same label: under failurePolicy Fail, a fault in the policy must not
 // refuse the Pods of every other namespace.
-func provisionStampPolicy(ctx context.Context, cs kubernetes.Interface, policyName, bindingName, selectLabel, patchExpr string) error {
+func newStampObjects(policyName, bindingName, selectLabel, patchExpr string) boundsObjects {
 	failFail := admissionregistrationv1.Fail
 	policy := &admissionregistrationv1.MutatingAdmissionPolicy{
 		ObjectMeta: metav1.ObjectMeta{
@@ -507,9 +507,6 @@ func provisionStampPolicy(ctx context.Context, cs kubernetes.Interface, policyNa
 			ReinvocationPolicy: admissionregistrationv1.NeverReinvocationPolicy,
 		},
 	}
-	if err := ensureMutatingAdmissionPolicy(ctx, cs, policy); err != nil {
-		return fmt.Errorf("%s policy: %w", policyName, err)
-	}
 	binding := &admissionregistrationv1.MutatingAdmissionPolicyBinding{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   bindingName,
@@ -520,8 +517,5 @@ func provisionStampPolicy(ctx context.Context, cs kubernetes.Interface, policyNa
 			MatchResources: namespacesLabelled(selectLabel),
 		},
 	}
-	if err := ensureMutatingAdmissionPolicyBinding(ctx, cs, binding); err != nil {
-		return fmt.Errorf("%s binding: %w", policyName, err)
-	}
-	return nil
+	return boundsObjects{mutating: policy, mutatingBinding: binding}
 }

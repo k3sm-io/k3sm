@@ -439,18 +439,28 @@ func (c Collector) serverArgsRow() (Row, bool) {
 // installedServerArgs returns the operator arguments the installed server plist
 // carries, or nil when there is no plist, no parser, or it cannot be read.
 func (c Collector) installedServerArgs() []string {
-	if c.ServerArgs == nil || c.FS == nil || c.Paths.ServerLabel == "" {
-		return nil
-	}
-	raw, err := c.FS.ReadFile(c.plistPath(c.Paths.ServerLabel))
-	if err != nil {
-		return nil
-	}
-	args, err := c.ServerArgs(raw)
+	args, err := c.readServerArgs()
 	if err != nil {
 		return nil
 	}
 	return args
+}
+
+// readServerArgs is installedServerArgs for a caller that has to tell a server with no
+// operator arguments from one whose arguments cannot be read.
+func (c Collector) readServerArgs() ([]string, error) {
+	if c.ServerArgs == nil || c.FS == nil || c.Paths.ServerLabel == "" {
+		return nil, errors.New("no reader for the installed server's arguments")
+	}
+	raw, err := c.FS.ReadFile(c.plistPath(c.Paths.ServerLabel))
+	if err != nil {
+		return nil, fmt.Errorf("read the server plist: %w", err)
+	}
+	args, err := c.ServerArgs(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse the server plist: %w", err)
+	}
+	return args, nil
 }
 
 // daemonRow reports one LaunchDaemon. It returns the row and the job's pid (0

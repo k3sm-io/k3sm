@@ -163,9 +163,19 @@ func ProvisionNamespaceServicePorts(ctx context.Context, cs kubernetes.Interface
 	if len(ports) == 0 {
 		return errors.New("namespace service ports are not enforced: no ports to refuse")
 	}
+	if err := namespaceServicePortsObjects(ports).ensure(ctx, cs); err != nil {
+		return fmt.Errorf("namespace service ports are not enforced: %w", err)
+	}
+	return nil
+}
+
+// namespaceServicePortsObjects returns the objects of ProvisionNamespaceServicePorts for
+// ports, in any order. With no ports the policy refuses nothing, so a caller that
+// provisions it checks for that first.
+func namespaceServicePortsObjects(ports []int) boundsObjects {
 	ports = slices.Compact(slices.Sorted(slices.Values(ports)))
 	create, update := admissionregistrationv1.Create, admissionregistrationv1.Update
-	if err := provisionNamespaceBoundsPolicy(ctx, cs, namespaceServicePortsPolicyName, namespaceServicePortsBindingName, podBoundsLabel,
+	return newBoundsObjects(namespaceServicePortsPolicyName, namespaceServicePortsBindingName, podBoundsLabel,
 		admissionregistrationv1.ValidatingAdmissionPolicySpec{
 			MatchConstraints: &admissionregistrationv1.MatchResources{
 				ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -174,8 +184,5 @@ func ProvisionNamespaceServicePorts(ctx context.Context, cs kubernetes.Interface
 				},
 			},
 			Variables: namespaceServicePortsVariables(ports),
-		}, namespaceServicePortsRules()); err != nil {
-		return fmt.Errorf("namespace service ports are not enforced: %w", err)
-	}
-	return nil
+		}, namespaceServicePortsRules())
 }

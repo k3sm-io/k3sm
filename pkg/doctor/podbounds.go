@@ -20,14 +20,11 @@ package doctor
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
 	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -72,13 +69,15 @@ func CheckPodBounds(ctx context.Context, cs kubernetes.Interface) Result {
 	return r
 }
 
-// judgePods is CheckPodBounds without the coverage in its detail.
+// judgePods is CheckPodBounds without the coverage in its detail. A read that failed is
+// named by its class, because its error's text can name a host and doctor's report goes
+// into bug reports.
 func judgePods(ctx context.Context, cs kubernetes.Interface) Result {
 	namespaces, err := cs.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return Result{
 			Severity: status.SeverityWarn,
-			Detail:   fmt.Sprintf("Pods not checked against the bounds of their namespace: the namespaces could not be read (%s)", readFailure(err)),
+			Detail:   fmt.Sprintf("Pods not checked against the bounds of their namespace: the namespaces could not be read (%s)", status.UnreadReasonOf(err)),
 			Remedy:   podBoundsReadRemedy,
 		}
 	}
@@ -91,7 +90,7 @@ func judgePods(ctx context.Context, cs kubernetes.Interface) Result {
 		marked++
 		pods, err := cs.CoreV1().Pods(ns.Name).List(ctx, metav1.ListOptions{})
 		if err != nil {
-			unread = append(unread, fmt.Sprintf("%s (%s)", ns.Name, readFailure(err)))
+			unread = append(unread, fmt.Sprintf("%s (%s)", ns.Name, status.UnreadReasonOf(err)))
 			continue
 		}
 		for i := range pods.Items {
@@ -132,24 +131,5 @@ func judgePods(ctx context.Context, cs kubernetes.Interface) Result {
 		return Result{Severity: status.SeverityOK, Detail: "no namespace has pod bounds"}
 	default:
 		return Result{Severity: status.SeverityOK, Detail: fmt.Sprintf("running or pending Pods that meet the bounds of their namespace: %d of %d (namespaces with pod bounds: %d)", judged, judged, marked)}
-	}
-}
-
-// readFailure returns the class of err, the error of a failed list, in the words of the
-// status report. The error's text can name a host, and doctor's report goes into bug
-// reports.
-// It repeats unreadReason of pkg/status/boundsblock.go, so a change belongs in both.
-func readFailure(err error) status.UnreadReason {
-	var netErr net.Error
-	switch {
-	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
-		return status.UnreadForbidden
-	case apierrors.IsServiceUnavailable(err) || apierrors.IsTooManyRequests(err) ||
-		apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err),
-		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled),
-		errors.As(err, &netErr):
-		return status.UnreadUnavailable
-	default:
-		return status.UnreadOther
 	}
 }
