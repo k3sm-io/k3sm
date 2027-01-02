@@ -20,8 +20,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"strings"
 
 	"k3sm.io/k3sm/pkg/certs"
 	"k3sm.io/k3sm/pkg/provider/vkadapter"
@@ -78,6 +81,12 @@ import (
 // which re-enters the pod's Seatbelt profile and uid/gid drop (runtimed
 // pkg/runtime/exec.go, Runtime.Exec → backend.WrapCommand → k3sm-execshim →
 // supervisor.RunLaunchSequence). This is an authn fix, not a capability.
+//
+// # Routes with an identity of their own
+//
+// WithRouteIdentity reserves exact paths for one more certificate identity. That
+// identity is admitted to those paths and to nothing else, and the apiserver's is
+// refused on them, so a caller of the apiserver's node proxy cannot reach them.
 type KubeletEndpointAuth struct {
 	// clientCAs is the pool a presented client certificate must chain to. It holds
 	// the cluster's client-identity (signing) CA and nothing else — never the system
@@ -85,6 +94,9 @@ type KubeletEndpointAuth struct {
 	clientCAs *x509.CertPool
 	// allowedCN is the single CommonName authorized to drive the endpoint.
 	allowedCN string
+	// routeCN is the one CommonName admitted to each path that is not allowedCN's.
+	// It is never written after WithRouteIdentity returned the posture.
+	routeCN map[string]string
 	// log records denials. Never nil after the constructor.
 	log *slog.Logger
 	// delegated admits bearer tokens on the token routes. nil is the
@@ -142,6 +154,41 @@ func (a *KubeletEndpointAuth) WithDelegatedAuth(d *DelegatedAuth) (*KubeletEndpo
 	return &cp, nil
 }
 
+// ErrRouteIdentity reports a WithRouteIdentity call that reserves nothing, or that
+// would change who reaches a route that has an identity already.
+var ErrRouteIdentity = errors.New("provider: invalid identity for kubelet endpoint routes")
+
+// WithRouteIdentity returns a copy of a that admits the verified client certificate
+// of cn, and no other, on each of paths, and refuses cn everywhere else. A path is
+// matched exactly. a is not modified.
+func (a *KubeletEndpointAuth) WithRouteIdentity(cn string, paths ...string) (*KubeletEndpointAuth, error) {
+	if cn == "" || cn == a.allowedCN || len(paths) == 0 {
+		return nil, fmt.Errorf("%w: identity %q on %d paths", ErrRouteIdentity, cn, len(paths))
+	}
+	routes := maps.Clone(a.routeCN)
+	if routes == nil {
+		routes = make(map[string]string, len(paths))
+	}
+	for _, p := range paths {
+		_, token := vkadapter.TokenRouteSubresource(p)
+		if _, taken := routes[p]; taken || token || !strings.HasPrefix(p, "/") {
+			return nil, fmt.Errorf("%w: path %q", ErrRouteIdentity, p)
+		}
+		routes[p] = cn
+	}
+	cp := *a
+	cp.routeCN = routes
+	return &cp, nil
+}
+
+// admittedCN returns the one CommonName admitted to path by its certificate.
+func (a *KubeletEndpointAuth) admittedCN(path string) string {
+	if cn, ok := a.routeCN[path]; ok {
+		return cn
+	}
+	return a.allowedCN
+}
+
 // TokenRoutes returns the paths this posture admits on a bearer token: every
 // vkadapter token route when delegated auth is configured, else nil. It is the
 // value vkadapter.NodeConfig.TokenRoutes takes, so the adapter's structural check
@@ -176,7 +223,7 @@ func (a *KubeletEndpointAuth) ServingTLS(base *tls.Config) *tls.Config {
 }
 
 // AuthorizedIdentity reports whether cs carries the one identity permitted to
-// drive the kubelet endpoint.
+// drive the kubelet endpoint, outside the routes of WithRouteIdentity.
 //
 // It is the authorization half — the who-may-exec predicate — and it fails closed:
 //
@@ -189,10 +236,15 @@ func (a *KubeletEndpointAuth) ServingTLS(base *tls.Config) *tls.Config {
 //     the apiserver's kubelet client. Chain validity alone is NOT enough: the same
 //     CA issues every worker's system:node identity.
 func (a *KubeletEndpointAuth) AuthorizedIdentity(cs *tls.ConnectionState) bool {
+	return verifiedAs(cs, a.allowedCN)
+}
+
+// verifiedAs reports whether the peer of cs presented a verified certificate of cn.
+func verifiedAs(cs *tls.ConnectionState, cn string) bool {
 	if cs == nil || len(cs.VerifiedChains) == 0 || len(cs.VerifiedChains[0]) == 0 {
 		return false
 	}
-	return cs.VerifiedChains[0][0].Subject.CommonName == a.allowedCN
+	return cs.VerifiedChains[0][0].Subject.CommonName == cn
 }
 
 // Handler wraps next with the endpoint's authorization, so every provider route
@@ -204,7 +256,8 @@ func (a *KubeletEndpointAuth) AuthorizedIdentity(cs *tls.ConnectionState) bool {
 //
 //   - no TLS state: 401.
 //   - a client certificate was presented: it decides alone. No VERIFIED chain is
-//     401; the apiserver's CN is served on every route; any other CN is 403, and
+//     401; the apiserver's CN is served on every route but those reserved by
+//     WithRouteIdentity, which serve their own CN alone; any other CN is 403, and
 //     a bearer token beside it is ignored, so a node's own credential can never
 //     reach the token path.
 //   - no certificate and no delegated auth configured: 401.
@@ -228,11 +281,11 @@ func (a *KubeletEndpointAuth) Handler(next http.Handler) http.Handler {
 				a.deny(w, r, http.StatusUnauthorized, "kubelet endpoint: denied a client certificate the TLS stack did not verify")
 				return
 			}
-			if !a.AuthorizedIdentity(r.TLS) {
-				a.log.Warn("kubelet endpoint: denied a client certificate whose identity is not the apiserver's",
+			if want := a.admittedCN(r.URL.Path); !verifiedAs(r.TLS, want) {
+				a.log.Warn("kubelet endpoint: denied a client certificate whose identity is not the route's",
 					"path", r.URL.Path, "remote", r.RemoteAddr,
 					"presented-cn", r.TLS.VerifiedChains[0][0].Subject.CommonName,
-					"want-cn", a.allowedCN)
+					"want-cn", want)
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
