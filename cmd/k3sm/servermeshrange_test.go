@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -177,10 +178,14 @@ func runEnrollServerMesh(t *testing.T, api http.Handler, node, meshIP string) se
 	cfg := stubServer(t, api)
 	opts := selfEnrollOptions(t.TempDir(), node)
 	opts.meshIP = meshIP
+	opts.domain = "corp.internal"
 	plan := serverPlan{opts: opts, mode: hostnet.Mode{Backend: hostnet.BackendNone}, serverPKI: serverPKI{hierarchy: &certs.Hierarchy{}}}
 	sm, err := enrollServerMesh(context.Background(), plan, cfg, fake.NewClientset(), "", noMeshTeardown, quietLogger())
 	if err != nil {
 		t.Fatalf("enrollServerMesh: %v", err)
+	}
+	if sm.enroller == nil || sm.enroller.clusterDomain != opts.domain {
+		t.Errorf("step 2b did not hand the enroller --cluster-domain %q", opts.domain)
 	}
 	return sm
 }
@@ -538,6 +543,38 @@ func TestBackfillClaimsCoversExistingPeers(t *testing.T) {
 	}
 	if err := e.BackfillClaims(context.Background()); err != nil {
 		t.Errorf("a second back-fill is not idempotent: %v", err)
+	}
+}
+
+// TestBackfillClaimsWarnsOfServiceNamedNodes: a server start names each joined node
+// whose name is a Service DNS name, once, and leaves its peer and claim as any other's.
+func TestBackfillClaimsWarnsOfServiceNamedNodes(t *testing.T) {
+	e, api := enrollerOverHandler(t)
+	var logs strings.Builder
+	e.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	e.clusterDomain = "corp.internal"
+	seedPeer(t, api, "worker-1", "100.64.1.0/24")
+	seedPeer(t, api, "x.ns.svc", "100.64.2.0/24")
+	seedPeer(t, api, "worker.corp.internal", "100.64.3.0/24")
+
+	if err := e.BackfillClaims(context.Background()); err != nil {
+		t.Fatalf("BackfillClaims: %v", err)
+	}
+	for node, want := range map[string]int{"worker-1": 0, "x.ns.svc": 1, "worker.corp.internal": 1} {
+		if got := strings.Count(logs.String(), " node="+node+" "); got != want {
+			t.Errorf("%d warnings name %s, want %d:\n%s", got, node, want, logs.String())
+		}
+	}
+	if !strings.Contains(logs.String(), "does not revoke its old certificate") {
+		t.Errorf("the warning does not say the old certificate stays valid:\n%s", logs.String())
+	}
+	for idx, want := range map[int]string{2: "x.ns.svc", 3: "worker.corp.internal"} {
+		if api.peer(want) == nil {
+			t.Errorf("the peer of %s was removed", want)
+		}
+		if l := api.lease(meshRangeClaimName(idx)); l == nil || claimHolder(l) != want {
+			t.Errorf("claim %d = %+v, want held by %s", idx, l, want)
+		}
 	}
 }
 

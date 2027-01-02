@@ -82,7 +82,10 @@ type meshEnroller struct {
 	// a Node that cannot be deleted is reported, because a left-behind Node is
 	// half the state deregistration exists to remove.
 	nodes typedcorev1.NodeInterface
-	mu    sync.Mutex
+	// clusterDomain is the configured cluster DNS domain BackfillClaims judges the
+	// existing node names under. Empty means the default domain alone.
+	clusterDomain string
+	mu            sync.Mutex
 }
 
 // newMeshEnroller builds the enroller over the cluster REST config (the typed
@@ -802,14 +805,18 @@ type bootstrapServerDeps struct {
 	// per-process, from the supervisor's own options, so an HA sibling protects
 	// its own name and no server needs a list of the others'.
 	selfNodeName string
-	// reservedNodeNames are this server's --tls-san DNS names, which the join
-	// handler refuses as node names and as requested SANs.
+	// reservedNodeNames are this server's --tls-san DNS names and the cluster
+	// registry's Service names, which the join handler refuses as node names and as
+	// requested SANs.
 	reservedNodeNames []string
-	tokens            bootstrap.TokenVerifier
-	nodePasswords     bootstrap.NodePasswordStore
-	enroller          bootstrap.Enroller
-	serverAuth        bootstrap.ServerAuthorizer
-	bundle            bootstrap.BundleSource
+	// clusterDomain is the configured --cluster-domain, under which the join
+	// handler refuses a node name.
+	clusterDomain string
+	tokens        bootstrap.TokenVerifier
+	nodePasswords bootstrap.NodePasswordStore
+	enroller      bootstrap.Enroller
+	serverAuth    bootstrap.ServerAuthorizer
+	bundle        bootstrap.BundleSource
 	// members drives the server-class etcd member routes (the etcd posture only).
 	members    bootstrap.MemberJoiner
 	apiServers []string
@@ -900,6 +907,28 @@ func listenJoinAddr(ctx context.Context, listen listenFunc, addr string, attempt
 		addr, attempts, time.Duration(attempts-1)*backoff, lastErr)
 }
 
+// bootstrapServerConfig is the join server's configuration from its wired
+// dependencies.
+func bootstrapServerConfig(deps bootstrapServerDeps, log *slog.Logger) bootstrap.ServerConfig {
+	return bootstrap.ServerConfig{
+		ClusterCA:         deps.hierarchy.Cluster,
+		SigningCA:         deps.hierarchy.Signing,
+		Tokens:            deps.tokens,
+		NodePasswords:     deps.nodePasswords,
+		SelfNodeName:      deps.selfNodeName,
+		ReservedNodeNames: deps.reservedNodeNames,
+		ClusterDomain:     deps.clusterDomain,
+		Enroller:          deps.enroller,
+		APIServers:        deps.apiServers,
+		APIServersFunc:    deps.apiServersFunc,
+		ServerMesh:        deps.serverMesh,
+		ServerAuth:        deps.serverAuth,
+		Bundle:            deps.bundle,
+		Members:           deps.members,
+		Logger:            log,
+	}
+}
+
 // startBootstrapServer serves the worker-join endpoint (and, in HA, the CA-bundle
 // endpoint) at bootstrapListenAddr over a TLS listener presenting [serving-leaf,
 // cluster-CA] so a joining node's CA-hash pin verifies. The bind is retried for a
@@ -911,22 +940,7 @@ func listenJoinAddr(ctx context.Context, listen listenFunc, addr string, attempt
 func startBootstrapServer(ctx context.Context, deps bootstrapServerDeps, log *slog.Logger) error {
 	h := deps.hierarchy
 	meshIP := deps.meshIP
-	srv, err := bootstrap.NewServer(bootstrap.ServerConfig{
-		ClusterCA:         h.Cluster,
-		SigningCA:         h.Signing,
-		Tokens:            deps.tokens,
-		NodePasswords:     deps.nodePasswords,
-		SelfNodeName:      deps.selfNodeName,
-		ReservedNodeNames: deps.reservedNodeNames,
-		Enroller:          deps.enroller,
-		APIServers:        deps.apiServers,
-		APIServersFunc:    deps.apiServersFunc,
-		ServerMesh:        deps.serverMesh,
-		ServerAuth:        deps.serverAuth,
-		Bundle:            deps.bundle,
-		Members:           deps.members,
-		Logger:            log,
-	})
+	srv, err := bootstrap.NewServer(bootstrapServerConfig(deps, log))
 	if err != nil {
 		return fmt.Errorf("build bootstrap server: %w", err)
 	}

@@ -92,7 +92,9 @@ name in the server's `--tls-san` list, because a client could take those names f
 node already running under such a name keeps its credential. Only a new join under that name is
 refused. Under `kubernetes`, a `kubernetes.default` form or `localhost` the node also logs a warning
 at each start. Under a `--tls-san` name it logs none, because a worker does not know the server's
-list. An installed worker takes its node name from the Mac's
+list. A node also cannot join under a Service's DNS name (one that ends in `.svc` or contains `.svc.`), any
+name under `cluster.local` or the server's `--cluster-domain`, or the cluster registry's names
+`registry-k3sm` and `registry-k3sm.k3sm-registry`. An installed worker takes its node name from the Mac's
 hostname, and `k3sm install` has no flag to set another. To change it, give the Mac a different
 hostname and then join it again with a fresh token.
 

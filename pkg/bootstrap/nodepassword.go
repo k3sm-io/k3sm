@@ -26,6 +26,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"k3sm.io/darwin-net/pkg/dns"
 )
 
 // ErrNodePasswordMismatch is returned by a NodePasswordStore when a node presents a
@@ -81,17 +83,47 @@ func ValidateNodeName(name string) error {
 }
 
 // ErrReservedNodeName is wrapped by every refusal of a name reserved for the
-// apiserver or the local host. Compare with errors.Is.
+// apiserver, the cluster registry, the local host or a Service. Compare with errors.Is.
 var ErrReservedNodeName = errors.New("reserved node name")
 
 // CheckReservedNodeName refuses a node name that a client could expect to identify
 // the apiserver or the local host: kubernetes, its kubernetes.default forms under
-// any cluster domain, localhost, and the configured DNS names (a server's --tls-san).
+// any cluster domain, localhost, and the configured DNS names (a server's --tls-san
+// and the cluster registry's Service names).
+// It also refuses what CheckServiceNodeName does under the default cluster domain;
+// a caller that knows the configured domain calls that as well.
 func CheckReservedNodeName(name string, configured []string) error {
 	if isReservedName(name, configured) {
-		return fmt.Errorf("%w: %s belongs to the apiserver or the local host; set another with --node-name, or rename this Mac if the name came from its hostname", ErrReservedNodeName, quoteNodeName(name))
+		return fmt.Errorf("%w: %s belongs to the apiserver, the cluster registry or the local host; set another with --node-name, or rename this Mac if the name came from its hostname", ErrReservedNodeName, quoteNodeName(name))
+	}
+	return CheckServiceNodeName(name, "")
+}
+
+// CheckServiceNodeName refuses a node name that is a Service DNS name
+// (IsServiceDNSName). The kubelet serving certificate carries the node name as a DNS
+// SAN under the cluster CA, so a node with such a name could answer for the Service.
+// clusterDomain is the configured cluster domain; empty means the default alone.
+func CheckServiceNodeName(name, clusterDomain string) error {
+	if IsServiceDNSName(name, clusterDomain) {
+		return fmt.Errorf("%w: %s is a Service DNS name or is under the cluster domain; set another with --node-name, or rename this Mac if the name came from its hostname", ErrReservedNodeName, quoteNodeName(name))
 	}
 	return nil
+}
+
+// IsServiceDNSName is the one judgement of CheckServiceNodeName, the CSR SAN policy
+// and the registry's host-derived SANs. A name is a Service DNS name when its last label is svc, when an svc label
+// sits between two others, or when it is, or is under, clusterDomain or the default
+// cluster domain. It compares as isReservedName does, by whole labels.
+func IsServiceDNSName(name, clusterDomain string) bool {
+	n := "." + normalizeReservedName(name)
+	// n[1:] leaves out the added dot, so a leading svc label alone does not match.
+	if strings.HasSuffix(n, ".svc") || strings.Contains(n[1:], ".svc.") {
+		return true
+	}
+	return slices.ContainsFunc([]string{dns.DefaultClusterDomain, clusterDomain}, func(d string) bool {
+		d = strings.TrimLeft(normalizeReservedName(d), ".")
+		return d != "" && strings.HasSuffix(n, "."+d)
+	})
 }
 
 // isReservedName is the one judgement of CheckReservedNodeName and the CSR SAN

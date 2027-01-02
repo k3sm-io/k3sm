@@ -533,6 +533,7 @@ func enrollServerMesh(ctx context.Context, plan serverPlan, restCfg *rest.Config
 	if err != nil {
 		return sm, fmt.Errorf("build mesh enroller: %w", err)
 	}
+	e.clusterDomain = opts.domain
 	sm.enroller = e
 	selfCIDR, err := serverSelfPodCIDR(opts.meshIP)
 	if err != nil {
@@ -575,6 +576,34 @@ func enrollServerMesh(ctx context.Context, plan serverPlan, restCfg *rest.Config
 	return sm, nil
 }
 
+// joinSupervisorDeps wires what every posture's join supervisor is built from.
+// startJoinSupervisor adds the HA routes.
+func joinSupervisorDeps(plan serverPlan, cs kubernetes.Interface, sm serverMesh) bootstrapServerDeps {
+	opts := plan.opts
+	return bootstrapServerDeps{
+		hierarchy: plan.hierarchy,
+		meshIP:    opts.meshIP,
+		// THIS process's own node name, which the join handler refuses to serve
+		// any request for. It is opts.nodeName and never a cluster-wide value:
+		// in HA every server protects its own name here, and its siblings'
+		// names are protected by their own processes plus the shared
+		// node-password bindings step 2b takes.
+		selfNodeName: opts.nodeName,
+		// The cluster's own clients verify the registry by the cluster CA and one of
+		// its Service names, the short ones included, so no node may take one.
+		reservedNodeNames: append(tlsSANDNSNames(opts.tlsSANs), registrysvc.FlatServiceDNSNames(opts.domain)...),
+		clusterDomain:     opts.domain,
+		tokens:            bootstrap.NewFileTokenStore(bootstrap.TokensPath(opts.workDir), nil),
+		// The store step 2b already bound this node's own name in.
+		nodePasswords: sm.nodePasswords,
+		enroller:      sm.enroller,
+		apiServers:    []string{net.JoinHostPort(opts.meshIP, strconv.Itoa(opts.apiPort))},
+		apiServersFunc: func(ctx context.Context) []string {
+			return sm.enroller.serverAPIEndpoints(ctx, opts.nodeName, opts.meshIP, opts.apiPort, nodeReadyFunc(cs))
+		},
+	}
+}
+
 // startJoinSupervisor is step 4d: the worker-join supervisor (mesh-bound; mints
 // node certs + enrolls peers), plus the CA-bundle endpoint in the HA posture. Only
 // when multi-node is enabled (sm.enroller non-nil); the join across two Macs is
@@ -596,26 +625,7 @@ func startJoinSupervisor(ctx context.Context, plan serverPlan, cs kubernetes.Int
 		return stop
 	}
 	opts := plan.opts
-	tokens := bootstrap.NewFileTokenStore(bootstrap.TokensPath(opts.workDir), nil)
-	deps := bootstrapServerDeps{
-		hierarchy: plan.hierarchy,
-		meshIP:    opts.meshIP,
-		// THIS process's own node name, which the join handler refuses to serve
-		// any request for. It is opts.nodeName and never a cluster-wide value:
-		// in HA every server protects its own name here, and its siblings'
-		// names are protected by their own processes plus the shared
-		// node-password bindings step 2b takes.
-		selfNodeName:      opts.nodeName,
-		reservedNodeNames: tlsSANDNSNames(opts.tlsSANs),
-		tokens:            tokens,
-		// The store step 2b already bound this node's own name in.
-		nodePasswords: sm.nodePasswords,
-		enroller:      sm.enroller,
-		apiServers:    []string{net.JoinHostPort(opts.meshIP, strconv.Itoa(opts.apiPort))},
-		apiServersFunc: func(ctx context.Context) []string {
-			return sm.enroller.serverAPIEndpoints(ctx, opts.nodeName, opts.meshIP, opts.apiPort, nodeReadyFunc(cs))
-		},
-	}
+	deps := joinSupervisorDeps(plan, cs, sm)
 	var members func(context.Context) ([]bootstrap.EtcdMember, error)
 	// Serve the AES-256-GCM CA bundle authorized by the
 	// SERVER-class token ONLY (never a worker), sealing the live hierarchy; publish

@@ -464,12 +464,12 @@ func (r ingestRegistry) nodePortSANs(ctx context.Context, prev registrysvc.NodeP
 			node = nil
 		default:
 			r.logger.Warn("read this server's Node for the registry's NodePort certificate; keeping the addresses it names", "err", err, "node", r.nodeName)
-			ext := registrysvc.NodePortServingSANs(nil, host)
+			ext := registrysvc.NodePortServingSANs(nil, host, r.clusterDomain)
 			ext.IPs = prev.IPs
 			return ext
 		}
 	}
-	return registrysvc.NodePortServingSANs(node, host)
+	return registrysvc.NodePortServingSANs(node, host, r.clusterDomain)
 }
 
 // set records ip and reports whether it changed.

@@ -101,7 +101,7 @@ func TestNodePortServingSANs(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := NodePortServingSANs(tc.node, tc.hostname)
+			got := NodePortServingSANs(tc.node, tc.hostname, "")
 			if !slices.Equal(got.DNS, tc.wantDNS) {
 				t.Errorf("DNS = %v, want %v", got.DNS, tc.wantDNS)
 			}
@@ -138,6 +138,7 @@ func TestNodePortServingSANsRefuseClusterNames(t *testing.T) {
 		name    string
 		host    string
 		nodeHN  string
+		domain  string
 		wantDNS []string
 	}{
 		{name: "kubernetes", host: "kubernetes"},
@@ -148,6 +149,9 @@ func TestNodePortServingSANsRefuseClusterNames(t *testing.T) {
 		{name: "a .svc name", host: "registry-k3sm.k3sm-registry.svc"},
 		{name: "a .cluster.local name, and not its bare label", host: "web.default.svc.cluster.local"},
 		{name: "a bare .cluster.local name", host: "box.cluster.local"},
+		{name: "a Service name under another domain", host: "web.default.svc.corp.internal"},
+		{name: "a name under the configured domain", host: "box.corp.internal", domain: "corp.internal"},
+		{name: "the same name with no such domain configured", host: "box.corp.internal", wantDNS: []string{"box.corp.internal"}},
 		{name: "a reserved .local Node Hostname", host: "build-host", nodeHN: "kubernetes.local", wantDNS: []string{"build-host"}},
 		{name: "a name that only contains the words", host: "kubernetes-builder", wantDNS: []string{"kubernetes-builder"}},
 		{name: "svc as a label, not a suffix", host: "svc.example", wantDNS: []string{"svc.example"}},
@@ -158,7 +162,7 @@ func TestNodePortServingSANsRefuseClusterNames(t *testing.T) {
 			if tc.nodeHN != "" {
 				node = &corev1.Node{Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeHostName, Address: tc.nodeHN}}}}
 			}
-			got := NodePortServingSANs(node, tc.host)
+			got := NodePortServingSANs(node, tc.host, tc.domain)
 			if !slices.Equal(got.DNS, tc.wantDNS) {
 				t.Errorf("DNS = %v, want %v", got.DNS, tc.wantDNS)
 			}
@@ -246,7 +250,7 @@ func TestRelayVerifiesAtTheNodePortAddress(t *testing.T) {
 	}
 
 	t.Run("with the NodePort SANs", func(t *testing.T) {
-		front := start(t, NodePortServingSANs(node, "mac-a.local"))
+		front := start(t, NodePortServingSANs(node, "mac-a.local", ""))
 		for _, host := range []string{internalIP, "mac-a.local", "mac-a"} {
 			if err := get(t, front, host); err != nil {
 				t.Errorf("GET via %s:%s trusting only the cluster CA: %v", host, nodePort, err)
