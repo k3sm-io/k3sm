@@ -18,9 +18,12 @@ package status
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"go/build"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -123,5 +126,61 @@ func TestReportExtrasCompose(t *testing.T) {
 	first, second := strings.Index(screen, "firstBlock"), strings.Index(screen, "secondBlock")
 	if first < 0 || second < first {
 		t.Errorf("the screen does not show both blocks in order:\n%s", screen)
+	}
+}
+
+// TestReportOfPlainBuildHasNoExtras holds that a build with no development flag adds no
+// block to a server's report, neither a JSON key nor a line on the text screen. In a build
+// with a flag it only holds that no source file adds one without a flag.
+func TestReportOfPlainBuildHasNoExtras(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := build.Default
+	plain.BuildTags = nil
+	flagged := 0
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		source, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(source, []byte("extraCollectors = append(")) {
+			continue
+		}
+		flagged++
+		built, err := plain.MatchFile(".", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if built {
+			t.Errorf("%s adds a block to the report of a build with no flag", name)
+		}
+	}
+	if flagged == 0 {
+		t.Error("no source file adds a block, so this test looks for the wrong text")
+	}
+	if len(extraCollectors) > 0 {
+		return // a build with a flag
+	}
+
+	rep := contractServer(t, "launchctl_netd_running.txt", "launchctl_netd_running.txt", healthyKube(), nil).Collect(context.Background())
+	if rows := rep.extraRows(); len(rows) > 0 {
+		t.Errorf("the screen has extra lines: %+v", rows)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(marshal(t, rep)), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[Report]()) {
+		key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		delete(got, key)
+	}
+	for key := range got {
+		t.Errorf("the report has the key %q, which is no field of Report", key)
 	}
 }
