@@ -41,6 +41,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"k3sm.io/darwin-net/pkg/tcpseg"
+
 	"k3sm.io/k3sm/pkg/certs"
 )
 
@@ -58,6 +60,9 @@ const (
 // IssueNodeClient mints the client certificate of NodeClientCN from the cluster's
 // signing CA, the one that every node's kubelet endpoint checks a client against.
 func IssueNodeClient(signing *certs.CA, validFor time.Duration) (tls.Certificate, error) {
+	if signing == nil || signing.Cert == nil || signing.Key == nil {
+		return tls.Certificate{}, errors.New("connect: issue the node client certificate: no usable signing CA")
+	}
 	certPEM, keyPEM, err := signing.IssueClient(NodeClientCN, nil, validFor)
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("connect: issue the node client certificate: %w", err)
@@ -121,8 +126,7 @@ func NewNodeDialer(cfg NodeDialerConfig) (*NodeDialer, error) {
 	}
 	if d.dial == nil {
 		d.dial = func(ctx context.Context, addr string) (net.Conn, error) {
-			var nd net.Dialer
-			return nd.DialContext(ctx, "tcp", addr)
+			return (&tcpseg.Dialer{}).DialContext(ctx, "tcp", addr)
 		}
 	}
 	return d, nil
