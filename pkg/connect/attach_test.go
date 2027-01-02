@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apiserver/pkg/authentication/user"
 
 	"k3sm.io/apis/connect/wire"
 	runtimev1 "k3sm.io/apis/runtime/v1"
@@ -37,9 +39,19 @@ import (
 
 // TestTwoAttachesShareOutputAndSeatMoves attaches two users to one session: both
 // see all of its output, only the holder of the writer seat types, and the seat
-// goes to the one who takes it.
+// goes to the one who takes it, and with it the terminal's size. It does so against
+// the runtime itself and over the session routes of its node.
 func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
-	e := newEnv(t)
+	t.Run("runtime", func(t *testing.T) { twoAttaches(t, newEnv(t)) })
+	t.Run("node routes", func(t *testing.T) {
+		rt := &fakeRuntime{}
+		n := newFakeNode(t, rt, true)
+		twoAttaches(t, newEnvWith(t, rt, fakePods{fakePod("default", "web", "n1")}, nodeConns(n.dialer(NodeClientCN).Conn)))
+	})
+}
+
+func twoAttaches(t *testing.T, e *env) {
+	t.Helper()
 	e.open()
 
 	alice := e.attach("alice", url.Values{"input": {"true"}, "seat": {"writer"}, "seatClaim": {"Take"}, "attachmentID": {"a"}, "label": {"studio"}})
@@ -53,6 +65,7 @@ func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
 		t.Fatalf("seat holder = %+v, want alice at studio", h)
 	}
 	bob := e.attach("bob", url.Values{"input": {"true"}, "attachmentID": {"b"}})
+	bob.control(wire.ControlSize) // the size on attach
 	if got := alice.control(wire.ControlAttachments).Attachments; len(got) != 2 {
 		t.Fatalf("attachments = %+v, want two", got)
 	}
@@ -72,10 +85,18 @@ func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
 		t.Fatalf("bob's input without the seat = %+v, want SeatHeld", got)
 	}
 
+	bob.resize(10, 10) // not the writer's, so nobody hears of it
 	bob.sendControl(wire.Control{Type: wire.ControlTakeSeat, Name: wire.SeatWriter})
 	for _, c := range []*client{alice, bob} {
 		if h := c.control(wire.ControlSeat).Holder; h == nil || h.Subject.Username != "bob" || h.AttachmentID != "b" {
 			t.Fatalf("seat holder = %+v, want bob", h)
+		}
+	}
+	alice.resize(20, 20) // not the writer's any more
+	bob.resize(100, 40)
+	for _, c := range []*client{alice, bob} {
+		if got := c.control(wire.ControlSize).Size; got == nil || *got != (wire.Size{Width: 100, Height: 40}) {
+			t.Fatalf("size = %+v, want the writer's 100 by 40", got)
 		}
 	}
 	bob.input(2, "two")
@@ -91,7 +112,7 @@ func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
 
 	_, starts := e.rt.requests()
 	for i, want := range []string{"alice", "bob"} {
-		if got := starts[i]; got.GetSubject().GetUsername() != want || got.GetSubject().GetUid() != "uid-of-"+want || got.GetUid() != "uid-shell" {
+		if got := starts[i]; got.GetSubject().GetUsername() != want || got.GetSubject().GetUid() != e.uid(want) || got.GetUid() != "uid-shell" {
 			t.Errorf("start %d = %+v, want subject %s on uid-shell", i, got, want)
 		}
 	}
@@ -129,6 +150,69 @@ func TestSeatTakeChecksRights(t *testing.T) {
 			if got.Sequence != 0 || got.Name != wire.SeatWriter || got.Reason != string(metav1.StatusReasonForbidden) {
 				t.Fatalf("take = %+v, want refused as Forbidden", got)
 			}
+		})
+	}
+}
+
+// TestSeatTakesArePaced holds that a client which takes the seat over and over makes one
+// check a second and no more, and is told so each time.
+func TestSeatTakesArePaced(t *testing.T) {
+	e := newEnv(t)
+	e.open()
+	c := e.attach("alice", url.Values{"input": {"true"}})
+	take := wire.Control{Type: wire.ControlTakeSeat, Name: wire.SeatWriter}
+	c.sendControl(take)
+	c.control(wire.ControlSeat)
+	checked := e.authz.reviews()
+	for range 3 {
+		c.sendControl(take)
+		if got := c.control(wire.ControlRefused); got.Name != wire.SeatWriter || got.Reason != string(metav1.StatusReasonTooManyRequests) {
+			t.Fatalf("take = %+v, want refused as TooManyRequests", got)
+		}
+	}
+	if got := e.authz.reviews(); got != checked {
+		t.Errorf("the refused takes made %d reviews, want none", got-checked)
+	}
+	e.clock.Step(seatTakeInterval)
+	c.sendControl(take)
+	c.control(wire.ControlSeat)
+	if got := e.authz.reviews(); got <= checked {
+		t.Error("the take after a second was not checked")
+	}
+}
+
+// TestAttachLimits holds that the attachments of a user and those of a node have a
+// limit, that the runtime does not see one over it, and that one that ends makes room.
+func TestAttachLimits(t *testing.T) {
+	if maxAttachmentsPerUser >= maxAttachmentsPerNode || maxAttachmentsPerNode > 200 {
+		t.Errorf("limits %d and %d, want a user's below a node's and that well under the 250 streams of a connection", maxAttachmentsPerUser, maxAttachmentsPerNode)
+	}
+	named := func(name string) user.Info { return &user.DefaultInfo{Name: name, UID: "uid-of-" + name} }
+	for _, tc := range []struct {
+		name string
+		most int
+		node string
+		user func(i int) user.Info
+	}{
+		{"of a user, on another node", maxAttachmentsPerUser, "n2", func(int) user.Info { return named("alice") }},
+		{"of a node, by other users", maxAttachmentsPerNode, "n1", func(i int) user.Info { return named("user-" + strconv.Itoa(i)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.open()
+			var release func()
+			for i := range tc.most {
+				var err error
+				if release, err = e.server.attachments.take(tc.node, tc.user(i)); err != nil {
+					t.Fatalf("attachment %d: %v", i, err)
+				}
+			}
+			e.refused(http.MethodGet, shellPath+"/attach", "alice", "", upgradeHeader, http.StatusTooManyRequests, metav1.StatusReasonTooManyRequests)
+			if _, starts := e.rt.requests(); len(starts) != 0 {
+				t.Errorf("the runtime saw %d attaches, want none", len(starts))
+			}
+			release()
+			e.attach("alice", nil)
 		})
 	}
 }

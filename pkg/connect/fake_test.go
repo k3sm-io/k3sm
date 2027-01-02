@@ -19,6 +19,7 @@ limitations under the License.
 package connect
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,6 +65,7 @@ type fakeRuntime struct {
 
 	mu       sync.Mutex // guards all below
 	fail     error      // answers every call when set
+	failEnd  error      // answers EndSession when set
 	sessions []*fakeSession
 	opened   []*runtimev1.OpenSessionRequest
 	starts   []*runtimev1.AttachSessionStart
@@ -164,6 +166,9 @@ func (f *fakeRuntime) EndSession(_ context.Context, req *runtimev1.EndSessionReq
 	defer f.mu.Unlock()
 	if f.fail != nil {
 		return nil, f.fail
+	}
+	if f.failEnd != nil {
+		return nil, f.failEnd
 	}
 	s := f.findLocked(req.GetPodId(), req.GetContainer(), req.GetName())
 	if s == nil {
@@ -410,6 +415,13 @@ func (f *fakeAuthorizer) Authorize(_ context.Context, u user.Info, a authzv1.Res
 	return !f.denied[u.GetName()+" "+rightKey(a)], f.broken
 }
 
+// reviews is how many rights were asked about.
+func (f *fakeAuthorizer) reviews() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.asked)
+}
+
 // env is a Server on an in-memory listener with one node, n1, that runs the pod web.
 type env struct {
 	t     *testing.T
@@ -417,8 +429,43 @@ type env struct {
 	authz *fakeAuthorizer
 	clock *testclock.FakeClock
 
+	server *Server       // nil with a real kube-apiserver
+	logs   *lockedBuffer // what the Server logs, debugging included
+
 	lis    *bufconn.Listener
 	client *http.Client // dials lis, whatever the URL's host
+
+	// live, when it is set, attaches through a real kube-apiserver, which client
+	// then calls too. lis is nil.
+	live func(username string, query url.Values) MessageConn
+	// uidPrefix and the username are the UID that the Server knows a user by.
+	uidPrefix string
+}
+
+// lockedBuffer is a buffer that one goroutine writes and another reads.
+type lockedBuffer struct {
+	mu  sync.Mutex // guards buf
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// uid is the UID that the Server knows username by.
+func (e *env) uid(username string) string {
+	if e.uidPrefix == "" {
+		return ""
+	}
+	return e.uidPrefix + username
 }
 
 // host is the name the clients call the Server by. Nothing resolves it.
@@ -430,23 +477,24 @@ func newEnv(t *testing.T) *env {
 	return newEnvWith(t, rt, fakePods{fakePod("default", "web", "n1")}, fakeNodes{"n1": serveRuntime(t, rt)})
 }
 
-func newEnvWith(t *testing.T, rt *fakeRuntime, pods fakePods, nodes fakeNodes) *env {
+func newEnvWith(t *testing.T, rt *fakeRuntime, pods fakePods, nodes Nodes) *env {
 	t.Helper()
-	e := &env{t: t, rt: rt, authz: &fakeAuthorizer{}, clock: testclock.NewFakeClock(time.Unix(1700000000, 0))}
+	e := &env{t: t, rt: rt, authz: &fakeAuthorizer{}, clock: testclock.NewFakeClock(time.Unix(1700000000, 0)), uidPrefix: "uid-of-", logs: &lockedBuffer{}}
 	s, err := NewServer(Config{
 		Authenticator: authenticator.RequestFunc(func(r *http.Request) (*authenticator.Response, bool, error) {
 			name := r.Header.Get("X-Test-User")
-			return &authenticator.Response{User: &user.DefaultInfo{Name: name, UID: "uid-of-" + name}}, name != "", nil
+			return &authenticator.Response{User: &user.DefaultInfo{Name: name, UID: e.uid(name)}}, name != "", nil
 		}),
 		Authorizer: e.authz,
 		Pods:       pods,
 		Nodes:      nodes,
 		Clock:      e.clock,
-		Log:        slog.New(slog.DiscardHandler),
+		Log:        slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.server = s
 	// The base context ends open attachments, so that Close does not wait on them.
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &http.Server{Handler: s, BaseContext: func(net.Listener) context.Context { return ctx }}
@@ -535,7 +583,8 @@ func (e *env) open() {
 // one does, so a message that only a client may send fails the test.
 type client struct {
 	t        *testing.T
-	raw      net.Conn
+	conn     MessageConn // the connection, message by message
+	raw      net.Conn    // what conn runs over; nil with a real kube-apiserver
 	ws       *websocket.Conn
 	receiver *wire.Receiver
 }
@@ -543,6 +592,20 @@ type client struct {
 // attach attaches to web.main.shell and reads the first message.
 func (e *env) attach(username string, query url.Values) *client {
 	e.t.Helper()
+	c := e.join(username, query)
+	if ch, payload := c.next(); ch != wire.ChannelControl || c.parse(payload).Type != wire.ControlAttached {
+		e.t.Fatalf("the first message is %d %q, want attached", ch, payload)
+	}
+	return c
+}
+
+// join attaches to web.main.shell and reads nothing.
+func (e *env) join(username string, query url.Values) *client {
+	e.t.Helper()
+	receiver := wire.NewReceiver(wire.KindTerminal, wire.ToClient)
+	if e.live != nil {
+		return &client{t: e.t, conn: e.live(username, query), receiver: receiver}
+	}
 	cfg, err := websocket.NewConfig("ws://"+host+shellPath+"/attach?"+query.Encode(), "http://localhost")
 	if err != nil {
 		e.t.Fatal(err)
@@ -562,11 +625,7 @@ func (e *env) attach(username string, query url.Values) *client {
 	if got := ws.Config().Protocol; !slices.Equal(got, []string{wire.Subprotocol}) {
 		e.t.Fatalf("subprotocol = %q", got)
 	}
-	c := &client{t: e.t, raw: raw, ws: ws, receiver: wire.NewReceiver(wire.KindTerminal, wire.ToClient)}
-	if ch, payload := c.next(); ch != wire.ChannelControl || c.parse(payload).Type != wire.ControlAttached {
-		e.t.Fatalf("the first message is %d %q, want attached", ch, payload)
-	}
-	return c
+	return &client{t: e.t, conn: messages{ws}, raw: raw, ws: ws, receiver: receiver}
 }
 
 func (c *client) parse(payload []byte) wire.Control {
@@ -580,8 +639,8 @@ func (c *client) parse(payload []byte) wire.Control {
 
 func (c *client) next() (wire.Channel, []byte) {
 	c.t.Helper()
-	var msg []byte
-	if err := websocket.Message.Receive(c.ws, &msg); err != nil {
+	_, msg, err := c.conn.ReadMessage()
+	if err != nil {
 		c.t.Fatalf("read from the server: %v", err)
 	}
 	ch, payload, known, err := c.receiver.Receive(msg)
@@ -647,7 +706,7 @@ func (c *client) end() metav1.Status {
 
 func (c *client) send(ch wire.Channel, payload []byte) {
 	c.t.Helper()
-	if err := websocket.Message.Send(c.ws, wire.Frame(ch, payload)); err != nil {
+	if err := c.conn.WriteMessage(binaryMessage, wire.Frame(ch, payload)); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -668,4 +727,13 @@ func (c *client) sendControl(ctl wire.Control) {
 		c.t.Fatal(err)
 	}
 	c.send(wire.ChannelControl, b)
+}
+
+func (c *client) resize(width, height uint16) {
+	c.t.Helper()
+	b, err := json.Marshal(wire.Size{Width: width, Height: height})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.send(wire.ChannelResize, b)
 }

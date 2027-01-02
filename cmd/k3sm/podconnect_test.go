@@ -18,4 +18,8 @@ limitations under the License.
 
 package main
 
-func init() { wantAggregatedAPIs = append(wantAggregatedAPIs, "connect") }
+func init() {
+	wantAggregatedAPIs = append(wantAggregatedAPIs, "connect")
+	wantNodeIdentities = append(wantNodeIdentities, "k3sm-connect-node-client")
+	wantFlagVerbs = append(wantFlagVerbs, "connect")
+}

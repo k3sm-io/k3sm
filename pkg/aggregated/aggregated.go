@@ -35,6 +35,7 @@ import (
 
 	"google.golang.org/grpc"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -45,6 +46,9 @@ type API struct {
 	// Group is the API group. A server declares it as served before anything
 	// removes the APIServices of groups that are not.
 	Group string
+	// Service is what kube-apiserver reaches the group through. The server's
+	// certificate is for its DNS name.
+	Service types.NamespacedName
 	// Publish applies what sends the group's requests from kube-apiserver to this
 	// server: the APIService, its Service and this server's own EndpointSlice.
 	Publish func(context.Context, Apply, Endpoint) error
@@ -92,6 +96,9 @@ func (e Endpoint) Check() error {
 type Host struct {
 	// Client is the server's own client of the cluster.
 	Client kubernetes.Interface
+	// Reviews is a client for SubjectAccessReviews alone. It has a request budget of
+	// its own, so that what users ask for cannot delay Client, or the reverse.
+	Reviews kubernetes.Interface
 	// RequestHeaderCA is the PEM of the CA that issued kube-apiserver's
 	// front-proxy client certificate.
 	RequestHeaderCA []byte
@@ -102,8 +109,9 @@ type Host struct {
 }
 
 var (
-	mu   sync.Mutex // guards apis
-	apis []API
+	mu       sync.Mutex // guards apis and declared
+	apis     []API
+	declared = map[string]bool{}
 )
 
 // Register adds an API to the list. It is called from init functions.
@@ -118,4 +126,25 @@ func APIs() []API {
 	mu.Lock()
 	defer mu.Unlock()
 	return slices.Clone(apis)
+}
+
+// Declare returns the group of every API on the list, for the caller to declare as
+// served to what removes the registrations of unserved ones, and notes that it did.
+func Declare() []string {
+	mu.Lock()
+	defer mu.Unlock()
+	var groups []string
+	for _, a := range apis {
+		declared[a.Group] = true
+		groups = append(groups, a.Group)
+	}
+	return groups
+}
+
+// Declared reports whether Declare has returned group. An API is not published
+// before: this server's own clean-up would take it for another build's.
+func Declared(group string) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return declared[group]
 }

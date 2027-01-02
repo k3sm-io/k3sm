@@ -143,6 +143,7 @@ func newEnv(t *testing.T, requestHeaderCA []byte) *env {
 	})
 	h, err := api(t).Handler(aggregated.Host{
 		Client:          client,
+		Reviews:         client,
 		RequestHeaderCA: requestHeaderCA,
 		NodeConn: func(context.Context, string) (grpc.ClientConnInterface, error) {
 			return nil, errors.New("no node is needed")
@@ -305,6 +306,7 @@ func TestHandlerNeedsTheFrontProxyCA(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := api(t).Handler(aggregated.Host{
 				Client:          fake.NewClientset(),
+				Reviews:         fake.NewClientset(),
 				RequestHeaderCA: tc.ca,
 				NodeConn: func(context.Context, string) (grpc.ClientConnInterface, error) {
 					return nil, errors.New("no node is needed")
@@ -314,5 +316,36 @@ func TestHandlerNeedsTheFrontProxyCA(t *testing.T) {
 				t.Fatal("a handler without the front proxy's CA was made")
 			}
 		})
+	}
+}
+
+// TestReviewsHaveTheirOwnClient holds that no access review is made with the client that
+// everything else uses, whose requests it could hold up.
+func TestReviewsHaveTheirOwnClient(t *testing.T) {
+	ca := newAuthority(t, "request-header-ca")
+	client, reviews := fake.NewClientset(), fake.NewClientset()
+	for _, c := range []*fake.Clientset{client, reviews} {
+		c.PrependReactor("create", "subjectaccessreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {
+			return true, a.(k8stesting.CreateAction).GetObject(), nil
+		})
+	}
+	h, err := api(t).Handler(aggregated.Host{
+		Client: client, Reviews: reviews, RequestHeaderCA: ca.pem(), Log: slog.New(slog.DiscardHandler),
+		NodeConn: func(context.Context, string) (grpc.ClientConnInterface, error) {
+			return nil, errors.New("no node is needed")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{handler: h}
+	if code, _, _ := e.get(t, ca.issue(t, certs.ProxyClientCN), kindsPath, http.Header{"X-Remote-User": {"alice"}}); code != http.StatusForbidden {
+		t.Errorf("answer = %d, want 403 from a review that allows nothing", code)
+	}
+	if got := client.Actions(); len(got) != 0 {
+		t.Errorf("the shared client made %v, want nothing", got)
+	}
+	if got := reviews.Actions(); len(got) != 1 || !got[0].Matches("create", "subjectaccessreviews") {
+		t.Errorf("the client for reviews made %v, want one review", got)
 	}
 }

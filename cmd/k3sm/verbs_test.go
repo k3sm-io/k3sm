@@ -29,6 +29,11 @@ import (
 	"k3sm.io/k3sm/pkg/version"
 )
 
+// wantFlagVerbs names the verbs this build must have beside the list below. It is
+// empty but for what the test files of a flag add from an init function, under the
+// flag's build tag. Each is hidden, because the usage text is the same in every build.
+var wantFlagVerbs []string
+
 // TestDispatchTableMatchesLiteralVerbList compares the table with a list written
 // out here, in order, so a verb cannot be added, removed, renamed or hidden
 // without a deliberate change to this list. The names are literals on purpose:
@@ -75,6 +80,11 @@ func TestDispatchTableMatchesLiteralVerbList(t *testing.T) {
 		{name: "files"},
 		{name: "model"},
 		{name: "registry"},
+	}
+	for _, name := range wantFlagVerbs {
+		v := want[0]
+		v.name, v.aliases, v.hidden = name, nil, true
+		want = append(want, v)
 	}
 	if len(topVerbs) != len(want) {
 		t.Errorf("the table has %d verbs, the list %d", len(topVerbs), len(want))

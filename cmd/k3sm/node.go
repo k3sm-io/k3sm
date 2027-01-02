@@ -1081,6 +1081,7 @@ func startNode(ctx context.Context, opts nodeOptions) error {
 	var servingTLS *tls.Config
 	var authorizeKubelet func(http.Handler) http.Handler
 	var tokenRoutes []string
+	var ownRoutes []vkadapter.Route
 	if opts.serveTLS {
 		certAuth, aerr := provider.NewKubeletEndpointAuth(opts.kubeletClientCAPEM, slog.Default())
 		if aerr != nil {
@@ -1099,11 +1100,16 @@ func startNode(ctx context.Context, opts nodeOptions) error {
 		if aerr != nil {
 			return fmt.Errorf("kubelet endpoint auth: %w", aerr)
 		}
+		auth, ownRoutes, aerr = addNodeRoutes(auth, extraNodeRoutes, prov)
+		if aerr != nil {
+			return fmt.Errorf("kubelet endpoint auth: %w", aerr)
+		}
 		tokenRoutes = auth.TokenRoutes()
 		servingTLS, err = kubeletServingTLS(auth, opts.kubeletServingCertPEM, opts.kubeletServingKeyPEM, opts.nodeName, opts.nodeIP, internalIP)
 		if err != nil {
 			return fmt.Errorf("kubelet serving tls: %w", err)
 		}
+		offerHTTP2(servingTLS, ownRoutes)
 		authorizeKubelet = auth.Handler
 	}
 
@@ -1160,7 +1166,7 @@ func startNode(ctx context.Context, opts nodeOptions) error {
 		// hostprocess node), in which case VK's route stands. The interconnect
 		// metrics ride the same authenticated endpoint at
 		// interconnect.MetricsPath.
-		ExtraRoutes: append(containerLogRoutes(prov), interconnectRoutes(opts.interconnectMetrics)...),
+		ExtraRoutes: slices.Concat(containerLogRoutes(prov), interconnectRoutes(opts.interconnectMetrics), ownRoutes),
 		Objects:     objects,
 		// Virtual Kubelet's own pod Events share the providers' spacer.
 		WrapPodEvents: func(vk record.EventRecorder) record.EventRecorder {

@@ -37,6 +37,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"k3sm.io/k3sm/pkg/addons"
+	"k3sm.io/k3sm/pkg/aggregated"
 	"k3sm.io/k3sm/pkg/bootstrap"
 	"k3sm.io/k3sm/pkg/certs"
 	"k3sm.io/k3sm/pkg/dataroot"
@@ -183,10 +184,10 @@ func startEmbeddedAddons(ctx context.Context, plan serverPlan, restCfg *rest.Con
 		ar.Regate(rgCtx, func(c context.Context) addons.Posture { return addonPosture(c, plan, nodes) }, ticks)
 	}()
 	// Ordering: the first pass runs at once, so the reconciler must be complete
-	// here. A group this build registers from Go is declared with
-	// WithServedGroups here, never after the goroutine below starts:
-	// the pass would take it for another build's and remove it.
-	ar.WithNode(plan.opts.nodeName)
+	// here. The groups this build registers from Go (pkg/aggregated) are declared
+	// here, never after the goroutine below starts: the pass would take them for
+	// another build's and remove them.
+	ar.WithNode(plan.opts.nodeName).WithServedGroups(aggregated.Declare()...)
 	cleanDone := make(chan struct{})
 	go func() {
 		defer close(cleanDone)
@@ -987,16 +988,22 @@ func startServerLBHosting(ctx context.Context, plan serverPlan, restCfg *rest.Co
 // its own goroutine bound to ctx, because on a first boot the Node registers only
 // after this returns), right before runServer hands the node options to startNode
 // (the Virtual Kubelet node, reusing runNode's bring-up, which starts this node's
-// svclb hoster).
-func prepareServerNode(ctx context.Context, plan serverPlan, restCfg *rest.Config, cs kubernetes.Interface, nodeOpts nodeOptions, logger *slog.Logger) error {
+// svclb hoster). Last it starts the aggregated APIs of this build
+// (startAggregatedAPIs), which need the advertised address; stop is theirs and is
+// never nil.
+func prepareServerNode(ctx context.Context, plan serverPlan, restCfg *rest.Config, cs kubernetes.Interface, nodeOpts nodeOptions, logger *slog.Logger) (stop func(), err error) {
 	opts := plan.opts
 	startServerLBHosting(ctx, plan, restCfg, cs, nodeOpts, logger)
 	if err := repairServerNodeLabels(ctx, cs, opts.nodeName, logger); err != nil {
-		return err
+		return noStop, err
+	}
+	stop, err = startAggregatedAPIs(ctx, plan, restCfg, advertisedNodeIP(nodeOpts), logger)
+	if err != nil {
+		return noStop, err
 	}
 	go labelServerNode(ctx, cs.CoreV1().Nodes(), opts.nodeName, controlPlaneLabelRetry, logger)
 	logger.Info(fmt.Sprintf("starting k3sm node %q (runtime=%s)", opts.nodeName, opts.rtName))
-	return nil
+	return stop, nil
 }
 
 // nodeReadyFunc reports, per call, whether a node's Node object is Ready.

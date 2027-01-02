@@ -47,6 +47,7 @@ func TestEachRightIsRequired(t *testing.T) {
 		{"list podsessions", http.MethodGet, sessionsPath, "", forbidden},
 		{"list podsessions", http.MethodGet, apiRoot + "/podsessions", "", forbidden},
 		{"delete podsessions", http.MethodDelete, shellPath, "", forbidden},
+		{"deletecollection podsessions", http.MethodDelete, sessionsPath, "", forbidden},
 		{"get connectionkinds", http.MethodGet, apiRoot + "/connectionkinds/terminal", "", forbidden},
 		{"list connectionkinds", http.MethodGet, apiRoot + "/connectionkinds", "", forbidden},
 		{"create podsessions/attach", http.MethodGet, shellPath + "/attach", "", forbidden},
@@ -199,10 +200,44 @@ func TestCreateAnswersOfTheRuntime(t *testing.T) {
 			e := newEnv(t)
 			e.rt.setFail(status.Error(tc.runtime, "secret-command"))
 			st := e.refused(http.MethodPost, sessionsPath, "alice", shellBody, nil, tc.code, tc.reason)
-			if tc.runtime == codes.Internal && strings.Contains(st.Message, "secret-command") {
+			if strings.Contains(st.Message, "secret-command") {
 				t.Errorf("the message passes the runtime's on: %q", st.Message)
 			}
 		})
+	}
+}
+
+// TestRuntimeMessagesStayOnTheServer holds that what a runtime says about its host is in
+// the log and never in an answer.
+func TestRuntimeMessagesStayOnTheServer(t *testing.T) {
+	const secret = "/private/host/path"
+	for _, code := range []codes.Code{
+		codes.FailedPrecondition, codes.InvalidArgument, codes.OutOfRange, codes.ResourceExhausted, codes.Unavailable, codes.Internal, codes.PermissionDenied,
+	} {
+		for _, tc := range []struct {
+			method, path, body string
+			header             http.Header
+		}{
+			{http.MethodPost, sessionsPath, shellBody, nil},
+			{http.MethodGet, shellPath, "", nil},
+			{http.MethodDelete, sessionsPath, "", nil},
+			{http.MethodGet, shellPath + "/attach", "", upgradeHeader},
+		} {
+			t.Run(code.String()+" "+tc.method+" "+tc.path, func(t *testing.T) {
+				e := newEnv(t)
+				e.rt.setFail(status.Error(code, "no "+secret+" for uid 501"))
+				var st metav1.Status
+				if resp := e.do(tc.method, tc.path, "alice", tc.body, tc.header, &st); resp.StatusCode < 400 {
+					t.Errorf("answer = %d, want a refusal", resp.StatusCode)
+				}
+				if st.Message == "" || strings.Contains(st.Message, secret) || strings.Contains(st.Message, "501") {
+					t.Errorf("message = %q, want one that says nothing of the host", st.Message)
+				}
+				if !strings.Contains(e.logs.String(), secret) {
+					t.Errorf("the log lacks the runtime's message: %s", e.logs)
+				}
+			})
+		}
 	}
 }
 
@@ -236,6 +271,69 @@ func TestDeleteForgets(t *testing.T) {
 		t.Fatalf("delete = %d %+v", resp.StatusCode, st)
 	}
 	e.refused(http.MethodGet, shellPath, "alice", "", nil, http.StatusNotFound, metav1.StatusReasonNotFound)
+}
+
+// TestDeleteCollection holds that a collection's delete ends the selected sessions of
+// its namespace and no others, and that only a node that is away is passed over.
+func TestDeleteCollection(t *testing.T) {
+	const all = "web.main.a web.main.b far.main.x"
+	for _, tc := range []struct {
+		name, query, body string
+		lost              bool  // the namespace has a pod on a node that is away
+		fail              error // of EndSession, on the node that answers
+		code              int
+		ended, left       string
+		message           string // a part of it
+	}{
+		{"all of a namespace", "", "", false, nil, 200, "web.main.a web.main.b", "far.main.x", ""},
+		{"as the namespace controller asks", "", `{"kind":"DeleteOptions","apiVersion":"v1","propagationPolicy":"Background"}`, false, nil, 200, "web.main.a web.main.b", "far.main.x", ""},
+		{"one by name", "?fieldSelector=metadata.name%3Dweb.main.b", "", false, nil, 200, "web.main.b", "web.main.a far.main.x", ""},
+		{"none by label", "?labelSelector=app%3Dweb", "", false, nil, 200, "", all, ""},
+		{"dry run", "?dryRun=All", "", false, nil, 200, "web.main.a web.main.b", all, ""},
+		{"preconditions", "", `{"preconditions":{"uid":"u"}}`, false, nil, 400, "", all, "preconditions"},
+		{"another wins", "", "", false, status.Error(codes.NotFound, "gone"), 200, "web.main.a web.main.b", all, ""},
+		{"a node is away", "", "", true, nil, 504, "", "far.main.x", `do not answer, and their sessions may still be running: "away"`},
+		{"the node times out", "", "", false, status.Error(codes.DeadlineExceeded, "late"), 504, "", all, "not ended: web.main.a, web.main.b"},
+		{"the node goes away", "", "", true, status.Error(codes.Unavailable, "down"), 504, "", all, `not ended: web.main.a, web.main.b; these nodes do not answer, and their sessions may still be running: "away"`},
+		{"the node cannot", "", "", false, status.Error(codes.Internal, "broken"), 500, "", all, "not ended: web.main.a, web.main.b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sessions []*fakeSession
+			for _, s := range []struct{ pod, name string }{{"pod-web", "a"}, {"pod-web", "b"}, {"pod-far", "x"}} {
+				sessions = append(sessions, &fakeSession{uid: "u", req: &runtimev1.OpenSessionRequest{PodId: s.pod, Container: "main", Name: s.name}})
+			}
+			rt := &fakeRuntime{sessions: sessions, failEnd: tc.fail}
+			pods := fakePods{fakePod("default", "web", "good"), fakePod("other", "far", "good")}
+			if tc.lost {
+				pods = append(pods, fakePod("default", "lost", "away"))
+			}
+			e := newEnvWith(t, rt, pods, fakeNodes{"good": serveRuntime(t, rt)})
+			names := func(items []connectv1alpha1.PodSession) string {
+				var out []string
+				for _, it := range items {
+					out = append(out, it.Name)
+				}
+				return strings.Join(out, " ")
+			}
+
+			var answer struct {
+				Message string                       `json:"message"`
+				Items   []connectv1alpha1.PodSession `json:"items"`
+			}
+			resp := e.do(http.MethodDelete, sessionsPath+tc.query, "alice", tc.body, nil, &answer)
+			if got := names(answer.Items); resp.StatusCode != tc.code || got != tc.ended {
+				t.Errorf("delete = %d %q, want %d %q", resp.StatusCode, got, tc.code, tc.ended)
+			}
+			if !strings.Contains(answer.Message, tc.message) {
+				t.Errorf("message = %q, want it to say %q", answer.Message, tc.message)
+			}
+			var left connectv1alpha1.PodSessionList
+			e.do(http.MethodGet, apiRoot+"/podsessions", "alice", "", nil, &left)
+			if got := names(left.Items); got != tc.left {
+				t.Errorf("left = %q, want %q", got, tc.left)
+			}
+		})
+	}
 }
 
 // TestListAsksEachNodeForItsOwnPods lists over a node that answers, one that does
@@ -315,7 +413,7 @@ func TestKindsAndDiscovery(t *testing.T) {
 	for _, r := range resources.APIResources {
 		names = append(names, r.Name+"="+strings.Join(r.Verbs, ","))
 	}
-	want := "connectionkinds=get,list podsessions=create,delete,get,list podsessions/attach=create,get"
+	want := "connectionkinds=get,list podsessions=create,delete,deletecollection,get,list podsessions/attach=create,get"
 	if got := strings.Join(names, " "); got != want {
 		t.Errorf("resources = %q, want %q", got, want)
 	}
