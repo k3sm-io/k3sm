@@ -19,6 +19,7 @@ limitations under the License.
 package connect
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -414,12 +415,22 @@ func (f *fakeAuthorizer) Authorize(_ context.Context, u user.Info, a authzv1.Res
 	return !f.denied[u.GetName()+" "+rightKey(a)], f.broken
 }
 
+// reviews is how many rights were asked about.
+func (f *fakeAuthorizer) reviews() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.asked)
+}
+
 // env is a Server on an in-memory listener with one node, n1, that runs the pod web.
 type env struct {
 	t     *testing.T
 	rt    *fakeRuntime
 	authz *fakeAuthorizer
 	clock *testclock.FakeClock
+
+	server *Server       // nil with a real kube-apiserver
+	logs   *lockedBuffer // what the Server logs, debugging included
 
 	lis    *bufconn.Listener
 	client *http.Client // dials lis, whatever the URL's host
@@ -429,6 +440,24 @@ type env struct {
 	live func(username string, query url.Values) MessageConn
 	// uidPrefix and the username are the UID that the Server knows a user by.
 	uidPrefix string
+}
+
+// lockedBuffer is a buffer that one goroutine writes and another reads.
+type lockedBuffer struct {
+	mu  sync.Mutex // guards buf
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // uid is the UID that the Server knows username by.
@@ -450,7 +479,7 @@ func newEnv(t *testing.T) *env {
 
 func newEnvWith(t *testing.T, rt *fakeRuntime, pods fakePods, nodes Nodes) *env {
 	t.Helper()
-	e := &env{t: t, rt: rt, authz: &fakeAuthorizer{}, clock: testclock.NewFakeClock(time.Unix(1700000000, 0)), uidPrefix: "uid-of-"}
+	e := &env{t: t, rt: rt, authz: &fakeAuthorizer{}, clock: testclock.NewFakeClock(time.Unix(1700000000, 0)), uidPrefix: "uid-of-", logs: &lockedBuffer{}}
 	s, err := NewServer(Config{
 		Authenticator: authenticator.RequestFunc(func(r *http.Request) (*authenticator.Response, bool, error) {
 			name := r.Header.Get("X-Test-User")
@@ -460,11 +489,12 @@ func newEnvWith(t *testing.T, rt *fakeRuntime, pods fakePods, nodes Nodes) *env 
 		Pods:       pods,
 		Nodes:      nodes,
 		Clock:      e.clock,
-		Log:        slog.New(slog.DiscardHandler),
+		Log:        slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.server = s
 	// The base context ends open attachments, so that Close does not wait on them.
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &http.Server{Handler: s, BaseContext: func(net.Listener) context.Context { return ctx }}

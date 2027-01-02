@@ -19,9 +19,11 @@ limitations under the License.
 package connect
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -59,6 +61,10 @@ func linkUnavailable(node string) error {
 	return refuse(http.StatusServiceUnavailable, wire.ReasonLinkUnavailable, "node %q does not answer; its sessions may still be running", node)
 }
 
+func tooMany(format string, args ...any) error {
+	return refuse(http.StatusTooManyRequests, metav1.StatusReasonTooManyRequests, format, args...)
+}
+
 func kindNotSupported(format string, args ...any) error {
 	return refuse(http.StatusUnprocessableEntity, wire.ReasonKindNotSupported, format, args...)
 }
@@ -77,25 +83,35 @@ func statusOf(err error) *metav1.Status {
 
 // runtimeError returns the answer to an error that a node's runtime gave about a
 // session. The runtime of a build without sessions holds none, so its
-// UNIMPLEMENTED is the same as not found. Only messages about the request itself
-// are passed on.
+// UNIMPLEMENTED is the same as not found. The runtime's own message may quote a
+// command, a path or a user of the host, so only the log has it.
 func (s *Server) runtimeError(err error, node, name string) error {
-	st := status.Convert(err)
-	switch st.Code() {
+	s.logRuntime(err, node, name)
+	switch status.Code(err) {
 	case codes.NotFound, codes.Unimplemented:
 		return notFound(name)
 	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:
 		return linkUnavailable(node)
 	case codes.FailedPrecondition:
-		return refuse(http.StatusGone, wire.ReasonSessionEnded, "podsession %q is over, or its name is another session's now: %s", name, st.Message())
+		return refuse(http.StatusGone, wire.ReasonSessionEnded, "podsession %q is over, or its name is another session's now", name)
 	case codes.InvalidArgument, codes.OutOfRange:
-		return invalid("podsession %q: %s", name, st.Message())
+		return invalid("podsession %q: the node refused the request as invalid", name)
 	case codes.ResourceExhausted:
-		return refuse(http.StatusTooManyRequests, metav1.StatusReasonTooManyRequests, "podsession %q: %s", name, st.Message())
+		return tooMany("podsession %q: a limit of its node is reached", name)
 	}
-	// The message is left out: it may quote a session's command.
-	s.log.Error("a node's runtime failed a session call", "node", node, "session", name, "code", st.Code().String())
 	return refuse(http.StatusInternalServerError, metav1.StatusReasonInternalError, "the runtime of node %q failed", node)
+}
+
+// logRuntime logs what a node's runtime said about a session. What happens every day, a
+// session that is not there and a client that left, is for debugging alone.
+func (s *Server) logRuntime(err error, node, name string) {
+	st := status.Convert(err)
+	level := slog.LevelWarn
+	switch st.Code() {
+	case codes.NotFound, codes.Unimplemented, codes.Canceled:
+		level = slog.LevelDebug
+	}
+	s.log.Log(context.Background(), level, "a node's runtime did not do a session call", "node", node, "session", name, "code", st.Code().String(), "message", st.Message())
 }
 
 // exitStatus is the status that ends the stream of a session that is over, in the

@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apiserver/pkg/authentication/user"
 
 	"k3sm.io/apis/connect/wire"
 	runtimev1 "k3sm.io/apis/runtime/v1"
@@ -148,6 +150,69 @@ func TestSeatTakeChecksRights(t *testing.T) {
 			if got.Sequence != 0 || got.Name != wire.SeatWriter || got.Reason != string(metav1.StatusReasonForbidden) {
 				t.Fatalf("take = %+v, want refused as Forbidden", got)
 			}
+		})
+	}
+}
+
+// TestSeatTakesArePaced holds that a client which takes the seat over and over makes one
+// check a second and no more, and is told so each time.
+func TestSeatTakesArePaced(t *testing.T) {
+	e := newEnv(t)
+	e.open()
+	c := e.attach("alice", url.Values{"input": {"true"}})
+	take := wire.Control{Type: wire.ControlTakeSeat, Name: wire.SeatWriter}
+	c.sendControl(take)
+	c.control(wire.ControlSeat)
+	checked := e.authz.reviews()
+	for range 3 {
+		c.sendControl(take)
+		if got := c.control(wire.ControlRefused); got.Name != wire.SeatWriter || got.Reason != string(metav1.StatusReasonTooManyRequests) {
+			t.Fatalf("take = %+v, want refused as TooManyRequests", got)
+		}
+	}
+	if got := e.authz.reviews(); got != checked {
+		t.Errorf("the refused takes made %d reviews, want none", got-checked)
+	}
+	e.clock.Step(seatTakeInterval)
+	c.sendControl(take)
+	c.control(wire.ControlSeat)
+	if got := e.authz.reviews(); got <= checked {
+		t.Error("the take after a second was not checked")
+	}
+}
+
+// TestAttachLimits holds that the attachments of a user and those of a node have a
+// limit, that the runtime does not see one over it, and that one that ends makes room.
+func TestAttachLimits(t *testing.T) {
+	if maxAttachmentsPerUser >= maxAttachmentsPerNode || maxAttachmentsPerNode > 200 {
+		t.Errorf("limits %d and %d, want a user's below a node's and that well under the 250 streams of a connection", maxAttachmentsPerUser, maxAttachmentsPerNode)
+	}
+	named := func(name string) user.Info { return &user.DefaultInfo{Name: name, UID: "uid-of-" + name} }
+	for _, tc := range []struct {
+		name string
+		most int
+		node string
+		user func(i int) user.Info
+	}{
+		{"of a user, on another node", maxAttachmentsPerUser, "n2", func(int) user.Info { return named("alice") }},
+		{"of a node, by other users", maxAttachmentsPerNode, "n1", func(i int) user.Info { return named("user-" + strconv.Itoa(i)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.open()
+			var release func()
+			for i := range tc.most {
+				var err error
+				if release, err = e.server.attachments.take(tc.node, tc.user(i)); err != nil {
+					t.Fatalf("attachment %d: %v", i, err)
+				}
+			}
+			e.refused(http.MethodGet, shellPath+"/attach", "alice", "", upgradeHeader, http.StatusTooManyRequests, metav1.StatusReasonTooManyRequests)
+			if _, starts := e.rt.requests(); len(starts) != 0 {
+				t.Errorf("the runtime saw %d attaches, want none", len(starts))
+			}
+			release()
+			e.attach("alice", nil)
 		})
 	}
 }

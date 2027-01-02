@@ -50,6 +50,16 @@ const (
 	// recheckInterval is how often the rights of an open attachment are checked
 	// again.
 	recheckInterval = time.Minute
+	// seatTakeInterval is how often a client may have a seat take checked. Each
+	// check asks kube-apiserver, and the client decides how often it takes.
+	seatTakeInterval = time.Second
+	// maxAttachmentsPerNode is how many attachments this server holds to the
+	// sessions of one node. They share one HTTP/2 connection, of which a node
+	// takes 250 streams.
+	maxAttachmentsPerNode = 128
+	// maxAttachmentsPerUser is how many attachments of one user this server holds,
+	// on all nodes together, so that no user takes all of a node's.
+	maxAttachmentsPerUser = 32
 	// writeTimeout is how long a client may leave the connection full before it
 	// counts as gone. The runtime tells a client that is only slow what it missed.
 	writeTimeout = wire.PingInterval * wire.MaxMissedPings
@@ -108,6 +118,11 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request, u user.Info) err
 		return refuse(http.StatusGone, wire.ReasonSessionEnded, "podsession %q is another session now", name)
 	}
 
+	release, err := s.attachments.take(t.pod.Spec.NodeName, u)
+	if err != nil {
+		return err
+	}
+	defer release()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	stream, attached, err := s.openStream(ctx, cancel, t, startFrame(t, st, opts, u))
@@ -137,6 +152,45 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request, u user.Info) err
 		},
 	}.ServeHTTP(w, r)
 	return nil
+}
+
+// attachmentLimits counts the open attachments of a Server. Its zero value is ready.
+type attachmentLimits struct {
+	mu     sync.Mutex // guards both
+	byNode map[string]int
+	byUser map[userKey]int
+}
+
+// userKey is who an attachment counts for.
+type userKey struct{ name, uid string }
+
+// take counts one attachment of u to a node until release is called, which is once.
+// At a limit it counts nothing and returns a status error.
+func (l *attachmentLimits) take(node string, u user.Info) (release func(), err error) {
+	who := userKey{u.GetName(), u.GetUID()}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.byNode == nil {
+		l.byNode, l.byUser = map[string]int{}, map[userKey]int{}
+	}
+	if l.byUser[who] >= maxAttachmentsPerUser {
+		return nil, tooMany("the user has %d attachments already, and no more are taken", maxAttachmentsPerUser)
+	}
+	if l.byNode[node] >= maxAttachmentsPerNode {
+		return nil, tooMany("the sessions of node %q have %d attachments already, and no more are taken", node, maxAttachmentsPerNode)
+	}
+	l.byNode[node]++
+	l.byUser[who]++
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.byNode[node]--; l.byNode[node] == 0 {
+			delete(l.byNode, node)
+		}
+		if l.byUser[who]--; l.byUser[who] == 0 {
+			delete(l.byUser, who)
+		}
+	}, nil
 }
 
 // checkUpgrade returns a status error unless r is a WebSocket handshake that offers
@@ -278,6 +332,8 @@ type attachment struct {
 	stream    sessionStream
 	receiver  *wire.Receiver // fromClient's alone
 	ws        *websocket.Conn
+
+	nextTake time.Time // when a seat take is checked again; fromClient's alone
 
 	next  uint64      // offset of the next output byte; fromRuntime's alone
 	heard atomic.Bool // the client sent something since the last ping
@@ -478,7 +534,15 @@ func (a *attachment) request(ctx context.Context, ch wire.Channel, payload []byt
 		}
 		switch c.Type {
 		case wire.ControlTakeSeat:
-			if !a.input || a.authorize(ctx) != nil {
+			if !a.input {
+				return nil, forbidden(0, c.Name), nil
+			}
+			now := a.server.cfg.Clock.Now()
+			if now.Before(a.nextTake) {
+				return nil, &wire.Control{Type: wire.ControlRefused, Name: c.Name, Reason: string(metav1.StatusReasonTooManyRequests)}, nil
+			}
+			a.nextTake = now.Add(seatTakeInterval)
+			if a.authorize(ctx) != nil {
 				return nil, forbidden(0, c.Name), nil
 			}
 			return &runtimev1.AttachSessionRequest{Frame: &runtimev1.AttachSessionRequest_TakeSeat{TakeSeat: &runtimev1.TakeSessionSeat{Name: c.Name}}}, nil, nil
