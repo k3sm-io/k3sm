@@ -37,6 +37,13 @@ const (
 	bindingName = "k3sm-namespace-expiry-binding"
 )
 
+// PolicyName and BindingName are the names of the two objects that Provision creates, a
+// ValidatingAdmissionPolicy and its binding.
+const (
+	PolicyName  = policyName
+	BindingName = bindingName
+)
+
 // creationMargin is how much later than the policy and its binding a namespace must
 // be created to be covered by them. An apiserver enforces a new policy a moment after
 // it is stored, and servers' clocks differ a little.
@@ -129,20 +136,24 @@ func desiredBinding() *admissionregistrationv1.ValidatingAdmissionPolicyBinding 
 // harmless for the same reason: a namespace created in it is older than the new one.
 func Provision(ctx context.Context, cs kubernetes.Interface) error {
 	admission := cs.AdmissionregistrationV1()
-	wantPolicy, wantBinding := desiredPolicy(), desiredBinding()
-	if err := provision[*admissionregistrationv1.ValidatingAdmissionPolicy](ctx, admission.ValidatingAdmissionPolicies(), wantPolicy,
-		func(stored *admissionregistrationv1.ValidatingAdmissionPolicy) bool {
-			return unedited(stored) && policy.ValidatingPolicySpecEqual(stored.Spec, wantPolicy.Spec)
-		}); err != nil {
+	if err := provision[*admissionregistrationv1.ValidatingAdmissionPolicy](ctx, admission.ValidatingAdmissionPolicies(), desiredPolicy(), PolicyCurrent); err != nil {
 		return fmt.Errorf("namespace expiry admission policy: %w", err)
 	}
-	if err := provision[*admissionregistrationv1.ValidatingAdmissionPolicyBinding](ctx, admission.ValidatingAdmissionPolicyBindings(), wantBinding,
-		func(stored *admissionregistrationv1.ValidatingAdmissionPolicyBinding) bool {
-			return unedited(stored) && policy.ValidatingBindingSpecEqual(stored.Spec, wantBinding.Spec)
-		}); err != nil {
+	if err := provision[*admissionregistrationv1.ValidatingAdmissionPolicyBinding](ctx, admission.ValidatingAdmissionPolicyBindings(), desiredBinding(), BindingCurrent); err != nil {
 		return fmt.Errorf("namespace expiry admission binding: %w", err)
 	}
 	return nil
+}
+
+// PolicyCurrent reports whether stored is the policy that Provision creates, and was never
+// edited. While it is not, no namespace expires.
+func PolicyCurrent(stored *admissionregistrationv1.ValidatingAdmissionPolicy) bool {
+	return unedited(stored) && policy.ValidatingPolicySpecEqual(stored.Spec, desiredPolicy().Spec)
+}
+
+// BindingCurrent is PolicyCurrent for the policy's binding.
+func BindingCurrent(stored *admissionregistrationv1.ValidatingAdmissionPolicyBinding) bool {
+	return unedited(stored) && policy.ValidatingBindingSpecEqual(stored.Spec, desiredBinding().Spec)
 }
 
 // unedited reports whether obj's spec is the one it was created with. The apiserver
@@ -213,10 +224,10 @@ func readGuard(ctx context.Context, cs kubernetes.Interface) (guard, error) {
 	if err != nil {
 		return guard{}, fmt.Errorf("get admission policy binding: %w", err)
 	}
-	if !unedited(p) || !policy.ValidatingPolicySpecEqual(p.Spec, desiredPolicy().Spec) {
+	if !PolicyCurrent(p) {
 		return guard{problem: "the admission policy " + policyName + " was changed"}, nil
 	}
-	if !unedited(b) || !policy.ValidatingBindingSpecEqual(b.Spec, desiredBinding().Spec) {
+	if !BindingCurrent(b) {
 		return guard{problem: "the admission policy binding " + bindingName + " was changed"}, nil
 	}
 	g := guard{since: p.CreationTimestamp.Time}
