@@ -217,6 +217,24 @@ func policyPorts(t *testing.T, body string) []int {
 	return nil
 }
 
+// TestBoundedServicePortsOfBadArguments holds that arguments the server does not take are an
+// error and never the default ports.
+func TestBoundedServicePortsOfBadArguments(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"an unknown flag", []string{"--no-such-flag"}},
+		{"a port that is no number", []string{"--kubelet-port", "kubelet"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, err := boundedServicePortsOf(tt.args); err == nil || got != nil {
+				t.Errorf("boundedServicePortsOf(%q) = %v, %v, want no ports and an error", tt.args, got, err)
+			}
+		})
+	}
+}
+
 // TestBoundedServicePortsWiring holds the ports that a bounded namespace's Services may not
 // lead to, and that bringing the cluster up provisions the policy with them.
 func TestBoundedServicePortsWiring(t *testing.T) {
