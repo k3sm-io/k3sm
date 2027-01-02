@@ -22,10 +22,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,19 +95,25 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 		}
 	}
 	// outcome is what came of a CreatePod: how many pods the runtime was sent, the last
-	// one's box, the Events and the error.
+	// one's box, the Events, the error and the node's log.
 	type outcome struct {
 		creates int
 		box     *runtimev1.PodBox
 		events  []string
 		err     error
+		logs    *lockedLog
 	}
-	// create creates pod with the given stamp; an empty one leaves it off.
-	create := func(t *testing.T, load func(string) (hostshare.Effective, error), pod *corev1.Pod, stamp string) outcome {
+	// create creates pod with the given stamp; an empty one leaves it off. The runtime
+	// answers with refusals first.
+	create := func(t *testing.T, load func(string) (hostshare.Effective, error), pod *corev1.Pod, stamp string, refusals ...*runtimev1.CreatePodResponse) outcome {
 		t.Helper()
 		rec := record.NewFakeRecorder(16)
 		f := newFakeRuntimeServer()
-		r := newRuntimedWith(f, config(t, rec), nil, nil)
+		for _, refusal := range refusals {
+			f.pushCreate(refusal)
+		}
+		logs := &lockedLog{}
+		r := newRuntimedWith(f, config(t, rec), nil, slog.New(slog.NewTextHandler(logs, nil)))
 		r.loadHostShares = load
 		pod = pod.DeepCopy()
 		pod.Namespace = ns
@@ -115,7 +123,7 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 		err := r.CreatePod(context.Background(), pod)
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		return outcome{f.createCalls, f.created[string(pod.UID)], pendingEvents(rec.Events), err}
+		return outcome{f.createCalls, f.created[string(pod.UID)], pendingEvents(rec.Events), err, logs}
 	}
 	assertGranted := func(t *testing.T, got outcome) {
 		t.Helper()
@@ -133,9 +141,9 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 		}
 	}
 
-	const why = "the node admin must share the directory with this pod's namespace by its exact name " +
-		"(sudo k3sm share add --namespace <namespace> <path>), and the pod must mount it at that same path, " +
-		"with no symlink in it, with no subPath, and with readOnly: true if it is shared read-only"
+	const why = "the node admin must share the directory with this pod's namespace by its exact name, " +
+		"and the pod must mount it at that same path, with no symlink in it, with no subPath, " +
+		"and with readOnly: true if it is shared read-only; the node's k3sm log has the details"
 	// assertRefused holds a refusal to the one text, for the pod's volume.
 	assertRefused := func(t *testing.T, got outcome, volume string) {
 		t.Helper()
@@ -186,11 +194,12 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 		// control: the same pod without the stamp is admitted.
 		control bool
 		refused string // the volume the refusal names, "code" when empty
+		logged  string // the cause in the node's log, not checked when empty
 	}{
 		{name: "named ro share mounted read-only", root: entries{share(ro, dir, ns)}, path: dir, readOnly: readOnly, admitted: true, control: true},
 		{name: "named ro share mounted read-write", root: entries{share(ro, dir, ns)}, path: dir, readOnly: readWrite},
 		{name: "named rw share mounted read-write", root: entries{share(rw, dir, ns)}, path: dir, readOnly: readWrite, admitted: true, control: true},
-		{name: "no share", path: dir},
+		{name: "no share", path: dir, logged: "no host share entry"},
 		{name: "node-wide share", root: entries{share(rw, dir)}, path: dir, control: true},
 		{name: "share for another namespace", root: entries{share(rw, dir, "team-b")}, path: dir},
 		{name: "share for a pattern only", root: entries{share(rw, dir, "team-*")}, path: dir, control: true},
@@ -200,7 +209,7 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 
 		// A narrower line that the pod may not use still narrows its share, and never
 		// widens it.
-		{name: "node-wide ro child of a named rw share mounted read-write", root: entries{share(rw, dir, ns), share(ro, child)}, path: child},
+		{name: "node-wide ro child of a named rw share mounted read-write", root: entries{share(rw, dir, ns), share(ro, child)}, path: child, logged: "the host share is read-only"},
 		{name: "node-wide rw child of a named ro share mounted read-write", root: entries{share(ro, dir, ns), share(rw, child)}, path: child, control: true},
 		{name: "node-wide rw child of a named ro share mounted read-only", root: entries{share(ro, dir, ns), share(rw, child)}, path: child, readOnly: readOnly, admitted: true, control: true},
 		{name: "delegated rw line beside a named ro share mounted read-write", root: entries{share(ro, dir, ns)}, delegated: entries{share(rw, dir, ns)}, path: dir, control: true},
@@ -227,6 +236,9 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 			got := create(t, load, pod, cmp.Or(tc.stamp, "v1"))
 			if !tc.admitted {
 				assertRefused(t, got, cmp.Or(tc.refused, "code"))
+				if line := got.logs.line("hostPath volume of a stamped pod refused"); line == "" || !strings.Contains(line, tc.logged) {
+					t.Errorf("the node logged the refusal as %q, want a line with the cause %q", line, tc.logged)
+				}
 				return
 			}
 			assertGranted(t, got)
@@ -277,9 +289,44 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 			t.Fatalf("CreatePod = %v (RPC calls %d), want a refusal with none", got.err, got.creates)
 		}
 		assertOneRefusalEvent(t, got.events, reasonFailedHostShare, "code")
-		all := strings.Join(append(got.events, errText(got.err)), "|")
-		if !strings.Contains(all, "could not be read") || strings.Contains(all, "delegated") || strings.Contains(all, "/node/") {
-			t.Errorf("published %q, want the unreadable list and neither its path nor a delegated user", all)
+		wantEvent := corev1.EventTypeWarning + " FailedHostShare Error: hostPath volume \"code\" is not shared with this pod: " +
+			"the node's host-share list could not be read, so it shares nothing (see the node log)."
+		if !slices.Contains(got.events, wantEvent) {
+			t.Errorf("events = %q,\n    want %q", got.events, wantEvent)
+		}
+		wantError := "translate pod " + ns + "/hs: the node could not prepare the pod's configuration; the node's k3sm log has the details"
+		if errText(got.err) != wantError {
+			t.Errorf("error = %q,\n    want %q", errText(got.err), wantError)
+		}
+	})
+
+	// The share file can change between the provider's read and the runtime's.
+	t.Run("a share the runtime refuses after the provider admitted it", func(t *testing.T) {
+		load := func(string) (hostshare.Effective, error) { return effective(entries{share(rw, dir, ns)}, nil), nil }
+		const cause = "the host share is read-only; mount it with readOnly: true"
+		message := hostshare.ErrNotShared.Error() + ": volume \"code\": " + cause
+		refusal := func() *runtimev1.CreatePodResponse {
+			return createRefusal(runtimev1.FailureReason_FAILURE_REASON_UNSUPPORTED, message)
+		}
+
+		got := create(t, load, hostSharePod(dir, dir, false), "v1", refusal())
+		if got.creates != 1 || !errors.Is(got.err, hostshare.ErrNotShared) {
+			t.Fatalf("CreatePod = %v (RPC calls %d), want ErrNotShared after 1 call", got.err, got.creates)
+		}
+		wantError := "runtimed create pod " + ns + "/hs: the node could not create the pod; the node's k3sm log has the details"
+		if errText(got.err) != wantError {
+			t.Errorf("error = %q,\n    want %q", errText(got.err), wantError)
+		}
+		if all := strings.Join(got.events, "|"); strings.Contains(all, cause) {
+			t.Errorf("events %q give the runtime's reason", all)
+		}
+		if got.logs.line(cause) == "" {
+			t.Errorf("the node's log does not have the runtime's reason %q", cause)
+		}
+
+		got = create(t, load, hostSharePod(dir, dir, false), "", refusal())
+		if got.creates != 1 || !strings.Contains(errText(got.err), message) {
+			t.Errorf("without the stamp, CreatePod = %v (RPC calls %d), want the runtime's own text after 1 call", got.err, got.creates)
 		}
 	})
 

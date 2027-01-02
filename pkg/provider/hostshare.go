@@ -51,9 +51,9 @@ const (
 // A pod with the bounds stamp is decided first against the shares it may use
 // (boundedShares), then, as every pod, against the whole list: runtimed knows
 // only that list, and a narrower line in it still narrows the pod's share.
-// Every refusal of such a pod has one text (namedShareError), so it does not
-// say that a share it may not use covers the path; the node's log has the
-// reason.
+// Every refusal of such a pod by the shares has one text (namedShareError), so
+// it does not say that a share it may not use covers the path; the node's log
+// has the reason. An unreadable list has its own Event.
 func (r *runtimedRuntime) authorizeHostShares(pod *corev1.Pod, box *runtimev1.PodBox) error {
 	if !boxMountsHostPath(box) {
 		return nil
@@ -99,11 +99,11 @@ func (r *runtimedRuntime) authorizeHostShares(pod *corev1.Pod, box *runtimev1.Po
 }
 
 // msgNeedsNamedShare is the one reason a pod with the bounds stamp is given for
-// a hostPath volume it may not mount. It holds every condition and says nothing
-// of this node's shares, nor which condition failed.
-const msgNeedsNamedShare = "the node admin must share the directory with this pod's namespace by its exact name " +
-	"(sudo k3sm share add --namespace <namespace> <path>), and the pod must mount it at that same path, " +
-	"with no symlink in it, with no subPath, and with readOnly: true if it is shared read-only"
+// a hostPath volume it may not mount. It names the usual conditions and says
+// nothing of this node's shares, nor which condition failed.
+const msgNeedsNamedShare = "the node admin must share the directory with this pod's namespace by its exact name, " +
+	"and the pod must mount it at that same path, with no symlink in it, with no subPath, " +
+	"and with readOnly: true if it is shared read-only" + nodeLogTail
 
 // namedShareError is the refusal of a hostPath volume of a pod with the bounds
 // stamp, as the pod's owner may read it. cause stays in the chain for errors.Is
