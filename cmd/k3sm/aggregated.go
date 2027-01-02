@@ -114,7 +114,7 @@ func startAggregatedAPIs(ctx context.Context, plan serverPlan, restCfg *rest.Con
 		removeSlice: func(ctx context.Context, slice types.NamespacedName) error {
 			return cs.DiscoveryV1().EndpointSlices(slice.Namespace).Delete(ctx, slice.Name, metav1.DeleteOptions{})
 		},
-		wait: waitFor,
+		wait: waitOrDone,
 		log:  logger,
 	})
 }
@@ -128,7 +128,7 @@ func listenAggregated(addr string) (net.Listener, error) {
 	return tcpseg.WrapListener(ln), nil
 }
 
-func waitFor(ctx context.Context, d time.Duration) error {
+func waitOrDone(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
