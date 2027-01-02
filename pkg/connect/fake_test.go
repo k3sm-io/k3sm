@@ -430,7 +430,7 @@ func newEnv(t *testing.T) *env {
 	return newEnvWith(t, rt, fakePods{fakePod("default", "web", "n1")}, fakeNodes{"n1": serveRuntime(t, rt)})
 }
 
-func newEnvWith(t *testing.T, rt *fakeRuntime, pods fakePods, nodes fakeNodes) *env {
+func newEnvWith(t *testing.T, rt *fakeRuntime, pods fakePods, nodes Nodes) *env {
 	t.Helper()
 	e := &env{t: t, rt: rt, authz: &fakeAuthorizer{}, clock: testclock.NewFakeClock(time.Unix(1700000000, 0))}
 	s, err := NewServer(Config{
@@ -668,4 +668,13 @@ func (c *client) sendControl(ctl wire.Control) {
 		c.t.Fatal(err)
 	}
 	c.send(wire.ChannelControl, b)
+}
+
+func (c *client) resize(width, height uint16) {
+	c.t.Helper()
+	b, err := json.Marshal(wire.Size{Width: width, Height: height})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.send(wire.ChannelResize, b)
 }

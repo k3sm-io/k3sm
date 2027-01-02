@@ -37,9 +37,19 @@ import (
 
 // TestTwoAttachesShareOutputAndSeatMoves attaches two users to one session: both
 // see all of its output, only the holder of the writer seat types, and the seat
-// goes to the one who takes it.
+// goes to the one who takes it, and with it the terminal's size. It does so against
+// the runtime itself and over the session routes of its node.
 func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
-	e := newEnv(t)
+	t.Run("runtime", func(t *testing.T) { twoAttaches(t, newEnv(t)) })
+	t.Run("node routes", func(t *testing.T) {
+		rt := &fakeRuntime{}
+		n := newFakeNode(t, rt, true)
+		twoAttaches(t, newEnvWith(t, rt, fakePods{fakePod("default", "web", "n1")}, nodeConns(n.dialer(NodeClientCN).Conn)))
+	})
+}
+
+func twoAttaches(t *testing.T, e *env) {
+	t.Helper()
 	e.open()
 
 	alice := e.attach("alice", url.Values{"input": {"true"}, "seat": {"writer"}, "seatClaim": {"Take"}, "attachmentID": {"a"}, "label": {"studio"}})
@@ -53,6 +63,7 @@ func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
 		t.Fatalf("seat holder = %+v, want alice at studio", h)
 	}
 	bob := e.attach("bob", url.Values{"input": {"true"}, "attachmentID": {"b"}})
+	bob.control(wire.ControlSize) // the size on attach
 	if got := alice.control(wire.ControlAttachments).Attachments; len(got) != 2 {
 		t.Fatalf("attachments = %+v, want two", got)
 	}
@@ -72,10 +83,18 @@ func TestTwoAttachesShareOutputAndSeatMoves(t *testing.T) {
 		t.Fatalf("bob's input without the seat = %+v, want SeatHeld", got)
 	}
 
+	bob.resize(10, 10) // not the writer's, so nobody hears of it
 	bob.sendControl(wire.Control{Type: wire.ControlTakeSeat, Name: wire.SeatWriter})
 	for _, c := range []*client{alice, bob} {
 		if h := c.control(wire.ControlSeat).Holder; h == nil || h.Subject.Username != "bob" || h.AttachmentID != "b" {
 			t.Fatalf("seat holder = %+v, want bob", h)
+		}
+	}
+	alice.resize(20, 20) // not the writer's any more
+	bob.resize(100, 40)
+	for _, c := range []*client{alice, bob} {
+		if got := c.control(wire.ControlSize).Size; got == nil || *got != (wire.Size{Width: 100, Height: 40}) {
+			t.Fatalf("size = %+v, want the writer's 100 by 40", got)
 		}
 	}
 	bob.input(2, "two")
