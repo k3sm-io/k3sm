@@ -24,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	runtimev1 "k3sm.io/apis/runtime/v1"
+	"k3sm.io/runtimed/pkg/hostshare"
 )
 
 // wantBoundsStampHooks and wantSignatureStampHooks say whether this build fills the two
@@ -86,6 +87,10 @@ func TestNoStampWithoutHooks(t *testing.T) {
 	}
 	if err := refuseBoundsStamp(pod); err != nil {
 		t.Errorf("refuseBoundsStamp = %v, want nil", err)
+	}
+	eff := hostshare.Effective{Entries: []hostshare.Entry{{Mode: hostshare.ModeReadWrite, Path: "/srv/code", Namespaces: []string{"default"}}}}
+	if got, bounded := boundedShares(pod, eff); got != nil || bounded {
+		t.Errorf("boundedShares = %v, %t, want nil and false", got, bounded)
 	}
 	box := &runtimev1.PodBox{}
 	if err := applySignatureStamp(pod, box); err != nil || !proto.Equal(box, &runtimev1.PodBox{}) {

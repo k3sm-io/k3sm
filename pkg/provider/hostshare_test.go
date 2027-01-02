@@ -67,7 +67,7 @@ func TestCreatePodHostShare(t *testing.T) {
 		}
 	}
 	entries := []hostshare.Entry{{Mode: hostshare.ModeReadWrite, Path: share}}
-	load := func(string) ([]hostshare.Entry, error) { return entries, nil }
+	load := func(string) (hostshare.Effective, error) { return hostshare.Effective{Entries: entries}, nil }
 
 	newRT := func(rec *record.FakeRecorder) (*fakeRuntimeServer, *runtimedRuntime) {
 		f := newFakeRuntimeServer()
@@ -154,7 +154,7 @@ func TestCreatePodHostShareNamespace(t *testing.T) {
 			NodeName: "n", NodeIP: "192.168.1.10", Root: t.TempDir(), PodLogsDir: t.TempDir(), Recorder: rec,
 			HostSharesFile: "/node/host-shares",
 		}, nil, nil)
-		r.loadHostShares = func(string) ([]hostshare.Entry, error) { return entries, nil }
+		r.loadHostShares = func(string) (hostshare.Effective, error) { return hostshare.Effective{Entries: entries}, nil }
 		pod := hostSharePod(path, path, false)
 		pod.Namespace = ns
 		err := r.CreatePod(context.Background(), pod)
@@ -233,7 +233,7 @@ func TestCreatePodHostShareNamespaceSamePath(t *testing.T) {
 				NodeName: "n", NodeIP: "192.168.1.10", Root: t.TempDir(), PodLogsDir: t.TempDir(), Recorder: rec,
 				HostSharesFile: "/node/host-shares",
 			}, nil, nil)
-			r.loadHostShares = func(string) ([]hostshare.Entry, error) { return entries, nil }
+			r.loadHostShares = func(string) (hostshare.Effective, error) { return hostshare.Effective{Entries: entries}, nil }
 			pod := hostSharePod(code, code, tc.ro)
 			pod.Namespace = tc.ns
 			err := r.CreatePod(context.Background(), pod)

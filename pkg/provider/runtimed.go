@@ -97,9 +97,9 @@ type runtimedRuntime struct {
 	// volumes against it before the RPC; runtimed decides them again from the
 	// same file.
 	hostSharesFile string
-	// loadHostShares reads hostSharesFile; nil is hostshare.Load. A test seam:
-	// the real loader accepts only a root-owned file.
-	loadHostShares func(string) ([]hostshare.Entry, error)
+	// loadHostShares reads hostSharesFile; nil is hostshare.LoadEffective. A test
+	// seam: the real loader accepts only a root-owned file.
+	loadHostShares func(string) (hostshare.Effective, error)
 	// exposeRoot is the data root runtimed keeps exposure volumes under
 	// (<exposeRoot>/expose/<namespace>/<pod>/<volume>), as exposeRootOf
 	// derives it.

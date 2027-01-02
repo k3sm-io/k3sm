@@ -281,7 +281,7 @@ func TestPublishedEventsCarryNoHostPath(t *testing.T) {
 		})},
 		{name: "create: the host-share file", want: reasonFailedHostShare, run: create(hostSharePod("/srv/code", "/srv/code", false), func(r *runtimedRuntime, _ *fakeRuntimeServer) {
 			r.hostSharesFile = "/node/host-shares"
-			r.loadHostShares = func(string) ([]hostshare.Entry, error) { return nil, errLeak }
+			r.loadHostShares = func(string) (hostshare.Effective, error) { return hostshare.Effective{}, errLeak }
 		})},
 		{name: "create: the exposure grants", want: reasonFailedExposure, run: create(exposePod("apps", "grants", exposeVolume("sockets", nil), true), func(r *runtimedRuntime, _ *fakeRuntimeServer) {
 			r.hostSharesFile = "/node/host-shares"

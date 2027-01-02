@@ -453,7 +453,7 @@ func TestBoundsStampNodeLabels(t *testing.T) {
 		want     map[string]string
 	}{
 		{"runtimed", NewVKProvider(r, "mac-0"), map[string]string{
-			"k3sm.io/pod-bounds-capable":       "true",
+			"k3sm.io/pod-bounds-capable":       "shares",
 			"k3sm.io/signature-policy-capable": "true",
 		}},
 		{"runtimed with no bounded port", NewVKProvider(unconfigured, "mac-0"), map[string]string{

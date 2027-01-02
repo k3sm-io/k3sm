@@ -20,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	runtimev1 "k3sm.io/apis/runtime/v1"
+	"k3sm.io/runtimed/pkg/hostshare"
 )
 
 // A build with a development flag enforces two stamps that admission puts on a Pod: one
@@ -34,6 +35,7 @@ type boundsStampHookSet struct {
 	denyPorts  func(*runtimedRuntime, *corev1.Pod, *runtimev1.SandboxProfile) error
 	portsOf    func(*runtimedRuntime, *corev1.Pod) []uint32
 	refuse     func(*corev1.Pod) error
+	shares     func(*corev1.Pod, hostshare.Effective) ([]hostshare.Entry, bool)
 }
 
 // signatureStampHookSet holds what enforces the signature stamp.
@@ -84,6 +86,15 @@ func refuseBoundsStamp(pod *corev1.Pod) error {
 		return nil
 	}
 	return boundsStampHooks.refuse(pod)
+}
+
+// boundedShares returns the shares of eff that a pod with the bounds stamp may use, and
+// whether pod carries the stamp. Without the hook no pod does.
+func boundedShares(pod *corev1.Pod, eff hostshare.Effective) ([]hostshare.Entry, bool) {
+	if boundsStampHooks.shares == nil {
+		return nil, false
+	}
+	return boundsStampHooks.shares(pod, eff)
 }
 
 // signatureStampNodeLabels returns the Node labels that say this node enforces the

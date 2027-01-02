@@ -28,19 +28,22 @@ import (
 
 const (
 	// boundsStampAnnotation and boundsStampVersion are the Pod annotation, and its only
-	// value, that tell a node to deny the Pod the node's own control-plane ports. They
-	// repeat podBoundsLabel and podBoundsVersion, so that a later version of the mark maps
-	// to a stamp of the same version. The node side declares them again, because this
-	// package does not import the provider, so a change belongs in both.
+	// value, that tell a node to deny the Pod the node's own control-plane ports, and to
+	// mount it only the host shares that name its namespace. They repeat
+	// podBoundsLabel and podBoundsVersion, so that a later version of the mark maps to a
+	// stamp of the same version. The node side declares them again, because this package
+	// does not import the provider, so a change belongs in both.
 	boundsStampAnnotation = "k3sm.io/pod-bounds"
 	boundsStampVersion    = "v1"
 
 	// boundsCapableLabel and boundsCapableValue are the Node label that a node which
 	// enforces the stamp advertises, and the nodeSelector entry that keeps a stamped Pod
 	// off every other node. It is not signatureCapableLabel: a node that carries only that
-	// one would run the Pod with the ports open. The node side declares both again too.
+	// one would run the Pod with the ports open. The value names what the node enforces: a
+	// node built before it checked a stamped Pod's host shares says "true", and is given no
+	// such Pod. The node side declares both again too.
 	boundsCapableLabel = "k3sm.io/pod-bounds-capable"
-	boundsCapableValue = "true"
+	boundsCapableValue = "shares"
 
 	// bindBoundedPodsVerb is the verb, on the core namespaces resource and the namespace's
 	// name, that lets a client other than the scheduler bind the Pods of a namespace that
@@ -181,12 +184,16 @@ func boundsBindingSenderRules() []namespaceBound {
 // the returned error carries them all.
 //
 // The stamp only asks the node for the denies. It does not reach:
-//   - a Pod created before its namespace was marked, until it is created again;
+//   - a Pod created before its namespace was marked, until it is created again. Its node
+//     gives it the node-wide host shares too, and denies it no further port;
 //   - a Pod with the vm RuntimeClass. It is stamped and admitted, but its guest does not
 //     run under the sandbox profile that holds the denies. Only a namespace that also
 //     carries k3sm.io/require-signature refuses the class;
 //   - a Pod that a holder of the bind-bounded-pods verb puts on a node that ignores the
-//     stamp;
+//     stamp, which then mounts it any share that admits its namespace;
+//   - a namespace that was deleted and created again under the same name. A host share
+//     names a namespace by its name alone, so the new one inherits the share. Without the
+//     mark its Pods are not stamped, and get the node-wide shares as well;
 //   - a Pod stamped by hand in a namespace with no bounds, if a node that ignores the
 //     stamp runs it. Nothing there judges who sends a Binding.
 //
