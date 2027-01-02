@@ -157,10 +157,10 @@ func objects(e aggregated.Endpoint) ([]runtime.Object, error) {
 }
 
 // handler returns a Server that reads pods and asks for access reviews with the
-// host's client and reaches runtimes over its node connections.
+// host's clients and reaches runtimes over its node connections.
 func handler(h aggregated.Host) (http.Handler, error) {
-	if h.Client == nil || h.NodeConn == nil {
-		return nil, errors.New("connect: the host gives no cluster client or no node connections")
+	if h.Client == nil || h.Reviews == nil || h.NodeConn == nil {
+		return nil, errors.New("connect: the host gives no cluster client, no client for access reviews or no node connections")
 	}
 	authn, err := FrontProxy(h.RequestHeaderCA)
 	if err != nil {
@@ -168,7 +168,7 @@ func handler(h aggregated.Host) (http.Handler, error) {
 	}
 	s, err := NewServer(Config{
 		Authenticator: authn,
-		Authorizer:    AccessReviews{Client: h.Client.AuthorizationV1().SubjectAccessReviews()},
+		Authorizer:    AccessReviews{Client: h.Reviews.AuthorizationV1().SubjectAccessReviews()},
 		Pods:          clusterPods{h.Client},
 		Nodes:         nodeConns(h.NodeConn),
 		Log:           h.Log,

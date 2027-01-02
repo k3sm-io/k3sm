@@ -96,6 +96,9 @@ func (e Endpoint) Check() error {
 type Host struct {
 	// Client is the server's own client of the cluster.
 	Client kubernetes.Interface
+	// Reviews is a client for SubjectAccessReviews alone. It has a request budget of
+	// its own, so that what users ask for cannot delay Client, or the reverse.
+	Reviews kubernetes.Interface
 	// RequestHeaderCA is the PEM of the CA that issued kube-apiserver's
 	// front-proxy client certificate.
 	RequestHeaderCA []byte

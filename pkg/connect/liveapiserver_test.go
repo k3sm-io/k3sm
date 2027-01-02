@@ -168,6 +168,7 @@ func serveLive(ctx context.Context, t *testing.T, cfg *rest.Config, cs kubernete
 	}
 	h, err := handler(aggregated.Host{
 		Client:          cs,
+		Reviews:         cs,
 		RequestHeaderCA: []byte(trust.Data["requestheader-client-ca-file"]),
 		NodeConn:        conn,
 		Log:             slog.New(slog.DiscardHandler),

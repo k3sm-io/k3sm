@@ -50,9 +50,10 @@ type fakeNode struct {
 	signing, cluster *certs.CA
 	lis              *bufconn.Listener
 
-	mu      sync.Mutex // guards address and dialled
+	mu      sync.Mutex // guards all below
 	address string
 	dialled []string
+	shown   int // how often a dialer was asked for its certificate
 }
 
 // newFakeNode serves the session routes of rt, or an endpoint of a build without them.
@@ -141,7 +142,13 @@ func (n *fakeNode) dialer(cn string) *NodeDialer {
 		n.t.Fatal(err)
 	}
 	d, err := NewNodeDialer(NodeDialerConfig{
-		Nodes: n, ClusterCA: n.cluster.CertPEM, Client: pair,
+		Nodes: n, ClusterCA: n.cluster.CertPEM,
+		Client: func() (*tls.Certificate, error) {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			n.shown++
+			return &pair, nil
+		},
 		Dial: func(ctx context.Context, addr string) (net.Conn, error) {
 			n.mu.Lock()
 			n.dialled = append(n.dialled, addr)
@@ -247,6 +254,79 @@ func TestNodeDialer(t *testing.T) {
 	d.Close()
 	if _, err := d.Conn(ctx, "n1"); err == nil {
 		t.Error("a closed dialer gave a connection")
+	}
+}
+
+// TestAttachmentsHaveTheirOwnConnection holds that an attachment, which keeps a stream
+// for as long as it lasts, is not on the connection that sessions are opened, listed and
+// ended over. An endpoint takes only so many streams on one.
+func TestAttachmentsHaveTheirOwnConnection(t *testing.T) {
+	n := newFakeNode(t, &fakeRuntime{}, true)
+	c := n.client(NodeClientCN)
+	ctx, cancel := context.WithTimeout(t.Context(), guard)
+	defer cancel()
+	if _, err := c.OpenSession(ctx, &runtimev1.OpenSessionRequest{PodId: "p", Container: "c", Name: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := c.AttachSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&runtimev1.AttachSessionRequest{Frame: &runtimev1.AttachSessionRequest_Start{
+		Start: &runtimev1.AttachSessionStart{PodId: "p", Container: "c", Name: "s"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ListSessions(ctx, &runtimev1.ListSessionsRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.addresses(); len(got) != 2 {
+		t.Errorf("dialled %q, want one connection for calls and one for attachments", got)
+	}
+}
+
+// TestNodeDialerChecksTheNodesName holds that an endpoint whose certificate is good for
+// the address but names another node is not taken for the node.
+func TestNodeDialerChecksTheNodesName(t *testing.T) {
+	n := newFakeNode(t, &fakeRuntime{}, true)
+	ctx, cancel := context.WithTimeout(t.Context(), guard)
+	defer cancel()
+	for node, want := range map[string]codes.Code{"n1": codes.OK, "n2": codes.Unavailable} {
+		conn, err := n.dialer(NodeClientCN).Conn(ctx, node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runtimev1.NewRuntimeClient(conn).ListSessions(ctx, &runtimev1.ListSessionsRequest{}); status.Code(err) != want {
+			t.Errorf("list on %s = %v, want %s", node, err, want)
+		}
+	}
+}
+
+// TestNodeDialerAsksForItsCertificate holds that each new connection shows the
+// certificate of the moment, so that a renewed one comes into use.
+func TestNodeDialerAsksForItsCertificate(t *testing.T) {
+	n := newFakeNode(t, &fakeRuntime{}, true)
+	d := n.dialer(NodeClientCN)
+	ctx, cancel := context.WithTimeout(t.Context(), guard)
+	defer cancel()
+	for i, address := range []string{"10.9.8.7", "10.9.8.8"} {
+		n.move(address)
+		conn, err := d.Conn(ctx, "n1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runtimev1.NewRuntimeClient(conn).ListSessions(ctx, &runtimev1.ListSessionsRequest{}); err != nil {
+			t.Fatal(err)
+		}
+		n.mu.Lock()
+		shown := n.shown
+		n.mu.Unlock()
+		if shown != i+1 {
+			t.Errorf("after %d connections the certificate was asked for %d times", i+1, shown)
+		}
 	}
 }
 

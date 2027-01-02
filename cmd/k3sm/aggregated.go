@@ -56,6 +56,16 @@ const (
 	// aggregatedWithdrawTimeout bounds taking this server out of the Services
 	// when it stops. kube-apiserver may be stopping too.
 	aggregatedWithdrawTimeout = 2 * time.Second
+	// aggregatedQPS and aggregatedBurst are the request budget of what serves the
+	// aggregated APIs, and reviewQPS and reviewBurst that of their access reviews
+	// alone. Users decide how much of either is used, so neither is the server's own.
+	aggregatedQPS   = 50
+	aggregatedBurst = 100
+	reviewQPS       = 100
+	reviewBurst     = 200
+	// aggregatedMaxConns is how many connections the listener holds. Further ones
+	// wait. Each attachment keeps one, and kube-apiserver shares the rest.
+	aggregatedMaxConns = 1024
 	// aggregatedHeaderTimeout bounds reading a request's header.
 	aggregatedHeaderTimeout = 10 * time.Second
 )
@@ -63,10 +73,14 @@ const (
 // nodeConnFunc returns a connection to the runtime of a node, for aggregated.Host.
 type nodeConnFunc = func(ctx context.Context, node string) (grpc.ClientConnInterface, error)
 
+// renewFunc issues a certificate with issue and returns what gives it out, and a new
+// one in time before it expires.
+type renewFunc = func(issue func() (tls.Certificate, error)) (get func() (*tls.Certificate, error), err error)
+
 // aggregatedNodeConn builds what the aggregated APIs of this build reach nodes with,
 // and what ends it. It is nil in a build with no such API: a file under a flag's build
 // tag sets it from an init function.
-var aggregatedNodeConn func(h *certs.Hierarchy, cs kubernetes.Interface) (conn nodeConnFunc, closeAll func(), err error)
+var aggregatedNodeConn func(h *certs.Hierarchy, cs kubernetes.Interface, renewed renewFunc) (conn nodeConnFunc, closeAll func(), err error)
 
 // aggregatedConfig is what serving aggregated APIs touches, so a test can fake it.
 type aggregatedConfig struct {
@@ -74,15 +88,17 @@ type aggregatedConfig struct {
 	address  string // the address the node advertises
 	dataPath bool   // the Service proxy runs, so a cluster address leads somewhere
 	client   kubernetes.Interface
+	reviews  kubernetes.Interface // for access reviews alone
 
 	hierarchy       func() (*certs.Hierarchy, error)
 	requestHeaderCA func() ([]byte, error)
-	nodeConn        func(h *certs.Hierarchy, cs kubernetes.Interface) (nodeConnFunc, func(), error)
+	nodeConn        func(h *certs.Hierarchy, cs kubernetes.Interface, renewed renewFunc) (nodeConnFunc, func(), error)
 	listen          func(addr string) (net.Listener, error)
 	apply           aggregated.Apply
 	removeSlice     func(ctx context.Context, slice types.NamespacedName) error
 	// wait returns after d, or with an error when ctx ends first.
 	wait func(ctx context.Context, d time.Duration) error
+	now  func() time.Time
 	log  *slog.Logger
 }
 
@@ -91,19 +107,28 @@ type aggregatedConfig struct {
 // on and registers nothing. An identity that cannot be issued is an error, which
 // stops the server; the listener and the registration are retried in the background
 // until ctx ends. stop takes this server out of the Services and waits; it is never
-// nil.
-func startAggregatedAPIs(ctx context.Context, plan serverPlan, restCfg *rest.Config, cs kubernetes.Interface, address string, logger *slog.Logger) (stop func(), err error) {
+// nil. Its clients are its own, built from restCfg, and it is given none.
+func startAggregatedAPIs(ctx context.Context, plan serverPlan, restCfg *rest.Config, address string, logger *slog.Logger) (stop func(), err error) {
 	apis := aggregated.APIs()
 	if len(apis) == 0 {
 		return noStop, nil
 	}
-	dyn, err := dynamic.NewForConfig(restCfg)
+	hostCfg, reviewCfg := aggregatedClientConfigs(restCfg)
+	dyn, err := dynamic.NewForConfig(hostCfg)
 	if err != nil {
 		return noStop, fmt.Errorf("aggregated APIs: build the dynamic client: %w", err)
 	}
+	cs, err := kubernetes.NewForConfig(hostCfg)
+	if err != nil {
+		return noStop, fmt.Errorf("aggregated APIs: build the client: %w", err)
+	}
+	reviews, err := kubernetes.NewForConfig(reviewCfg)
+	if err != nil {
+		return noStop, fmt.Errorf("aggregated APIs: build the client for access reviews: %w", err)
+	}
 	opts := plan.opts
 	return serveAggregatedAPIs(ctx, apis, aggregatedConfig{
-		node: opts.nodeName, address: address, dataPath: plan.mode.DataPath(), client: cs,
+		node: opts.nodeName, address: address, dataPath: plan.mode.DataPath(), client: cs, reviews: reviews,
 		hierarchy: func() (*certs.Hierarchy, error) {
 			return certs.EnsureHierarchy(opts.workDir, opts.role(), opts.posture())
 		},
@@ -115,17 +140,29 @@ func startAggregatedAPIs(ctx context.Context, plan serverPlan, restCfg *rest.Con
 			return cs.DiscoveryV1().EndpointSlices(slice.Namespace).Delete(ctx, slice.Name, metav1.DeleteOptions{})
 		},
 		wait: waitOrDone,
+		now:  time.Now,
 		log:  logger,
 	})
 }
 
-// listenAggregated listens on addr, a node address, behind the segment clamp.
+// aggregatedClientConfigs returns copies of cfg for the API host and for its access
+// reviews, each with a budget of its own. A limiter in cfg would be shared, so neither
+// keeps it.
+func aggregatedClientConfigs(cfg *rest.Config) (host, reviews *rest.Config) {
+	host, reviews = rest.CopyConfig(cfg), rest.CopyConfig(cfg)
+	host.RateLimiter, host.QPS, host.Burst = nil, aggregatedQPS, aggregatedBurst
+	reviews.RateLimiter, reviews.QPS, reviews.Burst = nil, reviewQPS, reviewBurst
+	return host, reviews
+}
+
+// listenAggregated listens on addr, a node address, behind the segment clamp, which
+// reaches the socket through the limit.
 func listenAggregated(addr string) (net.Listener, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
 	}
-	return tcpseg.WrapListener(ln), nil
+	return tcpseg.WrapListener(limitConns(ln, aggregatedMaxConns)), nil
 }
 
 func waitOrDone(ctx context.Context, d time.Duration) error {
@@ -227,13 +264,15 @@ func (s *aggregatedServer) prepare() error {
 	for _, a := range s.apis {
 		names = append(names, a.Service.Name+"."+a.Service.Namespace+".svc")
 	}
-	certPEM, keyPEM, err := h.Cluster.IssueServing(names[0], names, nil, executor.ComponentCertValidity)
+	serving, err := s.renewed(func() (tls.Certificate, error) {
+		certPEM, keyPEM, err := h.Cluster.IssueServing(names[0], names, nil, executor.ComponentCertValidity)
+		if err != nil {
+			return tls.Certificate{}, err
+		}
+		return tls.X509KeyPair(certPEM, keyPEM)
+	})
 	if err != nil {
 		return fmt.Errorf("issue the serving certificate: %w", err)
-	}
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return fmt.Errorf("load the serving certificate: %w", err)
 	}
 	frontProxyCA, err := s.cfg.requestHeaderCA()
 	if err != nil {
@@ -244,8 +283,8 @@ func (s *aggregatedServer) prepare() error {
 		return errors.New("read the request-header CA: no certificate in it")
 	}
 	s.tls = &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{cert},
+		MinVersion:     tls.VersionTLS12,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return serving() },
 		// kube-apiserver's front proxy is the only client. Each handler checks its
 		// name as well.
 		ClientAuth: tls.RequireAndVerifyClientCert,
@@ -253,15 +292,24 @@ func (s *aggregatedServer) prepare() error {
 		// A WebSocket needs HTTP/1.1.
 		NextProtos: []string{"http/1.1"},
 	}
-	host := aggregated.Host{Client: s.cfg.client, RequestHeaderCA: frontProxyCA, Log: s.cfg.log}
+	host := aggregated.Host{Client: s.cfg.client, Reviews: s.cfg.reviews, RequestHeaderCA: frontProxyCA, Log: s.cfg.log}
 	if s.cfg.nodeConn != nil {
-		conn, closeAll, err := s.cfg.nodeConn(h, s.cfg.client)
+		conn, closeAll, err := s.cfg.nodeConn(h, s.cfg.client, s.renewed)
 		if err != nil {
 			return fmt.Errorf("prepare the connections to nodes: %w", err)
 		}
 		host.NodeConn, s.closeNodes = conn, closeAll
 	}
 	return s.route(host)
+}
+
+// renewed is newRenewedCert on the server's clock and log.
+func (s *aggregatedServer) renewed(issue func() (tls.Certificate, error)) (get func() (*tls.Certificate, error), err error) {
+	c, err := newRenewedCert(issue, s.cfg.now, s.cfg.log)
+	if err != nil {
+		return nil, err
+	}
+	return c.get, nil
 }
 
 // route builds each API's handler. One alone gets every request, so that it also

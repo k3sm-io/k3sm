@@ -42,10 +42,13 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/util/flowcontrol"
 
 	"k3sm.io/k3sm/pkg/aggregated"
 	"k3sm.io/k3sm/pkg/certs"
+	"k3sm.io/k3sm/pkg/executor"
 )
 
 // memoryListener is an in-memory listener that says it has a port.
@@ -87,7 +90,7 @@ func newAggregatedFixture(t *testing.T) *aggregatedFixture {
 		}
 	}
 	f.aggregatedConfig = aggregatedConfig{
-		node: "mac-1", address: "100.64.0.1", dataPath: true, client: fake.NewSimpleClientset(),
+		node: "mac-1", address: "100.64.0.1", dataPath: true, client: fake.NewSimpleClientset(), reviews: fake.NewSimpleClientset(),
 		hierarchy: func() (*certs.Hierarchy, error) {
 			f.note("hierarchy")
 			return f.hier, nil
@@ -123,6 +126,7 @@ func newAggregatedFixture(t *testing.T) *aggregatedFixture {
 			f.note("wait " + d.String())
 			return ctx.Err()
 		},
+		now: time.Now,
 		log: slog.New(slog.DiscardHandler),
 	}
 	return f
@@ -195,7 +199,7 @@ func TestBuildServesItsAggregatedAPIs(t *testing.T) {
 			t.Errorf("a build that serves no API did %q", got)
 		}
 		// Nor does the server's own call read anything: it is given nothing to read.
-		stop, err := startAggregatedAPIs(t.Context(), serverPlan{}, nil, nil, "", nil)
+		stop, err := startAggregatedAPIs(t.Context(), serverPlan{}, nil, "", nil)
 		if err != nil || stop == nil {
 			t.Fatalf("startAggregatedAPIs = %v, stop set %v, want nothing done", err, stop != nil)
 		}
@@ -231,7 +235,9 @@ func TestAggregatedServerFailsClosed(t *testing.T) {
 			f.requestHeaderCA = func() ([]byte, error) { return nil, nil }
 		}, "read the request-header CA"},
 		{"no node client certificate", func(f *aggregatedFixture, _ *aggregated.API) {
-			f.nodeConn = func(*certs.Hierarchy, kubernetes.Interface) (nodeConnFunc, func(), error) { return nil, nil, broken }
+			f.nodeConn = func(*certs.Hierarchy, kubernetes.Interface, renewFunc) (nodeConnFunc, func(), error) {
+				return nil, nil, broken
+			}
 		}, "prepare the connections to nodes"},
 		{"no handler", func(_ *aggregatedFixture, api *aggregated.API) {
 			api.Handler = func(aggregated.Host) (http.Handler, error) { return nil, broken }
@@ -374,6 +380,56 @@ func TestAggregatedServerTakesTheFrontProxyAlone(t *testing.T) {
 				t.Errorf("answered %d, want %d", resp.StatusCode, tc.code)
 			}
 		})
+	}
+}
+
+// TestAggregatedClientsHaveTheirOwnBudget holds that neither client of the aggregated
+// APIs takes from the request budget of the server's own, or from the other's.
+func TestAggregatedClientsHaveTheirOwnBudget(t *testing.T) {
+	shared := &rest.Config{Host: "https://127.0.0.1:6443", QPS: 5, Burst: 10, RateLimiter: flowcontrol.NewFakeAlwaysRateLimiter()}
+	host, reviews := aggregatedClientConfigs(shared)
+	for name, tc := range map[string]struct {
+		cfg   *rest.Config
+		qps   float32
+		burst int
+	}{
+		"host": {host, aggregatedQPS, aggregatedBurst}, "reviews": {reviews, reviewQPS, reviewBurst},
+	} {
+		if tc.cfg == shared || tc.cfg.Host != shared.Host || tc.cfg.RateLimiter != nil || tc.cfg.QPS != tc.qps || tc.cfg.Burst != tc.burst || tc.qps <= 0 {
+			t.Errorf("%s has QPS %v, burst %d and limiter %v, want a budget of its own", name, tc.cfg.QPS, tc.cfg.Burst, tc.cfg.RateLimiter)
+		}
+	}
+	if shared.QPS != 5 || shared.Burst != 10 || shared.RateLimiter == nil {
+		t.Errorf("the server's own config changed: %v", shared)
+	}
+}
+
+// TestAggregatedServerRenewsItsCertificate holds that a handshake late in the life of the
+// serving certificate shows a new one.
+func TestAggregatedServerRenewsItsCertificate(t *testing.T) {
+	f := newAggregatedFixture(t)
+	f.nodeConn = nil
+	var ahead time.Duration
+	f.now = func() time.Time { return time.Now().Add(ahead) }
+	s := &aggregatedServer{cfg: f.aggregatedConfig, apis: []aggregated.API{fakeAggregatedAPI("one")}, closeNodes: noStop}
+	if err := s.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	show := func() *tls.Certificate {
+		t.Helper()
+		c, err := s.tls.GetCertificate(&tls.ClientHelloInfo{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	first := show()
+	if show() != first {
+		t.Error("a fresh certificate was replaced")
+	}
+	ahead = executor.ComponentCertValidity * 3 / 4
+	if show() == first {
+		t.Error("the certificate is not renewed after three quarters of its life")
 	}
 }
 

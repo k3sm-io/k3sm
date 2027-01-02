@@ -85,14 +85,15 @@ type NodeDialerConfig struct {
 	// ClusterCA is the PEM of the CA that issues the nodes' kubelet serving
 	// certificates.
 	ClusterCA []byte
-	// Client is the certificate of NodeClientCN.
-	Client tls.Certificate
+	// Client returns the certificate of NodeClientCN. It is asked at each handshake,
+	// so that a renewed certificate is used from then on.
+	Client func() (*tls.Certificate, error)
 	Dial   func(ctx context.Context, addr string) (net.Conn, error)
 }
 
 // NodeDialer connects to the session routes of nodes, at the address and the port
 // that each Node object gives for its kubelet endpoint. It keeps one connection for
-// each node and is safe for concurrent use.
+// each node for attachments and one for all other calls, and is safe for concurrent use.
 type NodeDialer struct {
 	nodes NodeGetter
 	tls   *tls.Config
@@ -110,7 +111,7 @@ func NewNodeDialer(cfg NodeDialerConfig) (*NodeDialer, error) {
 	if !roots.AppendCertsFromPEM(cfg.ClusterCA) {
 		return nil, errors.New("connect: no cluster CA certificate to check nodes against")
 	}
-	if cfg.Nodes == nil || len(cfg.Client.Certificate) == 0 {
+	if cfg.Nodes == nil || cfg.Client == nil {
 		return nil, errors.New("connect: a node dialer needs a client of nodes and a client certificate")
 	}
 	d := &NodeDialer{
@@ -118,10 +119,10 @@ func NewNodeDialer(cfg NodeDialerConfig) (*NodeDialer, error) {
 		dial:  cfg.Dial,
 		conns: map[string]*nodeConn{},
 		tls: &tls.Config{
-			MinVersion:   tls.VersionTLS12,
-			RootCAs:      roots,
-			Certificates: []tls.Certificate{cfg.Client},
-			NextProtos:   []string{"h2"},
+			MinVersion:           tls.VersionTLS12,
+			RootCAs:              roots,
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cfg.Client() },
+			NextProtos:           []string{"h2"},
 		},
 	}
 	if d.dial == nil {
@@ -159,7 +160,7 @@ func (d *NodeDialer) Conn(ctx context.Context, node string) (grpc.ClientConnInte
 	if old != nil && old.addr == addr {
 		return old, nil
 	}
-	c, err := d.connect(addr)
+	c, err := d.connect(node, addr)
 	if err != nil {
 		return nil, fmt.Errorf("connect: node %s: %w", node, err)
 	}
@@ -208,11 +209,34 @@ func kubeletAddress(n *corev1.Node) (string, error) {
 	return "", fmt.Errorf("connect: node %s has no internal address", n.Name)
 }
 
-// connect returns a connection to addr, which is dialled at its first call.
-func (d *NodeDialer) connect(addr string) (*nodeConn, error) {
+// connect returns a connection to a node at addr, which is dialled at its first call.
+func (d *NodeDialer) connect(node, addr string) (*nodeConn, error) {
+	// The certificate has to name the node as well as the address, which is only what
+	// the Node object says: a node that took another's address is not that node.
+	cfg := d.tls.Clone()
+	cfg.VerifyConnection = func(state tls.ConnectionState) error {
+		if len(state.PeerCertificates) == 0 {
+			return errors.New("connect: the node shows no certificate")
+		}
+		return state.PeerCertificates[0].VerifyHostname(node)
+	}
+	calls, err := d.link(cfg, addr)
+	if err != nil {
+		return nil, err
+	}
+	streams, err := d.link(cfg, addr)
+	if err != nil {
+		_ = calls.Close() // it was never used
+		return nil, err
+	}
+	return &nodeConn{addr: addr, calls: calls, streams: streams}, nil
+}
+
+// link returns one HTTP/2 connection to addr.
+func (d *NodeDialer) link(cfg *tls.Config, addr string) (*nodeLink, error) {
 	plain := &atomic.Bool{}
 	cc, err := grpc.NewClient("passthrough:///"+addr,
-		grpc.WithTransportCredentials(nodeCredentials{TransportCredentials: credentials.NewTLS(d.tls), config: d.tls, plain: plain}),
+		grpc.WithTransportCredentials(nodeCredentials{TransportCredentials: credentials.NewTLS(cfg), config: cfg, plain: plain}),
 		grpc.WithContextDialer(func(ctx context.Context, target string) (net.Conn, error) {
 			conn, err := d.dial(ctx, target)
 			if err != nil {
@@ -229,34 +253,45 @@ func (d *NodeDialer) connect(addr string) (*nodeConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &nodeConn{ClientConn: cc, addr: addr, plain: plain}, nil
+	return &nodeLink{ClientConn: cc, plain: plain}, nil
 }
 
-// nodeConn is a connection to one node's kubelet endpoint.
+// nodeConn is the connections to one node's kubelet endpoint. An endpoint limits the
+// streams of a connection, and an attachment keeps one for as long as it lasts, so the
+// calls that open, list and end sessions have a connection that no attachment is on.
 type nodeConn struct {
+	addr           string
+	calls, streams *nodeLink
+}
+
+// Invoke makes a unary call.
+func (c *nodeConn) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
+	return c.calls.explain(c.calls.Invoke(ctx, method, args, reply, opts...))
+}
+
+// NewStream opens the stream of an attachment, the only kind there is.
+func (c *nodeConn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+	s, err := c.streams.NewStream(ctx, desc, method, opts...)
+	if err != nil {
+		return nil, c.streams.explain(err)
+	}
+	return s, nil
+}
+
+// Close ends both connections.
+func (c *nodeConn) Close() error { return errors.Join(c.calls.Close(), c.streams.Close()) }
+
+// nodeLink is one connection to a kubelet endpoint.
+type nodeLink struct {
 	*grpc.ClientConn
-	addr string
 	// plain is set while the endpoint is one that speaks no HTTP/2. Only an
 	// endpoint with session routes offers it, so such a node holds no session.
 	plain *atomic.Bool
 }
 
-// Invoke is a grpc.ClientConn's, but for the error of a node without the routes.
-func (c *nodeConn) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
-	return c.explain(c.ClientConn.Invoke(ctx, method, args, reply, opts...))
-}
-
-// NewStream is a grpc.ClientConn's, but for the error of a node without the routes.
-func (c *nodeConn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
-	s, err := c.ClientConn.NewStream(ctx, desc, method, opts...)
-	if err != nil {
-		return nil, c.explain(err)
-	}
-	return s, nil
-}
-
-func (c *nodeConn) explain(err error) error {
-	if status.Code(err) == codes.Unavailable && c.plain.Load() {
+// explain returns err, but for the one of a node without the routes.
+func (l *nodeLink) explain(err error) error {
+	if status.Code(err) == codes.Unavailable && l.plain.Load() {
 		return status.Error(codes.Unimplemented, "the node's build has no session routes")
 	}
 	return err

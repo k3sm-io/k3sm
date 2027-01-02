@@ -19,6 +19,8 @@ limitations under the License.
 package main
 
 import (
+	"crypto/tls"
+
 	"k8s.io/client-go/kubernetes"
 
 	"k3sm.io/k3sm/pkg/certs"
@@ -34,8 +36,10 @@ func init() {
 
 // sessionNodeConn issues the identity that the session routes admit, in memory, and
 // returns what reaches them with it.
-func sessionNodeConn(h *certs.Hierarchy, cs kubernetes.Interface) (conn nodeConnFunc, closeAll func(), err error) {
-	client, err := connect.IssueNodeClient(h.Signing, executor.ComponentCertValidity)
+func sessionNodeConn(h *certs.Hierarchy, cs kubernetes.Interface, renewed renewFunc) (conn nodeConnFunc, closeAll func(), err error) {
+	client, err := renewed(func() (tls.Certificate, error) {
+		return connect.IssueNodeClient(h.Signing, executor.ComponentCertValidity)
+	})
 	if err != nil {
 		return nil, nil, err
 	}

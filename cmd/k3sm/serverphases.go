@@ -997,7 +997,7 @@ func prepareServerNode(ctx context.Context, plan serverPlan, restCfg *rest.Confi
 	if err := repairServerNodeLabels(ctx, cs, opts.nodeName, logger); err != nil {
 		return noStop, err
 	}
-	stop, err = startAggregatedAPIs(ctx, plan, restCfg, cs, advertisedNodeIP(nodeOpts), logger)
+	stop, err = startAggregatedAPIs(ctx, plan, restCfg, advertisedNodeIP(nodeOpts), logger)
 	if err != nil {
 		return noStop, err
 	}
