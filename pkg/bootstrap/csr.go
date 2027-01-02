@@ -172,7 +172,7 @@ func checkCSRKey(pub any) error {
 
 // checkDNSSANs rejects any DNS SAN not bound to nodeName, and any reserved name
 // (isReservedName, with reserved as the configured names) or Service DNS name
-// (isServiceDNSName) whatever the node is called. The permitted set — the bare node
+// (IsServiceDNSName) whatever the node is called. The permitted set — the bare node
 // name and its system:node: form — is fixed by the node's NAME alone, which is what
 // makes this half of the SAN policy decidable before the enroll assigns an address
 // (see CheckNodeCSR).
@@ -180,12 +180,12 @@ func checkDNSSANs(names []string, nodeName string, reserved []string) error {
 	for _, d := range names {
 		bare := strings.TrimPrefix(d, systemNodePrefix)
 		if isReservedName(bare, reserved) {
-			return fmt.Errorf("%w: DNS SAN %q is reserved for the apiserver or the local host", ErrCrossNodeSAN, d)
+			return fmt.Errorf("%w: DNS SAN %q is reserved for the apiserver, the cluster registry or the local host", ErrCrossNodeSAN, d)
 		}
 		// The default domain is enough here: a SAN must equal the node name, and
 		// that name is judged under the configured domain by the join handler and
 		// by NodeIdentity.validate.
-		if isServiceDNSName(bare, "") {
+		if IsServiceDNSName(bare, "") {
 			return fmt.Errorf("%w: DNS SAN %q is a Service DNS name", ErrCrossNodeSAN, d)
 		}
 		switch d {
@@ -208,7 +208,7 @@ type NodeIdentity struct {
 	// permits in an issued certificate.
 	InternalIP string
 	// Reserved holds the configured DNS names no node may take (a server's
-	// --tls-san), beside the fixed set isReservedName always refuses.
+	// --tls-san and the cluster registry's Service names), beside the fixed set isReservedName always refuses.
 	Reserved []string
 	// ClusterDomain is the configured cluster DNS domain, under which no node may be
 	// named (CheckServiceNodeName). Empty means the default domain alone.

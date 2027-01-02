@@ -67,7 +67,8 @@ type ServerConfig struct {
 	// member request under this server's own name remove the member serving it.
 	SelfNodeName string
 	// ReservedNodeNames are the DNS names on this server's apiserver certificate
-	// beyond the fixed set (--tls-san). A join for one, and a request listing one as
+	// beyond the fixed set (--tls-san), and the cluster registry's Service names,
+	// which clients verify it by under the same CA. A join for one, and a request listing one as
 	// a SAN, is refused like the fixed names (CheckReservedNodeName).
 	ReservedNodeNames []string
 	// ClusterDomain is the configured cluster DNS domain (--cluster-domain). A join
@@ -341,8 +342,8 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	// (case, surrounding space, a trailing dot) never reaches this point: the
 	// canonical-form check at the top of the handler answers it with its own 400
 	// first. It sits before the rate limit so a malformed request spends no
-	// token budget. A name reserved for the apiserver, the local host or a Service
-	// is refused here too, with the message the person joining reads.
+	// token budget. A name reserved for the apiserver, the cluster registry, the
+	// local host or a Service is refused here too, with the message the person joining reads.
 	err = ValidateNodeName(req.NodeName)
 	if err == nil {
 		err = CheckReservedNodeName(req.NodeName, s.cfg.ReservedNodeNames)

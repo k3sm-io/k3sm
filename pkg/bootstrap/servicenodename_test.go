@@ -27,6 +27,7 @@ import (
 
 	"k3sm.io/k3sm/pkg/bootstrap"
 	"k3sm.io/k3sm/pkg/certs"
+	"k3sm.io/k3sm/pkg/registrysvc"
 )
 
 // TestNodeNameThatIsAServiceNameRefused pins that a node cannot take a Service DNS
@@ -76,6 +77,11 @@ func TestNodeNameThatIsAServiceNameRefused(t *testing.T) {
 			t.Parallel()
 			if err := bootstrap.CheckServiceNodeName(tc.node, tc.domain); errors.Is(err, bootstrap.ErrReservedNodeName) != tc.refused {
 				t.Errorf("CheckServiceNodeName(%q, %q) = %v, want refused %v", tc.node, tc.domain, err, tc.refused)
+			}
+			// The agent's own refusal and warning rest on this one, which knows only
+			// the default domain.
+			if err := bootstrap.CheckReservedNodeName(tc.node, nil); errors.Is(err, bootstrap.ErrReservedNodeName) != (tc.refused && !tc.underConfigured) {
+				t.Errorf("CheckReservedNodeName(%q, nil) = %v, want refused %v", tc.node, err, tc.refused && !tc.underConfigured)
 			}
 			t.Run("join", func(t *testing.T) {
 				t.Parallel()
@@ -156,5 +162,48 @@ func testServiceNameCSR(t *testing.T, node, domain string, refused, underConfigu
 	// CheckNodeCSR takes no cluster domain, so it judges the default one alone.
 	if !underConfigured && !errors.Is(sanErr, bootstrap.ErrCrossNodeSAN) {
 		t.Errorf("CheckNodeCSR = %v, want ErrCrossNodeSAN", sanErr)
+	}
+}
+
+// TestRegistryServiceNamesRefusedAsNodeNames pins that no node takes a name the
+// cluster's clients verify the registry by, the short forms included, when a server
+// reserves them.
+func TestRegistryServiceNamesRefusedAsNodeNames(t *testing.T) {
+	t.Parallel()
+	reserved := registrysvc.FlatServiceDNSNames("")
+	for _, node := range []string{"registry-k3sm", "registry-k3sm.k3sm-registry"} {
+		t.Run(node+" at the join", func(t *testing.T) {
+			t.Parallel()
+			enroller := newPeerStoreEnroller("100.64.3.0/24", "100.64.3.1")
+			srv, token := reservedJoinServer(t, enroller, reserved)
+			status, body := postReservedJoin(t, srv, token, node, nil, []string{node})
+			if status != http.StatusBadRequest {
+				t.Errorf("status = %d (%s), want 400", status, body)
+			}
+			if !strings.Contains(body, node) || !strings.Contains(body, "cluster registry") || !strings.Contains(body, "--node-name") {
+				t.Errorf("refusal %q must name the node, say why, and name the remedy", body)
+			}
+			if n := enroller.calls(); n != 0 {
+				t.Errorf("the enroller ran %d times for a refused name", n)
+			}
+		})
+		t.Run(node+" at the CSR", func(t *testing.T) {
+			t.Parallel()
+			ca, err := certs.NewCA("k3sm-cluster-ca")
+			if err != nil {
+				t.Fatalf("CA: %v", err)
+			}
+			id := bootstrap.NodeIdentity{NodeName: node, InternalIP: "100.64.3.1", Reserved: reserved}
+			csr := newTestCSR(t, pkix.Name{CommonName: node}, []string{node}, nil)
+			if _, err := bootstrap.ApproveAndSignKubeletServing(ca, csr, id, time.Hour); !errors.Is(err, bootstrap.ErrReservedNodeName) {
+				t.Errorf("serving signer = %v, want ErrReservedNodeName", err)
+			}
+			if _, err := bootstrap.ApproveAndSignNodeCSR(ca, csr, id, time.Hour); !errors.Is(err, bootstrap.ErrReservedNodeName) {
+				t.Errorf("client signer = %v, want ErrReservedNodeName", err)
+			}
+			if err := bootstrap.CheckServingCSR(csr, node, reserved...); !errors.Is(err, bootstrap.ErrCrossNodeSAN) {
+				t.Errorf("CheckServingCSR = %v, want ErrCrossNodeSAN", err)
+			}
+		})
 	}
 }

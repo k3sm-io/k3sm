@@ -24,6 +24,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"k3sm.io/darwin-net/pkg/dns"
+
+	"k3sm.io/k3sm/pkg/bootstrap"
 )
 
 // THE NODEPORT NAMES. A tool on a Mac outside the cluster that dials the opt-in
@@ -54,6 +58,7 @@ func (s NodePortSANs) Equal(o NodePortSANs) bool {
 // NodePortServingSANs derives the NodePort SANs from the server's own Node
 // object and the host's name (os.Hostname). node may be nil (the Node is not
 // registered yet), and hostname may be empty; whatever is missing adds nothing.
+// clusterDomain is the configured cluster domain, empty for the default.
 //
 // The IPs are the Node's InternalIP addresses that are usable unicast: loopback
 // and unspecified addresses are left out, since no other Mac dials them. The
@@ -63,18 +68,18 @@ func (s NodePortSANs) Equal(o NodePortSANs) bool {
 // in a certificate, and so is a name in the cluster's own namespace
 // (clusterReservedName): a host called "kubernetes" must not put the
 // apiserver's name into a certificate the registry serves.
-func NodePortServingSANs(node *corev1.Node, hostname string) NodePortSANs {
+func NodePortServingSANs(node *corev1.Node, hostname, clusterDomain string) NodePortSANs {
 	var out NodePortSANs
 	addName := func(n string) {
 		n = strings.ToLower(strings.TrimRight(strings.TrimSpace(n), "."))
-		if n == "" || len(validation.IsDNS1123Subdomain(n)) != 0 || clusterReservedName(n) || slices.Contains(out.DNS, n) {
+		if n == "" || len(validation.IsDNS1123Subdomain(n)) != 0 || clusterReservedName(n, clusterDomain) || slices.Contains(out.DNS, n) {
 			return
 		}
 		out.DNS = append(out.DNS, n)
 	}
 	addLocal := func(n string) {
 		n = strings.ToLower(strings.TrimRight(strings.TrimSpace(n), "."))
-		if clusterReservedName(n) {
+		if clusterReservedName(n, clusterDomain) {
 			return // nor its bare label: "box.cluster.local" must not become "box.cluster"
 		}
 		if bare, ok := strings.CutSuffix(n, ".local"); ok && bare != "" {
@@ -110,14 +115,18 @@ func NodePortServingSANs(node *corev1.Node, hostname string) NodePortSANs {
 
 // clusterReservedName reports whether a lowercased host-derived name falls in
 // the names the cluster itself answers to: the apiserver's "kubernetes" and its
-// "kubernetes.*" spellings, and anything under a ".svc" or ".cluster.local"
-// suffix, which in-cluster DNS resolves to a Service. The NodePort SANs come
-// from the host's name and the Node object, neither of which the cluster
-// vouches for, so a name a pod would resolve to a different Service is never
-// put in the registry's certificate.
-func clusterReservedName(n string) bool {
-	return n == "kubernetes" || strings.HasPrefix(n, "kubernetes.") ||
-		strings.HasSuffix(n, ".svc") || strings.HasSuffix(n, ".cluster.local")
+// "kubernetes.*" spellings, and any Service DNS name (bootstrap.IsServiceDNSName,
+// the rule a node name is judged by). The NodePort SANs come from the host's name
+// and the Node object, neither of which the cluster vouches for, so a name a pod
+// would resolve to a different Service is never put in the registry's certificate.
+//
+// The default cluster domain itself is let through: it names no Service, and it is
+// the .local name of a Mac called "cluster".
+func clusterReservedName(n, clusterDomain string) bool {
+	if n == dns.DefaultClusterDomain {
+		return false
+	}
+	return n == "kubernetes" || strings.HasPrefix(n, "kubernetes.") || bootstrap.IsServiceDNSName(n, clusterDomain)
 }
 
 // RelayServingSANs is the one composition of the relay's serving certificate

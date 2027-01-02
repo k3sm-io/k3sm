@@ -428,7 +428,7 @@ func (e *meshEnroller) BackfillClaims(ctx context.Context) error {
 	byIndex := map[int][]netv1.MeshPeer{}
 	for _, p := range peers {
 		if err := bootstrap.CheckServiceNodeName(p.Spec.NodeName, e.clusterDomain); err != nil {
-			e.log.Warn("a joined node has a Service DNS name; it keeps running, but its certificate can answer for that Service and a new join under the name is refused. Rejoin it under another name",
+			e.log.Warn("a joined node has a Service DNS name; it keeps running, but its certificate can answer for that Service and a new join under the name is refused. Rejoin it under another name; that does not revoke its old certificate, which stays valid until it expires",
 				"node", p.Spec.NodeName, "err", err)
 		}
 		if idx, ok := nodeIndexOf(e.clusterPod, p.Spec.PodCIDR); ok {

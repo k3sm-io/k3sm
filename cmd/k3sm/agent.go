@@ -418,7 +418,7 @@ func agentStart(ctx context.Context, opts agentOptions, breaker *crashBreaker, l
 	}
 	logStartPlan(logger, plan, status, tokenPresent, tokenParses, tokenCAHash, storedCAHash)
 	warnCredentialAddressMismatch(logger, plan, status, cred, opts.server, opts.tokenFile)
-	warnReservedNodeName(logger, plan, opts.nodeName)
+	warnReservedNodeName(logger, plan, opts.nodeName, opts.domain)
 
 	// node-password: mint once, persist 0600, reuse across restarts so the
 	// first-write-wins binding keeps matching.
@@ -664,12 +664,16 @@ func agentTokenJoin(ctx context.Context, opts agentOptions, password, meshPriv, 
 // warnReservedNodeName tells the operator of a node already running under a name
 // the join now refuses. Such a node keeps its identity: a restart reuses the stored
 // credential and no join runs. Only a new join under the name is refused, so this
-// says so while there is time to act.
-func warnReservedNodeName(logger *slog.Logger, plan startMode, nodeName string) {
+// says so while there is time to act. clusterDomain is this agent's --cluster-domain.
+func warnReservedNodeName(logger *slog.Logger, plan startMode, nodeName, clusterDomain string) {
 	if plan != startModeReuseCredential {
 		return
 	}
-	if err := bootstrap.CheckReservedNodeName(nodeName, nil); err != nil {
+	err := bootstrap.CheckReservedNodeName(nodeName, nil)
+	if err == nil {
+		err = bootstrap.CheckServiceNodeName(nodeName, clusterDomain)
+	}
+	if err != nil {
 		logger.Warn("this node keeps running on its stored credential, but a new join under this name will be refused; before the credential expires, rejoin with a fresh token under another --node-name, or with none to take the name from this Mac's hostname", "node", nodeName, "err", err)
 	}
 }

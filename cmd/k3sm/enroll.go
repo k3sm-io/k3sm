@@ -805,8 +805,9 @@ type bootstrapServerDeps struct {
 	// per-process, from the supervisor's own options, so an HA sibling protects
 	// its own name and no server needs a list of the others'.
 	selfNodeName string
-	// reservedNodeNames are this server's --tls-san DNS names, which the join
-	// handler refuses as node names and as requested SANs.
+	// reservedNodeNames are this server's --tls-san DNS names and the cluster
+	// registry's Service names, which the join handler refuses as node names and as
+	// requested SANs.
 	reservedNodeNames []string
 	// clusterDomain is the configured --cluster-domain, under which the join
 	// handler refuses a node name.
@@ -906,20 +907,12 @@ func listenJoinAddr(ctx context.Context, listen listenFunc, addr string, attempt
 		addr, attempts, time.Duration(attempts-1)*backoff, lastErr)
 }
 
-// startBootstrapServer serves the worker-join endpoint (and, in HA, the CA-bundle
-// endpoint) at bootstrapListenAddr over a TLS listener presenting [serving-leaf,
-// cluster-CA] so a joining node's CA-hash pin verifies. The bind is retried for a
-// bounded window when the address is transiently busy (listenJoinAddr). It blocks until ctx is
-// cancelled, then shuts down. This is the live, mesh-bound supervisor — its end-to-end
-// exercise is the integration test that needs two Macs (K3SM_LAB=1). The MeshPeer CRD the enroller's write lands
-// in is ensured fail-closed by runServer's MeshPeer CRD phase (ensureMeshPeerCRD) before this listener exists, so a
-// join reaching it never meets a missing CRD.
-func startBootstrapServer(ctx context.Context, deps bootstrapServerDeps, log *slog.Logger) error {
-	h := deps.hierarchy
-	meshIP := deps.meshIP
-	srv, err := bootstrap.NewServer(bootstrap.ServerConfig{
-		ClusterCA:         h.Cluster,
-		SigningCA:         h.Signing,
+// bootstrapServerConfig is the join server's configuration from its wired
+// dependencies.
+func bootstrapServerConfig(deps bootstrapServerDeps, log *slog.Logger) bootstrap.ServerConfig {
+	return bootstrap.ServerConfig{
+		ClusterCA:         deps.hierarchy.Cluster,
+		SigningCA:         deps.hierarchy.Signing,
 		Tokens:            deps.tokens,
 		NodePasswords:     deps.nodePasswords,
 		SelfNodeName:      deps.selfNodeName,
@@ -933,7 +926,21 @@ func startBootstrapServer(ctx context.Context, deps bootstrapServerDeps, log *sl
 		Bundle:            deps.bundle,
 		Members:           deps.members,
 		Logger:            log,
-	})
+	}
+}
+
+// startBootstrapServer serves the worker-join endpoint (and, in HA, the CA-bundle
+// endpoint) at bootstrapListenAddr over a TLS listener presenting [serving-leaf,
+// cluster-CA] so a joining node's CA-hash pin verifies. The bind is retried for a
+// bounded window when the address is transiently busy (listenJoinAddr). It blocks until ctx is
+// cancelled, then shuts down. This is the live, mesh-bound supervisor — its end-to-end
+// exercise is the integration test that needs two Macs (K3SM_LAB=1). The MeshPeer CRD the enroller's write lands
+// in is ensured fail-closed by runServer's MeshPeer CRD phase (ensureMeshPeerCRD) before this listener exists, so a
+// join reaching it never meets a missing CRD.
+func startBootstrapServer(ctx context.Context, deps bootstrapServerDeps, log *slog.Logger) error {
+	h := deps.hierarchy
+	meshIP := deps.meshIP
+	srv, err := bootstrap.NewServer(bootstrapServerConfig(deps, log))
 	if err != nil {
 		return fmt.Errorf("build bootstrap server: %w", err)
 	}

@@ -178,10 +178,14 @@ func runEnrollServerMesh(t *testing.T, api http.Handler, node, meshIP string) se
 	cfg := stubServer(t, api)
 	opts := selfEnrollOptions(t.TempDir(), node)
 	opts.meshIP = meshIP
+	opts.domain = "corp.internal"
 	plan := serverPlan{opts: opts, mode: hostnet.Mode{Backend: hostnet.BackendNone}, serverPKI: serverPKI{hierarchy: &certs.Hierarchy{}}}
 	sm, err := enrollServerMesh(context.Background(), plan, cfg, fake.NewClientset(), "", noMeshTeardown, quietLogger())
 	if err != nil {
 		t.Fatalf("enrollServerMesh: %v", err)
+	}
+	if sm.enroller == nil || sm.enroller.clusterDomain != opts.domain {
+		t.Errorf("step 2b did not hand the enroller --cluster-domain %q", opts.domain)
 	}
 	return sm
 }
@@ -560,6 +564,9 @@ func TestBackfillClaimsWarnsOfServiceNamedNodes(t *testing.T) {
 		if got := strings.Count(logs.String(), " node="+node+" "); got != want {
 			t.Errorf("%d warnings name %s, want %d:\n%s", got, node, want, logs.String())
 		}
+	}
+	if !strings.Contains(logs.String(), "does not revoke its old certificate") {
+		t.Errorf("the warning does not say the old certificate stays valid:\n%s", logs.String())
 	}
 	for idx, want := range map[int]string{2: "x.ns.svc", 3: "worker.corp.internal"} {
 		if api.peer(want) == nil {

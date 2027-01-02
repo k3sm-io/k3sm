@@ -69,6 +69,13 @@ pin, its date, and the tarball's sha256.
 
 ### Fixed
 
+- A join is now refused for a node named like a Service (`<service>.<namespace>.svc`, with or without a
+  domain after it), for any name under `cluster.local` or the server's `--cluster-domain`, and for the cluster
+  registry's names `registry-k3sm` and `registry-k3sm.k3sm-registry`. Before, such a node got a certificate
+  that clients in the cluster accept for that Service. A node already running under such a name keeps its
+  credential. At each start the server logs a warning that names every joined node with a Service or cluster
+  domain name. Rejoining under another name does not revoke the old certificate, which stays valid until it
+  expires. See [multi-node](docs/user/multi-node.md).
 - `k3sm restart`, `k3sm start`, an upgrade with `k3sm install` and `k3sm certificate rotate --restart` now
   hold a Mac on AC power awake until the new node daemon does so itself. Before, a Mac with its lid closed
   could sleep as soon as the old daemon stopped, and the node stayed down until it woke. On battery macOS
