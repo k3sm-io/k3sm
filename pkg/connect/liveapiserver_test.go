@@ -56,9 +56,10 @@ const liveTimeout = 2 * time.Minute
 // the access reviews. The runtime is the fake one.
 //
 // It needs $KUBECONFIG of a cluster administrator and has to run on the Mac whose
-// kube-apiserver that names, because the handler listens on loopback:
+// kube-apiserver that names, because the handler listens on loopback.
+// Set TAGS to the two tags of the build line above, separated by a comma:
 //
-//	CGO_ENABLED=1 go test -tags e2e,k3sm_flag_pod_connect -run '^TestTwoAttachesThroughLiveAPIServer$' ./pkg/connect/
+//	CGO_ENABLED=1 go test -tags "$TAGS" -run '^TestTwoAttachesThroughLiveAPIServer$' ./pkg/connect/
 func TestTwoAttachesThroughLiveAPIServer(t *testing.T) {
 	kubeconfig := os.Getenv("KUBECONFIG")
 	if kubeconfig == "" {

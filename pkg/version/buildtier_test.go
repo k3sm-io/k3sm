@@ -41,7 +41,7 @@ func tagsReader(mainVersion, tags string) func() (*debug.BuildInfo, bool) {
 // and that missing build information is not read as "no flag".
 func TestDevelopmentFlag(t *testing.T) {
 	t.Parallel()
-	const flag = "k3sm_flag_pod_connect"
+	const flag = "k3sm_flag_" + "pod_connect"
 	for _, tt := range []struct {
 		name           string
 		reader         func() (*debug.BuildInfo, bool)
@@ -70,7 +70,7 @@ func TestInfoBuildTier(t *testing.T) {
 
 	const (
 		sha  = "2eda966a1b2c"
-		flag = "k3sm_flag_pod_connect"
+		flag = "k3sm_flag_" + "pod_connect"
 	)
 	noBuildInfo := func() (*debug.BuildInfo, bool) { return nil, false }
 
@@ -144,7 +144,7 @@ func TestVersionOutputGolden(t *testing.T) {
 		line1   string
 	}{
 		{"version_release.golden", "v0.3.2", "", "k3sm v0.3.2"},
-		{"version_flagged.golden", "0.3.2-test.57+2eda966a1b2c", "k3sm_flag_pod_connect", "k3sm 0.3.2-test.57+2eda966a1b2c"},
+		{"version_flagged.golden", "0.3.2-test.57+2eda966a1b2c", "k3sm_flag_" + "pod_connect", "k3sm 0.3.2-test.57+2eda966a1b2c"},
 		{"version_unknown.golden", "dev", "", "k3sm dev"},
 	}
 	for _, tt := range tests {

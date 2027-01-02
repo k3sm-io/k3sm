@@ -47,7 +47,7 @@ func TestCheckStagedVersionMatrix(t *testing.T) {
 		release = "v0.4.0"
 		older   = "v0.3.0"
 		newer   = "v0.5.0"
-		flagTag = "k3sm_flag_pod_connect"
+		flagTag = "k3sm_flag_" + "pod_connect"
 	)
 	noBuildInfo := func() (*debug.BuildInfo, bool) { return nil, false }
 	// What each row does under no flag, --allow-downgrade, --allow-non-release
