@@ -22,6 +22,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,9 +40,18 @@ const (
 // rowExpiryPolicy is the name of the block's line on the text screen.
 const rowExpiryPolicy = "namespace expiry policy"
 
-// expiryProblemHint ends the line's detail when an object is missing or altered. The
-// server provisions the two once, and a namespace older than them is never deleted.
-const expiryProblemHint = "no namespace expires meanwhile; the server provisions a deleted or changed object again at its next start, and a namespace created before that never expires"
+// The line's detail ends with expiryMissingHint or expiryAlteredHint, and then
+// expiryProblemHint. A running server goes by what its own version provisions, so one that
+// has not restarted since an upgrade can still expire namespaces by a policy that reads as
+// altered here.
+const (
+	expiryMissingHint = "no namespace expires meanwhile"
+	expiryAlteredHint = "altered can also mean that another k3sm version stored the object, not only that someone edited it; no namespace expires meanwhile, unless the server has not restarted since k3sm was upgraded"
+)
+
+// expiryProblemHint is when the server provisions the objects again. It does so once per
+// start, and a namespace older than them is never deleted.
+const expiryProblemHint = "the server provisions a deleted or changed object again at its next start, and a namespace created before that never expires"
 
 func init() { extraCollectors = append(extraCollectors, collectExpiry) }
 
@@ -75,7 +85,11 @@ func (b expiryBlock) row() (Row, bool) {
 		if b.objects.Unknown() {
 			row.Detail += " · the other object " + unchecked
 		}
-		row.Detail += " · " + expiryProblemHint
+		hint := expiryMissingHint
+		if b.objects.Altered() {
+			hint = expiryAlteredHint
+		}
+		row.Detail += " · " + hint + "; " + expiryProblemHint
 	case EnforcementUnknown:
 		row.State, row.Severity, row.Detail = StateUnknown, SeverityUnknown, unchecked
 	default:
@@ -100,22 +114,19 @@ func collectExpiry(ctx context.Context, c Collector, role dataroot.Role, read bo
 	return expiryBlock{PolicyObjects{Policy: pol, Binding: binding, Reason: cmp.Or(polReason, bindingReason)}}
 }
 
-// checkObject reads the object at path and returns whether it is there and current says
-// yes to it, and when that cannot be told, why.
+// checkObject reads the object at path and returns what the API has of it, and why when
+// that is unknown. current says whether it is as this k3sm provisions it.
 func checkObject[T any](ctx context.Context, k Kube, path string, current func(*T) bool) (ObjectPresence, UnreadReason) {
 	raw, err := k.RawGet(ctx, path)
-	if apierrors.IsNotFound(err) {
-		return ObjectMissing, ""
+	var unread UnreadReason
+	if err != nil && !apierrors.IsNotFound(err) {
+		unread = UnreadReasonOf(err)
 	}
-	if err != nil {
-		return ObjectUnknown, UnreadReasonOf(err)
-	}
-	var object T
-	if err := json.Unmarshal(raw, &object); err != nil {
-		return ObjectUnknown, UnreadOther
-	}
-	if !current(&object) {
-		return ObjectAltered, ""
-	}
-	return ObjectPresent, ""
+	return StoredPresence(raw, err == nil, unread, func(stored []byte) (bool, error) {
+		var object T
+		if err := json.Unmarshal(stored, &object); err != nil {
+			return false, fmt.Errorf("decode %s: %w", path, err)
+		}
+		return current(&object), nil
+	})
 }

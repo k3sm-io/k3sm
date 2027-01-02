@@ -59,7 +59,7 @@ func TestStatusReportsExpiryPolicyNotEnforced(t *testing.T) {
 		{
 			name: "the policy missing", fail: map[string]error{expiryPolicyPath: notFound},
 			condition: NotEnforced, objects: PolicyObjects{Policy: ObjectMissing, Binding: ObjectPresent},
-			detail: "policy missing · no namespace expires meanwhile",
+			detail: "policy missing · no namespace expires meanwhile; the server provisions",
 		},
 		{
 			name: "the binding missing", fail: map[string]error{expiryBindingPath: notFound},
@@ -73,7 +73,7 @@ func TestStatusReportsExpiryPolicyNotEnforced(t *testing.T) {
 				p.Spec.FailurePolicy = &ignore
 			},
 			condition: NotEnforced, objects: PolicyObjects{Policy: ObjectAltered, Binding: ObjectPresent},
-			detail: "policy altered",
+			detail: "policy altered · altered can also mean that another k3sm version stored the object, not only that someone edited it; no namespace expires meanwhile, unless the server has not restarted since k3sm was upgraded; the server provisions",
 		},
 		{
 			name: "a binding that was edited and put back",
@@ -81,7 +81,7 @@ func TestStatusReportsExpiryPolicyNotEnforced(t *testing.T) {
 				b.Generation = 3
 			},
 			condition: NotEnforced, objects: PolicyObjects{Policy: ObjectPresent, Binding: ObjectAltered},
-			detail: "binding altered",
+			detail: "binding altered · altered can also mean",
 		},
 		{
 			name: "a read refused", fail: map[string]error{expiryPolicyPath: refused},

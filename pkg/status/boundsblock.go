@@ -22,6 +22,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -51,9 +52,19 @@ const (
 )
 
 // boundsProblemHint ends the line's detail when an object is missing or altered: where to
-// look, and when the server provisions it again. An object also reads as altered when
-// another version of k3sm, or a server with other port flags, provisioned it last.
+// look, and when the server provisions it again.
 const boundsProblemHint = "check the server log; the server retries a failed step about once a minute, and provisions a deleted or changed object again at its next start"
+
+// boundsAlteredHint comes before boundsProblemHint when an object is altered.
+const boundsAlteredHint = "altered can also mean that another k3sm version stored the object, that a server with other port flags did, or that the installed arguments changed and the server has not restarted since, not only that someone edited it"
+
+// boundsAdminHint follows the reasons when UnreadNeedsAdmin is one of them. The mode of the
+// server's LaunchDaemon plist is why (install.ServerPlistMode).
+const boundsAdminHint = "needs sudo: the installed server's arguments are readable by root only; run " + needsAdminRemedy
+
+// servicePortRulesLabel is the label of the one policy whose content depends on the
+// server's arguments (policy.NamespaceBoundsPolicies).
+const servicePortRulesLabel = "Service port rules"
 
 func init() { extraCollectors = append(extraCollectors, collectBounds) }
 
@@ -85,6 +96,11 @@ func (b boundsBlock) value() any {
 
 // condition is NotEnforced when any policy is, and what could not be checked never counts
 // as enforced.
+//
+// It is EnforcementUnknown at best for a reader that is not root: the policy on Service
+// ports is compared with the server's arguments, which only root can read. Such a reader
+// gets UnreadNeedsAdmin for that policy, and should go by the entries of the policies and
+// not by this.
 func (b boundsBlock) condition() Enforcement {
 	condition := Enforced
 	for _, p := range b.policies {
@@ -104,11 +120,12 @@ func (b boundsBlock) condition() Enforcement {
 // SameState compares the line, so it holds the class of a failed read and not its text.
 func (b boundsBlock) row() (Row, bool) {
 	var problems, reasons []string
-	unknown := 0
+	unknown, altered := 0, false
 	for _, p := range b.policies {
 		if problem := p.Problem(); problem != "" {
 			problems = append(problems, p.Label+" ("+problem+")")
 		}
+		altered = altered || p.Altered()
 		if p.Unknown() {
 			unknown++
 			if reason := string(p.Reason); !slices.Contains(reasons, reason) {
@@ -117,6 +134,9 @@ func (b boundsBlock) row() (Row, bool) {
 		}
 	}
 	unchecked := fmt.Sprintf("%d of %d could not be checked (%s)", unknown, len(b.policies), strings.Join(reasons, ", "))
+	if slices.Contains(reasons, string(UnreadNeedsAdmin)) {
+		unchecked += " · " + boundsAdminHint
+	}
 	row := Row{Name: rowBoundsPolicies}
 	switch b.condition() {
 	case NotEnforced:
@@ -125,8 +145,15 @@ func (b boundsBlock) row() (Row, bool) {
 		if unknown > 0 {
 			row.Detail += " · " + unchecked
 		}
+		if altered {
+			row.Detail += " · " + boundsAlteredHint
+		}
 		row.Detail += " · " + boundsProblemHint
 	case EnforcementUnknown:
+		if len(reasons) == 1 && reasons[0] == string(UnreadNeedsAdmin) {
+			needsAdmin(&row, unchecked)
+			break
+		}
 		row.State, row.Severity, row.Detail = StateUnknown, SeverityUnknown, unchecked
 	default:
 		row.State, row.Severity = stateEnforced, SeverityOK
@@ -157,31 +184,21 @@ func collectBounds(ctx context.Context, c Collector, role dataroot.Role, read bo
 		stored[path] = objects
 	}
 	check := func(path, name string, current func([]byte) (bool, error)) (ObjectPresence, UnreadReason) {
-		objects, ok := stored[path]
-		if !ok {
-			return ObjectUnknown, unread[path]
-		}
-		object, ok := objects[name]
-		if !ok {
-			return ObjectMissing, ""
-		}
-		same, err := current(object)
-		switch {
-		case err != nil:
-			return ObjectUnknown, UnreadOther
-		case !same:
-			return ObjectAltered, ""
-		default:
-			return ObjectPresent, ""
-		}
+		object, found := stored[path][name]
+		return StoredPresence(object, found, unread[path], current)
 	}
+	servicePorts, portsErr := c.installedServicePorts()
 	var b boundsBlock
-	for _, p := range policy.NamespaceBoundsPolicies(c.installedServicePorts()) {
+	for _, p := range policy.NamespaceBoundsPolicies(servicePorts) {
 		policies, bindings := validatingPoliciesPath, validatingPolicyBindingsPath
 		if p.Mutating {
 			policies, bindings = mutatingPoliciesPath, mutatingPolicyBindingsPath
 		}
-		pol, polReason := check(policies, p.Policy, p.PolicyCurrent)
+		policyCurrent := p.PolicyCurrent
+		if portsErr != nil && p.Label == servicePortRulesLabel {
+			policyCurrent = func([]byte) (bool, error) { return false, portsErr }
+		}
+		pol, polReason := check(policies, p.Policy, policyCurrent)
 		binding, bindingReason := check(bindings, p.Binding, p.BindingCurrent)
 		b.policies = append(b.policies, BoundsPolicyStatus{
 			Label:         p.Label,
@@ -192,21 +209,22 @@ func collectBounds(ctx context.Context, c Collector, role dataroot.Role, read bo
 }
 
 // installedServicePorts returns the ports that the installed server provisions the policy
-// on Service ports with, or nil when they cannot be read. They are the ports of the
-// installed arguments, which a server that has not restarted since does not have yet.
-func (c Collector) installedServicePorts() []int {
+// on Service ports with. They are the ports of the installed arguments, which a server that
+// has not restarted since does not have yet. Only root can read those, so for another
+// account the error is fs.ErrPermission.
+func (c Collector) installedServicePorts() ([]int, error) {
 	if c.BoundedServicePorts == nil {
-		return nil
+		return nil, errors.New("no reader for the ports of the server's arguments")
 	}
 	args, err := c.readServerArgs()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	ports, err := c.BoundedServicePorts(args)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("ports of the server's arguments: %w", err)
 	}
-	return ports
+	return ports, nil
 }
 
 // objectsByName returns the objects in the collection at path by their names. An answer
