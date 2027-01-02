@@ -21,4 +21,5 @@ package main
 func init() {
 	wantAggregatedAPIs = append(wantAggregatedAPIs, "connect")
 	wantNodeIdentities = append(wantNodeIdentities, "k3sm-connect-node-client")
+	wantFlagVerbs = append(wantFlagVerbs, "connect")
 }
