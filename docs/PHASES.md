@@ -58,7 +58,7 @@ phases:
         acceptance:
           - id: M1.2-a1
             met: true
-            check: a pod without the os=darwin selector is rejected by admission; kubectl logs work over the proxy (non-follow) — write-back 2026-09-13: the M1 non-follow scoping is retired; the node now serves kubectl logs (tail, since, timestamps, limit-bytes, follow, previous) from the on-disk CRI log files at ContainerStatus.log_path with the kubelet's own reader, rotates them (containerLogMaxSize/Files) and garbage-collects them, behind a kubelet-shaped /containerLogs handler (pkg/provider/podlogs); docs/user/logs.md
+            check: "a pod without the os=darwin selector is rejected by admission; kubectl logs work over the proxy (non-follow) — write-back 2026-09-13: the M1 non-follow scoping is retired; the node now serves kubectl logs (tail, since, timestamps, limit-bytes, follow, previous) from the on-disk CRI log files at ContainerStatus.log_path with the kubelet's own reader, rotates them (containerLogMaxSize/Files) and garbage-collects them, behind a kubelet-shaped /containerLogs handler (pkg/provider/podlogs); docs/user/logs.md"
             method: integration
       - id: M1.3
         title: Wire the runtimed image runtime
@@ -332,7 +332,7 @@ phases:
       - id: M6.0
         title: kine→Postgres datastore for multi-writer HA
         status: in-progress
-        strategy: phased (named exception: kine/SQLite datastore migration)
+        strategy: "phased (named exception: kine/SQLite datastore migration)"
         deliverables:
           - id: M6.0-d1
             done: true
@@ -345,7 +345,7 @@ phases:
       - id: M6.1
         title: HA server-join + identical-CA bootstrap bundle
         status: in-progress
-        strategy: phased (named exception: kine/SQLite datastore migration)
+        strategy: "phased (named exception: kine/SQLite datastore migration)"
         note: "CODE-COMPLETE + unit-proven; the live 2-Mac + Postgres server-join/failover is the lab acceptance (M6.1-a1 met:false). The crypto core + the fail-closed server-join are the must-haves and are done; the client-side apiserver LB is BUILT (pkg/loadbalancer: server-set + health-check + pick-healthy + TCP-forward, unit-proven) but NOT YET WIRED TO A CALLER — it has zero importers in the tree today (see docs/audits/open-items.md #3). APIServers is separately plumbed through the join result and consumed by a simpler first-dialable-endpoint picker in cmd/k3sm/agent.go (advertisedAPIServerHost), not by pkg/loadbalancer — the live cross-Mac kubeconfig-retarget/failover is the lab leg."
         deliverables:
           - id: M6.1-d1
@@ -701,7 +701,7 @@ phases:
       - id: M11.4
         title: capability labels + image-platform annotation + guest-network wiring + admission/docs
         status: done  # 2026-08-31 — d1-d6 done (d7 is a pointer row encoded at the gate-machinery deliverable); a1's live legs ride the milestone lab gate  # 2026-08-31 — d1-d5 done (d7 is a pointer row, encoded at M11.5-d1); d6 (the limitations rewrite) is the sole remainder and is blocked on the lab spike figures it must publish, so the sub-phase is NOT done
-        depends_on: [apis:M11.1, runtimed:M11.2, darwin-net:M11.3]
+        depends_on: ["apis:M11.1", "runtimed:M11.2", "darwin-net:M11.3"]
         deliverables:
           - id: M11.4-d1
             done: true  # 2026-07-29, k3sm#98 — fail-closed rosetta{,-linux} labels off one GetRuntimeInfo probe; ledger write-back 2026-08-30
@@ -733,7 +733,7 @@ phases:
         title: gate — hack/lab/m11.sh + m5.sh graduation
         status: done  # 2026-09-01 — d1 done (hack/lab/m11.sh green on an entitled lab host against the released artifact: M11-core 21/0/1, M11-lab 26/0/1, logs under hack/lab/runs/), a1 closed by the sign-off recorded on the row.
         completed: 2026-09-01
-        depends_on: [k3sm:M11.4]
+        depends_on: ["k3sm:M11.4"]
         deliverables:
           - id: M11.5-d1
             done: true  # 2026-08-31, k3sm#233 — both skeletons + the THREE-row phases.json shape (extended from two rows) + the args schema field + the hack/lab/runs evidence convention
@@ -762,7 +762,7 @@ phases:
       - id: M12.1
         title: kubelet pull semantics at the provider (verbatim translate + failure taxonomy + imageID)
         status: in-progress  # 2026-09-11: d1/d2/d3 done, a1 met; a2 (warm-cache offline start, integration) not yet run
-        depends_on: [apis:M12.1, runtimed:M12.1]
+        depends_on: ["apis:M12.1", "runtimed:M12.1"]
         deliverables:
           - id: M12.1-d1
             done: true  # 2026-08-28, runtimed PR #56 + k3sm PR #130 — provider forwards the apiserver-stamped imagePullPolicy VERBATIM (never re-derives from the tag).
@@ -811,7 +811,7 @@ phases:
       - id: M12.4
         title: buildx engine — managed buildkitd-in-vm builder + bundled buildx
         status: todo
-        depends_on: [k3sm:M11.4]
+        depends_on: ["k3sm:M11.4"]
         deliverables:
           - id: M12.4-d1
             done: true  # 2026-09-02, k3sm PR #300 (+ #301/#302/#304 fixes) — `k3sm builder up|down|delete` manages a guest-root buildkitd vm pod + PVC-backed cache + ClusterIP Service; the image defaults to the upstream digest matching the (still-private) GHCR mirror pin, `--mirror` flips to it once the mirror workflow populates the mirror.
