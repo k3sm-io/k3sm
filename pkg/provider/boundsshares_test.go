@@ -37,6 +37,7 @@ import (
 	runtimev1 "k3sm.io/apis/runtime/v1"
 	"k3sm.io/k3sm/pkg/runtimeclass"
 	"k3sm.io/runtimed/pkg/hostshare"
+	runtimed "k3sm.io/runtimed/pkg/runtime"
 )
 
 // TestBoundedPodMountsOnlyNamedShare pins what a pod with the bounds stamp may mount: a
@@ -193,13 +194,13 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 		admitted        bool
 		// control: the same pod without the stamp is admitted.
 		control bool
-		refused string // the volume the refusal names, "code" when empty
-		logged  string // the cause in the node's log, not checked when empty
+		refused string   // the volume the refusal names, "code" when empty
+		logged  []string // what the node's log line of the refusal holds
 	}{
 		{name: "named ro share mounted read-only", root: entries{share(ro, dir, ns)}, path: dir, readOnly: readOnly, admitted: true, control: true},
 		{name: "named ro share mounted read-write", root: entries{share(ro, dir, ns)}, path: dir, readOnly: readWrite},
 		{name: "named rw share mounted read-write", root: entries{share(rw, dir, ns)}, path: dir, readOnly: readWrite, admitted: true, control: true},
-		{name: "no share", path: dir, logged: "no host share entry"},
+		{name: "no share", path: dir, logged: []string{"no host share entry", `detail="no entry covers `}},
 		{name: "node-wide share", root: entries{share(rw, dir)}, path: dir, control: true},
 		{name: "share for another namespace", root: entries{share(rw, dir, "team-b")}, path: dir},
 		{name: "share for a pattern only", root: entries{share(rw, dir, "team-*")}, path: dir, control: true},
@@ -209,7 +210,7 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 
 		// A narrower line that the pod may not use still narrows its share, and never
 		// widens it.
-		{name: "node-wide ro child of a named rw share mounted read-write", root: entries{share(rw, dir, ns), share(ro, child)}, path: child, logged: "the host share is read-only"},
+		{name: "node-wide ro child of a named rw share mounted read-write", root: entries{share(rw, dir, ns), share(ro, child)}, path: child, logged: []string{"the host share is read-only"}},
 		{name: "node-wide rw child of a named ro share mounted read-write", root: entries{share(ro, dir, ns), share(rw, child)}, path: child, control: true},
 		{name: "node-wide rw child of a named ro share mounted read-only", root: entries{share(ro, dir, ns), share(rw, child)}, path: child, readOnly: readOnly, admitted: true, control: true},
 		{name: "delegated rw line beside a named ro share mounted read-write", root: entries{share(ro, dir, ns)}, delegated: entries{share(rw, dir, ns)}, path: dir, control: true},
@@ -236,8 +237,14 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 			got := create(t, load, pod, cmp.Or(tc.stamp, "v1"))
 			if !tc.admitted {
 				assertRefused(t, got, cmp.Or(tc.refused, "code"))
-				if line := got.logs.line("hostPath volume of a stamped pod refused"); line == "" || !strings.Contains(line, tc.logged) {
-					t.Errorf("the node logged the refusal as %q, want a line with the cause %q", line, tc.logged)
+				line := got.logs.line("hostPath volume of a stamped pod refused")
+				if line == "" {
+					t.Error("the node did not log the refusal")
+				}
+				for _, want := range tc.logged {
+					if !strings.Contains(line, want) {
+						t.Errorf("the node logged the refusal as %q, want it to hold %q", line, want)
+					}
 				}
 				return
 			}
@@ -327,6 +334,53 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 		got = create(t, load, hostSharePod(dir, dir, false), "", refusal())
 		if got.creates != 1 || !strings.Contains(errText(got.err), message) {
 			t.Errorf("without the stamp, CreatePod = %v (RPC calls %d), want the runtime's own text after 1 call", got.err, got.creates)
+		}
+	})
+
+	// A parked pod's create is retried with no caller to return an error to: the refusal
+	// becomes its status, and the retry's worker puts the returned message in an Event.
+	t.Run("a share the runtime refuses when a parked pod is retried", func(t *testing.T) {
+		const cause = "the host share is read-only; mount it with readOnly: true"
+		message := "invalid pod box: pod uid-hs: " + hostshare.ErrNotShared.Error() + ": volume \"code\": " + cause
+		for _, tc := range []struct{ name, stamp, want string }{
+			{"with the stamp", "v1", "the node could not create the pod; the node's k3sm log has the details"},
+			{"without the stamp", "", message},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				f := newFakeRuntimeServer()
+				f.pushCreateErr(runtimed.ErrPodGroupStillAlive)
+				f.pushCreate(createRefusal(runtimev1.FailureReason_FAILURE_REASON_INVALID_POD_BOX, message))
+				logs := &lockedLog{}
+				r := newRuntimedWith(f, config(t, record.NewFakeRecorder(16)), nil, slog.New(slog.NewTextHandler(logs, nil)))
+				r.loadHostShares = func(string) (hostshare.Effective, error) { return effective(entries{share(rw, dir, ns)}, nil), nil }
+				pod := hostSharePod(dir, dir, false)
+				pod.Namespace = ns
+				pod.Spec.Containers[0].Image = pullImage
+				if tc.stamp != "" {
+					pod.Annotations = map[string]string{boundsStampAnnotation: tc.stamp}
+				}
+				if err := r.CreatePod(ctx, pod); err != nil {
+					t.Fatalf("CreatePod = %v, want the pod parked", err)
+				}
+				tr := r.trackByID(string(pod.UID))
+				if tr == nil || tr.parkedFailure() == nil {
+					t.Fatal("the pod did not park")
+				}
+
+				_, got, err := r.retryParkedCreate(ctx, pod, tr)
+				if err != nil || got != tc.want {
+					t.Errorf("retry = %q, %v, want %q and no error", got, err, tc.want)
+				}
+				for _, cs := range r.synthesizedStatus(pod, tr).GetContainerStatuses() {
+					if text := cs.GetState().GetWaiting().GetMessage(); text != tc.want {
+						t.Errorf("container %s waits with %q, want %q", cs.GetName(), text, tc.want)
+					}
+				}
+				if tc.stamp != "" && logs.line(cause) == "" {
+					t.Errorf("the node's log does not have the runtime's reason %q", cause)
+				}
+			})
 		}
 	})
 

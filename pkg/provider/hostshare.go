@@ -118,8 +118,20 @@ func (e *namedShareError) Unwrap() error { return e.cause }
 // cause, an Authorize error, and logs the cause its refusal leaves out.
 func (r *runtimedRuntime) namedShareRefusal(pod *corev1.Pod, box *runtimev1.PodBox, cause error) error {
 	r.log.Info("hostPath volume of a stamped pod refused",
-		"namespace", pod.Namespace, "name", pod.Name, "err", cause)
+		"namespace", pod.Namespace, "name", pod.Name, "err", cause, "detail", hostshare.RefusalDetail(cause))
 	return hostShareRefusal(refusedVolumeName(box, cause), &namedShareError{cause})
+}
+
+// withheldShareRefusal returns what the owner of pod may read in place of message, the
+// runtime's refusal of a create, or nil when message may be published. The runtime reads
+// the share file again, so it can refuse a share that buildBox admitted, and its text
+// says why, which the owner of a pod with the bounds stamp is not told
+// (namedShareError). The caller logs message.
+func withheldShareRefusal(pod *corev1.Pod, message string) *nodeError {
+	if _, bounded := boundedShares(pod, hostshare.Effective{}); !bounded || !strings.Contains(message, hostshare.ErrNotShared.Error()) {
+		return nil
+	}
+	return &nodeError{sentence: msgCreateFailedOnNode, cause: hostshare.ErrNotShared}
 }
 
 func hostShareRefusal(volume string, err error) error {

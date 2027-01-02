@@ -2808,11 +2808,8 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		if old == nil || !r.runtimeHoldsPod(ctx, id) {
 			r.untrackRejectedCreate(pod, t)
 		}
-		// The runtime reads the share file again, so it can refuse a share that
-		// buildBox admitted. Its text says why, which a stamped pod's owner is not
-		// told (namedShareError); the log line above has it.
-		if _, bounded := boundedShares(pod, hostshare.Effective{}); bounded && strings.Contains(e.GetMessage(), hostshare.ErrNotShared.Error()) {
-			return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, &nodeError{sentence: msgCreateFailedOnNode, cause: hostshare.ErrNotShared})
+		if withheld := withheldShareRefusal(pod, e.GetMessage()); withheld != nil {
+			return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, withheld)
 		}
 		return fmt.Errorf("runtimed create pod %s/%s rejected: %s (%s)", pod.Namespace, pod.Name, e.GetMessage(), resp.GetFailureReason().String())
 	}
