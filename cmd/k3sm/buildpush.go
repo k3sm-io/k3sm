@@ -21,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -161,8 +163,8 @@ func clusterSpelling(probe name.Tag) string {
 
 // isClusterRegistryHost reports whether reg, the registry part of a reference,
 // names the cluster registry: no registry at all, the flat registry-k3sm:6450
-// name, the loopback push gate (localhost:6451, or the port this Mac's server
-// recorded for it), or this node's registry by its loopback spelling
+// name, a push gate (namesPushGate: localhost:6451, or the port this Mac's server
+// recorded for it, or the server's cluster address), or this node's registry by its loopback spelling
 // (localhost:<port> on the port the push credential under workDir was minted
 // for). Any other loopback port is another registry on this Mac, and is
 // foreign.
@@ -170,17 +172,32 @@ func isClusterRegistryHost(reg, workDir string) bool {
 	if reg == "" || reg == flatRegistryHost {
 		return true
 	}
-	gate := localGatePort(workDir)
-	if gate == 0 {
-		gate = defaultGatePort
-	}
-	for _, host := range []string{"localhost", registrysvc.LoopbackAddress} {
-		if reg == net.JoinHostPort(host, strconv.Itoa(gate)) {
-			return true
-		}
+	if namesPushGate(reg, workDir) {
+		return true
 	}
 	cred, err := ownPushCredential(workDir)
 	return err == nil && cred.MatchesRegistry(reg)
+}
+
+// namesPushGate reports whether reg names a push gate: this Mac's by a loopback
+// spelling, or the server's by its cluster address (namesClusterGate). Nothing of
+// ours is sent to such a name but over HTTPS checked against the cluster CA, so a
+// gate that is not serving now is recognised too.
+func namesPushGate(reg, workDir string) bool {
+	host, port, err := net.SplitHostPort(reg)
+	if err != nil {
+		return false
+	}
+	if !isLoopbackHost(strings.ToLower(host)) {
+		return namesClusterGate(reg)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || !slices.Contains(localGatePorts(workDir), n) {
+		return false
+	}
+	// A registry moved onto the gate's default port is still the registry.
+	cred, err := ownPushCredential(workDir)
+	return err != nil || !cred.MatchesRegistry(reg)
 }
 
 // tagIsForeign reports whether tag names a registry other than the cluster
@@ -263,15 +280,16 @@ func resolvePushTarget(ctx context.Context, tag, workDir string) (name.Tag, push
 	return target, pushDest{workDir: workDir, cluster: &cr}, nil
 }
 
-// nodeRegistryAuthority resolves THIS node's ingest registry as a reference
-// spells it — "localhost:<port>".
+// nodeRegistryAuthority resolves THIS node's ingest registry as the address a
+// request to it dials, the literal "127.0.0.1:<port>" it binds.
 //
 // The port comes from the per-boot push credential, which is the same file the
 // credential lookup reads and the only local record of the running registry's
 // address; a node whose registry is off has no such file, and that is the
-// ordinary answer rather than a broken state. The loopback spelling matches the
-// one the node's puller resolves a bare name against and the one the discovery
-// ConfigMap publishes, so what an operator pushes to is what a Pod spec names.
+// ordinary answer rather than a broken state. It is never the name "localhost":
+// every caller sends the push credential there, and the address a name resolves
+// to need not be the one the registry binds. What is shown to a user is the flat
+// registry-k3sm:6450 name (clusterImage.flat), not this.
 func nodeRegistryAuthority(workDir string) (string, error) {
 	cred, err := ownPushCredential(workDir)
 	if err != nil {
@@ -285,9 +303,38 @@ func nodeRegistryAuthority(workDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: its credential names the port %q, which is not a number", errNoNodeRegistry, port)
 	}
-	authority := registrysvc.LoopbackAuthority(n)
+	authority := registrysvc.DialAuthority(n)
 	if authority == "" {
 		return "", fmt.Errorf("%w: its credential names the port %d, which is out of range", errNoNodeRegistry, n)
 	}
 	return authority, nil
+}
+
+// dialReference is ref as a request to it is addressed. A reference naming this
+// node's own registry by any loopback spelling is re-spelled under the literal
+// address the registry binds, the only one registryAuth presents the push
+// credential to; any other reference is returned as it is.
+func dialReference(ref name.Reference, workDir string) (name.Reference, error) {
+	if workDir == "" {
+		return ref, nil
+	}
+	cred, err := ownPushCredential(workDir)
+	if err != nil || !cred.MatchesRegistry(ref.Context().RegistryStr()) {
+		return ref, nil // not this node's registry, so nothing of ours is presented to it
+	}
+	authority, err := nodeRegistryAuthority(workDir)
+	if err != nil {
+		return nil, err
+	}
+	return referenceAt(authority, ref)
+}
+
+// referenceAt is ref's repository and identifier under authority.
+func referenceAt(authority string, ref name.Reference) (name.Reference, error) {
+	id := ref.Identifier()
+	out, err := name.ParseReference(authority + "/" + ref.Context().RepositoryStr() + identifierSep(id) + id)
+	if err != nil {
+		return nil, fmt.Errorf("reference %s at %s: %w", ref, authority, err)
+	}
+	return out, nil
 }

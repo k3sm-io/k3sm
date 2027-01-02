@@ -277,7 +277,14 @@ func layoutImage(dir string) (ggcrv1.Image, error) {
 // refused 401 with a credential sitting on disk the whole time. It cannot shadow
 // a real login, because localRegistryAuth only answers for a loopback target
 // whose address matches the credential's own.
+//
+// A reference naming this Mac's push gate gets none of them: the gate is reached
+// through gateEndpoint.options alone, over HTTPS checked against the cluster CA,
+// and the transport a credential from here travels on has neither.
 func registryAuth(ref name.Reference, workDir string) (authn.Authenticator, error) {
+	if reg := ref.Context().RegistryStr(); namesPushGate(reg, workDir) {
+		return nil, fmt.Errorf("%s: %w", reg, errGateCredential)
+	}
 	// Trimmed because the usual way to set this is from a file or a command
 	// substitution, both of which carry the trailing newline into the value —
 	// and a bearer token with a newline in it is rejected as a bad credential,
@@ -321,7 +328,10 @@ func registryAuth(ref name.Reference, workDir string) (authn.Authenticator, erro
 // MatchesRegistry is what keeps the secret contained: it answers true only for a
 // loopback spelling on the exact port the credential was minted for, so the
 // password is never presented to a public registry or to a different instance's
-// registry on the same Mac.
+// registry on the same Mac. Of those spellings only the literal address the
+// registry binds is answered: a caller holding another one re-spells it first
+// (dialReference), so a request that carries the credential names no host a
+// resolver has to answer for.
 func localRegistryAuth(ref name.Reference, workDir string) authn.Authenticator {
 	if workDir == "" {
 		return nil
@@ -330,7 +340,11 @@ func localRegistryAuth(ref name.Reference, workDir string) authn.Authenticator {
 	if err != nil {
 		return nil
 	}
-	if !cred.MatchesRegistry(ref.Context().RegistryStr()) {
+	reg := ref.Context().RegistryStr()
+	if host, _, err := net.SplitHostPort(reg); err != nil || host != registrysvc.LoopbackAddress {
+		return nil
+	}
+	if !cred.MatchesRegistry(reg) {
 		return nil
 	}
 	return authn.FromConfig(authn.AuthConfig{Username: cred.Username, Password: cred.Password})

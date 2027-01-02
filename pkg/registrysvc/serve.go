@@ -87,14 +87,20 @@ var (
 // life: it closes inherited descriptors and clears the environment, so it is
 // called only from the verb's main path.
 func Serve(ctx context.Context, configPath string) error {
-	if err := closeInheritedDescriptors(); err != nil {
+	listening, err := closeInheritedDescriptors()
+	if err != nil {
 		return err
 	}
 	os.Clearenv()
+	var inherited func() (net.Listener, error)
+	if listening {
+		inherited = func() (net.Listener, error) { return adoptListener(inheritedListenFD) }
+	}
 	return serve(ctx, configPath, serveDeps{
 		ident:       osIdentity(),
 		getppid:     os.Getppid,
 		listen:      func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		inherited:   inherited,
 		gcGrace:     serveGCGrace,
 		gcInterval:  serveGCInterval,
 		statusEvery: serveStatusEvery,
@@ -106,6 +112,9 @@ type serveDeps struct {
 	ident   identity
 	getppid func() int
 	listen  func(addr string) (net.Listener, error)
+	// inherited takes over the listening socket the spawner left at
+	// inheritedListenFD; nil when there is none.
+	inherited func() (net.Listener, error)
 	// freeSpace reports the store volume's free bytes; nil asks statfs.
 	freeSpace           func() (uint64, error)
 	gcGrace, gcInterval time.Duration
@@ -130,6 +139,9 @@ func serve(ctx context.Context, configPath string, d serveDeps) error {
 		return err
 	}
 	if err := cfg.validateForServing(); err != nil {
+		return err
+	}
+	if d.listen, err = serveListen(cfg, d); err != nil {
 		return err
 	}
 	ppid := d.getppid()
@@ -452,15 +464,16 @@ func applyServeCredential(cfg ServeConfig, id identity) error {
 }
 
 // closeInheritedDescriptors closes every descriptor past stdio that survived the
-// exec, so nothing the spawner leaked stays reachable from a process parsing
-// pusher input. A descriptor that survived an exec has FD_CLOEXEC clear; the Go
+// exec except a listening socket at inheritedListenFD, which it makes
+// close-on-exec and reports, so nothing the spawner leaked stays reachable from a
+// process parsing pusher input. A descriptor that survived an exec has FD_CLOEXEC clear; the Go
 // runtime and the system libraries set it on everything they open, and a guarded
 // system descriptor must carry it, so testing it leaves those alone. An
 // unreadable descriptor table refuses the start.
-func closeInheritedDescriptors() error {
+func closeInheritedDescriptors() (listening bool, err error) {
 	entries, err := os.ReadDir("/dev/fd")
 	if err != nil {
-		return fmt.Errorf("list the inherited descriptors: %w", err)
+		return false, fmt.Errorf("list the inherited descriptors: %w", err)
 	}
 	for _, e := range entries {
 		fd, err := strconv.Atoi(e.Name())
@@ -472,16 +485,21 @@ func closeInheritedDescriptors() error {
 			continue // the directory listing's own descriptor, now closed
 		}
 		if err != nil {
-			return fmt.Errorf("inspect descriptor %d: %w", fd, err)
+			return false, fmt.Errorf("inspect descriptor %d: %w", fd, err)
 		}
 		if flags&unix.FD_CLOEXEC != 0 {
 			continue
 		}
+		if fd == inheritedListenFD && isListeningSocket(fd) {
+			unix.CloseOnExec(fd)
+			listening = true
+			continue
+		}
 		if err := unix.Close(fd); err != nil {
-			return fmt.Errorf("close inherited descriptor %d: %w", fd, err)
+			return false, fmt.Errorf("close inherited descriptor %d: %w", fd, err)
 		}
 	}
-	return nil
+	return listening, nil
 }
 
 // checkDataVolume refuses a store root off the configured data volume, before

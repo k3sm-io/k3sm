@@ -53,7 +53,7 @@ Role with a RoleBinding in k3sm-registry).
           kubectl create token builder -n k3sm-registry --audience k3sm-registry
   login   write the token into your docker config ($DOCKER_CONFIG/config.json,
           else ~/.docker/config.json, mode 0600) for the address this Mac
-          reaches the registry at (localhost:6451 on the server, the server's
+          reaches the registry at (127.0.0.1:6451 on the server, the server's
           cluster address :6450 on a worker), and the cluster CA to
           certs.d/<host:port>/ca.crt beside it, so docker, buildx, crane and
           oras push with no k3sm in the loop (--duration as for token)
@@ -150,11 +150,17 @@ func runRegistry(args []string, stdout, stderr io.Writer) error {
 }
 
 // loginAuthority is the registry address a Mac tool reaches the push gate at:
-// localhost:<gate port> on a server (the loopback gate), or the server's
-// cluster address from the flat Service's endpoint on a worker.
+// 127.0.0.1:<gate port> on a server (the loopback gate), or the server's
+// cluster address from the flat Service's endpoint on a worker. It is the
+// literal address the gate binds, which its certificate names too, so a tool
+// using the entry sends the token to no address a resolver chose.
+//
+// An entry an earlier release wrote under localhost:<gate port> is left as it
+// is: a tool that names the gate that way keeps using it until its token expires
+// (24 hours at most), and then pushes to the address the next login prints.
 func loginAuthority(ctx context.Context, workDir string, slices endpointSliceGetter) (string, error) {
 	if port := localGatePort(workDir); port > 0 {
-		return net.JoinHostPort("localhost", strconv.Itoa(port)), nil
+		return registrysvc.DialAuthority(port), nil
 	}
 	return clusterEndpointAuthority(ctx, slices)
 }

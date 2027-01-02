@@ -48,6 +48,10 @@ type ServeConfig struct {
 	Principals []auth.Principal `json:"principals"`
 	// Listen is the loopback host:port the server binds.
 	Listen string `json:"listen,omitempty"`
+	// ListenFD is the descriptor the server inherits its listening socket at
+	// (inheritedListenFD), already bound to Listen by the daemon that holds the
+	// port. 0 has the server bind Listen itself.
+	ListenFD int `json:"listenFD,omitempty"`
 	// DataVolume is the mount point of the configured data volume; empty when
 	// the install has none. The server refuses to start when the store root is
 	// not on it, so a missed boot mount never creates an empty store on the
@@ -76,6 +80,9 @@ func (c ServeConfig) validateForServing() error {
 	}
 	if err := validateBind(host, p); err != nil {
 		return fmt.Errorf("registry serve config: %w", err)
+	}
+	if c.ListenFD != 0 && c.ListenFD != inheritedListenFD {
+		return fmt.Errorf("registry serve config: listen descriptor %d is not %d", c.ListenFD, inheritedListenFD)
 	}
 	if c.UID < 0 || c.GID < 0 || c.UID == 0 && c.GID != 0 {
 		return fmt.Errorf("registry serve config: credential %d:%d is not a service user", c.UID, c.GID)

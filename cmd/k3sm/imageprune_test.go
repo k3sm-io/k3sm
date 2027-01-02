@@ -410,7 +410,7 @@ func TestImagePruneForceSweepsThePrunedRepositories(t *testing.T) {
 		sock := serveFakeImages(t, &fakeImagesDaemon{pruneResp: &runtimev1.PruneImagesResponse{}})
 		return workDir, sock, reg
 	}
-	wantCollect := registrysvc.LoopbackAuthority(fakePruneRegistryPort) + " k3sm [app multi]"
+	wantCollect := registrysvc.DialAuthority(fakePruneRegistryPort) + " k3sm [app multi]"
 
 	t.Run("a dry run asks for no sweep", func(t *testing.T) {
 		workDir, sock, reg := newPrune(t)
@@ -526,7 +526,7 @@ func TestImagePruneForceDeletesUntaggedThroughTheRegistry(t *testing.T) {
 			t.Errorf("request %d authenticated as %q; want this node's push user", i, u)
 		}
 	}
-	wantAuthority := registrysvc.LoopbackAuthority(fakePruneRegistryPort)
+	wantAuthority := registrysvc.DialAuthority(fakePruneRegistryPort)
 	for i, a := range reg.authority {
 		if a != wantAuthority {
 			t.Errorf("request %d went to %q; want the registry on loopback, %q", i, a, wantAuthority)
@@ -954,7 +954,7 @@ func TestImagePruneForceStopsOnCancel(t *testing.T) {
 			if calls != 1 {
 				t.Errorf("deleter called %d times; want 1, nothing after the cancel", calls)
 			}
-			wantCollect := registrysvc.LoopbackAuthority(fakePruneRegistryPort) + " k3sm [app]"
+			wantCollect := registrysvc.DialAuthority(fakePruneRegistryPort) + " k3sm [app]"
 			if strings.Join(reg.collects, ";") != wantCollect {
 				t.Errorf("collects %v; want one sweep of the confirmed delete, %q", reg.collects, wantCollect)
 			}

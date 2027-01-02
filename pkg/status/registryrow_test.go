@@ -125,6 +125,20 @@ func TestIngestRegistryRow(t *testing.T) {
 			wantDetail: []string{"in the cluster as registry-k3sm:6450", "over HTTPS", "certificate expires 2099-01-02T03:04:05Z"},
 		},
 		{
+			name: "a port another process has is named", role: dataroot.RoleServer,
+			state:   record(registrysvc.State{State: registrysvc.StateServing, PortsNotHeld: "[::1]:5000 (bind: address already in use)"}),
+			probe:   answers,
+			wantRow: true, wantState: StateOK, wantSev: SeverityOK,
+			wantDetail: []string{"still trying to take [::1]:5000"},
+		},
+		{
+			name: "a gate waiting for its port is explained", role: dataroot.RoleServer,
+			state:   record(registrysvc.State{State: registrysvc.StateServing, PortsNotHeld: "127.0.0.1:5001 (bind: address already in use)"}),
+			probe:   answers,
+			wantRow: true, wantState: StateOK, wantSev: SeverityOK,
+			wantDetail: []string{"still trying to take 127.0.0.1:5001", "the push gate starts when 127.0.0.1:5001 is free"},
+		},
+		{
 			name: "an expired serving certificate warns", role: dataroot.RoleServer,
 			state:   record(registrysvc.State{State: registrysvc.StateServing, Service: "registry-k3sm:6450", TLS: true, CertNotAfter: &certExpired}),
 			probe:   answers,

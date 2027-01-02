@@ -47,7 +47,8 @@ import (
 const (
 	// StateServing: the child is up and answered its readiness probe.
 	StateServing = "serving"
-	// StateDisabled: every bring-up attempt failed; Reason says why.
+	// StateDisabled: every bring-up attempt failed, or a child that served has
+	// exited and is being restarted; Reason says which.
 	StateDisabled = "disabled"
 	// StateReclaimed: this start stopped a previous server's orphaned child
 	// (ReclaimedPID) before binding. Written when the reclaim happens, and
@@ -91,6 +92,10 @@ type State struct {
 	// Service only; empty when the NodePort is published or not asked for. The
 	// server retries the NodePort on every refresh and clears this on success.
 	NodePortError string `json:"nodePortError,omitempty"`
+	// PortsNotHeld names each loopback address beside the registry's own (the push
+	// gate's, and both ports on [::1]) that another process has, with the reason.
+	// The server retries them and removes one it gets.
+	PortsNotHeld string `json:"portsNotHeld,omitempty"`
 
 	// GC is the registry server's last garbage-collection sweep; nil before
 	// its first. UploadSessions is how many upload sessions it holds, as of its
@@ -155,7 +160,8 @@ type ClusterFacing struct {
 // UpdateClusterFacing records f into workDir's state record, keeping every
 // other field the Service wrote. It is called after the Service records
 // StateServing and before it records StateStopped, never concurrently with
-// either, so the read-modify-write cannot lose a transition. A missing record
+// either. A restart of the child in between edits the record under the same lock
+// (recordTransition), so neither loses the other's fields. A missing record
 // is an error: there is no serving registry to describe.
 func UpdateClusterFacing(workDir string, f ClusterFacing) error {
 	return updateState(workDir, func(st *State) bool {
@@ -236,8 +242,8 @@ func lockState(workDir string) (func(), error) {
 }
 
 // RecordGatePort records the loopback push gate's port in workDir's state
-// record, keeping every other field. A missing record is an error, as for
-// UpdateClusterFacing.
+// record, keeping every other field; 0 removes it, when the gate stops. A missing
+// record is an error, as for UpdateClusterFacing.
 func RecordGatePort(workDir string, port int) error {
 	return updateState(workDir, func(st *State) bool {
 		st.GatePort = port
@@ -346,6 +352,9 @@ func keepServerFields(workDir string, st State) error {
 // it: the record reports the registry and is never a reason to change what the
 // registry does.
 func (s *Service) record(state, reason string, reclaimedPID int) {
+	s.recording.Lock()
+	defer s.recording.Unlock()
+	s.recorded = true
 	st := State{
 		State:        state,
 		Port:         s.cfg.Port,
@@ -354,7 +363,24 @@ func (s *Service) record(state, reason string, reclaimedPID int) {
 		ReclaimedPID: reclaimedPID,
 		Since:        time.Now().UTC(),
 	}
+	if state != StateStopped { // a stopped registry holds no port to report on
+		st.PortsNotHeld = s.portsNotHeld()
+	}
 	if err := keepServerFields(s.cfg.WorkDir, st); err != nil {
+		s.cfg.Logger.Warn("could not record the ingest registry state for `k3sm status`",
+			"path", StatePath(s.cfg.WorkDir), "state", state, "err", err)
+	}
+}
+
+// recordTransition records that the running registry went down or came back. It
+// edits the record in place, where record replaces it: the gate's port and the
+// cluster-facing fields were written once, after Start, and still hold.
+func (s *Service) recordTransition(state, reason string) {
+	err := updateState(s.cfg.WorkDir, func(st *State) bool {
+		st.State, st.Reason, st.ReclaimedPID, st.Since = state, reason, 0, time.Now().UTC()
+		return true
+	})
+	if err != nil {
 		s.cfg.Logger.Warn("could not record the ingest registry state for `k3sm status`",
 			"path", StatePath(s.cfg.WorkDir), "state", state, "err", err)
 	}

@@ -83,7 +83,7 @@ k3sm image push ./myapp-layout registry-k3sm:6450/myapp:v1
 A bare tag, `registry-k3sm:6450/...` and `localhost:6451/...` all name the cluster registry. Where
 the upload goes depends on the Mac:
 
-- On the server it goes to the push gate on loopback, `localhost:6451`. The gate checks the token
+- On the server it goes to the push gate on loopback, `127.0.0.1:6451`. The gate checks the token
   and hands the write to the registry. It always runs, with or without workers or Linux guests.
 - On a worker it goes to the server's cluster address on port 6450, the endpoint of the
   `registry-k3sm` Service.
@@ -504,7 +504,7 @@ A refused push says why, in an OCI error body. Every status a push can get:
 | `405` | A delete, or any other write shape the registry never takes from a Pod. |
 | `429` | Token checks are rate-limited, and each client address has its own share of connections, requests and pushes, so one busy client slows itself rather than every other caller; wait for the `Retry-After` interval and retry. |
 | `502` | The registry behind the gate is unreachable, or it did not answer in time. The gate waits for the registry's response headers for up to 15 minutes on a manifest push, up to 2 hours on a blob upload request (start, chunk or finish), and 30 seconds on an upload status check. A manifest push can wait up to 15 minutes because the registry can make it wait behind a garbage-collection sweep of the repository and then link and re-check its layers, so a push that is slow is not necessarily stuck. A 502 means the registry did not answer within that time: retry the push, and if it keeps failing, look in the server log for the warning `ingest registry gate could not forward an authorized write`, which is logged for each of the three cases above. The bounds apply to the registry's response headers only, not to the time a transfer takes once the registry has started to answer. A client with a shorter timeout gives up before the gate does. |
-| `503` | The cluster API is unreachable, or the gate has no identity to ask it with. Retry. |
+| `503` | The cluster API is unreachable, the gate has no identity to ask it with, or the registry process is restarting. The server restarts that process by itself when it exits. Retry. |
 
 ## Pushing With Other Tools
 
@@ -539,22 +539,23 @@ docker config:
 k3sm registry login
 ```
 
-That writes the entry for the address a tool on this Mac reaches the registry at: `localhost:6451`
+That writes the entry for the address a tool on this Mac reaches the registry at: `127.0.0.1:6451`
 on the server, or the server's cluster address with port 6450 on a worker. It goes in
 `$DOCKER_CONFIG/config.json`, or `~/.docker/config.json`, with mode `0600`, and everything else in
 the file is kept. `login` also writes the cluster CA to `certs.d/<host:port>/ca.crt` beside that
 file (mode `0644`), where docker and buildx look for a registry's CA, and prints each path it wrote.
-Run it again when the token expires.
+Run it again when the token expires. An entry for `localhost:6451` from an earlier release is left
+as it is and stops working when its token expires; push to `127.0.0.1:6451` instead.
 
 ```sh
-crane copy alpine:3.20 localhost:6451/alpine:3.20     # on the server
+crane copy alpine:3.20 127.0.0.1:6451/alpine:3.20     # on the server
 ```
 
 If your docker config keeps credentials in a credential store (some desktop container clients do), `login` stops
 and tells you to feed the store instead:
 
 ```sh
-k3sm registry token | docker login localhost:6451 -u builder --password-stdin
+k3sm registry token | docker login 127.0.0.1:6451 -u builder --password-stdin
 ```
 
 A tool that does not read `certs.d` needs the cluster CA another way. It is the CA your kubeconfig
@@ -599,10 +600,14 @@ repository. The built-in `edit` and `admin` roles both allow that, so a RoleBind
 `k3sm-registry` is a push grant for the whole registry. Grant nothing in that namespace beyond the
 `k3sm:registry-builder-token` binding above.
 
-On the server, `k3sm registry login` stores the token for `localhost:6451`. On a Mac that other
-users also log in to, a process of theirs could listen on that port while the server is stopped,
-and a tool that does not verify the cluster CA would send it the token. On a shared Mac, skip
-`login` and pipe `k3sm registry token` into the tool's `--password-stdin` when you push.
+On the server, `k3sm registry login` stores the token for `127.0.0.1:6451`. While the k3sm server
+runs with its registry on, it keeps ports 6450 and 6451 on `127.0.0.1` and `::1` for itself, also
+while the registry or the push gate is down. If another program had one of them first,
+`k3sm status` names it; do not use a login stored for that address until `k3sm status` no longer
+lists it. While the server is stopped, nothing keeps those ports: on a Mac that other
+users also log in to, a program of theirs could be listening there, and a tool that does not verify
+the cluster CA would send it the token. On a shared Mac, skip `login`, and pipe `k3sm registry token`
+into the tool's `--password-stdin` when you push, with the server running.
 
 ### On a worker
 
@@ -853,12 +858,12 @@ Nothing is deleted in any of these cases. Each shows on every sweep in the
 
 ## Security Posture
 
-- The registry binds loopback only. Its own listener binds `127.0.0.1`, serves plain HTTP there, and
+- The registry binds loopback only. It listens on `127.0.0.1` and `::1`, serves plain HTTP there, and
   that is not configurable; a non-loopback bind is rejected at startup rather than served.
 - The cluster reaches it through one front, over HTTPS only. A separate listener on the server's
   cluster network address and its guest network's gateway, and never a wildcard bind, terminates
   TLS and passes reads through and checks every write. The same front also listens on
-  `127.0.0.1:6451` for the server's own Mac. It does not expose the registry to any other
+  port 6451 of `127.0.0.1` and `::1` for the server's own Mac. It does not expose the registry to any other
   network your Mac is on, and a plain-HTTP request to it is refused.
 - The certificate comes from the cluster CA. It is minted in the server's memory at start, its key
   is never written to disk, and it is replaced before it expires. No new trust anchor is involved:

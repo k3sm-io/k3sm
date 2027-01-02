@@ -20,6 +20,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -28,10 +30,12 @@ import (
 	stdmaps "maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -44,9 +48,11 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
+	"k3sm.io/darwin-net/pkg/podnet"
 	"k3sm.io/darwin-net/pkg/tcpseg"
 	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/install"
+	"k3sm.io/k3sm/pkg/netserve"
 	"k3sm.io/k3sm/pkg/registrysvc"
 )
 
@@ -330,7 +336,8 @@ type gateEndpoint struct {
 	authority string
 	// caPEM is the cluster CA the endpoint's certificate is verified against.
 	caPEM []byte
-	// token is the builder token every request carries.
+	// token is the builder token every request carries; the zero token is none,
+	// which is enough to read.
 	token builderToken
 }
 
@@ -364,6 +371,28 @@ func clusterRegistryFrom(ctx context.Context, workDir string, api clusterRegistr
 	return gateEndpoint{authority: authority, caPEM: api.caPEM, token: tok}, nil
 }
 
+// gateReadAccess is how a read of a reference naming the push gate reaches the
+// cluster registry: where and how a push does, with no credential, because the
+// gate asks for none to read.
+func gateReadAccess(ctx context.Context, workDir string) (registryAccess, error) {
+	api, err := clusterRegistryClient()
+	if err != nil {
+		return registryAccess{}, err
+	}
+	if len(api.caPEM) == 0 {
+		return registryAccess{}, fmt.Errorf("%w: the kubeconfig carries no cluster CA to verify the registry against", errNoNodeRegistry)
+	}
+	authority, err := clusterRegistryAuthority(ctx, workDir, api.slices)
+	if err != nil {
+		return registryAccess{}, err
+	}
+	opts, err := gateEndpoint{authority: authority, caPEM: api.caPEM}.options(ctx)
+	if err != nil {
+		return registryAccess{}, err
+	}
+	return registryAccess{authority: authority, opts: opts}, nil
+}
+
 // clusterRegistryAuthority is the address this Mac reaches the push gate at:
 // the loopback gate when this Mac's server serves one, else the flat
 // Service's endpoint.
@@ -391,6 +420,88 @@ func localGatePort(workDir string) int {
 		slog.Debug("this Mac's registry records no loopback push gate", "workDir", workDir)
 	}
 	return st.GatePort
+}
+
+// localGatePorts are the ports a loopback reference to this Mac's push gate may
+// name, serving or not: the one the server recorded, or, with none recorded, the
+// one beside the registry's port and the default.
+func localGatePorts(workDir string) []int {
+	for _, dir := range localRegistryDirs(workDir) {
+		if dir == "" {
+			continue
+		}
+		st, err := registrysvc.ReadLocalState(dir)
+		if err != nil || st.Port == 0 {
+			continue // no record this account can read, or a registry turned off
+		}
+		if st.GatePort != 0 {
+			return []int{st.GatePort}
+		}
+		ports := []int{registrysvc.GatePort(st.Port)}
+		if st.Port != defaultGatePort {
+			ports = append(ports, defaultGatePort)
+		}
+		return ports
+	}
+	return []int{defaultGatePort}
+}
+
+// clusterGateLookup bounds the read of the cluster registry's endpoint for a
+// reference that may name it.
+const clusterGateLookup = 5 * time.Second
+
+// namesClusterGate reports whether reg is the server's push gate at its cluster
+// address, the name `k3sm registry login` stores a token under when this Mac
+// serves no gate (clusterEndpointAuthority). Only a mesh address or the guest
+// network's gateway can be one. On such an address these are the gate:
+//
+//   - the cluster registry's own port, and an address this account is logged in
+//     to as the builder, which hold when the cluster does not answer;
+//   - the endpoint the cluster publishes now, for a server on another port.
+//
+// Any other port there is another registry, one a Pod serves for instance.
+func namesClusterGate(reg string) bool {
+	ap, err := netip.ParseAddrPort(reg)
+	if err != nil {
+		return false
+	}
+	if gw, err := registrysvc.VMNetGateway(netserve.DefaultVMNetSubnet); !podnet.ClusterPodCIDR.Contains(ap.Addr()) && (err != nil || ap.Addr() != gw) {
+		return false
+	}
+	if ap.Port() == registrysvc.FlatServicePort || builderLoginStored(reg) {
+		return true
+	}
+	api, err := clusterRegistryClient()
+	if err != nil {
+		slog.Debug("cannot ask the cluster whether an address is its registry's", "registry", reg, "err", err)
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clusterGateLookup)
+	defer cancel()
+	endpoint, err := clusterEndpointAuthority(ctx, api.slices)
+	if err != nil {
+		slog.Debug("the cluster names no registry endpoint to compare an address with", "registry", reg, "err", err)
+	}
+	return err == nil && endpoint == reg
+}
+
+// builderLoginStored reports whether the docker config holds a builder token's
+// login for host, as writeDockerConfigEntry writes one.
+func builderLoginStored(host string) bool {
+	raw, err := os.ReadFile(dockerConfigPath(os.Getenv("DOCKER_CONFIG"), homeDir()))
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		Auths map[string]struct {
+			Auth string `json:"auth"`
+		} `json:"auths"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return false // the docker config chain reports it, and reads no entry either
+	}
+	login, err := base64.StdEncoding.DecodeString(doc.Auths[host].Auth)
+	return err == nil && strings.HasPrefix(string(login), builderTokenUser+":")
 }
 
 // localRegistryPort is the port this Mac's registry serves on its loopback
@@ -520,9 +631,34 @@ var errBadClusterCA = errors.New("the kubeconfig's cluster CA holds no PEM certi
 // gate in process through it. nil is the segment-clamped TCP dial.
 var gateDial func(ctx context.Context, network, addr string) (net.Conn, error)
 
+// errGatePlainHTTP refuses a request to a push gate that is not HTTPS.
+var errGatePlainHTTP = errors.New("the push gate is reached over https only")
+
+// errGateCredential refuses a credential for a push gate on the transport of
+// another registry.
+var errGateCredential = errors.New("the push gate takes a credential only over https checked against the cluster CA")
+
+// httpsOnlyTransport refuses every request that is not HTTPS before it is
+// dialed. go-containerregistry takes a loopback address for a registry that may
+// be insecure: its ping tries plain HTTP as well when HTTPS is slow or fails, and
+// the scheme that answers is the one the token is then sent over.
+type httpsOnlyTransport struct{ base http.RoundTripper }
+
+// RoundTrip implements http.RoundTripper.
+func (t httpsOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" {
+		if req.Body != nil {
+			_ = req.Body.Close() // the contract of a RoundTripper that fails; nothing was read
+		}
+		return nil, fmt.Errorf("%w: refused %s://%s", errGatePlainHTTP, req.URL.Scheme, req.URL.Host)
+	}
+	return t.base.RoundTrip(req)
+}
+
 // options are the go-containerregistry options a request to c carries: HTTPS
-// verified against the cluster CA under the name registry-k3sm, and the
-// builder token as the password of a Basic login.
+// verified against the cluster CA under the name registry-k3sm, with no plain
+// HTTP fallback, and the builder token, when c has one, as the password of a Basic
+// login.
 func (c gateEndpoint) options(ctx context.Context) ([]remote.Option, error) {
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(c.caPEM) {
@@ -541,8 +677,11 @@ func (c gateEndpoint) options(ctx context.Context) ([]remote.Option, error) {
 		RootCAs:    pool,
 		ServerName: registrysvc.FlatServiceName,
 	}
-	auth := authn.FromConfig(authn.AuthConfig{Username: builderTokenUser, Password: c.token.value})
-	return []remote.Option{remote.WithContext(ctx), remote.WithTransport(boundRequests(t)), remote.WithAuth(auth)}, nil
+	opts := []remote.Option{remote.WithContext(ctx), remote.WithTransport(boundRequests(httpsOnlyTransport{t}))}
+	if c.token.value != "" {
+		opts = append(opts, remote.WithAuth(authn.FromConfig(authn.AuthConfig{Username: builderTokenUser, Password: c.token.value})))
+	}
+	return opts, nil
 }
 
 // String names the endpoint and redacts the token.

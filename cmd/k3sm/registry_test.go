@@ -24,6 +24,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -171,9 +172,12 @@ func TestStartIngestRegistry(t *testing.T) {
 			Get(context.Background(), registrysvc.AdvertisementName("mac-a"), metav1.GetOptions{}); err == nil {
 			t.Error("a registry that never started still advertised itself to peers")
 		}
-		stop() // must not panic on a service that never started
 		if svc.shutdowns != 0 {
-			t.Errorf("shutdowns = %d, want 0 — nothing was started", svc.shutdowns)
+			t.Error("the service was shut down with the server still running; it may hold the registry's ports")
+		}
+		stop()
+		if svc.shutdowns != 1 {
+			t.Errorf("shutdowns = %d after the teardown, want 1: a failed start may have left ports held", svc.shutdowns)
 		}
 	})
 
@@ -408,12 +412,18 @@ func TestStartIngestRegistry(t *testing.T) {
 	})
 }
 
-// fakeRegistry is the four-method registryService seam, counted rather than run.
+// fakeRegistry is the six-method registryService seam, counted rather than run.
 type fakeRegistry struct {
 	addr                string
 	startErr            error
 	starts, shutdowns   int
 	shutdownAfterCancel bool
+	// down makes Serving report a registry that is not serving, and servingCalls
+	// counts who asked.
+	down         bool
+	servingCalls atomic.Int32
+	// gate answers ListenGate; nil waits, as for a port another process has.
+	gate func(ctx context.Context, addr string) (net.Listener, error)
 }
 
 func (f *fakeRegistry) Start(context.Context) error {
@@ -427,6 +437,19 @@ func (f *fakeRegistry) Start(context.Context) error {
 func (f *fakeRegistry) Addr() string { return f.addr }
 
 func (f *fakeRegistry) GateCredential() registrysvc.Credential { return registrysvc.Credential{} }
+
+func (f *fakeRegistry) Serving() bool {
+	f.servingCalls.Add(1)
+	return !f.down && f.starts > f.shutdowns
+}
+
+func (f *fakeRegistry) ListenGate(ctx context.Context, addr string) (net.Listener, error) {
+	if f.gate == nil {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return f.gate(ctx, addr)
+}
 
 func (f *fakeRegistry) Shutdown(ctx context.Context) error {
 	// The teardown runs from a defer during shutdown, so it must NOT inherit the

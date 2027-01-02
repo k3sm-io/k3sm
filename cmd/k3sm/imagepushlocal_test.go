@@ -54,9 +54,10 @@ func TestLocalRegistryAuthTargeting(t *testing.T) {
 		target string
 		want   bool
 	}{
-		{"the node's own registry by name", "localhost:6450/probe:t", true},
+		{"the node's own registry by name, which a caller re-spells first", "localhost:6450/probe:t", false},
+		{"the node's own registry by its IPv6 spelling", "[::1]:6450/probe:t", false},
 		{"the node's own registry by address", "127.0.0.1:6450/probe:t", true},
-		{"a different loopback port", "localhost:6451/probe:t", false},
+		{"a different loopback port", "127.0.0.1:6451/probe:t", false},
 		{"a public registry", "ghcr.io/k3sm-io/probe:t", false},
 		{"an implicit docker hub reference", "alpine:3", false},
 		{"a LAN registry", "192.168.1.5:6450/probe:t", false},
@@ -91,7 +92,7 @@ func TestLocalRegistryAuthTargeting(t *testing.T) {
 // convenience for exactly one target, so a host whose registry is off must still
 // be able to push to every other registry in the world.
 func TestLocalRegistryAuthDegradesQuietly(t *testing.T) {
-	ref, err := name.ParseReference("localhost:6450/probe:t")
+	ref, err := name.ParseReference("127.0.0.1:6450/probe:t")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -126,7 +127,7 @@ func TestLocalRegistryAuthDegradesQuietly(t *testing.T) {
 // push would arrive unauthenticated with a usable credential sitting on disk.
 func TestRegistryAuthChainOrder(t *testing.T) {
 	workDir, cred := stageLocalCredential(t, "127.0.0.1:6450")
-	local, err := name.ParseReference("localhost:6450/probe:t")
+	local, err := name.ParseReference("127.0.0.1:6450/probe:t")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}

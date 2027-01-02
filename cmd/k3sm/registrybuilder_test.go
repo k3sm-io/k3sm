@@ -242,7 +242,7 @@ func TestRegistryTokenRefusedWithoutTokenRight(t *testing.T) {
 }
 
 // TestRegistryLoginWritesDockerConfigEntry pins `k3sm registry login`: it sets
-// auths["registry-k3sm:6450"] to a Basic credential carrying the minted token,
+// auths["127.0.0.1:6451"] to a Basic credential carrying the minted token,
 // keeps every other key and registry the file held, writes mode 0600, prints
 // no token, and refuses a config whose credential store would shadow the entry.
 func TestRegistryLoginWritesDockerConfigEntry(t *testing.T) {
@@ -252,7 +252,7 @@ func TestRegistryLoginWritesDockerConfigEntry(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("DOCKER_CONFIG", dir)
 	path := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(path, []byte(`{"auths":{"ghcr.io":{"auth":"b3RoZXI="}},"experimental":"enabled"}`), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"auths":{"ghcr.io":{"auth":"b3RoZXI="},"localhost:6451":{"auth":"ZWFybGllcg=="}},"experimental":"enabled"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -262,8 +262,8 @@ func TestRegistryLoginWritesDockerConfigEntry(t *testing.T) {
 	if strings.Contains(out.String(), fakeBuilderTokenToken) {
 		t.Errorf("login printed the token: %q", out.String())
 	}
-	caPath := filepath.Join(dir, "certs.d", "localhost:6451", "ca.crt")
-	for _, want := range []string{"localhost:6451", path, caPath} {
+	caPath := filepath.Join(dir, "certs.d", "127.0.0.1:6451", "ca.crt")
+	for _, want := range []string{"127.0.0.1:6451", path, caPath} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("login output %q does not say what it wrote (%s)", out.String(), want)
 		}
@@ -284,8 +284,13 @@ func TestRegistryLoginWritesDockerConfigEntry(t *testing.T) {
 		t.Fatalf("parse the written config: %v", err)
 	}
 	want := base64.StdEncoding.EncodeToString([]byte("builder:" + fakeBuilderTokenToken))
-	if doc.Auths["localhost:6451"].Auth != want {
-		t.Errorf("localhost:6451 entry = %q, want builder:<token>", doc.Auths["localhost:6451"].Auth)
+	if doc.Auths["127.0.0.1:6451"].Auth != want {
+		t.Errorf("127.0.0.1:6451 entry = %q, want builder:<token>", doc.Auths["127.0.0.1:6451"].Auth)
+	}
+	// An earlier release's entry keeps its own token: the new one is not
+	// written under a name.
+	if got := doc.Auths["localhost:6451"].Auth; got != "ZWFybGllcg==" {
+		t.Errorf("localhost:6451 entry = %q, want the earlier one untouched", got)
 	}
 	if doc.Auths["ghcr.io"].Auth != "b3RoZXI=" || doc.Experimental != "enabled" {
 		t.Errorf("login dropped the existing config: %s", raw)
@@ -331,7 +336,7 @@ func TestRegistryLoginWritesDockerConfigEntry(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := runRegistry([]string{"login"}, &bytes.Buffer{}, &bytes.Buffer{})
-		if !errors.Is(err, errDockerCredentialStore) || !strings.Contains(err.Error(), "docker login localhost:6451 -u builder --password-stdin") {
+		if !errors.Is(err, errDockerCredentialStore) || !strings.Contains(err.Error(), "docker login 127.0.0.1:6451 -u builder --password-stdin") {
 			t.Fatalf("err = %v, want errDockerCredentialStore naming the docker login pipe", err)
 		}
 		raw, _ := os.ReadFile(path)
@@ -485,7 +490,7 @@ func asInstalledServer(t *testing.T, gatePort int) string {
 // installed server's work dir is closed to it, so the gate port comes from the
 // record the server publishes in the status directory. The push goes to
 // 127.0.0.1:<gate port>, not the server's cluster address, and `k3sm registry
-// login` writes localhost:<gate port>.
+// login` writes the same address.
 func TestOrdinaryUserOnServerUsesLoopbackGate(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads the 0700 work dir; this pins the ordinary account's view")
@@ -510,7 +515,7 @@ func TestOrdinaryUserOnServerUsesLoopbackGate(t *testing.T) {
 		}
 	})
 
-	t.Run("login writes localhost and the gate port", func(t *testing.T) {
+	t.Run("login writes the loopback address and the gate port", func(t *testing.T) {
 		fakeTokenAPI(t, issue)
 		dir := t.TempDir()
 		t.Setenv("DOCKER_CONFIG", dir)
@@ -525,8 +530,8 @@ func TestOrdinaryUserOnServerUsesLoopbackGate(t *testing.T) {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			t.Fatalf("parse the written config: %v", err)
 		}
-		if _, ok := doc.Auths["localhost:6461"]; !ok || len(doc.Auths) != 1 {
-			t.Errorf("docker config auths = %s, want exactly localhost:6461", raw)
+		if _, ok := doc.Auths["127.0.0.1:6461"]; !ok || len(doc.Auths) != 1 {
+			t.Errorf("docker config auths = %s, want exactly 127.0.0.1:6461", raw)
 		}
 	})
 
