@@ -547,6 +547,16 @@ type client struct {
 // attach attaches to web.main.shell and reads the first message.
 func (e *env) attach(username string, query url.Values) *client {
 	e.t.Helper()
+	c := e.join(username, query)
+	if ch, payload := c.next(); ch != wire.ChannelControl || c.parse(payload).Type != wire.ControlAttached {
+		e.t.Fatalf("the first message is %d %q, want attached", ch, payload)
+	}
+	return c
+}
+
+// join attaches to web.main.shell and reads nothing.
+func (e *env) join(username string, query url.Values) *client {
+	e.t.Helper()
 	cfg, err := websocket.NewConfig("ws://"+host+shellPath+"/attach?"+query.Encode(), "http://localhost")
 	if err != nil {
 		e.t.Fatal(err)
@@ -566,11 +576,7 @@ func (e *env) attach(username string, query url.Values) *client {
 	if got := ws.Config().Protocol; !slices.Equal(got, []string{wire.Subprotocol}) {
 		e.t.Fatalf("subprotocol = %q", got)
 	}
-	c := &client{t: e.t, raw: raw, ws: ws, receiver: wire.NewReceiver(wire.KindTerminal, wire.ToClient)}
-	if ch, payload := c.next(); ch != wire.ChannelControl || c.parse(payload).Type != wire.ControlAttached {
-		e.t.Fatalf("the first message is %d %q, want attached", ch, payload)
-	}
-	return c
+	return &client{t: e.t, raw: raw, ws: ws, receiver: wire.NewReceiver(wire.KindTerminal, wire.ToClient)}
 }
 
 func (c *client) parse(payload []byte) wire.Control {
