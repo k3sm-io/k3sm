@@ -533,6 +533,7 @@ func enrollServerMesh(ctx context.Context, plan serverPlan, restCfg *rest.Config
 	if err != nil {
 		return sm, fmt.Errorf("build mesh enroller: %w", err)
 	}
+	e.clusterDomain = opts.domain
 	sm.enroller = e
 	selfCIDR, err := serverSelfPodCIDR(opts.meshIP)
 	if err != nil {
@@ -607,6 +608,7 @@ func startJoinSupervisor(ctx context.Context, plan serverPlan, cs kubernetes.Int
 		// node-password bindings step 2b takes.
 		selfNodeName:      opts.nodeName,
 		reservedNodeNames: tlsSANDNSNames(opts.tlsSANs),
+		clusterDomain:     opts.domain,
 		tokens:            tokens,
 		// The store step 2b already bound this node's own name in.
 		nodePasswords: sm.nodePasswords,

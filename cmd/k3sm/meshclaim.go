@@ -414,6 +414,10 @@ func (e *meshEnroller) ReleaseServerMesh(ctx context.Context, nodeName string, a
 // idempotent (a claim already held by the peer's own name is left as it is) and
 // never resolves a conflict: two peers at one /24, or a claim held by a name other
 // than the peer's, is reported at ERROR and left for the operator.
+//
+// It is also where a server start reads every joined node's name, so it warns once
+// for each node a new join would now refuse as a Service DNS name. That node is left
+// running.
 func (e *meshEnroller) BackfillClaims(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -423,6 +427,10 @@ func (e *meshEnroller) BackfillClaims(ctx context.Context) error {
 	}
 	byIndex := map[int][]netv1.MeshPeer{}
 	for _, p := range peers {
+		if err := bootstrap.CheckServiceNodeName(p.Spec.NodeName, e.clusterDomain); err != nil {
+			e.log.Warn("a joined node has a Service DNS name; it keeps running, but its certificate can answer for that Service and a new join under the name is refused. Rejoin it under another name",
+				"node", p.Spec.NodeName, "err", err)
+		}
 		if idx, ok := nodeIndexOf(e.clusterPod, p.Spec.PodCIDR); ok {
 			byIndex[idx] = append(byIndex[idx], p)
 		}

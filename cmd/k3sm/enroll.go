@@ -82,7 +82,10 @@ type meshEnroller struct {
 	// a Node that cannot be deleted is reported, because a left-behind Node is
 	// half the state deregistration exists to remove.
 	nodes typedcorev1.NodeInterface
-	mu    sync.Mutex
+	// clusterDomain is the configured cluster DNS domain BackfillClaims judges the
+	// existing node names under. Empty means the default domain alone.
+	clusterDomain string
+	mu            sync.Mutex
 }
 
 // newMeshEnroller builds the enroller over the cluster REST config (the typed
@@ -805,11 +808,14 @@ type bootstrapServerDeps struct {
 	// reservedNodeNames are this server's --tls-san DNS names, which the join
 	// handler refuses as node names and as requested SANs.
 	reservedNodeNames []string
-	tokens            bootstrap.TokenVerifier
-	nodePasswords     bootstrap.NodePasswordStore
-	enroller          bootstrap.Enroller
-	serverAuth        bootstrap.ServerAuthorizer
-	bundle            bootstrap.BundleSource
+	// clusterDomain is the configured --cluster-domain, under which the join
+	// handler refuses a node name.
+	clusterDomain string
+	tokens        bootstrap.TokenVerifier
+	nodePasswords bootstrap.NodePasswordStore
+	enroller      bootstrap.Enroller
+	serverAuth    bootstrap.ServerAuthorizer
+	bundle        bootstrap.BundleSource
 	// members drives the server-class etcd member routes (the etcd posture only).
 	members    bootstrap.MemberJoiner
 	apiServers []string
@@ -918,6 +924,7 @@ func startBootstrapServer(ctx context.Context, deps bootstrapServerDeps, log *sl
 		NodePasswords:     deps.nodePasswords,
 		SelfNodeName:      deps.selfNodeName,
 		ReservedNodeNames: deps.reservedNodeNames,
+		ClusterDomain:     deps.clusterDomain,
 		Enroller:          deps.enroller,
 		APIServers:        deps.apiServers,
 		APIServersFunc:    deps.apiServersFunc,

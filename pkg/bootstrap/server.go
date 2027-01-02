@@ -70,6 +70,10 @@ type ServerConfig struct {
 	// beyond the fixed set (--tls-san). A join for one, and a request listing one as
 	// a SAN, is refused like the fixed names (CheckReservedNodeName).
 	ReservedNodeNames []string
+	// ClusterDomain is the configured cluster DNS domain (--cluster-domain). A join
+	// for a name under it is refused, as one under the default domain always is
+	// (CheckServiceNodeName). Empty means the default domain alone.
+	ClusterDomain string
 	// Enroller performs the controller-mediated mesh enroll (MeshPeer write + peer
 	// snapshot).
 	Enroller Enroller
@@ -337,11 +341,14 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	// (case, surrounding space, a trailing dot) never reaches this point: the
 	// canonical-form check at the top of the handler answers it with its own 400
 	// first. It sits before the rate limit so a malformed request spends no
-	// token budget. A name reserved for the apiserver or the local host is refused
-	// here too, with the message the person joining reads.
+	// token budget. A name reserved for the apiserver, the local host or a Service
+	// is refused here too, with the message the person joining reads.
 	err = ValidateNodeName(req.NodeName)
 	if err == nil {
 		err = CheckReservedNodeName(req.NodeName, s.cfg.ReservedNodeNames)
+	}
+	if err == nil {
+		err = CheckServiceNodeName(req.NodeName, s.cfg.ClusterDomain)
 	}
 	if err != nil {
 		s.cfg.Logger.Warn("join rejected", "reason", "node-name", "err", err, "remote", r.RemoteAddr)
@@ -520,7 +527,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	id := NodeIdentity{NodeName: req.NodeName, InternalIP: assignedIP.String(), Reserved: s.cfg.ReservedNodeNames}
+	id := NodeIdentity{NodeName: req.NodeName, InternalIP: assignedIP.String(), Reserved: s.cfg.ReservedNodeNames, ClusterDomain: s.cfg.ClusterDomain}
 
 	// 5. The CSRs → a system:node client cert (signing CA) and an optional
 	// kubelet-serving cert (cluster CA → --kubelet-certificate-authority), both

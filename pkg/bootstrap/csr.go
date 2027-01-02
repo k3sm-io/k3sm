@@ -81,9 +81,9 @@ const (
 // WITHOUT the mesh address the enroll has not yet assigned: the self-signature
 // (the proof that the requester holds the private key), the public key, and the
 // half of the SAN policy that does not depend on the address — no DNS SAN naming
-// another identity or reserved for the apiserver (reserved adds a server's
-// configured names), and no more IP SANs than the one a node may assert about
-// itself.
+// another identity, reserved for the apiserver (reserved adds a server's
+// configured names) or naming a Service, and no more IP SANs than the one a node
+// may assert about itself.
 //
 // It exists to be called BEFORE the enroll. The enroll ALLOCATES this node's pod
 // /24, so every rejection on its far side leaves a MeshPeer and an index behind;
@@ -171,14 +171,22 @@ func checkCSRKey(pub any) error {
 }
 
 // checkDNSSANs rejects any DNS SAN not bound to nodeName, and any reserved name
-// (isReservedName, with reserved as the configured names) whatever the node is
-// called. The permitted set — the bare node name and its system:node: form — is
-// fixed by the node's NAME alone, which is what makes this half of the SAN policy
-// decidable before the enroll assigns an address (see CheckNodeCSR).
+// (isReservedName, with reserved as the configured names) or Service DNS name
+// (isServiceDNSName) whatever the node is called. The permitted set — the bare node
+// name and its system:node: form — is fixed by the node's NAME alone, which is what
+// makes this half of the SAN policy decidable before the enroll assigns an address
+// (see CheckNodeCSR).
 func checkDNSSANs(names []string, nodeName string, reserved []string) error {
 	for _, d := range names {
-		if isReservedName(strings.TrimPrefix(d, systemNodePrefix), reserved) {
+		bare := strings.TrimPrefix(d, systemNodePrefix)
+		if isReservedName(bare, reserved) {
 			return fmt.Errorf("%w: DNS SAN %q is reserved for the apiserver or the local host", ErrCrossNodeSAN, d)
+		}
+		// The default domain is enough here: a SAN must equal the node name, and
+		// that name is judged under the configured domain by the join handler and
+		// by NodeIdentity.validate.
+		if isServiceDNSName(bare, "") {
+			return fmt.Errorf("%w: DNS SAN %q is a Service DNS name", ErrCrossNodeSAN, d)
 		}
 		switch d {
 		case nodeName, systemNodePrefix + nodeName:
@@ -202,6 +210,9 @@ type NodeIdentity struct {
 	// Reserved holds the configured DNS names no node may take (a server's
 	// --tls-san), beside the fixed set isReservedName always refuses.
 	Reserved []string
+	// ClusterDomain is the configured cluster DNS domain, under which no node may be
+	// named (CheckServiceNodeName). Empty means the default domain alone.
+	ClusterDomain string
 }
 
 // ErrReservedNodeAddress refuses an identity whose address is the kubernetes
@@ -224,6 +235,9 @@ func (id NodeIdentity) validate() (net.IP, error) {
 		return nil, fmt.Errorf("%w: InternalIP %q is not an IP", ErrEmptyIdentity, id.InternalIP)
 	}
 	if err := CheckReservedNodeName(id.NodeName, id.Reserved); err != nil {
+		return nil, err
+	}
+	if err := CheckServiceNodeName(id.NodeName, id.ClusterDomain); err != nil {
 		return nil, err
 	}
 	if ip.Equal(kubernetesServiceIP) {

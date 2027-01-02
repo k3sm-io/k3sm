@@ -77,8 +77,8 @@ func TestCheckNodeCSRRefusesReservedDNSSANs(t *testing.T) {
 }
 
 // reservedJoinServer is a join server for the handler tests here, driven with no
-// listener, whose --tls-san DNS names are configured.
-func reservedJoinServer(t *testing.T, enroller bootstrap.Enroller, configured []string) (*bootstrap.Server, string) {
+// listener, whose --tls-san DNS names are configured. Each opt adjusts its config.
+func reservedJoinServer(t *testing.T, enroller bootstrap.Enroller, configured []string, opts ...func(*bootstrap.ServerConfig)) (*bootstrap.Server, string) {
 	t.Helper()
 	clusterCA, err := certs.NewCA("k3sm-cluster-ca")
 	if err != nil {
@@ -93,7 +93,7 @@ func reservedJoinServer(t *testing.T, enroller bootstrap.Enroller, configured []
 	if err != nil {
 		t.Fatalf("create token: %v", err)
 	}
-	srv, err := bootstrap.NewServer(bootstrap.ServerConfig{
+	cfg := bootstrap.ServerConfig{
 		ClusterCA:         clusterCA,
 		SigningCA:         signingCA,
 		Tokens:            tokens,
@@ -101,7 +101,11 @@ func reservedJoinServer(t *testing.T, enroller bootstrap.Enroller, configured []
 		Enroller:          enroller,
 		SelfNodeName:      "k3sm-host",
 		ReservedNodeNames: configured,
-	})
+	}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	srv, err := bootstrap.NewServer(cfg)
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
