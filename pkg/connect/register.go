@@ -31,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/ptr"
@@ -38,6 +39,7 @@ import (
 	connectv1alpha1 "k3sm.io/apis/connect/v1alpha1"
 	runtimev1 "k3sm.io/apis/runtime/v1"
 
+	"k3sm.io/k3sm/pkg/addons"
 	"k3sm.io/k3sm/pkg/aggregated"
 )
 
@@ -57,6 +59,7 @@ func init() {
 	aggregated.Register(aggregated.API{
 		Name:    "connect",
 		Group:   connectv1alpha1.GroupName,
+		Service: types.NamespacedName{Namespace: ServiceNamespace, Name: ServiceName},
 		Publish: publish,
 		Handler: handler,
 	})
@@ -65,6 +68,9 @@ func init() {
 // errNotDeclared reports a registration that the server's clean-up of unserved
 // APIs would remove.
 var errNotDeclared = errors.New("connect: the server has not declared that it serves the API group")
+
+// groupDeclared is aggregated.Declared, but for a test.
+var groupDeclared = aggregated.Declared
 
 // publish applies what sends the group's requests to e. The APIService is last, so
 // that it never points at a Service that is not there.
@@ -77,7 +83,7 @@ func publish(ctx context.Context, apply aggregated.Apply, e aggregated.Endpoint)
 		return err
 	}
 	for _, obj := range objs {
-		if err := apply(ctx, obj, fieldManager); err != nil {
+		if err := apply(ctx, obj, addons.AggregatedAPIFieldManager); err != nil {
 			return fmt.Errorf("connect: apply %s: %w", obj.GetObjectKind().GroupVersionKind().Kind, err)
 		}
 	}
@@ -128,7 +134,7 @@ func objects(e aggregated.Endpoint) ([]runtime.Object, error) {
 	slice := &discoveryv1.EndpointSlice{
 		TypeMeta: metav1.TypeMeta{APIVersion: "discovery.k8s.io/v1", Kind: "EndpointSlice"},
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      sliceName(ServiceName, e.Node),
+			Name:      addons.AggregatedAPISliceName(ServiceName, e.Node),
 			Namespace: ServiceNamespace,
 			Labels: map[string]string{
 				discoveryv1.LabelServiceName: ServiceName,

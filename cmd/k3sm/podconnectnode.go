@@ -19,12 +19,31 @@ limitations under the License.
 package main
 
 import (
+	"k8s.io/client-go/kubernetes"
+
+	"k3sm.io/k3sm/pkg/certs"
 	"k3sm.io/k3sm/pkg/connect"
+	"k3sm.io/k3sm/pkg/executor"
 	"k3sm.io/k3sm/pkg/provider/vkadapter"
 )
 
 func init() {
 	extraNodeRoutes = append(extraNodeRoutes, nodeRoutes{identity: connect.NodeClientCN, routes: sessionRoutes})
+	aggregatedNodeConn = sessionNodeConn
+}
+
+// sessionNodeConn issues the identity that the session routes admit, in memory, and
+// returns what reaches them with it.
+func sessionNodeConn(h *certs.Hierarchy, cs kubernetes.Interface) (conn nodeConnFunc, closeAll func(), err error) {
+	client, err := connect.IssueNodeClient(h.Signing, executor.ComponentCertValidity)
+	if err != nil {
+		return nil, nil, err
+	}
+	d, err := connect.NewNodeDialer(connect.NodeDialerConfig{Nodes: cs.CoreV1().Nodes(), ClusterCA: h.Cluster.CertPEM, Client: client})
+	if err != nil {
+		return nil, nil, err
+	}
+	return d.Conn, d.Close, nil
 }
 
 // sessionRoutes returns the routes that reach the sessions of the runtime prov

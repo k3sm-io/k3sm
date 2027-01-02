@@ -41,6 +41,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apiserver/pkg/authentication/user"
 
+	"k3sm.io/k3sm/pkg/addons"
 	"k3sm.io/k3sm/pkg/aggregated"
 	"k3sm.io/k3sm/pkg/certs"
 )
@@ -69,11 +70,11 @@ func TestPublish(t *testing.T) {
 			var kinds []string
 			err := publish(t.Context(), func(_ context.Context, obj runtime.Object, manager string) error {
 				kinds = append(kinds, obj.GetObjectKind().GroupVersionKind().Kind)
-				if manager != fieldManager {
-					t.Errorf("applied under %q, want %q", manager, fieldManager)
+				if manager != addons.AggregatedAPIFieldManager {
+					t.Errorf("applied under %q, want %q", manager, addons.AggregatedAPIFieldManager)
 				}
 				if s, ok := obj.(*discoveryv1.EndpointSlice); ok {
-					if s.Name != sliceName(ServiceName, "mac-1") || s.Labels[discoveryv1.LabelServiceName] != ServiceName ||
+					if s.Name != addons.AggregatedAPISliceName(ServiceName, "mac-1") || s.Labels[discoveryv1.LabelServiceName] != ServiceName ||
 						len(s.Endpoints) != 1 || *s.Endpoints[0].NodeName != "mac-1" {
 						t.Errorf("slice = %+v, want this node's endpoint alone", s)
 					}

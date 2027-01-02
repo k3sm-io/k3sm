@@ -635,8 +635,7 @@ func runServer(args []string) (err error) {
 	defer timedTeardownStep(logger, "policy-retry", stopPolicyRetry)
 	defer timedTeardownStep(logger, "add-on-regate", startEmbeddedAddons(ctx, plan, restCfg, cs, logger))
 	// Helm controller, manifest dir, keystore delivery; each starts now (defer args run now) and stops before exec.Stop (LIFO). This release does not serve the keystore's user socket (startKeystoreSocket stays unwired).
-	stopHelm := startHelmController(ctx, plan, restCfg, cs, logger)
-	defer timedTeardownStep(logger, "helm-controller", stopHelm)
+	defer timedTeardownStep(logger, "helm-controller", startHelmController(ctx, plan, restCfg, cs, logger))
 	defer timedTeardownStep(logger, "manifest-dir", startManifestDir(ctx, restCfg, cs, logger))
 	defer timedTeardownStep(logger, "keystore-delivery", startKeystoreDelivery(ctx, plan, cs, logger))
 	vmCapable := vmBackendAvailable() // can this node host vm guests? (3d registry, 4c datapath)
@@ -648,8 +647,7 @@ func runServer(args []string) (err error) {
 		return err
 	}
 	// 4d. The worker-join supervisor; its stop closes the HA etcd admin client.
-	closeEtcdAdmin := startJoinSupervisor(ctx, plan, cs, sm, logger)
-	defer timedTeardownStep(logger, "etcd-admin-close", closeEtcdAdmin)
+	defer timedTeardownStep(logger, "etcd-admin-close", startJoinSupervisor(ctx, plan, cs, sm, logger))
 	// 4e/4f. Each stop drains before exec.Stop's defer (LIFO runs it first).
 	stopProvisioner := startProvisioner(ctx, plan, cs, logger)
 	defer timedTeardownStep(logger, "provisioner", stopProvisioner)
@@ -663,10 +661,12 @@ func runServer(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	// 4g/4h, then 5's label repair (prepareServerNode); the crash check above covers startNode.
-	if err = prepareServerNode(ctx, plan, restCfg, cs, nodeOpts, logger); err != nil {
+	// 4g/4h, 5's label repair, the aggregated APIs (prepareServerNode); the crash check above covers startNode.
+	stopAPIs, err := prepareServerNode(ctx, plan, restCfg, cs, nodeOpts, logger)
+	if err != nil {
 		return err
 	}
+	defer timedTeardownStep(logger, "aggregated-apis", stopAPIs)
 	return startNode(ctx, nodeOpts)
 }
 

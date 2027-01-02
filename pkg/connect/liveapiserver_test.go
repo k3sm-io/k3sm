@@ -196,13 +196,13 @@ func serveLive(ctx context.Context, t *testing.T, cfg *rest.Config, cs kubernete
 		Handler:           h,
 		ReadHeaderTimeout: guard,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
-		TLSConfig: &tls.Config{
-			Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequestClientCert,
-			MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
-		},
 	}
+	secure := tls.NewListener(lis, &tls.Config{
+		Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequestClientCert,
+		MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
+	})
 	served := make(chan error, 1)
-	go func() { served <- srv.ServeTLS(lis, "", "") }()
+	go func() { served <- srv.Serve(secure) }()
 	t.Cleanup(func() {
 		_ = srv.Close()
 		if err := <-served; !errors.Is(err, http.ErrServerClosed) {

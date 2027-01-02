@@ -19,6 +19,7 @@ package aggregated
 import (
 	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 )
 
@@ -67,5 +68,27 @@ func TestAPIsKeepsOrderAndIsACopy(t *testing.T) {
 	got := APIs()[len(built):]
 	if len(got) != 2 || got[0].Name != "one" || got[1].Name != "two" {
 		t.Fatalf("APIs = %+v, want one and two", got)
+	}
+}
+
+// TestDeclare holds that a group counts as declared once Declare has returned it, and
+// not by being on the list.
+func TestDeclare(t *testing.T) {
+	built := APIs()
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		apis = built
+		delete(declared, "one.test")
+	})
+	Register(API{Name: "one", Group: "one.test"})
+	if Declared("one.test") {
+		t.Error("a registered group is declared before Declare")
+	}
+	if got := Declare(); !slices.Contains(got, "one.test") || len(got) != len(built)+1 {
+		t.Errorf("Declare = %q, want the group of every API", got)
+	}
+	if !Declared("one.test") || Declared("two.test") {
+		t.Error("want one.test declared and two.test not")
 	}
 }
