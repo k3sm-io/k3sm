@@ -47,6 +47,7 @@ func TestEachRightIsRequired(t *testing.T) {
 		{"list podsessions", http.MethodGet, sessionsPath, "", forbidden},
 		{"list podsessions", http.MethodGet, apiRoot + "/podsessions", "", forbidden},
 		{"delete podsessions", http.MethodDelete, shellPath, "", forbidden},
+		{"deletecollection podsessions", http.MethodDelete, sessionsPath, "", forbidden},
 		{"get connectionkinds", http.MethodGet, apiRoot + "/connectionkinds/terminal", "", forbidden},
 		{"list connectionkinds", http.MethodGet, apiRoot + "/connectionkinds", "", forbidden},
 		{"create podsessions/attach", http.MethodGet, shellPath + "/attach", "", forbidden},
@@ -238,6 +239,60 @@ func TestDeleteForgets(t *testing.T) {
 	e.refused(http.MethodGet, shellPath, "alice", "", nil, http.StatusNotFound, metav1.StatusReasonNotFound)
 }
 
+// TestDeleteCollection holds that a collection's delete ends the selected sessions of
+// its namespace and no others, and that only a node that is away is passed over.
+func TestDeleteCollection(t *testing.T) {
+	const all = "web.main.a web.main.b far.main.x"
+	for _, tc := range []struct {
+		name, query, body string
+		fail              error // of EndSession, on the node that answers
+		code              int
+		ended, left       string
+	}{
+		{"all of a namespace", "", "", nil, 200, "web.main.a web.main.b", "far.main.x"},
+		{"as the namespace controller asks", "", `{"kind":"DeleteOptions","apiVersion":"v1","propagationPolicy":"Background"}`, nil, 200, "web.main.a web.main.b", "far.main.x"},
+		{"one by name", "?fieldSelector=metadata.name%3Dweb.main.b", "", nil, 200, "web.main.b", "web.main.a far.main.x"},
+		{"none by label", "?labelSelector=app%3Dweb", "", nil, 200, "", all},
+		{"dry run", "?dryRun=All", "", nil, 200, "web.main.a web.main.b", all},
+		{"preconditions", "", `{"preconditions":{"uid":"u"}}`, nil, 400, "", all},
+		{"another wins", "", "", status.Error(codes.NotFound, "gone"), 200, "web.main.a web.main.b", all},
+		{"the node goes away", "", "", status.Error(codes.Unavailable, "down"), 200, "", all},
+		{"the node cannot", "", "", status.Error(codes.Internal, "broken"), 500, "", all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sessions []*fakeSession
+			for _, s := range []struct{ pod, name string }{{"pod-web", "a"}, {"pod-web", "b"}, {"pod-far", "x"}} {
+				sessions = append(sessions, &fakeSession{uid: "u", req: &runtimev1.OpenSessionRequest{PodId: s.pod, Container: "main", Name: s.name}})
+			}
+			rt := &fakeRuntime{sessions: sessions, failEnd: tc.fail}
+			e := newEnvWith(t, rt, fakePods{
+				fakePod("default", "web", "good"), fakePod("other", "far", "good"), fakePod("default", "lost", "away"),
+			}, fakeNodes{"good": serveRuntime(t, rt)})
+			names := func(items []connectv1alpha1.PodSession) string {
+				var out []string
+				for _, it := range items {
+					out = append(out, it.Name)
+				}
+				return strings.Join(out, " ")
+			}
+
+			var ended connectv1alpha1.PodSessionList
+			resp := e.do(http.MethodDelete, sessionsPath+tc.query, "alice", tc.body, nil, &ended)
+			if got := names(ended.Items); resp.StatusCode != tc.code || got != tc.ended {
+				t.Errorf("delete = %d %q, want %d %q", resp.StatusCode, got, tc.code, tc.ended)
+			}
+			if w := strings.Join(resp.Header.Values("Warning"), "\n"); tc.code == 200 && !strings.Contains(w, "away") {
+				t.Errorf("warnings = %q, want the node away", w)
+			}
+			var left connectv1alpha1.PodSessionList
+			e.do(http.MethodGet, apiRoot+"/podsessions", "alice", "", nil, &left)
+			if got := names(left.Items); got != tc.left {
+				t.Errorf("left = %q, want %q", got, tc.left)
+			}
+		})
+	}
+}
+
 // TestListAsksEachNodeForItsOwnPods lists over a node that answers, one that does
 // not, one whose build has no sessions, and one that claims another's pod.
 func TestListAsksEachNodeForItsOwnPods(t *testing.T) {
@@ -315,7 +370,7 @@ func TestKindsAndDiscovery(t *testing.T) {
 	for _, r := range resources.APIResources {
 		names = append(names, r.Name+"="+strings.Join(r.Verbs, ","))
 	}
-	want := "connectionkinds=get,list podsessions=create,delete,get,list podsessions/attach=create,get"
+	want := "connectionkinds=get,list podsessions=create,delete,deletecollection,get,list podsessions/attach=create,get"
 	if got := strings.Join(names, " "); got != want {
 		t.Errorf("resources = %q, want %q", got, want)
 	}

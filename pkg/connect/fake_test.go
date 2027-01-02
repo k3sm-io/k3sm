@@ -64,6 +64,7 @@ type fakeRuntime struct {
 
 	mu       sync.Mutex // guards all below
 	fail     error      // answers every call when set
+	failEnd  error      // answers EndSession when set
 	sessions []*fakeSession
 	opened   []*runtimev1.OpenSessionRequest
 	starts   []*runtimev1.AttachSessionStart
@@ -164,6 +165,9 @@ func (f *fakeRuntime) EndSession(_ context.Context, req *runtimev1.EndSessionReq
 	defer f.mu.Unlock()
 	if f.fail != nil {
 		return nil, f.fail
+	}
+	if f.failEnd != nil {
+		return nil, f.failEnd
 	}
 	s := f.findLocked(req.GetPodId(), req.GetContainer(), req.GetName())
 	if s == nil {

@@ -128,7 +128,7 @@ func NewServer(cfg Config) (*Server, error) {
 	s.handle(kinds, get(s.listKinds))
 	s.handle(kinds+"/{name}", get(s.getKind))
 	s.handle(version+"/"+connectv1alpha1.ResourcePodSessions, get(s.listSessions))
-	s.handle(sessions, map[string]endpoint{http.MethodGet: s.listSessions, http.MethodPost: s.createSession})
+	s.handle(sessions, map[string]endpoint{http.MethodGet: s.listSessions, http.MethodPost: s.createSession, http.MethodDelete: s.deleteSessions})
 	s.handle(sessions+"/{name}", map[string]endpoint{http.MethodGet: s.getSession, http.MethodDelete: s.deleteSession})
 	s.handle(sessions+"/{name}/"+connectv1alpha1.SubresourceAttach, get(s.attach))
 	return s, nil
@@ -237,7 +237,7 @@ func (s *Server) serveResources(w http.ResponseWriter, _ *http.Request, _ user.I
 		GroupVersion: connectv1alpha1.SchemeGroupVersion.String(),
 		APIResources: []metav1.APIResource{
 			{Name: connectv1alpha1.ResourceConnectionKinds, SingularName: "connectionkind", Kind: "ConnectionKind", Verbs: metav1.Verbs{"get", "list"}},
-			{Name: connectv1alpha1.ResourcePodSessions, SingularName: "podsession", Namespaced: true, Kind: "PodSession", Verbs: metav1.Verbs{"create", "delete", "get", "list"}},
+			{Name: connectv1alpha1.ResourcePodSessions, SingularName: "podsession", Namespaced: true, Kind: "PodSession", Verbs: metav1.Verbs{"create", "delete", "deletecollection", "get", "list"}},
 			{Name: connectv1alpha1.ResourcePodSessions + "/" + connectv1alpha1.SubresourceAttach, Namespaced: true, Kind: "PodSessionAttachOptions", Verbs: metav1.Verbs{"create", "get"}},
 		},
 	})
@@ -477,17 +477,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, u user.In
 	if err := s.authorize(ctx, u, own("delete", connectv1alpha1.ResourcePodSessions, "", namespace, name)); err != nil {
 		return err
 	}
-	body, err := readBody(w, r)
-	if err != nil {
-		return err
-	}
-	var opts metav1.DeleteOptions
-	if len(body) > 0 {
-		if err := json.Unmarshal(body, &opts); err != nil {
-			return apierrors.NewBadRequest("the body is not DeleteOptions in JSON")
-		}
-	}
-	dryRun, err := parseDryRun(append(opts.DryRun, r.URL.Query()["dryRun"]...))
+	opts, dryRun, err := readDeleteOptions(w, r)
 	if err != nil {
 		return err
 	}
@@ -533,6 +523,21 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, u user.In
 	return nil
 }
 
+// readDeleteOptions reads the body and the query of a delete.
+func readDeleteOptions(w http.ResponseWriter, r *http.Request) (opts metav1.DeleteOptions, dryRun bool, err error) {
+	body, err := readBody(w, r)
+	if err != nil {
+		return opts, false, err
+	}
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &opts); err != nil {
+			return opts, false, apierrors.NewBadRequest("the body is not DeleteOptions in JSON")
+		}
+	}
+	dryRun, err = parseDryRun(append(opts.DryRun, r.URL.Query()["dryRun"]...))
+	return opts, dryRun, err
+}
+
 // listSessions lists the sessions of a namespace, or of all of them. It asks the
 // nodes that have pods there all at once, leaves out one that does not answer and
 // names it in a warning.
@@ -545,6 +550,57 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request, u user.Inf
 	if err := s.authorize(ctx, u, own("list", connectv1alpha1.ResourcePodSessions, "", namespace, sel.name())); err != nil {
 		return err
 	}
+	return s.answerList(ctx, w, namespace, sel, nil)
+}
+
+// deleteSessions ends the sessions of a namespace that a selection names and forgets
+// them before it answers with what they were. A node that does not answer is left out,
+// as in a list: its sessions end with their pods, and failing for it would keep the
+// namespace from being deleted.
+func (s *Server) deleteSessions(w http.ResponseWriter, r *http.Request, u user.Info) error {
+	ctx, namespace := r.Context(), r.PathValue("namespace")
+	sel, err := parseListQuery(r)
+	if err != nil {
+		return err
+	}
+	if err := s.authorize(ctx, u, own("deletecollection", connectv1alpha1.ResourcePodSessions, "", namespace, sel.name())); err != nil {
+		return err
+	}
+	opts, dryRun, err := readDeleteOptions(w, r)
+	if err != nil {
+		return err
+	}
+	if opts.Preconditions != nil {
+		return apierrors.NewBadRequest("preconditions are about one object, not a collection")
+	}
+	var end endFunc
+	if !dryRun {
+		end = endSession
+	}
+	return s.answerList(ctx, w, namespace, sel, end)
+}
+
+// endFunc ends one session that a node reported.
+type endFunc func(ctx context.Context, rt SessionRuntime, st *runtimev1.SessionStatus) error
+
+// endSession ends the instance st describes. One that is gone already, or whose name
+// is another session's by now, needs no ending.
+func endSession(ctx context.Context, rt SessionRuntime, st *runtimev1.SessionStatus) error {
+	_, err := rt.EndSession(ctx, &runtimev1.EndSessionRequest{
+		PodId: st.GetPodId(), Container: st.GetContainer(), Name: st.GetName(), Uid: st.GetUid(),
+	})
+	switch status.Code(err) {
+	case codes.NotFound, codes.FailedPrecondition:
+		return nil
+	}
+	return err
+}
+
+// answerList answers with the selected sessions of the nodes that have pods in
+// namespace, after end, if there is one, was called for each. The nodes are asked all
+// at once. One that cannot be reached is named in a warning; any other failure to end
+// a session is the answer, once every node is done.
+func (s *Server) answerList(ctx context.Context, w http.ResponseWriter, namespace string, sel selection, end endFunc) error {
 	pods, err := s.cfg.Pods.List(ctx, namespace)
 	if err != nil {
 		return err
@@ -567,29 +623,33 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request, u user.Inf
 		Items:    []connectv1alpha1.PodSession{},
 	}
 	var (
-		mu       sync.Mutex // guards out.Items and warnings
+		mu       sync.Mutex // guards out.Items, warnings and failed
 		warnings []string
+		failed   error
 		wg       sync.WaitGroup
 	)
 	for node, podsByID := range byNode {
 		wg.Go(func() {
-			items, err := s.listNode(ctx, node, podsByID)
+			items, err := s.askNode(ctx, node, podsByID, sel, end)
 			mu.Lock()
 			defer mu.Unlock()
+			out.Items = append(out.Items, items...)
+			var notEnded *endError
 			switch {
+			case err == nil:
 			case status.Code(err) == codes.Unimplemented:
 				warnings = append(warnings, "node "+strconv.Quote(node)+" does not hold sessions")
-			case err != nil:
+			case errors.As(err, &notEnded):
+				failed = s.runtimeError(notEnded.err, node, notEnded.name)
+			default:
 				warnings = append(warnings, "node "+strconv.Quote(node)+" does not answer; its sessions are left out")
-			}
-			for _, it := range items {
-				if sel.matches(it.Namespace, it.Name) {
-					out.Items = append(out.Items, it)
-				}
 			}
 		})
 	}
 	wg.Wait()
+	if failed != nil {
+		return failed
+	}
 	slices.Sort(warnings)
 	for _, text := range warnings {
 		s.warn(w, text)
@@ -604,8 +664,18 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request, u user.Inf
 	return nil
 }
 
-// listNode returns the sessions that a node holds in the given pods.
-func (s *Server) listNode(ctx context.Context, node string, pods map[string]*corev1.Pod) ([]connectv1alpha1.PodSession, error) {
+// endError reports a session that a node was reached about and did not end.
+type endError struct {
+	name string // the session object's
+	err  error
+}
+
+func (e *endError) Error() string { return "end " + e.name + ": " + e.err.Error() }
+
+// askNode returns the selected sessions that a node holds in the given pods, after it
+// called end, if there is one, for each. The node has nodeTimeout for all of it. With
+// an error it returns the sessions it was done with.
+func (s *Server) askNode(ctx context.Context, node string, pods map[string]*corev1.Pod, sel selection, end endFunc) ([]connectv1alpha1.PodSession, error) {
 	ctx, cancel := context.WithTimeout(ctx, nodeTimeout)
 	defer cancel()
 	rt, err := s.cfg.Nodes.Runtime(ctx, node)
@@ -616,7 +686,10 @@ func (s *Server) listNode(ctx context.Context, node string, pods map[string]*cor
 	if err != nil {
 		return nil, err
 	}
-	var out []connectv1alpha1.PodSession
+	var (
+		out    []connectv1alpha1.PodSession
+		failed error
+	)
 	for _, st := range resp.GetSessions() {
 		pod := pods[st.GetPodId()]
 		if pod == nil {
@@ -627,9 +700,22 @@ func (s *Server) listNode(ctx context.Context, node string, pods map[string]*cor
 			s.log.Warn("a node holds a session whose name does not follow the API", "node", node, "pod", pod.Name)
 			continue
 		}
+		if !sel.matches(pod.Namespace, name) {
+			continue
+		}
+		if end != nil {
+			switch err := end(ctx, rt, st); status.Code(err) {
+			case codes.OK:
+			case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:
+				return out, err // the node is away; the rest would only wait for it
+			default:
+				failed = &endError{name: name, err: err}
+				continue
+			}
+		}
 		out = append(out, *toPodSession(st, pod, name))
 	}
-	return out, nil
+	return out, failed
 }
 
 // warn adds a warning that kubectl prints.
