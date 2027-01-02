@@ -422,8 +422,30 @@ subjects:
     namespace: team
 ```
 
-k3sm ships the `k3sm:registry-pusher` ClusterRole and no binding to it, so nothing can push until a
-namespace binds it.
+k3sm ships the `k3sm:registry-pusher` ClusterRole with one binding. The `builder` ServiceAccount in the
+`k3sm-registry` namespace is bound to it cluster-wide, for [pushes from a Mac](#pushing-with-other-tools).
+No other ServiceAccount can push until a namespace binds it.
+
+Because of that binding, whoever can run a Pod as `builder`, or get its token, can push to every
+repository. So rights in the `k3sm-registry` namespace are a push right on the whole registry, and an
+admission policy, `k3sm-guard-registry-namespace`, guards it. In that namespace the policy refuses these
+requests from anyone but a cluster admin: the admin kubeconfig (the `system:masters` group), or a user
+bound cluster-wide to the `cluster-admin` ClusterRole.
+
+- Creating or changing a Pod. A Deployment or a Job is accepted there, but it gets no Pods, whoever
+  created it.
+- Creating or changing a RoleBinding or a Role.
+- Requesting a ServiceAccount token with a role that covers every ServiceAccount there, as the built-in
+  `edit` and `admin` roles do. The `k3sm:registry-builder-token` Role still works, for a user with no such
+  wider role.
+
+The policy judges new requests only. It removes nothing that is already there, and it does not stop
+`kubectl exec` into a Pod that a cluster admin runs there. If the namespace holds a Pod, or a RoleBinding
+or Role that k3sm did not create, the server logs a warning at each start that names them, your own
+bindings of `k3sm:registry-builder-token` included. To see them, run
+`kubectl get pods,rolebindings,roles -n k3sm-registry`. k3sm itself creates no Pod there, one RoleBinding
+(`k3sm-registry-advert-reader`) and two Roles (`k3sm-registry-advert-reader` and
+`k3sm:registry-builder-token`).
 
 Give the Pod a token for the registry with a projected volume:
 
@@ -568,12 +590,14 @@ kubectl config view --raw --minify \
 
 ### Who can mint a token
 
-- The admin kubeconfig can. `sudo k3sm install` merges it into the installing user's
-  `~/.kube/config` on the server, so `k3sm registry token` works there right after the install.
+- A cluster admin can, with the admin kubeconfig for example. `sudo k3sm install` merges that
+  kubeconfig into the installing user's `~/.kube/config` on the server, so `k3sm registry token` works there right after the install.
 - Anyone else needs a grant. k3sm ships the `k3sm:registry-builder-token` Role in `k3sm-registry`,
   which allows only `create` on `serviceaccounts/token` for the name `builder` and `get` on the
-  `registry-k3sm` EndpointSlice, and binds it to nobody. Bind it with a RoleBinding in `k3sm-registry`. Because it is a namespaced Role, no binding
-  can make it reach a ServiceAccount named `builder` in another namespace:
+  `registry-k3sm` EndpointSlice, and binds it to nobody. Only a cluster admin, with the admin
+  kubeconfig for example, can make the RoleBinding in `k3sm-registry` that grants it. The user must
+  hold no wider role there, such as `edit`. Because it is a namespaced Role, no binding can make it
+  reach a ServiceAccount named `builder` in another namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -594,11 +618,12 @@ subjects:
 A token is a push credential for the whole cluster registry until it expires. Keep it out of shell
 history and logs, and ask for the shortest lifetime the job allows.
 
-Treat the `k3sm-registry` namespace as part of the push credential. Anyone who can create pods there,
-or create `serviceaccounts/token` there, can act as the `builder` ServiceAccount and push any
-repository. The built-in `edit` and `admin` roles both allow that, so a RoleBinding of either in
-`k3sm-registry` is a push grant for the whole registry. Grant nothing in that namespace beyond the
-`k3sm:registry-builder-token` binding above.
+Treat the `k3sm-registry` namespace as part of the push credential. Whoever acts as the `builder`
+ServiceAccount there can push any repository. [An admission policy](#pushing-from-inside-a-pod) keeps the
+holders of the built-in `edit` and `admin` roles from doing so through a new Pod, RoleBinding, Role or
+token, but it does not undo what was there before it. On a server where the policy could not be installed,
+which `k3sm` logs as an error at start, either role there is a push grant for the whole registry. Grant
+nothing in that namespace beyond the `k3sm:registry-builder-token` binding above.
 
 On the server, `k3sm registry login` stores the token for `127.0.0.1:6451`. While the k3sm server
 runs with its registry on, it keeps ports 6450 and 6451 on `127.0.0.1` and `::1` for itself, also
@@ -623,8 +648,8 @@ that file. The file has to meet three requirements:
 - Its credentials are inline. A token file, a client certificate or key given by path, an `exec`
   plugin or an auth provider is refused. So is a `proxy-url` or an impersonation field.
 
-Instead of the copy, an admin can bind the `k3sm:registry-builder-token` Role to you with a
-RoleBinding in `k3sm-registry`.
+Instead of the copy, a cluster admin can bind the `k3sm:registry-builder-token` Role to you with a
+RoleBinding in `k3sm-registry`. Nobody else can make that RoleBinding.
 
 The worker finds the server's registry address by getting the `registry-k3sm` EndpointSlice in
 `k3sm-registry` by name. The admin kubeconfig may, and so may a user bound to the
@@ -687,8 +712,10 @@ What this changes:
   (`k3sm network lan on`), that is every network the Mac is on, so anyone there can list and pull
   every image the cluster runs. With LAN access off, NodePorts bind only this Mac and the mesh.
 - Writes still need a token. A push needs a ServiceAccount token for the audience `k3sm-registry`,
-  which `k3sm registry token` prints, under the same rules as
-  [a push from a Pod](#pushing-from-inside-a-pod). An anonymous push is answered `401`.
+  which `k3sm registry token` prints. That token is for the `builder` identity, so it can push to every
+  repository. A token of any other ServiceAccount is held to
+  [the rules for a push from a Pod](#pushing-from-inside-a-pod), which limit it to its namespace's
+  repositories. An anonymous push is answered `401`.
 - Every client that comes in through the NodePort reaches the registry from the node's own address:
   the Service proxy does not keep the client's source address, and `externalTrafficPolicy: Local`
   does not change that. So all of them share one client's share of the [rate limits](#refusals),

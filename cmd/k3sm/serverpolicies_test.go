@@ -67,7 +67,11 @@ func testDeniedLocalPorts() []int {
 // opts.deniedLocalPorts() value the node stamps onto every pod's SBPL, so its
 // absence means a Service can be published on a port every pod is denied
 // connect() to — created, Ready, and unreachable, with nothing to say why.
+//
+// k3sm-guard-registry-namespace is a member of the set: without it, a role in the
+// registry's namespace is a push right on every repository of the registry.
 var wantClusterPolicies = []string{
+	"k3sm-guard-registry-namespace",
 	"k3sm-reject-foreign-user",
 	"k3sm-reject-loadbalancer-reserved-port",
 	"k3sm-reject-service-denied-local-port",

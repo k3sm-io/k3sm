@@ -105,7 +105,25 @@ func provisionServerCluster(ctx context.Context, plan serverPlan, restCfg *rest.
 		return noStop, fmt.Errorf("provision rbac graph: %w", err)
 	}
 	logger.Info("provisioned RBAC graph (node-datapath + in-pod reader + registry-advertisement reader); authorizer is Node,RBAC")
+	warnForeignRegistryObjects(ctx, cs, logger)
 	return startPolicyRetry(ctx, pcs, failed, logger), nil
+}
+
+// warnForeignRegistryObjects logs one warning when the registry's namespace holds a Pod, or
+// a RoleBinding or Role that k3sm did not create. The policy that guards the namespace
+// judges new requests alone, so these stay in force. Nothing is changed, and a failed read
+// does not stop bring-up.
+func warnForeignRegistryObjects(ctx context.Context, cs kubernetes.Interface, logger *slog.Logger) {
+	found, err := rbac.ForeignRegistryObjects(ctx, cs)
+	if err != nil {
+		logger.Warn("could not check the registry's namespace for objects that k3sm did not create",
+			"namespace", registrysvc.BuilderNamespace, "err", err)
+		return
+	}
+	if len(found) > 0 {
+		logger.Warn("the registry's namespace holds objects that k3sm did not create; they stay in force, and one can give a push right on every repository of the cluster registry: review them, and delete what you do not need",
+			"namespace", registrysvc.BuilderNamespace, "objects", found)
+	}
 }
 
 // startEmbeddedAddons is step 3c: converge the embedded add-on set, then start
