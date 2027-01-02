@@ -50,6 +50,11 @@ func TestBoundedPodMountsOnlyNamedShare(t *testing.T) {
 	// /private/tmp, not t.TempDir: TMPDIR on a Mac resolves under /private/var,
 	// a tree no share may name.
 	base, err := os.MkdirTemp("/private/tmp", "k3sm-bs-")
+	if os.IsPermission(err) {
+		// A build pod may not write there, and no tree it may write can be shared.
+		// Every other failure of the fixtures is fatal, so a skip has this one cause.
+		t.Skipf("no directory a share may name can be made here: %v", err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
