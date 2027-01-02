@@ -226,6 +226,8 @@ func newStatusCollector() status.Collector {
 		// The installer's own reader of the server plist's argv, so the row
 		// reports exactly what a reinstall would carry over.
 		ServerArgs: install.OperatorServerArgs,
+		// Nil in a build without the control that has such ports.
+		BoundedServicePorts: boundedPortsHooks.servicePorts,
 		// netd's node resolver entry, read from the dynamic store (no
 		// privilege needed to read a State: key).
 		NodeResolverPresent: nodeResolverPresent,

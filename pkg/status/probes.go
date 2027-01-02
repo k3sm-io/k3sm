@@ -283,6 +283,10 @@ type Collector struct {
 	// out. cmd/k3sm wires install.OperatorServerArgs here, so there is still
 	// exactly one reader of that plist's argv.
 	ServerArgs func(plist []byte) ([]string, error)
+	// BoundedServicePorts returns the ports that a server started with args, as
+	// ServerArgs returns them, keeps the Services of a bounded namespace off.
+	// OPTIONAL: nil in a build without that control, which does not read it.
+	BoundedServicePorts func(args []string) ([]int, error)
 	// NodeResolverPresent reports whether netd's node resolver entry is in the
 	// host's dynamic store. OPTIONAL: nil leaves the node-resolver row out. A
 	// seam because the read is a SystemConfiguration call (cgo) that pkg/status

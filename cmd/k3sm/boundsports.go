@@ -21,7 +21,9 @@ package main
 import (
 	"cmp"
 	"context"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 
@@ -37,6 +39,7 @@ func init() {
 		server:                serverControlPlanePorts,
 		agent:                 agentControlPlanePorts,
 		provisionServicePorts: provisionServicePortPolicy,
+		servicePorts:          boundedServicePortsOf,
 	}
 }
 
@@ -81,6 +84,19 @@ func boundedServicePorts(opts serverOptions) []int {
 	bounded := append(serverControlPlanePorts(opts), ports.KubeletAPIPort)
 	slices.Sort(bounded)
 	return slices.Compact(bounded)
+}
+
+// boundedServicePortsOf is boundedServicePorts for a server started with args.
+func boundedServicePortsOf(args []string) ([]int, error) {
+	var opts serverOptions
+	fs := flag.NewFlagSet("server", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	// The error is that of the default work dir, which no port depends on.
+	_ = registerServerFlags(fs, &opts)
+	if err := fs.Parse(args); err != nil {
+		return nil, fmt.Errorf("parse the server's arguments: %w", err)
+	}
+	return boundedServicePorts(opts), nil
 }
 
 // provisionServicePortPolicy provisions the admission policy that keeps the Services of

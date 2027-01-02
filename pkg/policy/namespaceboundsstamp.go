@@ -20,7 +20,6 @@ package policy
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
@@ -194,10 +193,15 @@ func boundsBindingSenderRules() []namespaceBound {
 // The capable label is the node's own statement, not a proof: any node credential can set
 // it on its own Node. With no node that carries it, the Pods stay Pending.
 func ProvisionNamespaceBoundsStamp(ctx context.Context, cs kubernetes.Interface) error {
+	return ensureBoundsObjects(ctx, cs, namespaceBoundsStampObjects())
+}
+
+// namespaceBoundsStampObjects returns the objects of ProvisionNamespaceBoundsStamp.
+func namespaceBoundsStampObjects() []boundsObjects {
 	create, update := admissionregistrationv1.Create, admissionregistrationv1.Update
-	err := errors.Join(
-		provisionStampPolicy(ctx, cs, boundsStampPolicyName, boundsStampBindingName, podBoundsLabel, boundsStampPatchExpr()),
-		provisionNamespaceBoundsPolicy(ctx, cs, boundsStampRequiredPolicyName, boundsStampRequiredBindingName, podBoundsLabel,
+	return []boundsObjects{
+		newStampObjects(boundsStampPolicyName, boundsStampBindingName, podBoundsLabel, boundsStampPatchExpr()),
+		newBoundsObjects(boundsStampRequiredPolicyName, boundsStampRequiredBindingName, podBoundsLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -206,7 +210,7 @@ func ProvisionNamespaceBoundsStamp(ctx context.Context, cs kubernetes.Interface)
 				},
 				Variables: boundsStampRequiredVariables(),
 			}, boundsStampRequiredRules()),
-		provisionNamespaceBoundsPolicy(ctx, cs, boundsStampCheckPolicyName, boundsStampCheckBindingName, "",
+		newBoundsObjects(boundsStampCheckPolicyName, boundsStampCheckBindingName, "",
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -218,7 +222,7 @@ func ProvisionNamespaceBoundsStamp(ctx context.Context, cs kubernetes.Interface)
 				MatchConditions: boundsStampCheckMatchConditions(),
 				Variables:       boundsStampCheckVariables(),
 			}, boundsStampCheckRules()),
-		provisionNamespaceBoundsPolicy(ctx, cs, boundsBindingSenderPolicyName, boundsBindingSenderBindingName, podBoundsLabel,
+		newBoundsObjects(boundsBindingSenderPolicyName, boundsBindingSenderBindingName, podBoundsLabel,
 			admissionregistrationv1.ValidatingAdmissionPolicySpec{
 				MatchConstraints: &admissionregistrationv1.MatchResources{
 					ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
@@ -228,9 +232,5 @@ func ProvisionNamespaceBoundsStamp(ctx context.Context, cs kubernetes.Interface)
 					},
 				},
 			}, boundsBindingSenderRules()),
-	)
-	if err != nil {
-		return fmt.Errorf("namespace bounds are not enforced: %w", err)
 	}
-	return nil
 }

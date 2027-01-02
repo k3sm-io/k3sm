@@ -138,7 +138,7 @@ func judgePods(ctx context.Context, cs kubernetes.Interface) Result {
 // readFailure returns the class of err, the error of a failed list, in the words of the
 // status report. The error's text can name a host, and doctor's report goes into bug
 // reports.
-// It repeats unreadReason of pkg/status/boundsblock.go, so a change belongs in both.
+// It repeats UnreadReasonOf of pkg/status/policyobjects.go, so a change belongs in both.
 func readFailure(err error) status.UnreadReason {
 	var netErr net.Error
 	switch {

@@ -20,10 +20,13 @@ package policy
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"testing"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -77,7 +80,7 @@ func TestNamespaceBoundsPoliciesAreTheProvisionedOnes(t *testing.T) {
 
 	listed := map[pair]bool{}
 	var labels []string
-	for _, p := range NamespaceBoundsPolicies() {
+	for _, p := range NamespaceBoundsPolicies(nil) {
 		listed[pair{p.Policy, p.Binding, p.Mutating}] = true
 		labels = append(labels, p.Label)
 	}
@@ -90,5 +93,54 @@ func TestNamespaceBoundsPoliciesAreTheProvisionedOnes(t *testing.T) {
 	slices.Sort(labels)
 	if labels[0] == "" || len(slices.Compact(slices.Clone(labels))) != len(labels) {
 		t.Errorf("labels %q are not all set and unique", labels)
+	}
+}
+
+// TestBoundsPolicyCurrent holds that every listed policy knows the content of its own two
+// objects and no other, and that the one that depends on the server's ports says so when
+// they are not given.
+func TestBoundsPolicyCurrent(t *testing.T) {
+	encode := func(object any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	for _, p := range NamespaceBoundsPolicies([]int{10250, 9345}) {
+		// The order of the ports is not content.
+		var pol, binding any
+		for _, o := range slices.Concat(namespaceBoundsObjects(), namespaceMarkObjects(), namespaceBoundsStampObjects(),
+			[]boundsObjects{namespaceServicePortsObjects([]int{9345, 10250})}) {
+			switch {
+			case o.policyName() != p.Policy:
+			case p.Mutating:
+				pol, binding = o.mutating, o.mutatingBinding
+			default:
+				pol, binding = o.validating, o.validatingBinding
+			}
+		}
+		if ok, err := p.PolicyCurrent(encode(pol)); !ok || err != nil {
+			t.Errorf("%s: PolicyCurrent = %t, %v, want true", p.Label, ok, err)
+		}
+		if ok, err := p.BindingCurrent(encode(binding)); !ok || err != nil {
+			t.Errorf("%s: BindingCurrent = %t, %v, want true", p.Label, ok, err)
+		}
+		if ok, err := p.PolicyCurrent(encode(admissionregistrationv1.ValidatingAdmissionPolicy{})); ok || err != nil {
+			t.Errorf("%s: PolicyCurrent of an empty policy = %t, %v, want false", p.Label, ok, err)
+		}
+		if ok, err := p.BindingCurrent(encode(admissionregistrationv1.ValidatingAdmissionPolicyBinding{})); ok || err != nil {
+			t.Errorf("%s: BindingCurrent of an empty binding = %t, %v, want false", p.Label, ok, err)
+		}
+		if _, err := p.PolicyCurrent([]byte("no JSON")); err == nil {
+			t.Errorf("%s: PolicyCurrent of no JSON is no error", p.Label)
+		}
+	}
+	for _, p := range NamespaceBoundsPolicies(nil) {
+		_, err := p.PolicyCurrent([]byte("{}"))
+		if unknown := errors.Is(err, errDesiredUnknown); unknown != (p.Policy == namespaceServicePortsPolicyName) {
+			t.Errorf("%s: PolicyCurrent without ports: %v", p.Label, err)
+		}
 	}
 }

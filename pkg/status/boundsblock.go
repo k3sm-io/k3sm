@@ -22,14 +22,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net"
 	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"k3sm.io/k3sm/pkg/dataroot"
 	"k3sm.io/k3sm/pkg/policy"
@@ -47,125 +44,93 @@ const (
 // rowBoundsPolicies is the name of the block's line on the text screen.
 const rowBoundsPolicies = "namespace bounds policies"
 
-// statePresent is the line's state when every object exists. It says no more than that,
-// because only the names are compared.
-const statePresent RowState = "present"
+// The line's states besides unknown.
+const (
+	stateEnforced    RowState = "enforced"
+	stateNotEnforced RowState = "not enforced"
+)
 
-// boundsMissingHint ends the line's detail when an object is missing: where to look, and
-// when the server provisions it again.
-const boundsMissingHint = "check the server log; the server retries a failed step about once a minute, and provisions a deleted object again at its next start"
+// boundsProblemHint ends the line's detail when an object is missing or altered: where to
+// look, and when the server provisions it again. An object also reads as altered when
+// another version of k3sm, or a server with other port flags, provisioned it last.
+const boundsProblemHint = "check the server log; the server retries a failed step about once a minute, and provisions a deleted or changed object again at its next start"
 
 func init() { extraCollectors = append(extraCollectors, collectBounds) }
 
-// ObjectPresence says whether the API has an object.
-type ObjectPresence string
-
-// The values of ObjectPresence. ObjectUnknown is an object whose collection could not
-// be read.
-const (
-	ObjectPresent ObjectPresence = "present"
-	ObjectMissing ObjectPresence = "missing"
-	ObjectUnknown ObjectPresence = "unknown"
-)
-
-// UnreadReason is the class of a failed read. It stands in for the error's text, which
-// can name a host and can differ between two reads that fail in the same way.
-type UnreadReason string
-
-// The values of UnreadReason.
-const (
-	// UnreadForbidden is a credential that the apiserver refused, or did not let read
-	// the collection.
-	UnreadForbidden UnreadReason = "forbidden"
-	// UnreadUnavailable is an apiserver that did not answer, answered that it cannot
-	// serve now, or was not asked: it is not ready, or this account has no credential.
-	UnreadUnavailable UnreadReason = "unavailable"
-	// UnreadOther is every other failure, such as an answer that is not a list.
-	UnreadOther UnreadReason = "other"
-)
-
-// unreadReason returns the class of err, the error of a failed read.
-func unreadReason(err error) UnreadReason {
-	var netErr net.Error
-	switch {
-	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
-		return UnreadForbidden
-	case apierrors.IsServiceUnavailable(err) || apierrors.IsTooManyRequests(err) ||
-		apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err),
-		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled),
-		errors.As(err, &netErr):
-		return UnreadUnavailable
-	default:
-		return UnreadOther
-	}
-}
-
 // BoundsPolicyStatus is whether one namespace bounds policy and its binding are in the
-// API. It does not say that their content is what this k3sm provisions.
+// API as this k3sm provisions them.
 type BoundsPolicyStatus struct {
-	Label   string         `json:"label"`
-	Policy  ObjectPresence `json:"policy"`
-	Binding ObjectPresence `json:"binding"`
-	// Reason is why an object is unknown, and the policy's reason when both are. It is
-	// omitted when neither is.
-	Reason UnreadReason `json:"reason,omitempty"`
+	Label string `json:"label"`
+	PolicyObjects
 }
 
 // NamespaceBoundsPolicies is the JSON object of the block: every policy that a server
-// provisions for the namespace bounds control.
+// provisions for the namespace bounds control, and what they amount to together.
 type NamespaceBoundsPolicies struct {
-	Policies []BoundsPolicyStatus `json:"policies"`
+	Condition Enforcement          `json:"condition"`
+	Policies  []BoundsPolicyStatus `json:"policies"`
 }
 
-// boundsBlock is the part of the report that says whether the namespace bounds policies
-// exist. Only an installed server has it.
+// boundsBlock is the part of the report that says whether the namespace bounds are
+// enforced. Only an installed server has it.
 type boundsBlock struct {
 	policies []BoundsPolicyStatus
 }
 
 func (b boundsBlock) key() string { return "namespaceBoundsPolicies" }
 
-func (b boundsBlock) value() any { return NamespaceBoundsPolicies{Policies: b.policies} }
+func (b boundsBlock) value() any {
+	return NamespaceBoundsPolicies{Condition: b.condition(), Policies: b.policies}
+}
 
-// row states the block in one line. A policy counts as missing when it or its binding
-// is, and what could not be read never counts as present. A policy with one object
-// missing and the other unread counts as both, so a failed read always shows.
+// condition is NotEnforced when any policy is, and what could not be checked never counts
+// as enforced.
+func (b boundsBlock) condition() Enforcement {
+	condition := Enforced
+	for _, p := range b.policies {
+		switch p.Enforcement() {
+		case NotEnforced:
+			return NotEnforced
+		case EnforcementUnknown:
+			condition = EnforcementUnknown
+		}
+	}
+	return condition
+}
+
+// row states the block in one line, which names each policy with a problem. A policy with
+// one object missing and the other unread counts as both, so a failed read always shows.
 //
 // SameState compares the line, so it holds the class of a failed read and not its text.
 func (b boundsBlock) row() (Row, bool) {
-	var missing, reasons []string
+	var problems, reasons []string
 	unknown := 0
 	for _, p := range b.policies {
-		switch {
-		case p.Policy == ObjectMissing && p.Binding == ObjectMissing:
-			missing = append(missing, p.Label)
-		case p.Policy == ObjectMissing:
-			missing = append(missing, p.Label+" (policy)")
-		case p.Binding == ObjectMissing:
-			missing = append(missing, p.Label+" (binding)")
+		if problem := p.Problem(); problem != "" {
+			problems = append(problems, p.Label+" ("+problem+")")
 		}
-		if p.Policy == ObjectUnknown || p.Binding == ObjectUnknown {
+		if p.Unknown() {
 			unknown++
 			if reason := string(p.Reason); !slices.Contains(reasons, reason) {
 				reasons = append(reasons, reason)
 			}
 		}
 	}
-	unread := fmt.Sprintf("%d of %d could not be read (%s)", unknown, len(b.policies), strings.Join(reasons, ", "))
+	unchecked := fmt.Sprintf("%d of %d could not be checked (%s)", unknown, len(b.policies), strings.Join(reasons, ", "))
 	row := Row{Name: rowBoundsPolicies}
-	switch {
-	case len(missing) > 0:
-		row.State, row.Severity = RowState(fmt.Sprintf("missing: %d", len(missing))), SeverityWarn
-		row.Detail = strings.Join(missing, ", ")
+	switch b.condition() {
+	case NotEnforced:
+		row.State, row.Severity = stateNotEnforced, SeverityWarn
+		row.Detail = fmt.Sprintf("%d of %d policies: %s", len(problems), len(b.policies), strings.Join(problems, ", "))
 		if unknown > 0 {
-			row.Detail += " · " + unread
+			row.Detail += " · " + unchecked
 		}
-		row.Detail += " · " + boundsMissingHint
-	case unknown > 0:
-		row.State, row.Severity, row.Detail = StateUnknown, SeverityUnknown, unread
+		row.Detail += " · " + boundsProblemHint
+	case EnforcementUnknown:
+		row.State, row.Severity, row.Detail = StateUnknown, SeverityUnknown, unchecked
 	default:
-		row.State, row.Severity = statePresent, SeverityOK
-		row.Detail = fmt.Sprintf("%d policies, each with its binding (names only, content not checked)", len(b.policies))
+		row.State, row.Severity = stateEnforced, SeverityOK
+		row.Detail = fmt.Sprintf("%d policies, each with its binding, as this k3sm provisions them", len(b.policies))
 	}
 	return row, true
 }
@@ -177,61 +142,83 @@ func collectBounds(ctx context.Context, c Collector, role dataroot.Role, read bo
 	if _, installed, _ := c.installedRole(); !installed || role != dataroot.RoleServer {
 		return nil
 	}
-	stored := map[string]map[string]bool{} // the names in each collection that was read
-	unread := map[string]UnreadReason{}    // why each of the others was not
+	stored := map[string]map[string]json.RawMessage{} // the objects of each collection that was read, by name
+	unread := map[string]UnreadReason{}               // why each of the others was not
 	for _, path := range []string{validatingPoliciesPath, validatingPolicyBindingsPath, mutatingPoliciesPath, mutatingPolicyBindingsPath} {
 		if !read {
 			unread[path] = UnreadUnavailable
 			continue
 		}
-		names, err := c.objectNames(ctx, path)
+		objects, err := c.objectsByName(ctx, path)
 		if err != nil {
-			unread[path] = unreadReason(err)
+			unread[path] = UnreadReasonOf(err)
 			continue
 		}
-		stored[path] = names
+		stored[path] = objects
 	}
-	presence := func(path, name string) ObjectPresence {
-		names, ok := stored[path]
+	check := func(path, name string, current func([]byte) (bool, error)) (ObjectPresence, UnreadReason) {
+		objects, ok := stored[path]
+		if !ok {
+			return ObjectUnknown, unread[path]
+		}
+		object, ok := objects[name]
+		if !ok {
+			return ObjectMissing, ""
+		}
+		same, err := current(object)
 		switch {
-		case !ok:
-			return ObjectUnknown
-		case names[name]:
-			return ObjectPresent
+		case err != nil:
+			return ObjectUnknown, UnreadOther
+		case !same:
+			return ObjectAltered, ""
 		default:
-			return ObjectMissing
+			return ObjectPresent, ""
 		}
 	}
 	var b boundsBlock
-	for _, p := range policy.NamespaceBoundsPolicies() {
+	for _, p := range policy.NamespaceBoundsPolicies(c.installedServicePorts()) {
 		policies, bindings := validatingPoliciesPath, validatingPolicyBindingsPath
 		if p.Mutating {
 			policies, bindings = mutatingPoliciesPath, mutatingPolicyBindingsPath
 		}
+		pol, polReason := check(policies, p.Policy, p.PolicyCurrent)
+		binding, bindingReason := check(bindings, p.Binding, p.BindingCurrent)
 		b.policies = append(b.policies, BoundsPolicyStatus{
-			Label:   p.Label,
-			Policy:  presence(policies, p.Policy),
-			Binding: presence(bindings, p.Binding),
-			Reason:  cmp.Or(unread[policies], unread[bindings]),
+			Label:         p.Label,
+			PolicyObjects: PolicyObjects{Policy: pol, Binding: binding, Reason: cmp.Or(polReason, bindingReason)},
 		})
 	}
 	return b
 }
 
-// objectNames returns the names of the objects in the collection at path. An answer that
-// is not a list is an error, so that it does not read as an empty collection.
-func (c Collector) objectNames(ctx context.Context, path string) (map[string]bool, error) {
+// installedServicePorts returns the ports that the installed server provisions the policy
+// on Service ports with, or nil when they cannot be read. They are the ports of the
+// installed arguments, which a server that has not restarted since does not have yet.
+func (c Collector) installedServicePorts() []int {
+	if c.BoundedServicePorts == nil {
+		return nil
+	}
+	args, err := c.readServerArgs()
+	if err != nil {
+		return nil
+	}
+	ports, err := c.BoundedServicePorts(args)
+	if err != nil {
+		return nil
+	}
+	return ports
+}
+
+// objectsByName returns the objects in the collection at path by their names. An answer
+// that is not a list is an error, so that it does not read as an empty collection.
+func (c Collector) objectsByName(ctx context.Context, path string) (map[string]json.RawMessage, error) {
 	raw, err := c.Kube.RawGet(ctx, path)
 	if err != nil {
 		return nil, err
 	}
 	var list struct {
-		Kind  string `json:"kind"`
-		Items []struct {
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-		} `json:"items"`
+		Kind  string            `json:"kind"`
+		Items []json.RawMessage `json:"items"`
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", path, err)
@@ -239,9 +226,17 @@ func (c Collector) objectNames(ctx context.Context, path string) (map[string]boo
 	if !strings.HasSuffix(list.Kind, "List") {
 		return nil, fmt.Errorf("%s did not answer with a list", path)
 	}
-	names := make(map[string]bool, len(list.Items))
+	objects := make(map[string]json.RawMessage, len(list.Items))
 	for _, item := range list.Items {
-		names[item.Metadata.Name] = true
+		var object struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal(item, &object); err != nil {
+			return nil, fmt.Errorf("decode an object of %s: %w", path, err)
+		}
+		objects[object.Metadata.Name] = item
 	}
-	return names, nil
+	return objects, nil
 }

@@ -241,6 +241,10 @@ func TestBoundedServicePortsWiring(t *testing.T) {
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("boundedServicePorts = %v, want %v", got, tt.want)
 			}
+			// The status report compares the stored policy with these.
+			if of, err := boundedServicePortsOf(tt.args); err != nil || !slices.Equal(of, tt.want) {
+				t.Errorf("boundedServicePortsOf = %v, %v, want %v", of, err, tt.want)
+			}
 			checkReachable(t, opts, got)
 
 			mode, err := hostnet.ResolveFor("none", 501)
