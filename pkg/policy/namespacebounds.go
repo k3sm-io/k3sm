@@ -86,7 +86,7 @@ const (
 
 // namespaceBound is one rule of a namespace bounds policy.
 type namespaceBound struct {
-	// id is stable: "P1" to "P10" for a Pod, "S1" to "S4" for a Service, "E1" for an
+	// id is stable: "P1" to "P11" for a Pod, "S1" to "S4" for a Service, "E1" for an
 	// EndpointSlice, "I1" for an Ingress, "H1" for a Helm chart object, "K1" and "K2" for a
 	// Secret, "K3" and "K4" for a token request. There is no P6:
 	// EnsureNoForeignUserAdmission already refuses a foreign user in every namespace.
@@ -182,7 +182,7 @@ func namespacePodBoundsVariables() []admissionregistrationv1.Variable {
 			" + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])"},
 		{Name: "images", Expression: "variables.containers.map(c, has(c.image) ? c.image : '')"},
 		{Name: "volumes", Expression: "has(object.spec.volumes) ? object.spec.volumes : []"},
-		{Name: "otherSources", Expression: "variables.volumes.filter(v, !has(v.configMap) && !has(v.secret) && !has(v.emptyDir) && !has(v.downwardAPI) && !has(v.projected) && !has(v.persistentVolumeClaim)).map(v, v.name)"},
+		{Name: "otherSources", Expression: "variables.volumes.filter(v, !has(v.configMap) && !has(v.secret) && !has(v.emptyDir) && !has(v.downwardAPI) && !has(v.projected) && !has(v.persistentVolumeClaim) && !has(v.hostPath)).map(v, v.name)"},
 		{Name: "runtimeClass", Expression: "has(object.spec.runtimeClassName) ? object.spec.runtimeClassName : ''"},
 		// A status write is held only to the keys it adds or gives another value: the
 		// node writes the status of a Pod stored before the mark, keys included.
@@ -194,12 +194,18 @@ func namespacePodBoundsVariables() []admissionregistrationv1.Variable {
 }
 
 // namespacePodBounds returns the pod rules in order. The apiserver reports the first
-// rule that refuses, so P1 comes before P2: a hostPath volume breaks both, and the
-// allow-list still refuses it should P1 ever be lost.
+// rule that refuses.
 //
-// P1 to P9 judge Pod CREATE, except that P8 also judges an UPDATE of the Pod and of its
-// status, which can write annotations too. P10 judges every request but a status write,
-// because an image edit and an ephemeral container each start a new program.
+// P1 and P11 are the only rules on a hostPath volume, which P2 leaves to them. They admit
+// a directory on a Pod that carries the bounds stamp and selects the nodes that enforce
+// it, and no more than that: such a node mounts it only if a share its admin made names
+// the namespace. Any other Pod is refused, because a node that does not know the stamp, or
+// does not see it, gives the Pod the node-wide shares too. P1 says nothing of a Pod
+// that names its node, which D4 refuses: its judge reads stored Pods, and they all do.
+//
+// P1 to P9 and P11 judge Pod CREATE, except that P8 also judges an UPDATE of the Pod and
+// of its status, which can write annotations too. P10 judges every request but a status
+// write, because an image edit and an ephemeral container each start a new program.
 //
 // Each rule also has its judge, which PodBoundRefusals runs on a stored Pod.
 func namespacePodBounds() []namespaceBound {
@@ -207,8 +213,9 @@ func namespacePodBounds() []namespaceBound {
 		return fmt.Sprintf("(!has(object.spec.%[1]s) || !object.spec.%[1]s)", field)
 	}
 	return []namespaceBound{
-		newNamespacePodBound("P1", judgeHostPath, onCreate("!variables.volumes.exists(v, has(v.hostPath))"),
-			"this namespace has pod bounds: hostPath volumes are refused; use a PersistentVolumeClaim", ""),
+		newNamespacePodBound("P1", judgeHostPath, onCreate("!variables.volumes.exists(v, has(v.hostPath)) || "+
+			"("+annotationIsExpr("object", boundsStampAnnotation, boundsStampVersion)+" && "+selectsNodesExpr("object", boundsCapableLabel, boundsCapableValue)+")"),
+			"this namespace has pod bounds: a hostPath volume is refused on a pod without the bounds stamp", ""),
 		newNamespacePodBound("P2", judgeVolumeSources, onCreate("variables.otherSources.size() == 0"),
 			"this namespace has pod bounds: a volume uses a source that is refused here",
 			`"this namespace has pod bounds: volume " + variables.otherSources[0] + " uses a source that is refused here"`),
@@ -228,6 +235,8 @@ func namespacePodBounds() []namespaceBound {
 			"this namespace has pod bounds: system priority classes are refused", ""),
 		newNamespacePodBound("P10", judgeImages, fmt.Sprintf("variables.isStatusUpdate || !variables.signed || !variables.images.exists(i, i == '' || i == '%s' || i.startsWith('/'))", vmPodFitNativeImage),
 			"this namespace requires signed start programs: a host binary image is refused", ""),
+		newNamespacePodBound("P11", judgeHostPathType, onCreate("!variables.volumes.exists(v, has(v.hostPath) && has(v.hostPath.type) && !(v.hostPath.type in ['', 'Directory']))"),
+			"this namespace has pod bounds: a hostPath volume must be a directory", ""),
 	}
 }
 
@@ -372,6 +381,8 @@ func namespaceTokenBounds() []namespaceBound {
 //   - a Pod created before then with a projected token of more than a day gets no new one,
 //     so its token expires;
 //   - a PersistentVolume made by a cluster admin can still point at a host path;
+//   - a stamped Pod may ask for a directory of the host. Whether it gets it is the node's
+//     decision, from the shares its admin made, which admission does not read;
 //   - whoever may create a namespace can use one that is not marked.
 func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) error {
 	return ensureBoundsObjects(ctx, cs, namespaceBoundsObjects())

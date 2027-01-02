@@ -399,6 +399,11 @@ func createsPod(req boundsRequest) bool {
 	return pod && req.old == nil
 }
 
+// hostPathOfType is a hostPath volume of the given type.
+func hostPathOfType(typ corev1.HostPathType) corev1.VolumeSource {
+	return corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/data", Type: &typ}}
+}
+
 // TestNamespaceBoundsRefuseEachBound evaluates the provisioned policies with the
 // apiserver's own compiler, evaluators and matcher against typed objects. Each bound
 // refuses its shape with its own message, and the nearest legal shape is admitted.
@@ -422,7 +427,8 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 	}
 
 	const (
-		msgHostPath     = "this namespace has pod bounds: hostPath volumes are refused; use a PersistentVolumeClaim"
+		msgHostPath     = "this namespace has pod bounds: a hostPath volume is refused on a pod without the bounds stamp"
+		msgHostPathType = "this namespace has pod bounds: a hostPath volume must be a directory"
 		msgSource       = "this namespace has pod bounds: volume data uses a source that is refused here"
 		msgHostNS       = "this namespace has pod bounds: hostNetwork, hostPID and hostIPC are refused"
 		msgHostPort     = "this namespace has pod bounds: hostPort is refused"
@@ -489,7 +495,9 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 		message string
 		req     boundsRequest
 	}{
-		{"hostPath volume", []string{"P1", "P2"}, msgHostPath, boundsRequest{ns: markedNamespace, obj: boundsPod(withVolume("data", hostPathSrc))}},
+		{"hostPath volume", []string{"P1"}, msgHostPath, boundsRequest{ns: markedNamespace, obj: boundsPod(withVolume("data", hostPathSrc))}},
+		{"hostPath socket on a stamped Pod", []string{"P11"}, msgHostPathType, boundsRequest{ns: markedNamespace,
+			obj: boundsPod(withPodAnnotation(boundsStampKey, "v1"), withNodeSelector(map[string]string{boundsCapableKey: "shares"}), withVolume("ok", hostPathSrc), withVolume("data", hostPathOfType(corev1.HostPathSocket)))}},
 		{"inline CSI volume", []string{"P2"}, msgSource, boundsRequest{ns: markedNamespace, obj: boundsPod(withVolume("data", csiSrc))}},
 		{"NFS volume after a legal one", []string{"P2"}, msgSource, boundsRequest{ns: markedNamespace, obj: boundsPod(withVolume("ok", configMapSrc), withVolume("data", nfsSrc))}},
 		{"hostNetwork", []string{"P3"}, msgHostNS, boundsRequest{ns: markedNamespace, obj: boundsPod(withSpec(func(s *corev1.PodSpec) { s.HostNetwork = true }))}},
@@ -524,7 +532,7 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 			obj: boundsPod(withPodAnnotation(sourceKey, "file"), withRunning), old: boundsPod(), subResource: statusUpdate}},
 		{"mirror Pod annotation added by a status write", []string{"P8"}, msgMirrorKey, boundsRequest{ns: markedNamespace,
 			obj: boundsPod(withPodAnnotation(mirrorKey, "x"), withRunning), old: boundsPod(), subResource: statusUpdate}},
-		{"every grant at once", []string{"P1", "P2", "P3", "P4", "P5", "P7", "P9"}, msgHostPath, boundsRequest{ns: markedNamespace, obj: stored()}},
+		{"every grant at once", []string{"P1", "P3", "P4", "P5", "P7", "P9"}, msgHostPath, boundsRequest{ns: markedNamespace, obj: stored()}},
 		{"system priority class", []string{"P9"}, msgPriority, boundsRequest{ns: markedNamespace, obj: boundsPod(withSpec(func(s *corev1.PodSpec) { s.PriorityClassName = "system-node-critical" }))}},
 		{"native image, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withImages("native"))}},
 		{"absolute path image, signed", []string{"P10"}, msgHostBinary, boundsRequest{ns: signedNamespace, obj: boundsPod(withImages(registryImage, "/bin/sleep"))}},
@@ -601,7 +609,7 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 			t.Errorf("no created Pod has %s refuse first, so its judge is not compared", b.id)
 		}
 	}
-	for _, id := range []string{"P1", "P2", "P3", "P4", "P5", "P7", "P8", "P9", "P10", "S1", "S2", "S3", "I1", "H1"} {
+	for _, id := range []string{"P1", "P2", "P3", "P4", "P5", "P7", "P8", "P9", "P10", "P11", "S1", "S2", "S3", "I1", "H1"} {
 		if !covered[id] {
 			t.Errorf("no case has %s refuse first", id)
 		}
@@ -882,6 +890,121 @@ func TestBoundedNamespaceCapsTokenLifetime(t *testing.T) {
 		}
 		if got := out.Value(); got != true {
 			t.Errorf("admitted = %v, want true", got)
+		}
+	})
+}
+
+// TestBoundedNamespaceAdmitsNamedShare runs a Pod with a hostPath volume through the stamp
+// mutation and then through each policy that judges the CREATE. A directory on a stamped
+// Pod is admitted, so that the node can decide it from its shares. A Pod that reaches the
+// policies without a valid stamp is refused, and so is every other hostPath type and
+// volume source.
+func TestBoundedNamespaceAdmitsNamedShare(t *testing.T) {
+	expression := boundsStampExpression(t)
+	pods := compileBoundsPolicy(t, ProvisionNamespaceBounds, "k3sm-namespace-pod-bounds", namespacePodBounds())
+	required := compileBoundsPolicy(t, ProvisionNamespaceBoundsStamp, "k3sm-namespace-bounds-stamp-required", boundsStampRequiredRules())
+	check := compileBoundsPolicy(t, ProvisionNamespaceBoundsStamp, "k3sm-namespace-bounds-stamp-check", boundsStampCheckRules())
+
+	// refusedBy is every rule of the three policies that refuses obj, pod bounds first.
+	refusedBy := func(t *testing.T, obj *corev1.Pod) []string {
+		t.Helper()
+		req := boundsRequest{ns: markedNamespace, obj: obj}
+		judged, refused := pods.review(t, req)
+		if !judged {
+			t.Fatal("the pod bounds did not judge the Pod")
+		}
+		judgesAgree(t, req, refused)
+		ids := refusedIDs(refused)
+		judged, refused = required.review(t, req)
+		if !judged {
+			t.Fatal("the policy that needs the stamp did not judge the Pod")
+		}
+		ids = append(ids, refusedIDs(refused)...)
+		judged, refused = check.review(t, req)
+		if _, stamped := obj.Annotations[boundsStampKey]; judged != stamped {
+			t.Fatalf("the policy that checks a stamp judged the Pod = %v, want %v", judged, stamped)
+		}
+		return append(ids, refusedIDs(refused)...)
+	}
+	csiSrc := corev1.VolumeSource{CSI: &corev1.CSIVolumeSource{Driver: "csi.example"}}
+	nfsSrc := corev1.VolumeSource{NFS: &corev1.NFSVolumeSource{Server: "nfs.example", Path: "/x"}}
+
+	for _, tt := range []struct {
+		name string
+		src  corev1.VolumeSource
+		ids  []string
+	}{
+		{"no type", hostPathSrc, nil},
+		{"an empty type", hostPathOfType(corev1.HostPathUnset), nil},
+		{"Directory", hostPathOfType(corev1.HostPathDirectory), nil},
+
+		{"Socket", hostPathOfType(corev1.HostPathSocket), []string{"P11"}},
+		{"DirectoryOrCreate", hostPathOfType(corev1.HostPathDirectoryOrCreate), []string{"P11"}},
+		{"File", hostPathOfType(corev1.HostPathFile), []string{"P11"}},
+		{"FileOrCreate", hostPathOfType(corev1.HostPathFileOrCreate), []string{"P11"}},
+		{"CharDevice", hostPathOfType(corev1.HostPathCharDev), []string{"P11"}},
+		{"BlockDevice", hostPathOfType(corev1.HostPathBlockDev), []string{"P11"}},
+		{"CSI", csiSrc, []string{"P2"}},
+		{"NFS", nfsSrc, []string{"P2"}},
+	} {
+		t.Run("stamped/"+tt.name, func(t *testing.T) {
+			pod := stampPod(t, expression, markedNamespace, boundsPod(withVolume("data", tt.src)))
+			if got := pod.Annotations[boundsStampKey]; got != "v1" {
+				t.Fatalf("the mutation stamped the Pod %q, want v1", got)
+			}
+			if got := pod.Spec.NodeSelector[boundsCapableKey]; got != "shares" {
+				t.Fatalf("the mutation selects the nodes %q, want shares", got)
+			}
+			if ids := refusedBy(t, pod); !slices.Equal(ids, tt.ids) {
+				t.Errorf("refused by %v, want %v", ids, tt.ids)
+			}
+		})
+	}
+
+	capable := withNodeSelector(map[string]string{boundsCapableKey: "shares"})
+	t.Run("stamped/a directory and a socket", func(t *testing.T) {
+		pod := stampPod(t, expression, markedNamespace, boundsPod(
+			withVolume("ok", hostPathOfType(corev1.HostPathDirectory)), withVolume("data", hostPathOfType(corev1.HostPathSocket))))
+		if ids, want := refusedBy(t, pod), []string{"P11"}; !slices.Equal(ids, want) {
+			t.Errorf("refused by %v, want %v", ids, want)
+		}
+	})
+	// The mutation leaves an author's own selector entry as it is.
+	t.Run("stamped/selects the nodes that do not check shares", func(t *testing.T) {
+		pod := stampPod(t, expression, markedNamespace, boundsPod(
+			withVolume("data", hostPathSrc), withNodeSelector(map[string]string{boundsCapableKey: "true"})))
+		if ids, want := refusedBy(t, pod), []string{"P1", "D1"}; !slices.Equal(ids, want) {
+			t.Errorf("refused by %v, want %v", ids, want)
+		}
+	})
+	// Of the pod bounds P1 alone refuses it, also when the policy behind D1 is missing.
+	t.Run("stamped by hand with no selector", func(t *testing.T) {
+		pod := boundsPod(withVolume("data", hostPathSrc), withPodAnnotation(boundsStampKey, "v1"))
+		if _, refused := pods.review(t, boundsRequest{ns: markedNamespace, obj: pod}); !slices.Equal(refusedIDs(refused), []string{"P1"}) {
+			t.Errorf("the pod bounds refused by %v, want P1", refused)
+		}
+		if ids, want := refusedBy(t, pod), []string{"P1", "D1"}; !slices.Equal(ids, want) {
+			t.Errorf("refused by %v, want %v", ids, want)
+		}
+	})
+	t.Run("without the mutation", func(t *testing.T) {
+		if ids, want := refusedBy(t, boundsPod(withVolume("data", hostPathSrc))), []string{"P1", "D1"}; !slices.Equal(ids, want) {
+			t.Errorf("refused by %v, want %v", ids, want)
+		}
+	})
+	t.Run("an unknown stamp", func(t *testing.T) {
+		pod := boundsPod(withVolume("data", hostPathSrc), withPodAnnotation(boundsStampKey, "v2"), capable)
+		if ids, want := refusedBy(t, pod), []string{"P1", "D1", "D2"}; !slices.Equal(ids, want) {
+			t.Errorf("refused by %v, want %v", ids, want)
+		}
+	})
+	t.Run("the stamp removed by an update", func(t *testing.T) {
+		stored := stampPod(t, expression, markedNamespace, boundsPod(withVolume("data", hostPathSrc)))
+		bare := stored.DeepCopy()
+		delete(bare.Annotations, boundsStampKey)
+		judged, refused := check.review(t, boundsRequest{ns: markedNamespace, obj: bare, old: stored})
+		if ids := refusedIDs(refused); !judged || !slices.Equal(ids, []string{"D3"}) {
+			t.Errorf("evaluated = %v, refused by %v, want D3", judged, refused)
 		}
 	})
 }

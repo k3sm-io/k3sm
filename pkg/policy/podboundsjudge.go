@@ -76,12 +76,22 @@ func PodBoundRefusals(pod *corev1.Pod, namespaceLabels map[string]string) []PodB
 }
 
 func judgeHostPath(pod *corev1.Pod, _ bool) (bool, string) {
+	if pod.Annotations[boundsStampAnnotation] == boundsStampVersion && pod.Spec.NodeSelector[boundsCapableLabel] == boundsCapableValue {
+		return false, ""
+	}
 	return slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.HostPath != nil }), ""
+}
+
+func judgeHostPathType(pod *corev1.Pod, _ bool) (bool, string) {
+	return slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool {
+		return v.HostPath != nil && v.HostPath.Type != nil &&
+			*v.HostPath.Type != corev1.HostPathUnset && *v.HostPath.Type != corev1.HostPathDirectory
+	}), ""
 }
 
 func judgeVolumeSources(pod *corev1.Pod, _ bool) (bool, string) {
 	for _, v := range pod.Spec.Volumes {
-		if v.ConfigMap == nil && v.Secret == nil && v.EmptyDir == nil && v.DownwardAPI == nil && v.Projected == nil && v.PersistentVolumeClaim == nil {
+		if v.ConfigMap == nil && v.Secret == nil && v.EmptyDir == nil && v.DownwardAPI == nil && v.Projected == nil && v.PersistentVolumeClaim == nil && v.HostPath == nil {
 			return true, fmt.Sprintf("this namespace has pod bounds: volume %s uses a source that is refused here", v.Name)
 		}
 	}
