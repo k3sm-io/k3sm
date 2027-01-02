@@ -427,7 +427,7 @@ func TestNamespaceBoundsRefuseEachBound(t *testing.T) {
 	}
 
 	const (
-		msgHostPath     = "this namespace has pod bounds: a hostPath volume is refused on a pod without the bounds stamp"
+		msgHostPath     = "this namespace has pod bounds: a hostPath volume is refused on a pod without the bounds stamp and its node selector"
 		msgHostPathType = "this namespace has pod bounds: a hostPath volume must be a directory"
 		msgSource       = "this namespace has pod bounds: volume data uses a source that is refused here"
 		msgHostNS       = "this namespace has pod bounds: hostNetwork, hostPID and hostIPC are refused"

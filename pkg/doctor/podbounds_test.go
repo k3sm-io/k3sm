@@ -124,7 +124,7 @@ func TestDoctorListsPodsOutsideBounds(t *testing.T) {
 			wantSeverity: status.SeverityWarn,
 			want: []string{
 				"9 of 11 running or pending Pods would be refused by the bounds of their namespace today: ",
-				"work/host-path: this namespace has pod bounds: a hostPath volume is refused on a pod without the bounds stamp",
+				"work/host-path: this namespace has pod bounds: a hostPath volume is refused on a pod without the bounds stamp and its node selector",
 				"work/nfs: this namespace has pod bounds: volume data uses a source that is refused here",
 				"work/host-network: " + hostNetworkReason,
 				"work/host-port: this namespace has pod bounds: hostPort is refused",

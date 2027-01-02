@@ -215,7 +215,7 @@ func namespacePodBounds() []namespaceBound {
 	return []namespaceBound{
 		newNamespacePodBound("P1", judgeHostPath, onCreate("!variables.volumes.exists(v, has(v.hostPath)) || "+
 			"("+annotationIsExpr("object", boundsStampAnnotation, boundsStampVersion)+" && "+selectsNodesExpr("object", boundsCapableLabel, boundsCapableValue)+")"),
-			"this namespace has pod bounds: a hostPath volume is refused on a pod without the bounds stamp", ""),
+			"this namespace has pod bounds: a hostPath volume is refused on a pod without the bounds stamp and its node selector", ""),
 		newNamespacePodBound("P2", judgeVolumeSources, onCreate("variables.otherSources.size() == 0"),
 			"this namespace has pod bounds: a volume uses a source that is refused here",
 			`"this namespace has pod bounds: volume " + variables.otherSources[0] + " uses a source that is refused here"`),
@@ -383,6 +383,9 @@ func namespaceTokenBounds() []namespaceBound {
 //   - a PersistentVolume made by a cluster admin can still point at a host path;
 //   - a stamped Pod may ask for a directory of the host. Whether it gets it is the node's
 //     decision, from the shares its admin made, which admission does not read;
+//   - while the stamp-check policy could not be provisioned, a Pod that writes the
+//     stamp, the selector and its node by hand is admitted with a hostPath volume, and a
+//     node that ignores the stamp gives it any share that admits its namespace;
 //   - whoever may create a namespace can use one that is not marked.
 func ProvisionNamespaceBounds(ctx context.Context, cs kubernetes.Interface) error {
 	return ensureBoundsObjects(ctx, cs, namespaceBoundsObjects())
