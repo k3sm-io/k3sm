@@ -272,7 +272,7 @@ devflag_fixture_set() {
 		k3sm k3sm.io/k3sm/cmd/k3sm
 		k3sm-execshim k3sm.io/runtimed/cmd/k3sm-execshim
 		k3sm-vmhost k3sm.io/runtimed/cmd/k3sm-vmhost
-		cp-payload/kubectl k8s.io/kubernetes/cmd/kubectl providerless,not_k3sm_flag_x
+		cp-payload/kubectl k8s.io/kubernetes/cmd/kubectl providerless,not_k3sm_flag_pod_connect
 	EOT
 }
 
