@@ -423,6 +423,20 @@ type env struct {
 
 	lis    *bufconn.Listener
 	client *http.Client // dials lis, whatever the URL's host
+
+	// live, when it is set, attaches through a real kube-apiserver, which client
+	// then calls too. lis is nil.
+	live func(username string, query url.Values) MessageConn
+	// uidPrefix and the username are the UID that the Server knows a user by.
+	uidPrefix string
+}
+
+// uid is the UID that the Server knows username by.
+func (e *env) uid(username string) string {
+	if e.uidPrefix == "" {
+		return ""
+	}
+	return e.uidPrefix + username
 }
 
 // host is the name the clients call the Server by. Nothing resolves it.
@@ -436,11 +450,11 @@ func newEnv(t *testing.T) *env {
 
 func newEnvWith(t *testing.T, rt *fakeRuntime, pods fakePods, nodes Nodes) *env {
 	t.Helper()
-	e := &env{t: t, rt: rt, authz: &fakeAuthorizer{}, clock: testclock.NewFakeClock(time.Unix(1700000000, 0))}
+	e := &env{t: t, rt: rt, authz: &fakeAuthorizer{}, clock: testclock.NewFakeClock(time.Unix(1700000000, 0)), uidPrefix: "uid-of-"}
 	s, err := NewServer(Config{
 		Authenticator: authenticator.RequestFunc(func(r *http.Request) (*authenticator.Response, bool, error) {
 			name := r.Header.Get("X-Test-User")
-			return &authenticator.Response{User: &user.DefaultInfo{Name: name, UID: "uid-of-" + name}}, name != "", nil
+			return &authenticator.Response{User: &user.DefaultInfo{Name: name, UID: e.uid(name)}}, name != "", nil
 		}),
 		Authorizer: e.authz,
 		Pods:       pods,
@@ -539,7 +553,8 @@ func (e *env) open() {
 // one does, so a message that only a client may send fails the test.
 type client struct {
 	t        *testing.T
-	raw      net.Conn
+	conn     MessageConn // the connection, message by message
+	raw      net.Conn    // what conn runs over; nil with a real kube-apiserver
 	ws       *websocket.Conn
 	receiver *wire.Receiver
 }
@@ -557,6 +572,10 @@ func (e *env) attach(username string, query url.Values) *client {
 // join attaches to web.main.shell and reads nothing.
 func (e *env) join(username string, query url.Values) *client {
 	e.t.Helper()
+	receiver := wire.NewReceiver(wire.KindTerminal, wire.ToClient)
+	if e.live != nil {
+		return &client{t: e.t, conn: e.live(username, query), receiver: receiver}
+	}
 	cfg, err := websocket.NewConfig("ws://"+host+shellPath+"/attach?"+query.Encode(), "http://localhost")
 	if err != nil {
 		e.t.Fatal(err)
@@ -576,7 +595,7 @@ func (e *env) join(username string, query url.Values) *client {
 	if got := ws.Config().Protocol; !slices.Equal(got, []string{wire.Subprotocol}) {
 		e.t.Fatalf("subprotocol = %q", got)
 	}
-	return &client{t: e.t, raw: raw, ws: ws, receiver: wire.NewReceiver(wire.KindTerminal, wire.ToClient)}
+	return &client{t: e.t, conn: messages{ws}, raw: raw, ws: ws, receiver: receiver}
 }
 
 func (c *client) parse(payload []byte) wire.Control {
@@ -590,8 +609,8 @@ func (c *client) parse(payload []byte) wire.Control {
 
 func (c *client) next() (wire.Channel, []byte) {
 	c.t.Helper()
-	var msg []byte
-	if err := websocket.Message.Receive(c.ws, &msg); err != nil {
+	_, msg, err := c.conn.ReadMessage()
+	if err != nil {
 		c.t.Fatalf("read from the server: %v", err)
 	}
 	ch, payload, known, err := c.receiver.Receive(msg)
@@ -657,7 +676,7 @@ func (c *client) end() metav1.Status {
 
 func (c *client) send(ch wire.Channel, payload []byte) {
 	c.t.Helper()
-	if err := websocket.Message.Send(c.ws, wire.Frame(ch, payload)); err != nil {
+	if err := c.conn.WriteMessage(binaryMessage, wire.Frame(ch, payload)); err != nil {
 		c.t.Fatal(err)
 	}
 }

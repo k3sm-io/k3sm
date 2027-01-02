@@ -110,7 +110,7 @@ func twoAttaches(t *testing.T, e *env) {
 
 	_, starts := e.rt.requests()
 	for i, want := range []string{"alice", "bob"} {
-		if got := starts[i]; got.GetSubject().GetUsername() != want || got.GetSubject().GetUid() != "uid-of-"+want || got.GetUid() != "uid-shell" {
+		if got := starts[i]; got.GetSubject().GetUsername() != want || got.GetSubject().GetUid() != e.uid(want) || got.GetUid() != "uid-shell" {
 			t.Errorf("start %d = %+v, want subject %s on uid-shell", i, got, want)
 		}
 	}
