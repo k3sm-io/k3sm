@@ -37,10 +37,11 @@ const (
 
 // boundsCapableLabel and boundsCapableValue are the Node label that says this node
 // enforces the bounds stamp. Admission has every stamped pod select it, so the scheduler
-// gives none to a node built without this feature. pkg/policy declares the same pair.
+// gives none to a node built without this feature, nor to one built before it checked a
+// stamped pod's host shares, whose value is "true". pkg/policy declares the same pair.
 const (
 	boundsCapableLabel = "k3sm.io/pod-bounds-capable"
-	boundsCapableValue = "true"
+	boundsCapableValue = "shares"
 )
 
 func init() {
@@ -49,6 +50,7 @@ func init() {
 		denyPorts:  (*runtimedRuntime).denyStampedPorts,
 		portsOf:    (*runtimedRuntime).stampedPodPorts,
 		refuse:     refuseBoundsStamped,
+		shares:     stampedPodShares,
 	}
 }
 

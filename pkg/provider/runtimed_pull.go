@@ -1534,8 +1534,15 @@ func (r *runtimedRuntime) retryParkedCreate(ctx context.Context, pod *corev1.Pod
 			fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, err)
 	}
 	if e := resp.GetError(); e != nil && e.GetCode() != 0 {
-		t.updateParked(resp.GetFailureReason(), e.GetMessage())
-		return resp.GetFailureReason(), e.GetMessage(), nil
+		// The message goes into the pod's status and, from the caller, its Events.
+		message := e.GetMessage()
+		if withheld := withheldShareRefusal(pod, message); withheld != nil {
+			r.log.Warn("runtimed refused a parked pod's create retry for a host share",
+				"namespace", pod.Namespace, "name", pod.Name, "message", message, "reason", resp.GetFailureReason().String())
+			message = withheld.Error()
+		}
+		t.updateParked(resp.GetFailureReason(), message)
+		return resp.GetFailureReason(), message, nil
 	}
 	reason, cause := r.commitParkedCreate(t, string(pod.UID))
 	switch reason {

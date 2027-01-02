@@ -47,28 +47,91 @@ const (
 // decision from the same root-owned file when it compiles the pod's profile;
 // this check exists so the refusal is an Event on the pod rather than a
 // runtime create failure.
+//
+// A pod with the bounds stamp is decided first against the shares it may use
+// (boundedShares), then, as every pod, against the whole list: runtimed knows
+// only that list, and a narrower line in it still narrows the pod's share.
+// Every refusal of such a pod by the shares has one text (namedShareError), so
+// it does not say that a share it may not use covers the path; the node's log
+// has the reason. An unreadable list has its own Event.
 func (r *runtimedRuntime) authorizeHostShares(pod *corev1.Pod, box *runtimev1.PodBox) error {
 	if !boxMountsHostPath(box) {
 		return nil
 	}
-	var entries []hostshare.Entry
+	var eff hostshare.Effective
 	if r.hostSharesFile != "" {
 		var err error
 		load := r.loadHostShares
 		if load == nil {
-			load = hostshare.Load
+			load = hostshare.LoadEffective
 		}
-		if entries, err = load(r.hostSharesFile); err != nil {
+		if eff, err = load(r.hostSharesFile); err != nil {
 			r.log.Error("host share allowlist unreadable; sharing nothing", "file", r.hostSharesFile, "err", err)
-			return hostShareRefusal(firstHostPathVolume(box), &loadError{err})
+			err = &loadError{err}
+			if _, bounded := boundedShares(pod, hostshare.Effective{}); bounded {
+				err = &namedShareError{err}
+			}
+			return hostShareRefusal(firstHostPathVolume(box), err)
 		}
 	}
 	// The pod's own namespace, from the API object: a share line naming
 	// namespaces admits the volume only for a pod in one of them.
-	if _, err := hostshare.Authorize(entries, pod.Namespace, box); err != nil {
+	named, bounded := boundedShares(pod, eff)
+	if bounded {
+		if _, err := hostshare.Authorize(named, pod.Namespace, box); err != nil {
+			return r.namedShareRefusal(pod, box, err)
+		}
+		// Only directories passed. Saying so makes the runtime refuse a socket that
+		// takes a directory's place before its own check.
+		for _, v := range box.GetVolumes() {
+			if hp := v.GetHostPath(); hp != nil {
+				hp.Type = string(corev1.HostPathDirectory)
+			}
+		}
+	}
+	if _, err := hostshare.Authorize(eff.Entries, pod.Namespace, box); err != nil {
+		if bounded {
+			return r.namedShareRefusal(pod, box, err)
+		}
 		return hostShareRefusal(refusedVolumeName(box, err), err)
 	}
 	return nil
+}
+
+// msgNeedsNamedShare is the one reason a pod with the bounds stamp is given for
+// a hostPath volume it may not mount. It names the usual conditions and says
+// nothing of this node's shares, nor which condition failed.
+const msgNeedsNamedShare = "the node admin must share the directory with this pod's namespace by its exact name, " +
+	"and the pod must mount it at that same path, with no symlink in it, with no subPath, " +
+	"and with readOnly: true if it is shared read-only" + nodeLogTail
+
+// namedShareError is the refusal of a hostPath volume of a pod with the bounds
+// stamp, as the pod's owner may read it. cause stays in the chain for errors.Is
+// and its text is published nowhere.
+type namedShareError struct{ cause error }
+
+func (e *namedShareError) Error() string { return msgNeedsNamedShare }
+
+func (e *namedShareError) Unwrap() error { return e.cause }
+
+// namedShareRefusal refuses pod, which carries the bounds stamp, because of
+// cause, an Authorize error, and logs the cause its refusal leaves out.
+func (r *runtimedRuntime) namedShareRefusal(pod *corev1.Pod, box *runtimev1.PodBox, cause error) error {
+	r.log.Info("hostPath volume of a stamped pod refused",
+		"namespace", pod.Namespace, "name", pod.Name, "err", cause, "detail", hostshare.RefusalDetail(cause))
+	return hostShareRefusal(refusedVolumeName(box, cause), &namedShareError{cause})
+}
+
+// withheldShareRefusal returns what the owner of pod may read in place of message, the
+// runtime's refusal of a create, or nil when message may be published. The runtime reads
+// the share file again, so it can refuse a share that buildBox admitted, and its text
+// says why, which the owner of a pod with the bounds stamp is not told
+// (namedShareError). The caller logs message.
+func withheldShareRefusal(pod *corev1.Pod, message string) *nodeError {
+	if _, bounded := boundedShares(pod, hostshare.Effective{}); !bounded || !strings.Contains(message, hostshare.ErrNotShared.Error()) {
+		return nil
+	}
+	return &nodeError{sentence: msgCreateFailedOnNode, cause: hostshare.ErrNotShared}
 }
 
 func hostShareRefusal(volume string, err error) error {
@@ -97,10 +160,20 @@ func (r *runtimedRuntime) recordHostShareGrants(pod *corev1.Pod, box *runtimev1.
 }
 
 // msgFailedHostShare is the FailedHostShare-event message. It carries the
-// volume name and the reason, which names no path from the node's allowlist.
+// volume name and the reason, which names no path from the node's allowlist. A
+// pod with the bounds stamp gets its one reason and no advice to ask a
+// delegated user, whose shares it may not use.
 func msgFailedHostShare(volume string, err error) string {
 	why := "the node's host-share list could not be read, so it shares nothing (see the node log)"
-	if errors.Is(err, hostshare.ErrNotShared) {
+	refused := errors.Is(err, hostshare.ErrNotShared)
+	var named *namedShareError
+	if errors.As(err, &named) {
+		if refused {
+			why = named.Error()
+		}
+		return fmt.Sprintf("Error: hostPath volume %q is not shared with this pod: %s.", volume, why)
+	}
+	if refused {
 		why = err.Error()
 	}
 	if i := strings.Index(why, ": volume "); i >= 0 {

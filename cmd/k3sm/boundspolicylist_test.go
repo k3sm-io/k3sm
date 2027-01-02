@@ -90,6 +90,16 @@ func TestBoundsPolicyListMatchesProvisioning(t *testing.T) {
 	}
 	defer stop()
 
+	// The pod rules admit a host share on a stamped pod, so the stamp comes before them.
+	rules := slices.Index(created, validating+"k3sm-namespace-pod-bounds")
+	for _, object := range slices.Concat(
+		objects(mutating, "k3sm-namespace-bounds-stamp", "k3sm-namespace-bounds-stamp-binding"),
+		objects(validating, "k3sm-namespace-bounds-stamp-required", "k3sm-namespace-bounds-stamp-required-binding"),
+		objects(validating, "k3sm-namespace-bounds-stamp-check", "k3sm-namespace-bounds-stamp-check-binding")) {
+		if i := slices.Index(created, object); i < 0 || i > rules {
+			t.Errorf("bring-up creates %s at place %d and the pod rules at %d, want it before them", object, i, rules)
+		}
+	}
 	for _, object := range created {
 		if !slices.Contains(common, object) && !slices.Contains(listed, object) {
 			t.Errorf("bring-up creates %s, which policy.NamespaceBoundsPolicies does not list", object)

@@ -97,9 +97,9 @@ type runtimedRuntime struct {
 	// volumes against it before the RPC; runtimed decides them again from the
 	// same file.
 	hostSharesFile string
-	// loadHostShares reads hostSharesFile; nil is hostshare.Load. A test seam:
-	// the real loader accepts only a root-owned file.
-	loadHostShares func(string) ([]hostshare.Entry, error)
+	// loadHostShares reads hostSharesFile; nil is hostshare.LoadEffective. A test
+	// seam: the real loader accepts only a root-owned file.
+	loadHostShares func(string) (hostshare.Effective, error)
 	// exposeRoot is the data root runtimed keeps exposure volumes under
 	// (<exposeRoot>/expose/<namespace>/<pod>/<volume>), as exposeRootOf
 	// derives it.
@@ -2807,6 +2807,9 @@ func (r *runtimedRuntime) CreatePod(ctx context.Context, pod *corev1.Pod) error 
 		// does not hold goes the way a first create's refusal does.
 		if old == nil || !r.runtimeHoldsPod(ctx, id) {
 			r.untrackRejectedCreate(pod, t)
+		}
+		if withheld := withheldShareRefusal(pod, e.GetMessage()); withheld != nil {
+			return fmt.Errorf("runtimed create pod %s/%s: %w", pod.Namespace, pod.Name, withheld)
 		}
 		return fmt.Errorf("runtimed create pod %s/%s rejected: %s (%s)", pod.Namespace, pod.Name, e.GetMessage(), resp.GetFailureReason().String())
 	}

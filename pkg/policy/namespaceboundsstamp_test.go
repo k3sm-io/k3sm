@@ -85,19 +85,21 @@ func TestBoundsStampAdmission(t *testing.T) {
 		conflict                  bool // the Pod is refused for its selector
 	}{
 		{name: "no annotations and no selector", ns: markedNamespace,
-			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "true"}},
+			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "shares"}},
 		{name: "maps with no entry", ns: markedNamespace, annotations: entries{}, selector: entries{},
-			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "true"}},
+			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "shares"}},
 		{name: "other entries are kept", ns: markedNamespace, annotations: entries{"example.com/note": "x"}, selector: entries{"disk": "ssd"},
-			wantAnnotations: entries{"example.com/note": "x", boundsStampKey: "v1"}, wantNode: entries{"disk": "ssd", boundsCapableKey: "true"}},
+			wantAnnotations: entries{"example.com/note": "x", boundsStampKey: "v1"}, wantNode: entries{"disk": "ssd", boundsCapableKey: "shares"}},
 		{name: "an author's own value is replaced", ns: markedNamespace, annotations: entries{boundsStampKey: "none"},
-			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "true"}},
-		{name: "already stamped", ns: markedNamespace, annotations: entries{boundsStampKey: "v1"}, selector: entries{boundsCapableKey: "true"},
-			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "true"}},
+			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "shares"}},
+		{name: "already stamped", ns: markedNamespace, annotations: entries{boundsStampKey: "v1"}, selector: entries{boundsCapableKey: "shares"},
+			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "shares"}},
 		{name: "a mark with an unknown value still stamps", ns: entries{markKey: "v9"},
-			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "true"}},
+			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "shares"}},
 		{name: "a conflicting selector is kept and refused", ns: markedNamespace, selector: entries{boundsCapableKey: "false"},
 			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "false"}, conflict: true},
+		{name: "the value of an older node is kept and refused", ns: markedNamespace, selector: entries{boundsCapableKey: "true"},
+			wantAnnotations: entries{boundsStampKey: "v1"}, wantNode: entries{boundsCapableKey: "true"}, conflict: true},
 		{name: "an unmarked namespace", ns: plainNamespace, annotations: entries{"example.com/note": "x"}, selector: entries{"disk": "ssd"},
 			wantAnnotations: entries{"example.com/note": "x"}, wantNode: entries{"disk": "ssd"}},
 		{name: "a namespace with no labels"},
@@ -152,7 +154,7 @@ func TestBoundsStampAdmission(t *testing.T) {
 			}
 			got.TypeMeta = metav1.TypeMeta{}
 			want := boundsPod(withPodAnnotation(stampKey, "signed"), withPodAnnotation(boundsStampKey, "v1"),
-				withNodeSelector(entries{capableKey: "true", boundsCapableKey: "true"}))
+				withNodeSelector(entries{capableKey: "true", boundsCapableKey: "shares"}))
 			if !apiequality.Semantic.DeepEqual(got, want) {
 				t.Fatalf("the Pod does not carry both stamps and both selectors (- want, + got):\n%s", diff.Diff(want, got))
 			}
@@ -166,7 +168,7 @@ func TestBoundsStampAdmission(t *testing.T) {
 	}
 
 	stamp := func(value string) func(*corev1.Pod) { return withPodAnnotation(boundsStampKey, value) }
-	capable := withNodeSelector(entries{boundsCapableKey: "true"})
+	capable := withNodeSelector(entries{boundsCapableKey: "shares"})
 	others := withNodeSelector(entries{boundsCapableKey: "false"})
 	finalizer := func(p *corev1.Pod) { p.Finalizers = []string{"example.com/hold"} }
 	running := func(p *corev1.Pod) { p.Status.Phase = corev1.PodRunning }

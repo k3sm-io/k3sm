@@ -21,8 +21,10 @@ package main
 import "k3sm.io/k3sm/pkg/policy"
 
 func init() {
+	// In this order: the rules admit a host share on a pod that carries the stamp, so what
+	// puts the stamp on and protects it is there first.
 	extraClusterPolicies = append(extraClusterPolicies,
+		clusterPolicy{"the namespace bounds control (the stamp on a marked namespace's pods)", policy.ProvisionNamespaceBoundsStamp},
 		clusterPolicy{"the namespace bounds control (the rules for a marked namespace)", policy.ProvisionNamespaceBounds},
-		clusterPolicy{"the namespace bounds control (who may mark a namespace, and the signature stamp)", policy.ProvisionNamespaceMark},
-		clusterPolicy{"the namespace bounds control (the stamp on a marked namespace's pods)", policy.ProvisionNamespaceBoundsStamp})
+		clusterPolicy{"the namespace bounds control (who may mark a namespace, and the signature stamp)", policy.ProvisionNamespaceMark})
 }
